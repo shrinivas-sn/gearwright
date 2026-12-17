@@ -525,17 +525,18 @@ export const C2_QUENCH_MACHINE: MachineDefinition = {
  *   - `link-c3-route-b`  boiler → quench tank
  *   - `link-c3-route-c-cast` / `-quench`  boiler → **both**
  *
- * Route C is the branch's cross-run: one part satisfies both connections. Its declared links
- * share one bridge, so — exactly as P3's cross-run does — the carrier sums at the bridge and
- * each consumer reads **2** from that one part. The ceiling is what makes the beat *open*
+ * Route C is the branch's cross-run: one part satisfies both connections. The carrier enters
+ * that one part **once** and is routed to both consumers, so each reads **1** — the graph
+ * deduplicates the shared bridge's inflow per source/part (17/12/2026; the old per-link
+ * inflow summed the same feed twice and read 2). The ceiling is what makes the beat *open*
  * instead of a lock:
  *
  *   - `A+B`  → each consumer reads 1     (under the ceiling)
- *   - `C`    → each consumer reads 2     (at the cross-run's own value, still under it)
- *   - `A+C`  → one consumer reads 3      (over the ceiling)
- *   - `B+C`  → one consumer reads 3      (over the ceiling)
+ *   - `C`    → each consumer reads 1     (the cross-run's own value, under the ceiling)
+ *   - `A+C`  → one consumer reads 2      (over the ceiling)
+ *   - `B+C`  → one consumer reads 2      (over the ceiling)
  *
- * `maxOutput: 2.5` sits between those two groups on purpose: it accepts the cross-run as a
+ * `maxOutput: 1.5` sits between those two groups on purpose: it accepts the cross-run as a
  * complete answer and refuses stacking another run on top of it. Two genuinely different
  * accepted builds, and the trap is the same one C1 taught — the player has to count the feeds,
  * not just make the connections.
@@ -587,7 +588,7 @@ export const C3_SLAG_MACHINE: MachineDefinition = {
     { node: { kind: 'component', id: 'c3-out-cast' }, kind: 'pressure' },
     { node: { kind: 'component', id: 'c3-out-quench' }, kind: 'pressure' }
   ],
-  maxOutput: 2.5
+  maxOutput: 1.5
 };
 
 /**

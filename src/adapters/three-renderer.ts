@@ -504,6 +504,9 @@ export class ThreeRenderer implements RenderPort {
         const radius = Math.min(sizeX, sizeY) / 2;
         geometry = new THREE.CylinderGeometry(radius, radius, sizeZ, 16);
         geometry.rotateX(Math.PI / 2);
+      } else if (mesh.kind === 'cylinder-y') {
+        const radius = Math.min(sizeX, sizeZ) / 2;
+        geometry = new THREE.CylinderGeometry(radius, radius, sizeY, 16);
       } else {
         geometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
       }

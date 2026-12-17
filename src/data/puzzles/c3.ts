@@ -11,12 +11,12 @@
  * Two accepted builds, and they are different *kinds* of answer:
  *
  *   - **A+B** — one part per consumer, each reading 1.
- *   - **C alone** — one part serving both runs, each reading 2 (its shared bridge carries both
- *     declared links, so the carrier sums there — the same arithmetic P3's cross-run uses).
+ *   - **C alone** — one part serving both runs, each reading 1 (the carrier enters the shared
+ *     bridge once and is routed to both consumers).
  *
  * `c3/no-overpressure` is what makes the beat more than a connection puzzle: the machine's
- * ceiling is 2.5, so `C` is a complete answer but **`A+C` or `B+C`** stacks a run on the
- * cross-run, pushes one consumer to 3 and trips the ceiling. The player may route either way,
+ * ceiling is 1.5, so `C` is a complete answer but **`A+C` or `B+C`** stacks a run on the
+ * cross-run, pushes one consumer to 2 and trips the ceiling. The player may route either way,
  * but they must count the feeds — the lesson C1 teaches, restated where the player is choosing
  * freely.
  *

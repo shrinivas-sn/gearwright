@@ -42,8 +42,11 @@ export interface CameraPose {
  * this list stays tiny by design.
  */
 export interface LabWorldMesh {
-  /** 'cylinder-z': a round bar along Z filling the box (shafts). */
-  readonly kind: 'box' | 'cylinder-z';
+  /**
+   * 'cylinder-z': a round bar along Z filling the box (shafts).
+   * 'cylinder-y': a vertical round body filling the box (tanks, vessels, outlets: 17/12/2026).
+   */
+  readonly kind: 'box' | 'cylinder-z' | 'cylinder-y';
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;

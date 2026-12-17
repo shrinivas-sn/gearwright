@@ -151,12 +151,13 @@ describe('C3 "Slag Run" — the open-ended problem (§7 beat 4)', () => {
 
     expect(puzzle.reasonCodes).toEqual([]);
     expect(puzzle.state).toBe('Complete');
-    // The one part really does reach both consumers: two conducting outputs. Each reads 2
-    // because the cross-run's two declared links share one bridge, so its carrier sums there
-    // — the same arithmetic P3's cross-run uses, and what the 2.5 ceiling is set around.
+    // The one part really does reach both consumers: two conducting outputs, each reading 1.
+    // The carrier enters the shared bridge once and is routed to both consumers (17/12/2026:
+    // the graph no longer emits one inflow edge per declared link, so the old double-count
+    // that read 2 per consumer from one valve is gone).
     const outputs = graph.machineState('C3-slag')?.outputs ?? [];
     expect(outputs).toHaveLength(2);
-    expect(outputs.every((output) => output.value === 2)).toBe(true);
+    expect(outputs.every((output) => output.value === 1)).toBe(true);
   });
 
   it('refuses a cross-run stacked on a single run (A + C): one consumer is fed twice', () => {
@@ -168,6 +169,9 @@ describe('C3 "Slag Run" — the open-ended problem (§7 beat 4)', () => {
     expect(graph.machineState('C3-slag')?.warnings).toContain('overpressure');
     expect(puzzle.reasonCodes).toEqual(['c3/no-overpressure']);
     expect(puzzle.state).not.toBe('Complete');
+    // A (1) + C (1) sums to 2 at the casting floor; the other consumer stays at 1.
+    const outputs = graph.machineState('C3-slag')?.outputs ?? [];
+    expect(outputs.map((output) => output.value).sort()).toEqual([1, 2]);
   });
 
   it('refuses a shut-off valve: the run it sits in dead-ends', () => {

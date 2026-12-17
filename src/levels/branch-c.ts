@@ -79,10 +79,11 @@ function anchorLookup(anchors: ReadonlyArray<Anchor>, label: string) {
 function componentMesh(
   pose: Pose,
   halfExtents: { readonly x: number; readonly y: number; readonly z: number },
-  color: number
+  color: number,
+  kind: LabWorldMesh['kind'] = 'box'
 ): LabWorldMesh {
   return {
-    kind: 'box',
+    kind,
     min: { x: pose.center.x - halfExtents.x, y: pose.center.y - halfExtents.y, z: pose.center.z - halfExtents.z },
     max: { x: pose.center.x + halfExtents.x, y: pose.center.y + halfExtents.y, z: pose.center.z + halfExtents.z },
     color
@@ -220,9 +221,9 @@ export const C1_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(ROOM_BOXES),
     ...structureMeshes(C1_BOXES),
-    componentMesh(c1AnchorPose('anchor/c1-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER),
+    componentMesh(c1AnchorPose('anchor/c1-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y'),
     componentMesh(c1AnchorPose('anchor/c1-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON),
-    componentMesh(c1AnchorPose('anchor/c1-tuyere'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE)
+    componentMesh(c1AnchorPose('anchor/c1-tuyere'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE, 'cylinder-y')
   ]
 };
 
@@ -244,10 +245,13 @@ export const C3_ANCHORS: ReadonlyArray<Anchor> = [
   { id: 'anchor/c3-header', pose: poseAt(16.8, 0.3, 24.8) },
   { id: 'anchor/c3-out-cast', pose: poseAt(14.2, 0.9, 23.2) },
   { id: 'anchor/c3-out-quench', pose: poseAt(14.2, 0.9, 26.4) },
-  // The three route ports, spread along the header's own line (x), in the valve positions.
-  { id: 'anchor/c3-route-a', pose: poseAt(15.9, 0.8, 24.8) },
+  // The three route ports, spread 1.2 m apart along the header's own line (x): the header
+  // spans 15.2–18.4 m, so the outer ports sit just inside its ends with clear gaps for the
+  // 0.6 m valves between them (the old 0.9 m spacing put a valve's padded box on the
+  // neighbouring socket's edge).
+  { id: 'anchor/c3-route-a', pose: poseAt(15.6, 0.8, 24.8) },
   { id: 'anchor/c3-route-c', pose: poseAt(16.8, 0.8, 24.8) },
-  { id: 'anchor/c3-route-b', pose: poseAt(17.7, 0.8, 24.8) },
+  { id: 'anchor/c3-route-b', pose: poseAt(18.0, 0.8, 24.8) },
   // Three serviceable valves (two builds need two) and the shut-off near-miss.
   { id: 'anchor/c3-valve-1', pose: poseAt(15.8, 0.12, 22.9) },
   { id: 'anchor/c3-valve-2', pose: poseAt(17.0, 0.12, 22.9) },
@@ -297,10 +301,10 @@ export const C3_WORLD: PlacedWorld = {
   colliders: structureColliders(C3_BOXES),
   meshes: [
     ...structureMeshes(C3_BOXES),
-    componentMesh(c3AnchorPose('anchor/c3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER),
+    componentMesh(c3AnchorPose('anchor/c3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y'),
     componentMesh(c3AnchorPose('anchor/c3-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON),
-    componentMesh(c3AnchorPose('anchor/c3-out-cast'), OUTLET_DEF.halfExtents, C3_CAST_COLOR),
-    componentMesh(c3AnchorPose('anchor/c3-out-quench'), OUTLET_DEF.halfExtents, C3_QUENCH_COLOR)
+    componentMesh(c3AnchorPose('anchor/c3-out-cast'), OUTLET_DEF.halfExtents, C3_CAST_COLOR, 'cylinder-y'),
+    componentMesh(c3AnchorPose('anchor/c3-out-quench'), OUTLET_DEF.halfExtents, C3_QUENCH_COLOR, 'cylinder-y')
   ]
 };
 
@@ -390,10 +394,10 @@ export const C2_WORLD: PlacedWorld = {
   colliders: structureColliders(C2_BOXES),
   meshes: [
     ...structureMeshes(C2_BOXES),
-    componentMesh(c2AnchorPose('anchor/c2-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST),
-    componentMesh(c2AnchorPose('anchor/c2-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, C2_VESSEL_COLOR),
-    componentMesh(c2AnchorPose('anchor/c2-gauge'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE),
-    componentMesh(c2AnchorPose('anchor/c2-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER)
+    componentMesh(c2AnchorPose('anchor/c2-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z'),
+    componentMesh(c2AnchorPose('anchor/c2-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, C2_VESSEL_COLOR, 'cylinder-y'),
+    componentMesh(c2AnchorPose('anchor/c2-gauge'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE, 'cylinder-y'),
+    componentMesh(c2AnchorPose('anchor/c2-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y')
   ]
 };
 
@@ -500,10 +504,10 @@ export const CM3_WORLD: PlacedWorld = {
   colliders: structureColliders(CM3_BOXES),
   meshes: [
     ...structureMeshes(CM3_BOXES),
-    componentMesh(cm3AnchorPose('anchor/cm3-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST),
-    componentMesh(cm3AnchorPose('anchor/cm3-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, CM3_VESSEL_COLOR),
-    componentMesh(cm3AnchorPose('anchor/cm3-outlet'), OUTLET_DEF.halfExtents, CM3_OUTLET_COLOR),
-    componentMesh(cm3AnchorPose('anchor/cm3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER)
+    componentMesh(cm3AnchorPose('anchor/cm3-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z'),
+    componentMesh(cm3AnchorPose('anchor/cm3-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, CM3_VESSEL_COLOR, 'cylinder-y'),
+    componentMesh(cm3AnchorPose('anchor/cm3-outlet'), OUTLET_DEF.halfExtents, CM3_OUTLET_COLOR, 'cylinder-y'),
+    componentMesh(cm3AnchorPose('anchor/cm3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y')
     // The staged props are deliberately absent: their appearance is a function of the action
     // history (ADR-018), composed by `cm3PropMeshes` — the same split BM-1 and BM-2 use.
   ]
