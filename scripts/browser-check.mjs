@@ -323,6 +323,12 @@ window.__probe = {
         text: row.textContent,
         hidden: row.classList.contains('gw-hud-hidden')
       })),
+      materials: Array.from(document.querySelectorAll('.gw-hud-material')).map((row) => ({
+        text: 
+          ((row.querySelector('.gw-hud-material-kind')?.textContent ?? '') + ' ' +
+            (row.querySelector('.gw-hud-material-count')?.textContent ?? '')).trim(),
+        hidden: row.classList.contains('gw-hud-hidden')
+      })),
       objectiveFailure: text('.gw-hud-objective-failure-text'),
       objectiveMeter: text('.gw-hud-objective-meter'),
       objectiveMeterOver:
@@ -1830,8 +1836,9 @@ async function scenarioCrucible(cdp) {
   }
 
   // 5. C3 "Slag Run" — the open-ended beat's two kinds of answer, live. The cross-run (route C)
-  //    alone feeds both consumers at 2 and stays under the 2.5 ceiling; adding route A stacks
-  //    a run on the shared bridge, reads 3 at the casting floor and trips the ceiling.
+  //    alone feeds both consumers at 1 (the carrier enters the shared bridge once) and stays
+  //    under the 1.5 ceiling; adding route A stacks a second feed on the casting floor, reads
+  //    2 there and trips the ceiling.
   const c3Pairs = [
     await dockPair('C3 valve 1 -> cross-run C', 'valve-c3-1', 'socket-c3-route-c', level.c3Parts, level.c3Sockets)
   ];
@@ -1848,15 +1855,14 @@ async function scenarioCrucible(cdp) {
     // already reported
   } else if ((c3Cross?.state ?? null) !== 'running') {
     report.problems.push(`crucible: the cross-run alone did not run C3 (state ${c3Cross?.state ?? '?'})`);
-  } else if (c3Outputs.filter((output) => output.value >= 2).length < 2) {
+  } else if (c3Outputs.length < 2 || c3Outputs.some((output) => output.value !== 1)) {
     report.problems.push(
-      `crucible: the cross-run did not feed both consumers at 2 (got ${JSON.stringify(c3Outputs)})`
+      `crucible: the cross-run did not feed both consumers at 1 (got ${JSON.stringify(c3Outputs)})`
     );
   } else if ((c3Cross?.warnings ?? []).includes('overpressure')) {
     report.problems.push('crucible: the cross-run alone tripped C3\'s ceiling');
-  } else if (c3Cast !== null && c3Cast.value !== 2) {
-    // `c3Cast` is the first output, kept for the report only; the pair check above is the rule.
-    report.data.crucible.c3.first.note = `first output ${c3Cast.value}`;
+  } else if (c3Cast === null) {
+    report.data.crucible.c3.first.note = 'no pressure output read';
   }
 
   const c3Stacked = await dockPair('C3 valve 2 -> route A', 'valve-c3-2', 'socket-c3-route-a', level.c3Parts, level.c3Sockets);
@@ -1872,6 +1878,10 @@ async function scenarioCrucible(cdp) {
     // already reported
   } else if (!(c3Over?.warnings ?? []).includes('overpressure')) {
     report.problems.push('crucible: stacking route A on the cross-run did not trip C3\'s ceiling');
+  } else if (!(c3Over?.outputs ?? []).some((output) => output.value === 2)) {
+    report.problems.push(
+      `crucible: the stacked casting floor did not read 2 (got ${JSON.stringify(c3Over?.outputs ?? [])})`
+    );
   }
 
   // 6. CM-3 "Great Crucible" — the staged capstone, live. Assembly (gear + pipe) is what
@@ -2691,7 +2701,7 @@ async function scenarioForge(cdp) {
   const reloadLogs = report.logs.slice(logsBeforeReload).join('\n');
   const restored = await upgrades();
   report.data.forge.reload = {
-    loaded: /\\[save\\] loaded autosave/.test(reloadLogs),
+    loaded: /\[save\] loaded autosave/.test(reloadLogs),
     upgrades: restored,
     materials: await materials()
   };

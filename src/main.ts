@@ -1081,6 +1081,7 @@ function boot(): void {
     interaction.setInteractables([...SHIPPED_INTERACTABLES, ...hubTargets()]);
     const write = save.save('autosave', savedAt, saveWorldView, knownComponentIds);
     if (!write.ok) console.warn('[save] autosave failed:', write.failure);
+    else gameLog('[save] autosave written (forge trigger)');
   };
 
   /** Same edge rule as the clue plates: the wake is reported once, then it stays quiet. */
