@@ -25,7 +25,7 @@
 
 import { vec3, vec3Set, type Vec3 } from '../core/vec3.ts';
 import { carryHoldDistance } from '../core/arm-ik.ts';
-import { rotatedHalfExtents } from '../core/geometry.ts';
+import { obbOverlapsObb, obbOverlapsXZ, rotatedHalfExtents, writeObbFootprintPoints } from '../core/geometry.ts';
 import {
   MASS_RANK,
   type ComponentDefinition,
@@ -33,7 +33,7 @@ import {
   type Pose
 } from '../game-state/component-model.ts';
 import type { SnapReason } from '../game-state/snap-rules.ts';
-import type { PhysicsPort, StaticCollider } from '../ports/physics-port.ts';
+import type { OrientedBox, PhysicsPort, StaticCollider } from '../ports/physics-port.ts';
 import type { SnapCandidateView, SnapSession } from './snap-system.ts';
 
 /**
@@ -274,8 +274,8 @@ const FALL_GRAVITY = 14;
 const FALL_MAX_SPEED = 12;
 /** How far below a part the support probe looks (the room is far shallower). */
 const SUPPORT_PROBE_DISTANCE = 50;
-/** Bottom-face probe points (centre + four corners), in half-extent units. */
-const SUPPORT_SAMPLES: ReadonlyArray<readonly [number, number]> = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+/** Inset of each support probe point from the part's own bottom edge (metres). */
+const SUPPORT_PROBE_INSET = 0.02;
 
 /** Screen-space order of the release search: deterministic, never data-dependent. */
 const SEARCH_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
@@ -362,6 +362,8 @@ export class ManipulationSystem {
   private readonly scratchDirection = vec3();
   /** The box a record is vacating, captured before a move overwrites its mirror. */
   private readonly scratchVacated = { min: vec3(), max: vec3() };
+  /** Five bottom-face probe points for the yawed footprint: four corners + centre. */
+  private readonly scratchSupportPoints: ReadonlyArray<Vec3> = [vec3(), vec3(), vec3(), vec3(), vec3()];
 
   constructor(
     physics: PhysicsPort,
@@ -951,20 +953,22 @@ export class ManipulationSystem {
 
   /**
    * Highest support surface under the part's footprint (static geometry via rays, other
-   * parts via their boxes), or null when nothing is below — then the part stays put, which
-   * is also what every scripted-physics test expects.
+   * parts via their oriented footprints), or null when nothing is below — then the part
+   * stays put, which is also what every scripted-physics test expects.
+   *
+   * Probe points follow the part's actual yaw (17/12/2026): the old rotated-AABB corners
+   * sampled empty air beside a diagonal part, so it could settle on a support only one
+   * corner of its inflated box touched.
    */
   private supportTopBelow(record: CarryableRecord, pose: Pose): number | null {
-    rotatedHalfExtents(record.binding.definition.halfExtents, pose.yaw, this.scratchHalfExtents);
-    const hx = this.scratchHalfExtents.x;
-    const hy = this.scratchHalfExtents.y;
-    const hz = this.scratchHalfExtents.z;
-    const bottom = pose.center.y - hy;
+    const half = record.binding.definition.halfExtents;
+    const bottom = pose.center.y - half.y;
+    writeObbFootprintPoints(pose.center, half, pose.yaw, SUPPORT_PROBE_INSET, this.scratchSupportPoints);
     let best: number | null = null;
-    for (const [sx, sz] of SUPPORT_SAMPLES) {
-      this.scratchOrigin.x = pose.center.x + sx * Math.max(hx - 0.02, 0);
+    for (const point of this.scratchSupportPoints) {
+      this.scratchOrigin.x = point.x;
       this.scratchOrigin.y = bottom + 0.001;
-      this.scratchOrigin.z = pose.center.z + sz * Math.max(hz - 0.02, 0);
+      this.scratchOrigin.z = point.z;
       const hit = this.physics.castRay(this.scratchOrigin, this.scratchDown, SUPPORT_PROBE_DISTANCE);
       if (hit !== null && hit.point.y <= bottom + 0.002 && (best === null || hit.point.y > best)) {
         best = hit.point.y;
@@ -974,15 +978,10 @@ export class ManipulationSystem {
       if (id === record.binding.instanceId || id === this.heldObjectId) continue;
       const other = this.records.get(id);
       if (!other) continue;
-      rotatedHalfExtents(other.binding.definition.halfExtents, other.pose.yaw, this.scratchOtherHalf);
-      const overlapX =
-        pose.center.x - hx < other.pose.center.x + this.scratchOtherHalf.x &&
-        pose.center.x + hx > other.pose.center.x - this.scratchOtherHalf.x;
-      const overlapZ =
-        pose.center.z - hz < other.pose.center.z + this.scratchOtherHalf.z &&
-        pose.center.z + hz > other.pose.center.z - this.scratchOtherHalf.z;
-      if (!overlapX || !overlapZ) continue;
-      const top = other.pose.center.y + this.scratchOtherHalf.y;
+      if (!obbOverlapsXZ(pose.center, half, pose.yaw, other.pose.center, other.binding.definition.halfExtents, other.pose.yaw)) {
+        continue;
+      }
+      const top = other.pose.center.y + other.binding.definition.halfExtents.y;
       if (top <= bottom + 0.002 && (best === null || top > best)) best = top;
     }
     return best;
@@ -1110,10 +1109,21 @@ export class ManipulationSystem {
    * is never embedded even transiently (ARCH §20.3 "objects entering walls").
    */
   private tryYaw(record: CarryableRecord, nextYaw: number): boolean {
-    this.boxFor(record, nextYaw, this.scratchBox, undefined);
-    if (this.physics.isBoxBlocked(this.scratchBox.min, this.scratchBox.max)) return false;
+    if (this.staticBlocked(record.pose.center, record.binding.definition.halfExtents, nextYaw)) {
+      return false;
+    }
+    if (this.overlapsOtherParts(record, record.pose.center, nextYaw)) return false;
     record.pose.yaw = nextYaw;
     return true;
+  }
+
+  /** Static-geometry blocking test at a centre + yaw (true OBB; AABB fallback if port lacks it). */
+  private staticBlocked(center: Vec3, halfExtents: Vec3, yaw: number): boolean {
+    if (this.physics.isOrientedBoxBlocked) {
+      return this.physics.isOrientedBoxBlocked(center, halfExtents, yaw);
+    }
+    this.boxForCenter(center, halfExtents, yaw, this.scratchBox);
+    return this.physics.isBoxBlocked(this.scratchBox.min, this.scratchBox.max);
   }
 
   /**
@@ -1300,34 +1310,38 @@ export class ManipulationSystem {
       this.scratchCandidate.center.y = baseY + dirY * distance;
       this.scratchCandidate.center.z = baseZ + dirZ * distance;
       this.scratchCandidate.yaw = record.pose.yaw;
-      this.boxFor(record, this.scratchCandidate.yaw, this.scratchBox, this.scratchCandidate.center);
-      if (this.physics.isBoxBlocked(this.scratchBox.min, this.scratchBox.max)) break;
+      // Full box checks against static geometry *and* the other parts (a carried part
+      // used to pass straight through a resting part); true yawed footprints, not AABBs.
+      if (this.staticBlocked(this.scratchCandidate.center, record.binding.definition.halfExtents, this.scratchCandidate.yaw)) {
+        break;
+      }
+      if (this.overlapsOtherParts(record, this.scratchCandidate.center, this.scratchCandidate.yaw)) {
+        break;
+      }
       advanced = distance;
     }
     return advanced;
   }
 
   private poseBlocked(record: CarryableRecord, pose: Pose): boolean {
-    this.boxFor(record, pose.yaw, this.scratchBox, pose.center);
-    if (this.physics.isBoxBlocked(this.scratchBox.min, this.scratchBox.max)) return true;
+    if (this.staticBlocked(pose.center, record.binding.definition.halfExtents, pose.yaw)) return true;
     return this.overlapsOtherCarryable(record, pose);
   }
 
   /** Would this pose overlap another (non-held) part? Parts may touch, never interpenetrate. */
   private overlapsOtherCarryable(record: CarryableRecord, pose: Pose): boolean {
-    this.boxFor(record, pose.yaw, this.scratchBox, pose.center);
+    return this.overlapsOtherParts(record, pose.center, pose.yaw);
+  }
+
+  /** OBB-vs-OBB overlap of this part at (center, yaw) against every other part except the held one. */
+  private overlapsOtherParts(record: CarryableRecord, center: Vec3, yaw: number): boolean {
+    const half = record.binding.definition.halfExtents;
     for (const id of this.order) {
       if (id === record.binding.instanceId || id === this.heldObjectId) continue;
       const other = this.records.get(id);
       if (!other) continue;
-      rotatedHalfExtents(other.binding.definition.halfExtents, other.pose.yaw, this.scratchOtherHalf);
       if (
-        this.scratchBox.min.x < other.pose.center.x + this.scratchOtherHalf.x &&
-        this.scratchBox.max.x > other.pose.center.x - this.scratchOtherHalf.x &&
-        this.scratchBox.min.y < other.pose.center.y + this.scratchOtherHalf.y &&
-        this.scratchBox.max.y > other.pose.center.y - this.scratchOtherHalf.y &&
-        this.scratchBox.min.z < other.pose.center.z + this.scratchOtherHalf.z &&
-        this.scratchBox.max.z > other.pose.center.z - this.scratchOtherHalf.z
+        obbOverlapsObb(center, half, yaw, other.pose.center, other.binding.definition.halfExtents, other.pose.yaw)
       ) {
         return true;
       }
@@ -1343,7 +1357,17 @@ export class ManipulationSystem {
     centerOverride?: Vec3
   ): void {
     const center = centerOverride ?? record.pose.center;
-    rotatedHalfExtents(record.binding.definition.halfExtents, yaw, this.scratchHalfExtents);
+    this.boxForCenter(center, record.binding.definition.halfExtents, yaw, out);
+  }
+
+  /** World AABB of an arbitrary centre/half/yaw box (rotated-AABB helper and fallback). */
+  private boxForCenter(
+    center: Vec3,
+    halfExtents: Vec3,
+    yaw: number,
+    out: { min: Vec3; max: Vec3 }
+  ): void {
+    rotatedHalfExtents(halfExtents, yaw, this.scratchHalfExtents);
     out.min.x = center.x - this.scratchHalfExtents.x;
     out.min.y = center.y - this.scratchHalfExtents.y;
     out.min.z = center.z - this.scratchHalfExtents.z;
@@ -1469,13 +1493,29 @@ export class ManipulationSystem {
 
   /** Rebuild the whole kinematic carryable set from the per-record mirrors. */
   private publishColliders(): void {
+    // Prefer true yawed boxes when the port supports them (17/12/2026): the player then
+    // collides with a rotated part's real footprint instead of its inflated AABB.
+    if (this.physics.setCarryableBoxes) {
+      const boxes: OrientedBox[] = [];
+      for (const id of this.order) {
+        const record = this.records.get(id);
+        if (!record || record.publishedCenter === null) continue;
+        // The part in the player's hands is not an obstacle for the player's own body.
+        if (id === this.heldObjectId) continue;
+        boxes.push({
+          center: vec3(record.publishedCenter.x, record.publishedCenter.y, record.publishedCenter.z),
+          halfExtents: record.binding.definition.halfExtents,
+          yaw: record.publishedYaw
+        });
+      }
+      this.physics.setCarryableBoxes(boxes);
+      return;
+    }
     const colliders: StaticCollider[] = [];
     for (const id of this.order) {
       const record = this.records.get(id);
       if (!record || record.publishedCenter === null) continue;
-      // The part in the player's hands is not an obstacle for the player's own body.
       if (id === this.heldObjectId) continue;
-      // Yawed footprint, the same box every other query uses.
       const half = rotatedHalfExtents(record.binding.definition.halfExtents, record.publishedYaw, vec3());
       colliders.push({
         min: vec3(

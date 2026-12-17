@@ -341,6 +341,11 @@ export class SnapSystem implements SnapSession {
 
   /** Would the component, at the assigned pose, overlap static world geometry? */
   private assignedPoseBlocked(assigned: Pose, halfExtents: ComponentDefinition['halfExtents']): boolean {
+    // True oriented-box test when the port supports it (17/12/2026): a diagonal part
+    // must not be refused because its inflated AABB touches a wall.
+    if (this.physics.isOrientedBoxBlocked) {
+      return this.physics.isOrientedBoxBlocked(assigned.center, halfExtents, assigned.yaw);
+    }
     this.boxAt(assigned, halfExtents, 0, this.scratchMin, this.scratchMax);
     return this.physics.isBoxBlocked(this.scratchMin, this.scratchMax);
   }

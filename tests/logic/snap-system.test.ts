@@ -182,6 +182,26 @@ describe('SnapSystem — candidate detection (EC-SNAP-01/03/05)', () => {
     expect(snap.update({ heldId: 'crate-a', heldPose: HELD_AT_DOCK })).toBeNull();
   });
 
+  it('uses the true oriented box for the assigned-pose check when the port supports it (17/12/2026)', () => {
+    class OrientedPhysics extends FakePhysics {
+      orientedCalls = 0;
+      isOrientedBoxBlocked(_center: Vec3, _half: Vec3, _yaw: number): boolean {
+        this.orientedCalls += 1;
+        return false; // the AABB would be blocked, but the real footprint is clear
+      }
+    }
+    const physics = new OrientedPhysics();
+    physics.blocked = [{ min: vec3(2, -1, -3), max: vec3(4, 2, -1) }];
+    const snap = new SnapSystem(
+      physics,
+      new MachineGraph(),
+      { instanceId: 'crate-a', definition: CRATE_DEF },
+      [resolved(socketInstance('socket-a'))]
+    );
+    expect(snap.update({ heldId: 'crate-a', heldPose: HELD_AT_DOCK })).not.toBeNull();
+    expect(physics.orientedCalls).toBeGreaterThan(0);
+  });
+
   it('caps the pair at detectRadius even when the volumes touch (OutOfRange)', () => {
     // A deliberately huge dock: contact happens further out than the reach cap.
     const huge = socketInstance('socket-big', { x: 3, y: 0.7, z: -2 }, vec3(2, 2, 2));

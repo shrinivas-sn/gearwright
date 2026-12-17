@@ -1354,3 +1354,74 @@ describe('ManipulationSystem — M11 gravity settle', () => {
     expect(sm.currentPose.center.y).toBeCloseTo(0.4, 4);
   });
 });
+
+describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
+  const FLOOR: StaticCollider = { min: vec3(-10, -1, -10), max: vec3(10, 0, 10) };
+
+  it('stops a carried part against another resting part instead of passing through it', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([FLOOR]);
+    const held: CarryableBinding = {
+      instanceId: 'held',
+      definition: CRATE_DEF,
+      spawn: { center: { x: 0, y: 0.4, z: 0 }, yaw: 0 }
+    };
+    const tall = { ...CRATE_DEF, halfExtents: { x: 0.4, y: 1.0, z: 0.4 } };
+    const obstacle: CarryableBinding = {
+      instanceId: 'obstacle',
+      definition: tall,
+      spawn: { center: { x: 0, y: 1.0, z: -1.5 }, yaw: 0 }
+    };
+    const sm = new ManipulationSystem(physics, [held, obstacle], null);
+    grab(sm, held);
+    const player = { position: { x: 0, y: 0.01, z: 0 }, facingYaw: 0, cameraYaw: 0 };
+    for (let i = 0; i < 60; i += 1) step(sm, { player });
+    // Obstacle spans z ∈ [−1.9, −1.1]; the carried crate (half 0.4) can reach z = −0.7
+    // at the closest. Without part-vs-part blocking it reached its −0.99 hold target.
+    expect(sm.currentPose.center.z).toBeGreaterThan(-0.72);
+  });
+
+  it('allows a yawed valve to rotate where its inflated AABB would clip a corner', () => {
+    const physics = new KinematicPhysics();
+    // At 45° the valve's inflated AABB reaches ±0.297; this corner box sits at (0.28, 0.28),
+    // inside that AABB but outside the true rotated valve (local z = 0.396 > 0.12).
+    physics.setStaticColliders([{ min: vec3(0.28, 0.8, 0.28), max: vec3(0.29, 1.0, 0.29) }]);
+    const valve: CarryableBinding = {
+      instanceId: 'valve',
+      definition: VALVE_DEF,
+      spawn: { center: { x: 0, y: 0.9, z: 0 }, yaw: 0 }
+    };
+    const holdDistance = carryHoldDistance(
+      VALVE_DEF.halfExtents,
+      DEFAULT_MANIPULATION_TUNING.carryReach,
+      DEFAULT_MANIPULATION_TUNING.holdDistanceMin,
+      DEFAULT_MANIPULATION_TUNING.holdDistanceMax
+    );
+    const sm = new ManipulationSystem(physics, valve, null);
+    grab(sm, valve);
+    const player = { position: { x: 0, y: -0.3, z: holdDistance }, facingYaw: 0, cameraYaw: 0 };
+    for (let i = 0; i < 20; i += 1) step(sm, { player, actions: { rotate: 1 } });
+    // 20 steps × 3.4 rad/s × 1/30 ≈ 2.27 rad; the old rotated-AABB test stalled at ~0.68.
+    expect(sm.currentPose.yaw).toBeGreaterThan(1.0);
+  });
+
+  it('does not rest a falling gear on the empty corner of a diagonal plank', () => {
+    const physics = new KinematicPhysics();
+    const plank: CarryableBinding = {
+      instanceId: 'plank',
+      definition: VALVE_DEF,
+      spawn: { center: { x: 0, y: 0.3, z: 0 }, yaw: Math.PI / 4 }
+    };
+    const gear: CarryableBinding = {
+      instanceId: 'gear',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 0.42, y: 0.9, z: 0.42 }, yaw: 0 }
+    };
+    const sm = new ManipulationSystem(physics, [plank, gear], null);
+    for (let i = 0; i < 30; i += 1) step(sm);
+    // The gear's nearest corner (0.12, 0.12) is inside the plank's inflated AABB (half
+    // 0.297) but 0.05 m outside the real rotated plank, so there is no support.
+    expect(sm.lastValidPoseOf('gear')!.center.y).toBeCloseTo(0.9, 4);
+    expect(sm.lastValidPoseOf('gear')!.center.y).not.toBeCloseTo(0.72, 3);
+  });
+});
