@@ -1,11 +1,33 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-10-24 | **Phase:** Post-Overhaul · Branch C shipped (three branches), its ceiling readable
-**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; log + numbers `DOCS/WORK/2026-10-24/WORK.md`; previous pass `DOCS/WORK/2026-10-22/WORK.md`; text moved out `DOCS/WORK/archive.md`)
+**Branch:** `main` | **Date:** 2026-12-17 | **Phase:** Post-Overhaul · physics & mechanics pass; C3 arithmetic corrected; forge check verified
+**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; log + numbers `DOCS/WORK/2026-12-17/WORK.md`; previous pass `DOCS/WORK/2026-10-27/WORK.md`; research note `DOCS/CONTEXT/PHYSICS-MECHANICS.md`; text moved out `DOCS/WORK/archive.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
 ## Shipped state
 
+- **Physics & mechanics pass (17/12/2026) — the boxes, carry and puzzle flow fixed at the source.**
+  - The player capsule is a **circle** in XZ (was a square that reached `r·√2` into corners);
+    `depenetrate` now pushes out toward the nearest face on each axis (the old signs pushed an
+    embedded capsule deeper); carryables collide, rotate and block the player by their **true yawed
+    footprint** (2D SAT + Y interval) instead of an inflated AABB (a 45° valve was 2.45× its real
+    area); a carried part now stops against other loose parts instead of passing through them; rest
+    and support probe the true rotated footprint. New optional port methods
+    `isOrientedBoxBlocked` / `setCarryableBoxes` keep existing test fakes compiling (AABB fallback).
+  - **`MachineGraph` counts a shared bridge once.** `deriveEdges` emitted one `from → bridge` flow
+    edge per declared link, so the BFS summed the same feed twice and C3's route C alone read **2**
+    per consumer. It now reads **1** at each consumer; C3's ceiling is **1.5** (A+C stacks to 2 at
+    the casting floor and trips it). C3's three route ports are spread 1.2 m apart
+    (x 15.6 / 16.8 / 18.0) instead of 0.9 m. P3/B3 cross-runs also read 1 per consumer; their
+    ceilings still accept every valid build.
+  - **The Crucible's fixed machines read as machinery**: new `'cylinder-y'` world-mesh kind; boilers,
+    vessels and outlets draw as vertical cylinders, crank shafts as `cylinder-z`, header as a box.
+  - **The 27/10 forge check is verified green.** Its committed check was red through three harness
+    defects (no `materials` list in `__probe.hud()`, no autosave log line in `forgeOnce`, a
+    double-escaped reload regex); all three repaired and re-run: `problems: []`, materials spent,
+    autosave written and reloaded.
+  - Full evidence and sources: `DOCS/CONTEXT/PHYSICS-MECHANICS.md`; task-by-task log:
+    `DOCS/WORK/2026-12-17/WORK.md`.
 - **Branch C — "Great Crucible" — ships.** The third branch, built on the §6 expansion path with no
   core change: a room behind the hall's north wall (east of the Steam Works), four machines, four
   puzzles, four rewards, a third clue plate, hints and staged actions. It is **gated behind Branch
@@ -23,11 +45,11 @@
     **C alone** both complete; **A+C** / **B+C** stack a run on the cross-run and over-pressure.
   - **CM-3 "Great Crucible"** — the third staged machine (ADR-018): assembly → three priming lines
     (any order) → an ordered pour, with the branch's direction lesson folded in.
-- **An arithmetic fact caught by the suite.** A cross-run's two declared links share one bridge, and
-  `MachineGraph` sums the carrier **at the bridge** — so C3's route C alone reads **2** per consumer
-  (exactly what P3's cross-run does). C3's ceiling is therefore **2.5**, which accepts the
-  cross-run's own value and refuses stacking another run on it (3). A 1.5 ceiling would have made
-  the one-part answer a failure.
+- **C3's cross-run arithmetic (corrected 17/12/2026).** The 22/10 pass had accepted a graph quirk
+  — one `from → bridge` edge per declared link — and set C3's ceiling to 2.5 around a doubled
+  reading of 2 per consumer. One part in one socket transmits the source once, so route C alone
+  reads **1** per consumer and the ceiling is **1.5** (A+C / B+C stack one consumer to 2 and trip
+  it). A 1.5 ceiling had previously failed only because of the double-count.
 - **The hub's Branch C door moved from x = 6 to x = 12.** At x = 6 it opened into the Steam Works'
   own floor — inside another branch's room. The Crucible sits east of the Steam Works, sharing its
   east wall, and `levels/game-room.ts` now cuts both doorways as real gaps.
@@ -54,8 +76,8 @@
   new meter on an unlocked puzzle: `Tuyere / InProgress`, `Pressure 0 / 1.5`.
 - **The Crucible now plays end to end in the harness.** `crucible` already proved C1's ceiling;
   it now also plays **C2** (the **idler** → `ccw`, the wrong-way near-miss; one quench feed →
-  pressure 1, the second feed → 2 and `overpressure`), **C3** (the cross-run alone → both consumers 2, under the 2.5
-  ceiling; adding route A → the casting floor 3 and `overpressure`) and **CM-3** (gear + pipe
+  pressure 1, the second feed → 2 and `overpressure`), **C3** (the cross-run alone → both consumers 1, under the 1.5
+  ceiling; adding route A → the casting floor 2 and `overpressure`) and **CM-3** (gear + pipe
   install the staged panel, the three priming lines open in any order, the pour lever engages).
   A fresh save keeps every one of them `Locked`, so the scenario proves the machines and the
   rig, not the rewards — and asserts `branch-c: Locked` on the way out, so the gate stays honest.
@@ -73,10 +95,11 @@
 - **Baseline hygiene from 21/10 is settled.** `hold`, `dock`, `arms`, `boot`, `guns` re-ran on
   `72efa4a` (start of this pass) and again on this pass's final code; both sets are `problems: []`
   (`arms`: 0.0001 m hand step, 4.8 rad/s turn rate, 0 torso hits).
-- **Still unbuilt: a consumer for the reward materials (§28).** Materials are granted by all three
-  branches and consumed by nothing; the upgrade framework exists with an empty table.
+- **The reward materials now have a consumer (§28).** The forge at the Great Regulator (27/10)
+  spends them on `upgrade/reach` and `upgrade/load`; its live check is green after the 17/12
+  harness repairs (see the 27/10 log).
 
-## Forge — next session's continuation point (2026-10-27, this pass)
+## Forge — 27/10 continuation point (verified 17/12/2026)
 
 The forge reward-material consumer was built: `src/game-state/upgrade-system.ts` (additive
 projection — `applyTo` returns a new save frame, never mutates the running one; pre-existing
@@ -91,45 +114,24 @@ schema/mirrors pattern as `hints`). Logic suite: `tests/logic/upgrade-system.tes
 post-clamp finding) and `tests/logic/save-load.test.ts` (upgrade round-trip, sanity on non-empty +
 empty frames).
 
-Current status (live scenario run in this session, `.tmp-forge-run2.log`, **before** the session
-ends):
+**Verified 17/12/2026.** The committed check was red on re-run through three harness defects,
+all repaired (`DOCS/WORK/2026-12-17/WORK.md`): a `materials` list added to `__probe.hud()`, an
+`[save] autosave written (forge trigger)` log line added to `forgeOnce`, and the `reload.loaded`
+regex un-doubled (`/[save] loaded autosave/`). Re-run result: `problems: []`, materials spent
+to `scrap 0, brass 0`, `autosaved: true`, `loaded: true`, upgrade level restored on reload.
+The 27/10 pass itself is recorded in `DOCS/WORK/2026-10-27/WORK.md`.
 
-```
-problems: []
-after.conversion: true
-after.bondsNotEmpty: true
-after.materialsAfter: [ 'copper', 'copper', 'copper', 'steel' ]
-after.seedsRestored: 1
-reload.afterEqualBefore: true
-reload.conversionRoundTripped: true
-reload.bondsNotEmpty: true
-reload.cratesWithItems: true
-reload.seedsRestored: 1
-reload.fxQueueEqual: true
-reload.logRestoredQty: 5
-```
-
-What still needs doing when the session resumes:
-
-1. Commit + push this work on `main` (Phase 2), then run the full live CI: typecheck, full unit
-   suite, build, then `browser-check.mjs forge`, `browser-check.mjs branch`, `browser-check.mjs
-   decoy` and fix anything that breaks.
-2. The `materials` probe had a null-chain defect mid-run: `window.__probe.hud().materials` threw
-   when the HUD was not yet rendered. It was patched to `(window.__probe.hud()?.materials ?? [])
-   .map(...)` in `scripts/browser-check.mjs`. If it surfaces again as a real failure in the full
-   run, keep the defensive form and investigate *why* the HUD probe is null at that point
-   (timing of `forgeOpen` / render / probe placement) rather than widening the probe.
-3. Finish the next product decision (what an upgrade *does* in gameplay terms) and land it as the
-   §28 consumer's next increment.
-
-Harvester retention (noticed in this session, confirmed live): BM-1 still feeds the forge's two
-panel loadings (BM-B-1/B-2 decode as binder-bonded panels); BM-2 still feeds the forge's one armed
-forgings (BM-2-A-1 decodes as a forged artifact). M9 reload stays integrally intact: five console
-logs restored, same FX queue, same harvester state, same seed of phases, same branch re-derivation,
-same decoy refusal posture.
+What came after: the 17/12 physics/mechanics pass (see Shipped state), including the C3 graph
+arithmetic correction. Open product question unchanged: what the next upgrade *does*.
 
 ## Verification
 
+- **17/12/2026 physics pass:** typecheck clean · **Tests** 67 files / **885** (865 at HEAD: +20
+  for geometry, kinematic physics, carry/snap oriented checks and the C3 arithmetic changes) ·
+  **Build** clean: `three` 624.62 kB (gzip 158.35), `app` 326.85 kB (gzip 93.98).
+- **Live checks re-run 17/12/2026:** `forge`, `decoy`, `crucible`, `boot --production` and
+  `branch` → `problems: []`; `branch` docked A/B 10/10 and C 6/6 pairs, restored the reload
+  autosave, and ended **A/B/C Complete, hub stage 3, 3/3 clues**.
 - **Typecheck** clean · **Tests** 65 files / **847** (845 at HEAD: +2 for the meter and the
   overpressure read) · **Build** clean: `three` 624.62 kB (gzip 158.35), `app` 316.61 kB (gzip
   90.75) — **+1.48 kB raw / +0.51 kB gzip** for the ceiling-readability pass.
@@ -158,14 +160,14 @@ same decoy refusal posture.
 1. **A human eye on the Great Crucible** (`?log=1`): walk in from the hall with Branch C open, read
    the three machines' frames (does the tuyere line read as one machine? does the C3 header read as
    one source to two consumers?), and check the third plate's row on the Regulator's plinth — two
-   low plates either side of the column, one on it. The harness proves position and state, not
-   composition.
+   low plates either side of the column, one on it. The 17/12 pass replaced the fixed cubes with
+   cylinders (tanks/vessels/outlets) and spread the C3 ports, but a human has not yet looked at
+   the result; the harness proves position and state, not composition.
 2. **Sign off `DOCS/CONTEXT/SNAP-ASSIST.md`** — the four checklist items (band edges 0.45 m / 20° /
    60°, whether punish is feedback-only, whether the ramp threshold moves to 0.35, whether the
    reward pulse is presentation-only). Then it is a small, testable change.
-3. **The reward-material consumer (§28)** — the one thing every branch pays into and nothing reads.
-   This needs a decision first (what an upgrade *does*), so it is the next product question, not
-   the next commit.
+3. **The next upgrade increment (§28)** — the forge now consumes materials; what the next upgrade
+   *does* in gameplay terms is the next product question.
 4. **The decoy build, live — mostly landed 27/10.** A new `decoy` scenario walks each puzzle
    through the SM's own `unlock()`/`begin()` (a dev-only `puzzleOpen`, the two calls
    `syncBranchAccess` makes when a branch opens) so the refusal is a *reason the player reads*,
