@@ -9,6 +9,7 @@ import { LAB_SOCKETS } from '../../src/levels/lab-world.ts';
 import { P1_MESH_MACHINE } from '../../src/data/machines.ts';
 import { MESH_SOCKET_DEF } from '../../src/data/sockets.ts';
 import { p1Content, p1Graph, p1Machine } from './support/p1-mesh.ts';
+import { shippedGraph } from './support/branch-a-content.ts';
 
 /**
  * L1 — attachment edges and derived occupancy (ARCH §21.3, §23.1).
@@ -379,5 +380,24 @@ describe('MachineGraph — propagation (ARCH §23.2, TEST §4 LMG)', () => {
     expect(nodeIds).not.toContain('socket:socket-other');
     expect(nodeIds).not.toContain('component:part-x');
     expect(nodeIds).toContain('component:frame-a');
+  });
+});
+
+describe('MachineGraph — a shared bridge transmits once (17/12/2026)', () => {
+  it('counts one source-to-bridge inflow and routes it to each consumer', () => {
+    const graph = shippedGraph();
+    graph.attach('valve-c3-3', 'socket-c3-route-c');
+    graph.recomputeIfDirty();
+
+    const state = graph.machineState('C3-slag');
+    // Route C's two declared links share the valve; each consumer reads 1, not 2.
+    expect(state?.outputs.map((output) => output.value)).toEqual([1, 1]);
+    const inflows = graph.derived.edges.filter(
+      (edge) =>
+        edge.kind === 'flow' &&
+        edge.from === 'component:c3-boiler' &&
+        edge.to === 'component:valve-c3-3'
+    );
+    expect(inflows).toHaveLength(1);
   });
 });

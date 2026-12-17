@@ -517,6 +517,14 @@ export class MachineGraph {
     // Declared adjacencies (ARCH §24.3). A link exists only while a compatible
     // component occupies its socket, and it conducts through that component's
     // matching port — so capability data, not geometry, decides connectivity.
+    //
+    // Dedupe (17/12/2026): several links can share one bridge part and one source
+    // (P3's and C3's cross-runs). The carrier enters a part **once**; emitting one
+    // `from → bridge` edge per link made the BFS sum the same input again for every
+    // declaration that reused the bridge, so a cross-run read 2 per consumer instead
+    // of 1. One inflow edge per (carrier, from, bridge) is the physical reading; each
+    // consumer still gets its own `bridge → to` outflow edge.
+    const seenBridgeInflow = new Set<string>();
     for (const machine of this.index.machines) {
       for (const link of [...machine.links].sort((a, b) => compareId(a.id, b.id))) {
         const bridgeId = this.bySocket.get(link.viaSocketId);
@@ -542,7 +550,11 @@ export class MachineGraph {
         // make "a gear must be here" true for any part sitting in the socket.
         // `reverses` is applied once — on the way *out* of the bridge. Applying it to
         // both halves would cancel itself and an idler gear would change nothing.
-        edges.push({ id: `flow:${link.id}:${link.viaSocketId}:a`, from, to: bridgeNode, kind: 'flow', carrier: link.carrier, transfer, conducts, reverses: false, linkId: link.id });
+        const inflowKey = `${link.carrier}\u0000${from}\u0000${bridgeNode}`;
+        if (!seenBridgeInflow.has(inflowKey)) {
+          seenBridgeInflow.add(inflowKey);
+          edges.push({ id: `flow:${link.id}:${link.viaSocketId}:a`, from, to: bridgeNode, kind: 'flow', carrier: link.carrier, transfer, conducts, reverses: false, linkId: link.id });
+        }
         edges.push({ id: `flow:${link.id}:${link.viaSocketId}:b`, from: bridgeNode, to, kind: 'flow', carrier: link.carrier, transfer, conducts, reverses, linkId: link.id });
       }
     }
