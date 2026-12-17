@@ -294,6 +294,91 @@ describe('KinematicPhysics — robustness and determinism', () => {
   });
 });
 
+describe('KinematicPhysics — round capsule footprint (17/12/2026)', () => {
+  it('clears a box corner with its circle footprint where a square would catch', () => {
+    const physics = floorOnly();
+    physics.setStaticColliders([box([-10, -1, -10], [10, 0, 10]), box([0.1, 0, 0.1], [1, 2, 1])]);
+    // Distance from (−0.15, −0.15) to the corner (0.1, 0.1) is 0.3536 > radius 0.32.
+    // The old square footprint (x ± 0.32, z ± 0.32) overlapped the box at this pose.
+    expect(physics.isPoseValid(vec3(-0.15, SKIN, -0.15), CAPSULE)).toBe(true);
+    // A pose that really overlaps the face is still refused.
+    expect(physics.isPoseValid(vec3(0.0, SKIN, 0.0), CAPSULE)).toBe(false);
+  });
+
+  it('supports a capsule standing near a corner only when the circle overlaps', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([box([0, 0, 0], [1, 0.2, 1])]);
+    // Circle at (−0.25, −0.25): distance to corner (0, 0) is 0.3536 > 0.32 → no support.
+    const off = move(physics, [-0.25, 0.202, -0.25], [0, -0.01, 0]);
+    expect(off.result.supported).toBe(false);
+    // Circle at (−0.1, −0.1): distance 0.1414 < 0.32 → lands on the eave.
+    const on = move(physics, [-0.1, 0.202, -0.1], [0, -0.01, 0]);
+    expect(on.result.supported).toBe(true);
+    expect(on.result.groundY).toBeCloseTo(0.2, 6);
+  });
+});
+
+describe('KinematicPhysics — de-penetration pushes out (17/12/2026)', () => {
+  it('pushes an embedded capsule out the nearest X face, not deeper in', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([box([-10, -1, -10], [10, 0, 10]), box([0.1, 0, -1], [1, 2, 1])]);
+    const { out } = move(physics, [0, SKIN, 0], [0, 0, 0]);
+    // Nearest exit is −X: x = 0.1 − 0.32 − skin ≈ −0.222. The old code moved +X.
+    expect(out.x).toBeLessThan(-0.2);
+    expect(physics.isPoseValid(out, CAPSULE)).toBe(true);
+  });
+
+  it('pushes an embedded-in-floor capsule up to the surface', () => {
+    const physics = floorOnly();
+    const { out } = move(physics, [0, -0.3, 0], [0, 0, 0]);
+    expect(out.y).toBeCloseTo(SKIN, 3);
+    expect(physics.isPoseValid(out, CAPSULE)).toBe(true);
+  });
+});
+
+describe('KinematicPhysics — oriented carryables and queries (17/12/2026)', () => {
+  const VALVE = { x: 0.3, y: 0.12, z: 0.12 };
+
+  it('lets the capsule pass a yawed part where its inflated AABB would block', () => {
+    const physics = floorOnly();
+    // A long thin valve: 1.2 × 0.2 m, so its 45° inflated AABB is 0.99 × 0.99 m.
+    const long = { x: 0.6, y: 0.12, z: 0.1 };
+    physics.setCarryableBoxes([
+      { center: vec3(0, 0.6, 0), halfExtents: vec3(long.x, long.y, long.z), yaw: Math.PI / 4 }
+    ]);
+    // (0.45, 0.45) is inside the inflated AABB corner (half 0.495) but its local z is
+    // 0.636, so the closest point on the real valve is 0.536 m away (> 0.32).
+    expect(physics.isPoseValid(vec3(0.45, SKIN, 0.45), CAPSULE)).toBe(true);
+    // The old AABB carryable path reports the same pose blocked.
+    const aabb = rotatedHalfExtentsForTest(long, Math.PI / 4);
+    physics.setCarryableColliders([
+      {
+        min: vec3(-aabb.x, 0.6 - long.y, -aabb.z),
+        max: vec3(aabb.x, 0.6 + long.y, aabb.z)
+      }
+    ]);
+    expect(physics.isPoseValid(vec3(0.45, SKIN, 0.45), CAPSULE)).toBe(false);
+  });
+
+  it('judges a yawed box against static geometry by its true footprint', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([box([0.27, 0, 0.27], [0.29, 1, 0.29])]);
+    const center = vec3(0, 0.5, 0);
+    const half = vec3(VALVE.x, VALVE.y, VALVE.z);
+    // At 45° the corner (0.28, 0.28) sits inside the inflated AABB but outside the valve.
+    expect(physics.isOrientedBoxBlocked(center, half, Math.PI / 4)).toBe(false);
+    physics.setStaticColliders([box([0.19, 0, -0.21], [0.21, 1, -0.19])]);
+    expect(physics.isOrientedBoxBlocked(center, half, Math.PI / 4)).toBe(true);
+  });
+});
+
+/** Same formula as core/geometry rotatedHalfExtents, kept local to the test. */
+function rotatedHalfExtentsForTest(half: { x: number; y: number; z: number }, yaw: number) {
+  const cos = Math.abs(Math.cos(yaw));
+  const sin = Math.abs(Math.sin(yaw));
+  return { x: half.x * cos + half.z * sin, y: half.y, z: half.x * sin + half.z * cos };
+}
+
 describe('KinematicPhysics — Vec3 output identity', () => {
   it('writes the resolved feet into the provided out vector', () => {
     const physics = floorOnly();

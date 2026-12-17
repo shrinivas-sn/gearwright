@@ -2,16 +2,30 @@
  * L4 ADAPTER — custom kinematic physics (ADR-004, ARCH §20).
  *
  * No solver, no impulses: capsules are moved explicitly and resolved against a
- * static AABB list with axis-separated sliding, step-up, sub-stepping, and a
- * final de-penetration pass. Resting objects are not simulated at all.
+ * list of static AABBs and kinematic carryable boxes with axis-separated sliding,
+ * step-up, sub-stepping, and a final de-penetration pass. Resting objects are not
+ * simulated at all.
+ *
+ * Shape facts this adapter is responsible for (17/12/2026 physics pass):
+ *  - The player's horizontal cross-section is a **circle** (a capsule footprint), not
+ *    the square `x ± r, z ± r` the MVP shipped. The square reached `r·√2` into every
+ *    corner and snagged where a round body would slide past.
+ *  - Carryables may be **yaw-rotated boxes**. They are tested as oriented boxes (2D SAT
+ *    in XZ + Y interval) instead of their inflated AABB — a 0.6 × 0.24 m valve at 45°
+ *    used to occupy a 0.594 × 0.594 m square.
+ *  - De-penetration uses the correct minimum translation per axis: the old code
+ *    computed the distance for one direction and applied it with the opposite sign,
+ *    pushing an embedded capsule deeper in.
  */
 
 import { vec3, vec3IsFinite, type Vec3 } from '../core/vec3.ts';
+import { circleOverlapsOrientedBox, obbOverlapsAabb } from '../core/geometry.ts';
 import type {
   CapsuleSpec,
   InteractionHit,
   InteractableVolume,
   MoveResult,
+  OrientedBox,
   PhysicsPort,
   RayHit,
   SocketVolume,
@@ -27,6 +41,15 @@ const DEPENETRATE_ITERATIONS = 4;
 interface InternalCollider {
   readonly min: Vec3;
   readonly max: Vec3;
+}
+
+/** A solid the capsule collides with: static AABBs are yaw-0 boxes. */
+interface InternalSolid {
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly center: Vec3;
+  readonly half: Vec3;
+  readonly yaw: number;
 }
 
 interface InternalInteractable {
@@ -59,32 +82,51 @@ function sanitiseSpec(spec: CapsuleSpec): ResolvedSpec {
   };
 }
 
-function boxesOverlap(
-  minAx: number, minAy: number, minAz: number,
-  maxAx: number, maxAy: number, maxAz: number,
-  minBx: number, minBy: number, minBz: number,
-  maxBx: number, maxBy: number, maxBz: number
-): boolean {
-  return (
-    minAx < maxBx && maxAx > minBx &&
-    minAy < maxBy && maxAy > minBy &&
-    minAz < maxBz && maxAz > minBz
-  );
+function solidFromAabb(min: Vec3, max: Vec3): InternalSolid {
+  return {
+    min,
+    max,
+    center: vec3((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2),
+    half: vec3((max.x - min.x) / 2, (max.y - min.y) / 2, (max.z - min.z) / 2),
+    yaw: 0
+  };
 }
 
+function sanitiseOrientedBox(box: OrientedBox): InternalSolid | null {
+  if (!vec3IsFinite(box.center) || !vec3IsFinite(box.halfExtents)) return null;
+  const half = vec3(
+    Math.abs(box.halfExtents.x),
+    Math.abs(box.halfExtents.y),
+    Math.abs(box.halfExtents.z)
+  );
+  const center = vec3(box.center.x, box.center.y, box.center.z);
+  const yaw = Number.isFinite(box.yaw) ? box.yaw : 0;
+  const rx = Math.abs(Math.cos(yaw)) * half.x + Math.abs(Math.sin(yaw)) * half.z;
+  const rz = Math.abs(Math.sin(yaw)) * half.x + Math.abs(Math.cos(yaw)) * half.z;
+  return {
+    min: vec3(center.x - rx, center.y - half.y, center.z - rz),
+    max: vec3(center.x + rx, center.y + half.y, center.z + rz),
+    center,
+    half,
+    yaw
+  };
+}
+
+/** True when the capsule (feet y, height) overlaps a solid — circle footprint in XZ. */
 function capsuleOverlapsAt(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  x: number,
+  y: number,
+  z: number,
+  spec: ResolvedSpec,
+  solids: ReadonlyArray<InternalSolid>
 ): boolean {
-  const minX = x - spec.radius;
-  const minZ = z - spec.radius;
-  const maxX = x + spec.radius;
-  const maxZ = z + spec.radius;
-  for (const collider of colliders) {
+  for (const solid of solids) {
+    if (y >= solid.max.y || y + spec.height <= solid.min.y) continue;
     if (
-      boxesOverlap(
-        minX, y, minZ, maxX, y + spec.height, maxZ,
-        collider.min.x, collider.min.y, collider.min.z,
-        collider.max.x, collider.max.y, collider.max.z
+      circleOverlapsOrientedBox(
+        x, z, spec.radius,
+        solid.center.x, solid.center.z,
+        solid.half.x, solid.half.z, solid.yaw
       )
     ) {
       return true;
@@ -92,13 +134,16 @@ function capsuleOverlapsAt(
   }
   return false;
 }
+
 export class KinematicPhysics implements PhysicsPort {
   readonly kind = 'kinematic';
 
   private colliders: InternalCollider[] = [];
   private carryables: InternalCollider[] = [];
+  /** Oriented carryable boxes (yaw-rotated parts); replaces the AABB path when provided. */
+  private carryableBoxes: InternalSolid[] = [];
   /** Static + carryable, rebuilt on either change: what the player capsule collides with. */
-  private solids: InternalCollider[] = [];
+  private solids: InternalSolid[] = [];
   private interactables: InternalInteractable[] = [];
   private sockets: InternalInteractable[] = [];
 
@@ -116,6 +161,18 @@ export class KinematicPhysics implements PhysicsPort {
       min: vec3(collider.min.x, collider.min.y, collider.min.z),
       max: vec3(collider.max.x, collider.max.y, collider.max.z)
     }));
+    this.carryableBoxes = [];
+    this.rebuildSolids();
+  }
+
+  setCarryableBoxes(boxes: ReadonlyArray<OrientedBox>): void {
+    const next: InternalSolid[] = [];
+    for (const box of boxes) {
+      const solid = sanitiseOrientedBox(box);
+      if (solid) next.push(solid);
+    }
+    this.carryableBoxes = next;
+    this.carryables = [];
     this.rebuildSolids();
   }
 
@@ -140,11 +197,9 @@ export class KinematicPhysics implements PhysicsPort {
     const ids: string[] = [];
     for (const socket of this.sockets) {
       if (
-        boxesOverlap(
-          min.x, min.y, min.z, max.x, max.y, max.z,
-          socket.min.x, socket.min.y, socket.min.z,
-          socket.max.x, socket.max.y, socket.max.z
-        )
+        min.x < socket.max.x && max.x > socket.min.x &&
+        min.y < socket.max.y && max.y > socket.min.y &&
+        min.z < socket.max.z && max.z > socket.min.z
       ) {
         ids.push(socket.id);
       }
@@ -172,15 +227,14 @@ export class KinematicPhysics implements PhysicsPort {
     return hits;
   }
 
+  /** Static-only AABB overlap (embedded-target filter; carryables excluded by contract). */
   isBoxBlocked(min: Vec3, max: Vec3): boolean {
     if (!vec3IsFinite(min) || !vec3IsFinite(max)) return false;
     for (const collider of this.colliders) {
       if (
-        boxesOverlap(
-          min.x, min.y, min.z, max.x, max.y, max.z,
-          collider.min.x, collider.min.y, collider.min.z,
-          collider.max.x, collider.max.y, collider.max.z
-        )
+        min.x < collider.max.x && max.x > collider.min.x &&
+        min.y < collider.max.y && max.y > collider.min.y &&
+        min.z < collider.max.z && max.z > collider.min.z
       ) {
         return true;
       }
@@ -188,9 +242,22 @@ export class KinematicPhysics implements PhysicsPort {
     return false;
   }
 
+  /**
+   * Static-only oriented-box overlap. A yaw-rotated part is tested by its true
+   * footprint (SAT in XZ plus Y interval), not by its inflated AABB.
+   */
+  isOrientedBoxBlocked(center: Vec3, halfExtents: Vec3, yaw: number): boolean {
+    if (!vec3IsFinite(center) || !vec3IsFinite(halfExtents) || !Number.isFinite(yaw)) return false;
+    for (const collider of this.colliders) {
+      if (obbOverlapsAabb(center, halfExtents, yaw, collider.min, collider.max)) return true;
+    }
+    return false;
+  }
+
   dispose(): void {
     this.colliders = [];
     this.carryables = [];
+    this.carryableBoxes = [];
     this.solids = [];
     this.interactables = [];
     this.sockets = [];
@@ -245,7 +312,11 @@ export class KinematicPhysics implements PhysicsPort {
   }
 
   private rebuildSolids(): void {
-    this.solids = this.carryables.length === 0 ? this.colliders : [...this.colliders, ...this.carryables];
+    const solids: InternalSolid[] = [];
+    for (const collider of this.colliders) solids.push(solidFromAabb(collider.min, collider.max));
+    for (const collider of this.carryables) solids.push(solidFromAabb(collider.min, collider.max));
+    for (const box of this.carryableBoxes) solids.push(box);
+    this.solids = solids;
   }
 
   castRay(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null {
@@ -292,6 +363,7 @@ export class KinematicPhysics implements PhysicsPort {
     return best;
   }
 }
+
 interface SlideStep {
   readonly x: number;
   readonly y: number;
@@ -311,7 +383,7 @@ function normalisedOrNull(direction: Vec3): Vec3 | null {
 
 /** One sub-step: resolve X, then Z (slide), then Y (land or head). */
 function slideOne(
-  position: Vec3, delta: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  position: Vec3, delta: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): SlideStep {
   let x = position.x;
   let y = position.y;
@@ -367,7 +439,7 @@ function slideOne(
 /** Step onto an obstacle top no taller than `stepHeight` (stairs/ledges). */
 function tryStepUp(
   x: number, y: number, z: number, axis: 'x' | 'z', moved: number,
-  spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): { x: number; y: number; z: number; groundY: number } | null {
   if (spec.stepHeight <= 0) return null;
   const aheadX = axis === 'x' ? moved : x;
@@ -375,6 +447,17 @@ function tryStepUp(
   for (const collider of colliders) {
     const top = collider.max.y;
     if (top <= y + SKIN || top - y > spec.stepHeight) continue;
+    // Only something actually under the ahead footprint is a step — a low box elsewhere
+    // in the room must not lift the player.
+    if (
+      !circleOverlapsOrientedBox(
+        aheadX, aheadZ, spec.radius,
+        collider.center.x, collider.center.z,
+        collider.half.x, collider.half.z, collider.yaw
+      )
+    ) {
+      continue;
+    }
     if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, colliders)) continue;
     return { x: aheadX, y: top + SKIN, z: aheadZ, groundY: top };
   }
@@ -390,16 +473,21 @@ function tryStepUp(
  * jump from mid-air.
  */
 function supportTopUnder(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): number | null {
   let best: number | null = null;
   for (const collider of colliders) {
     if (collider.max.y > y + SKIN * 2) continue;
     if (collider.max.y < y - spec.height * 2) continue;
-    const overlapsXZ =
-      x + spec.radius > collider.min.x && x - spec.radius < collider.max.x &&
-      z + spec.radius > collider.min.z && z - spec.radius < collider.max.z;
-    if (!overlapsXZ) continue;
+    if (
+      !circleOverlapsOrientedBox(
+        x, z, spec.radius,
+        collider.center.x, collider.center.z,
+        collider.half.x, collider.half.z, collider.yaw
+      )
+    ) {
+      continue;
+    }
     if (best === null || collider.max.y > best) {
       best = collider.max.y;
     }
@@ -408,7 +496,7 @@ function supportTopUnder(
 }
 
 function landOnSupport(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): { y: number; groundY: number; supported: boolean } {
   const top = supportTopUnder(x, y, z, spec, colliders);
   if (top === null) return { y, groundY: y, supported: false };
@@ -416,14 +504,19 @@ function landOnSupport(
 }
 
 function clampHead(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): number {
   let ceiling: number | null = null;
   for (const collider of colliders) {
-    const overlapsXZ =
-      x + spec.radius > collider.min.x && x - spec.radius < collider.max.x &&
-      z + spec.radius > collider.min.z && z - spec.radius < collider.max.z;
-    if (!overlapsXZ) continue;
+    if (
+      !circleOverlapsOrientedBox(
+        x, z, spec.radius,
+        collider.center.x, collider.center.z,
+        collider.half.x, collider.half.z, collider.yaw
+      )
+    ) {
+      continue;
+    }
     if (collider.min.y >= y + spec.height - SKIN && (ceiling === null || collider.min.y < ceiling)) {
       ceiling = collider.min.y;
     }
@@ -432,34 +525,72 @@ function clampHead(
 }
 
 function probeDown(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): { supported: boolean; groundY: number } {
   const top = supportTopUnder(position.x, position.y, position.z, spec, colliders);
   if (top === null) return { supported: false, groundY: position.y };
   return { supported: position.y - top <= SKIN * 4, groundY: top };
 }
+
+function firstOverlap(
+  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
+): InternalSolid | null {
+  for (const collider of colliders) {
+    if (position.y >= collider.max.y || position.y + spec.height <= collider.min.y) continue;
+    if (
+      circleOverlapsOrientedBox(
+        position.x, position.z, spec.radius,
+        collider.center.x, collider.center.z,
+        collider.half.x, collider.half.z, collider.yaw
+      )
+    ) {
+      return collider;
+    }
+  }
+  return null;
+}
+
+/**
+ * Push out along the axis of least penetration (minimum translation vector).
+ *
+ * The old implementation computed each distance for one direction and applied it with
+ * the opposite sign, so an embedded capsule was pushed further in; with four iterations
+ * it could end up right through a wall. Each candidate here is "the distance to clear
+ * this face", paired with the sign that moves away from it. For a yawed solid the push
+ * is computed in the solid's local frame and rotated back into world space.
+ */
 function depenetrate(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
+  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
 ): void {
   for (let iteration = 0; iteration < DEPENETRATE_ITERATIONS; iteration += 1) {
     const blocker = firstOverlap(position, spec, colliders);
     if (!blocker) return;
 
-    // Push out along the axis of least penetration (minimum-translation vector).
-    const minX = position.x - spec.radius;
-    const maxX = position.x + spec.radius;
-    const minY = position.y;
-    const maxY = position.y + spec.height;
-    const minZ = position.z - spec.radius;
-    const maxZ = position.z + spec.radius;
+    const dx = position.x - blocker.center.x;
+    const dz = position.z - blocker.center.z;
+    const cos = Math.cos(blocker.yaw);
+    const sin = Math.sin(blocker.yaw);
+    let localX = dx;
+    let localZ = dz;
+    if (blocker.yaw !== 0) {
+      // World → local (inverse of local +X = (cos, −sin), local +Z = (sin, cos)).
+      localX = dx * cos - dz * sin;
+      localZ = dx * sin + dz * cos;
+    }
 
-    const candidates = [
-      { amount: maxX - blocker.min.x, axis: 0, sign: 1 },
-      { amount: blocker.max.x - minX, axis: 0, sign: -1 },
-      { amount: maxY - blocker.min.y, axis: 1, sign: 1 },
-      { amount: blocker.max.y - minY, axis: 1, sign: -1 },
-      { amount: maxZ - blocker.min.z, axis: 2, sign: 1 },
-      { amount: blocker.max.z - minZ, axis: 2, sign: -1 }
+    const radius = spec.radius;
+    const halfX = blocker.half.x;
+    const halfZ = blocker.half.z;
+    const feet = position.y;
+    const head = position.y + spec.height;
+
+    const candidates: ReadonlyArray<{ amount: number; axis: 0 | 1 | 2; sign: number }> = [
+      { amount: halfX + radius - localX, axis: 0, sign: 1 },   // clear the local +X face
+      { amount: localX + halfX + radius, axis: 0, sign: -1 },  // clear the local −X face
+      { amount: halfZ + radius - localZ, axis: 2, sign: 1 },   // clear the local +Z face
+      { amount: localZ + halfZ + radius, axis: 2, sign: -1 },  // clear the local −Z face
+      { amount: blocker.max.y - feet, axis: 1, sign: 1 },      // stand on top
+      { amount: head - blocker.min.y, axis: 1, sign: -1 }      // clear underneath
     ];
     let chosen = candidates[0]!;
     for (let i = 1; i < candidates.length; i += 1) {
@@ -467,32 +598,21 @@ function depenetrate(
       if (candidate.amount < chosen.amount) chosen = candidate;
     }
 
-    const push = chosen.amount + SKIN;
-    if (chosen.axis === 0) position.x += push * chosen.sign;
-    else if (chosen.axis === 1) position.y += push * chosen.sign;
-    else position.z += push * chosen.sign;
-  }
-}
-
-function firstOverlap(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalCollider>
-): InternalCollider | null {
-  const minX = position.x - spec.radius;
-  const minZ = position.z - spec.radius;
-  const maxX = position.x + spec.radius;
-  const maxZ = position.z + spec.radius;
-  for (const collider of colliders) {
-    if (
-      boxesOverlap(
-        minX, position.y, minZ, maxX, position.y + spec.height, maxZ,
-        collider.min.x, collider.min.y, collider.min.z,
-        collider.max.x, collider.max.y, collider.max.z
-      )
-    ) {
-      return collider;
+    const push = Math.max(chosen.amount, 0) + SKIN;
+    if (chosen.axis === 0) {
+      // Local push (p, 0) → world (p·cos, −p·sin).
+      const localPush = push * chosen.sign;
+      position.x += localPush * cos;
+      position.z -= localPush * sin;
+    } else if (chosen.axis === 2) {
+      // Local push (0, p) → world (p·sin, p·cos).
+      const localPush = push * chosen.sign;
+      position.x += localPush * sin;
+      position.z += localPush * cos;
+    } else {
+      position.y += push * chosen.sign;
     }
   }
-  return null;
 }
 
 function axisOf(v: Vec3, axis: number): number { return axis === 0 ? v.x : axis === 1 ? v.y : v.z; }

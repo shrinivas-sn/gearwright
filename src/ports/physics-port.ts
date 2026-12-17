@@ -60,6 +60,17 @@ export interface SocketVolume {
   readonly max: Vec3;
 }
 
+/**
+ * A yaw-rotated box (rotation about Y only, ARCH §20.1). Used where a carryable's true
+ * footprint matters: blocking checks, carryable colliders for the player, and the snap
+ * pipeline's assigned-pose test.
+ */
+export interface OrientedBox {
+  readonly center: Vec3;
+  readonly halfExtents: Vec3;
+  readonly yaw: number;
+}
+
 /** One interactable hit along an interaction ray (distance from the ray origin). */
 export interface InteractionHit {
   readonly id: string;
@@ -85,6 +96,14 @@ export interface PhysicsPort {
    */
   setCarryableColliders(colliders: ReadonlyArray<StaticCollider>): void;
 
+  /**
+   * Optional (17/12/2026 physics pass): replace the carryable colliders with true
+   * yaw-rotated boxes, so the player collides with a rotated part's real footprint
+   * instead of its inflated AABB. Optional so existing ports/fakes keep compiling;
+   * callers fall back to `setCarryableColliders` when absent.
+   */
+  setCarryableBoxes?(boxes: ReadonlyArray<OrientedBox>): void;
+
   /** Replace the interaction-layer volumes (called on level load; ARCH §18). */
   setInteractableVolumes(volumes: ReadonlyArray<InteractableVolume>): void;
 
@@ -108,6 +127,12 @@ export interface PhysicsPort {
 
   /** Does an axis-aligned box overlap any static collider? (embedded-target filter.) */
   isBoxBlocked(min: Vec3, max: Vec3): boolean;
+
+  /**
+   * Optional (17/12/2026): does a yaw-rotated box overlap any **static** collider?
+   * Absent ports fall back to the rotated AABB via `isBoxBlocked`.
+   */
+  isOrientedBoxBlocked?(center: Vec3, halfExtents: Vec3, yaw: number): boolean;
 
   /**
    * Move a capsule by `displacement` with axis-separated sliding, step-up
