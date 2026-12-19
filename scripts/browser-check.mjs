@@ -2209,7 +2209,104 @@ async function scenarioDecoy(cdp) {
     report.problems.push(`decoy: the idler could not be seated in the free feed (held ${idler.held ?? 'null'})`);
   }
 
-  // 5. The gate stays honest, exactly as in `crucible`: opening a puzzle for the harness, or
+  // 5. C3: a shut-off valve fits route A, conducts nothing and jams the slag header. The open
+  //    puzzle must name the broken cast route and the jam — and must *not* blame the ceiling,
+  //    exactly like C1: a jam is not an overpressure.
+  const c3Shutoff = await refuse(
+    'C3 shut-off valve -> route A',
+    'shutoff-c3',
+    'socket-c3-route-a',
+    'C3-slag',
+    'C3',
+    level.c3Parts,
+    level.c3Sockets
+  );
+  report.data.decoy.c3Shutoff = c3Shutoff;
+  if (c3Shutoff.found === false) {
+    // already reported
+  } else if (c3Shutoff.dropped === true) {
+    report.problems.push('decoy: the C3 shut-off valve was soft-detached mid-carry');
+  } else if (c3Shutoff.machine.state !== 'jammed') {
+    report.problems.push(
+      `decoy: a shut-off valve in route A did not jam C3 (state ${c3Shutoff.machine.state ?? 'null'})`
+    );
+  } else if ((c3Shutoff.machine.outputs ?? []).length !== 0) {
+    report.problems.push(
+      `decoy: the jammed C3 header still reports output (${JSON.stringify(c3Shutoff.machine.outputs ?? [])})`
+    );
+  } else if (!(c3Shutoff.puzzle?.reasonCodes ?? []).includes('c3/no-jam')) {
+    report.problems.push(
+      `decoy: C3 does not name the jam (reasons ${JSON.stringify(c3Shutoff.puzzle?.reasonCodes ?? null)})`
+    );
+  } else if (!(c3Shutoff.puzzle?.reasonCodes ?? []).includes('c3/cast-route')) {
+    report.problems.push(
+      `decoy: C3 does not name the broken cast route (reasons ${JSON.stringify(c3Shutoff.puzzle?.reasonCodes ?? null)})`
+    );
+  } else if ((c3Shutoff.puzzle?.reasonCodes ?? []).includes('c3/no-overpressure')) {
+    report.problems.push('decoy: C3 blames the ceiling for a jammed run');
+  }
+  if (c3Shutoff.found !== false && c3Shutoff.dropped !== true) {
+    const line = await readObjective('shutoff-c3', c3Shutoff.box);
+    report.data.decoy.c3ShutoffObjective = line;
+    if (!line.focused) {
+      report.problems.push('decoy: the seated C3 shut-off valve could not be brought into view');
+    } else if (!/Slag Run/.test(line.title ?? '')) {
+      report.problems.push(`decoy: the dead slag header named the wrong puzzle (got "${line.title ?? ''}")`);
+    } else if ((line.failure ?? '').trim() === '') {
+      report.problems.push('decoy: the objective surface names no requirement for the jammed C3 run');
+    }
+  }
+
+  // 6. CM-3: a shut-off valve fits the feed port, conducts nothing and jams the capstone.
+  //    The open puzzle must name the broken feed, the missing pressure and the jam.
+  const cm3Shutoff = await refuse(
+    'CM-3 shut-off valve -> feed port',
+    'shutoff-cm3',
+    'socket-cm3-feed',
+    'CM-3',
+    'CM-3',
+    level.cm3Parts,
+    level.cm3Sockets
+  );
+  report.data.decoy.cm3Shutoff = cm3Shutoff;
+  if (cm3Shutoff.found === false) {
+    // already reported
+  } else if (cm3Shutoff.dropped === true) {
+    report.problems.push('decoy: the CM-3 shut-off valve was soft-detached mid-carry');
+  } else if (cm3Shutoff.machine.state !== 'jammed') {
+    report.problems.push(
+      `decoy: a shut-off valve in the feed port did not jam CM-3 (state ${cm3Shutoff.machine.state ?? 'null'})`
+    );
+  } else if ((cm3Shutoff.machine.outputs ?? []).length !== 0) {
+    report.problems.push(
+      `decoy: the jammed CM-3 capstone still reports output (${JSON.stringify(cm3Shutoff.machine.outputs ?? [])})`
+    );
+  } else if (!(cm3Shutoff.puzzle?.reasonCodes ?? []).includes('cm3/no-jam')) {
+    report.problems.push(
+      `decoy: CM-3 does not name the jam (reasons ${JSON.stringify(cm3Shutoff.puzzle?.reasonCodes ?? null)})`
+    );
+  } else if (!(cm3Shutoff.puzzle?.reasonCodes ?? []).includes('cm3/structure-feed')) {
+    report.problems.push(
+      `decoy: CM-3 does not name the broken feed (reasons ${JSON.stringify(cm3Shutoff.puzzle?.reasonCodes ?? null)})`
+    );
+  } else if (!(cm3Shutoff.puzzle?.reasonCodes ?? []).includes('cm3/feed-up')) {
+    report.problems.push(
+      `decoy: CM-3 does not name the missing feed pressure (reasons ${JSON.stringify(cm3Shutoff.puzzle?.reasonCodes ?? null)})`
+    );
+  }
+  if (cm3Shutoff.found !== false && cm3Shutoff.dropped !== true) {
+    const line = await readObjective('shutoff-cm3', cm3Shutoff.box);
+    report.data.decoy.cm3ShutoffObjective = line;
+    if (!line.focused) {
+      report.problems.push('decoy: the seated CM-3 shut-off valve could not be brought into view');
+    } else if (!/Great Crucible/.test(line.title ?? '')) {
+      report.problems.push(`decoy: the dead crucible named the wrong puzzle (got "${line.title ?? ''}")`);
+    } else if ((line.failure ?? '').trim() === '') {
+      report.problems.push('decoy: the objective surface names no requirement for the jammed CM-3 run');
+    }
+  }
+
+  // 7. The gate stays honest, exactly as in `crucible`: opening a puzzle for the harness, or
   //    building a machine, never opens the branch on a fresh save.
   report.data.decoy.progress = await evaluate(cdp, 'window.__probe.progress()');
   if ((report.data.decoy.progress?.branchC ?? null) !== 'Locked') {

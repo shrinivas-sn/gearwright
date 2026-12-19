@@ -183,6 +183,19 @@ describe('C3 "Slag Run" — the open-ended problem (§7 beat 4)', () => {
     expect(puzzle.reasonCodes).toContain('c3/cast-route');
     expect(puzzle.reasonCodes).toContain('c3/no-jam');
   });
+
+  it('jams C3 with empty outputs when only a shut-off valve is seated, without blaming the ceiling', () => {
+    const { graph, puzzle } = scene(C3_PUZZLE);
+    seat(graph, 'shutoff-c3', 'socket-c3-route-a');
+    settle(graph, puzzle);
+
+    const state = graph.machineState('C3-slag');
+    expect(state?.state).toBe('jammed');
+    expect(state?.outputs).toEqual([]);
+    expect(puzzle.reasonCodes).toContain('c3/cast-route');
+    expect(puzzle.reasonCodes).toContain('c3/no-jam');
+    expect(puzzle.reasonCodes).not.toContain('c3/no-overpressure');
+  });
 });
 
 describe('CM-3 "Great Crucible" — the staged capstone (§6 beats 5–6, ADR-018)', () => {
@@ -261,6 +274,40 @@ describe('CM-3 "Great Crucible" — the staged capstone (§6 beats 5–6, ADR-01
     settle(graph, puzzle);
 
     expect(puzzle.reasonCodes).toEqual(['cm3/drive-sense']);
+    expect(puzzle.state).not.toBe('Complete');
+  });
+
+  it('refuses a shut-off valve on the feed: CM-3 jams with no output and names the jam', () => {
+    const actions = new ActionHistory();
+    const content = shippedContent();
+    const graph = shippedGraph();
+    seat(graph, 'shutoff-cm3', 'socket-cm3-feed');
+    const puzzle = new PuzzleSystem(CM3_PUZZLE, graph, content, {
+      readActions: () => actions.actions
+    });
+    settle(graph, puzzle);
+
+    const state = graph.machineState('CM-3');
+    expect(state?.state).toBe('jammed');
+    expect(state?.outputs).toEqual([]);
+    expect(puzzle.reasonCodes).toContain('cm3/structure-feed');
+    expect(puzzle.reasonCodes).toContain('cm3/feed-up');
+    expect(puzzle.reasonCodes).toContain('cm3/no-jam');
+    expect(puzzle.state).not.toBe('Complete');
+  });
+
+  it('refuses a blanking plate on the drive: CM-3 leaves the drive uncoupled', () => {
+    const actions = new ActionHistory();
+    const content = shippedContent();
+    const graph = shippedGraph();
+    seat(graph, 'plate-cm3', 'socket-cm3-drive');
+    const puzzle = new PuzzleSystem(CM3_PUZZLE, graph, content, {
+      readActions: () => actions.actions
+    });
+    settle(graph, puzzle);
+
+    expect(puzzle.reasonCodes).toContain('cm3/structure-drive');
+    expect(puzzle.reasonCodes).toContain('cm3/drive-sense');
     expect(puzzle.state).not.toBe('Complete');
   });
 });

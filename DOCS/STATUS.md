@@ -6,6 +6,10 @@
 
 ## Shipped state
 
+- **19/12/2026 Branch C decoy jam verification (`v0.1.2`):**
+  - **Extended live Chrome `decoy` scenario (`scripts/browser-check.mjs`):** Added step 5 (`shutoff-c3` → `socket-c3-route-a`) and step 6 (`shutoff-cm3` → `socket-cm3-feed`) before the fresh-save gate check (now step 7). Verifies both machines report `jammed`, `outputs: []`, `warnings: ["blocked-path"]`, their authored refusal reason codes (`c3/no-jam`, `c3/cast-route` without blaming `c3/no-overpressure`; `cm3/no-jam`, `cm3/structure-feed`, `cm3/feed-up`), and focused HUD objective titles (`Slag Run`, `Great Crucible`).
+  - **Tests:** Added boundary guard `tests/boundary/decoy-coverage.test.ts` (confirmed red before implementation) and expanded `tests/logic/branch-c-crucible.test.ts` with 3 missing decoy tests (`shutoff-c3` alone jamming C3 without blaming the ceiling, `shutoff-cm3` jamming CM-3 on feed, and `plate-cm3` leaving CM-3 drive uncoupled).
+  - **Verification (19/12/2026):** `tsc --noEmit` clean · **Tests** **72 files / 902 tests** passing · **Build** clean (`index-tbRzFATv.js` 337.34 kB / gzip 97.29 kB, `three-BwjwNJ94.js` 624.62 kB / gzip 158.35 kB) · live Chrome `decoy` `problems: []` (1m11s; C1, C2 plate+detach+idler, C3 shut-off, CM-3 shut-off, fresh-save gate `branchC: Locked`).
 - **19/12/2026 Stronger Carry (`upgrade/load`) fix (`v0.1.1`):**
   - **Root cause:** `src/main.ts` called `upgrades.valueOf('carrySpeedScale', 1)` and `PhaseWorld` multiplied `CARRY_WALK_SCALE` (`0.6`) / `CARRY_RUN_SCALE` (`0.85`) by that value, which `CATEGORY_BOUNDS.carrySpeedScale` (`max: 1`) clamped straight back to `1`. Forging `upgrade/load` level 1 (`×1.12`) or level 2 (`×1.2544`) spent materials for zero speed gain.
   - **Fix (`src/gameplay/phase-world.ts`, `src/main.ts`, `src/data/upgrades.ts`):** Exported `CARRY_WALK_SCALE` and `CARRY_RUN_SCALE` from `phase-world.ts`, changed `WorldSystems.carrySpeedScale` to accept `base: number` (`carrySpeedFor(base)` clamping valid positive finite returns to `<= 1`), and wired `main.ts` to pass `base` into `upgrades.valueOf('carrySpeedScale', base)`. Level 1 now lifts carried walk `0.60 → 0.672` and run `0.85 → 0.952`; level 2 lifts walk `0.75264` and caps run at `1.0`. Updated `readUpgrades` probe to report effective `carrySpeedScale`, `carryWalkScale`, `carryRunScale`, and `rotateSpeedScale`, and corrected stale comment text in `src/data/upgrades.ts` and `src/main.ts`.
@@ -184,17 +188,8 @@ arithmetic correction. Open product question unchanged: what the next upgrade *d
    reward pulse is presentation-only). Then it is a small, testable change.
 3. **The next upgrade increment (§28)** — the forge now consumes materials; what the next upgrade
    *does* in gameplay terms is the next product question.
-4. **C3 & CM-3 live decoy scenarios (`scripts/browser-check.mjs`):** Extend `decoy` to exercise C3's jam and CM-3's jam live in Chrome.
-   through the SM's own `unlock()`/`begin()` (a dev-only `puzzleOpen`, the two calls
-   `syncBranchAccess` makes when a branch opens) so the refusal is a *reason the player reads*,
-   not just a machine state: a **shut-off valve** in C1's blast port jams the machine, empties
-   its outputs and names `c1/blast-line` + `c1/pressure-up` + `c1/no-jam` (and deliberately not
-   the ceiling); the **blanking plate** on C2's drive leaves rotation empty and names
-   `c2/drive-coupled`; the **idler** on the same mount turns the vessel `ccw` and names exactly
-   `c2/drive-sense`. The same run exercises the **detach path live** for the first time
-   (`Remove` → the plate leaves the mount and the machine falls back to `powered`), which is how
-   the idler gets its socket. Still logic-suite-only: C3's jam (that run seats a good valve) and
-   CM-3's jam — the same requirement shape the C1 proof covers.
+4. **Completed in `v0.1.2`** — C3 & CM-3 live decoy scenarios now run inside `scripts/browser-check.mjs` (`decoy`), guarded by `tests/boundary/decoy-coverage.test.ts` and logic tests in `tests/logic/branch-c-crucible.test.ts`.
+5. **Quick Index / `upgrade/rotate` live check & next content pass:** Add a live browser-check assertion for `upgrade/rotate` alongside `upgrade/reach` and `upgrade/load` in `forge`, and verify `hazard` knockback + `range` target hit feedback in a dedicated live browser check scenario.
 
 **Limits:** the harness's route planner takes every door as open, so it is a *room* tool, never a
 gate check — gating is proven by the boot log and the access-gate suite. `crucible` stands the
