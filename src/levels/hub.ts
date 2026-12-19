@@ -73,6 +73,9 @@ const HUB_SEALED = 0x8a3b2f;
 const HUB_OPEN = 0x5fb8a6;
 const HUB_TRUNK_OFF = 0x3a3f45;
 const HUB_TRUNK_ON = 0xd2b04f;
+const TRUNK_HALF_WIDTH = 0.15;
+const BUS_Z_MIN = 16.5;
+const BUS_Z_MAX = 16.7;
 /** A clue plate: dark until its branch lands, then lit, then read (§6 beats 5/8). */
 const HUB_PLATE_DORMANT = 0x2f3439;
 const HUB_PLATE_AWAKE = 0xb08a4a;
@@ -338,7 +341,11 @@ export function hubMeshes(
   stageIndex: number,
   hasClue: (clueId: string) => boolean
 ): ReadonlyArray<LabWorldMesh> {
-  const regulatorColor = REGULATOR_BY_STAGE[Math.min(stageIndex, REGULATOR_BY_STAGE.length - 1)] ?? HUB_REGULATOR;
+  const maxStage = REGULATOR_BY_STAGE.length - 1;
+  const safeStage = Number.isNaN(stageIndex)
+    ? 0
+    : Math.max(0, Math.min(Math.floor(stageIndex), maxStage));
+  const regulatorColor = REGULATOR_BY_STAGE[safeStage] ?? HUB_REGULATOR;
   const meshes: LabWorldMesh[] = [
     ...REGULATOR_BOXES.map((box, index) =>
       boxMesh(index === 1 ? { ...box, color: regulatorColor } : box)
@@ -347,28 +354,32 @@ export function hubMeshes(
 
   for (const door of HUB_DOORS) {
     meshes.push(...doorBoxes(door, branchState(door.branchId) !== 'Locked').map(boxMesh));
-    // The trunk line from this door to the regulator lights when the branch completes.
-    // A door south of the Regulator (Branch A, in the partition) runs its trunk north past the
-    // plinth to the bus; a north-wall door runs south to the bus, as before.
+    // The trunk line from this door to the shared bus lights when the branch completes.
+    // A door south of the Regulator (Branch A, in the partition) runs north past the
+    // plinth to BUS_Z_MAX; a north-wall door runs south to BUS_Z_MIN so every trunk connects.
     const southOfRegulator = door.z < 14;
     meshes.push(
       boxMesh({
-        min: [door.x - 0.15, 2.6, southOfRegulator ? door.z + 0.5 : 17],
-        max: [door.x + 0.15, 2.9, southOfRegulator ? 16.7 : door.z],
+        min: [door.x - TRUNK_HALF_WIDTH, 2.6, southOfRegulator ? door.z + 0.5 : BUS_Z_MIN],
+        max: [door.x + TRUNK_HALF_WIDTH, 2.9, southOfRegulator ? BUS_Z_MAX : door.z],
         color: branchState(door.branchId) === 'Complete' ? HUB_TRUNK_ON : HUB_TRUNK_OFF
       })
     );
   }
 
-  // The shared bus that ties every trunk into the Regulator. Stage 1 is "Pressure Line
-  // Online" — the moment branch A's line reaches the machine.
-  meshes.push(
-    boxMesh({
-      min: [-6.15, 2.6, 16.5],
-      max: [6.15, 2.9, 16.7],
-      color: stageIndex >= 1 ? HUB_TRUNK_ON : HUB_TRUNK_OFF
-    })
-  );
+  // The shared bus that ties every trunk into the Regulator. Derived from HUB_DOORS so moving
+  // or adding a branch door keeps its trunk connected. Stage 1 is "Pressure Line Online".
+  if (HUB_DOORS.length > 0) {
+    const busMinX = Math.min(...HUB_DOORS.map((door) => door.x)) - TRUNK_HALF_WIDTH;
+    const busMaxX = Math.max(...HUB_DOORS.map((door) => door.x)) + TRUNK_HALF_WIDTH;
+    meshes.push(
+      boxMesh({
+        min: [busMinX, 2.6, BUS_Z_MIN],
+        max: [busMaxX, 2.9, BUS_Z_MAX],
+        color: safeStage >= 1 ? HUB_TRUNK_ON : HUB_TRUNK_OFF
+      })
+    );
+  }
 
   // The clue plates (§6 beats 5/8). Dormant → awake → read: the plate itself reports
   // whether its story beat has happened, so the hub never draws a lie about progress.

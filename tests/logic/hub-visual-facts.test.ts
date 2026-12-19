@@ -259,4 +259,31 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     // The read state is the clue set, nothing else: the same geometry, one colour.
     expect(plate(readState)).toEqual({ ...plate(awake)!, color: PLATE_READ_TEAL });
   });
+
+  it('connects every branch trunk line to the shared bus in X and Z', () => {
+    const system = progression();
+    const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    const sharedBus = bus(meshes);
+
+    expect(sharedBus).toBeDefined();
+    for (const door of HUB_DOORS) {
+      const line = trunk(meshes, door.x);
+      expect(line, `${door.branchId} trunk`).toBeDefined();
+      expect(sharedBus!.min.x, `bus covers ${door.branchId} west edge`).toBeLessThanOrEqual(line!.min.x);
+      expect(sharedBus!.max.x, `bus covers ${door.branchId} east edge`).toBeGreaterThanOrEqual(line!.max.x);
+      expect(line!.min.z, `${door.branchId} trunk meets bus Z`).toBeLessThanOrEqual(sharedBus!.max.z);
+      expect(line!.max.z, `${door.branchId} trunk meets bus Z`).toBeGreaterThanOrEqual(sharedBus!.min.z);
+    }
+  });
+
+  it('sanitises negative, fractional, and non-finite stageIndex values for the Regulator column', () => {
+    const read = stateReader(progression());
+    const colColor = (stage: number) => column(hubMeshes(read, stage, () => false))?.color;
+
+    expect(colColor(-2)).toBe(REGULATOR_DORMANT);
+    expect(colColor(Number.NaN)).toBe(REGULATOR_DORMANT);
+    expect(colColor(1.9)).toBe(REGULATOR_WARMED);
+    expect(colColor(Number.POSITIVE_INFINITY)).toBe(REGULATOR_RESTORED);
+    expect(colColor(Number.NEGATIVE_INFINITY)).toBe(REGULATOR_DORMANT);
+  });
 });

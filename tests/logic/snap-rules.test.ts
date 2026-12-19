@@ -149,3 +149,39 @@ describe('snap rules — reward/neutral/punish feedback bands', () => {
     expect(snapFeedbackBand(0.8, 2.0)).toBe('neutral');
   });
 });
+
+describe('snap rules — non-finite boundary guards', () => {
+  const radius = 1.3;
+
+  it('rejects non-finite poses and detectRadius values as OutOfRange', () => {
+    expect(evaluateCandidate(evaluation({ componentPose: { center: { x: Number.NaN, y: 0, z: 0 }, yaw: 0 } }), radius)).toBe('OutOfRange');
+    expect(evaluateCandidate(evaluation({ componentPose: { center: { x: Number.POSITIVE_INFINITY, y: 0, z: 0 }, yaw: 0 } }), radius)).toBe('OutOfRange');
+    expect(evaluateCandidate(evaluation(), Number.NaN)).toBe('OutOfRange');
+    expect(evaluateCandidate(evaluation(), Number.POSITIVE_INFINITY)).toBe('OutOfRange');
+    expect(evaluateCandidate(evaluation(), -1)).toBe('OutOfRange');
+  });
+
+  it('returns safe finite values from proximityOf and yawError on non-finite inputs', () => {
+    expect(proximityOf(Number.NaN, radius)).toBe(0);
+    expect(proximityOf(0.5, Number.NaN)).toBe(0);
+    expect(proximityOf(0.5, Number.POSITIVE_INFINITY)).toBe(0);
+    expect(proximityOf(Number.NaN, 0)).toBe(0);
+    expect(proximityOf(0, 0)).toBe(1);
+
+    expect(yawError(Number.NaN, 0)).toBe(Math.PI);
+    expect(yawError(0, Number.POSITIVE_INFINITY)).toBe(Math.PI);
+    expect(yawError(Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY)).toBe(Math.PI);
+  });
+
+  it('keeps compareCandidates deterministic and NaN-free when candidates carry non-finite metrics', () => {
+    const finite: SnapCandidate = { componentId: 'a', socketId: 's2', distance: 1, orientationError: 0.2, proximity: 0 };
+    const nanDist: SnapCandidate = { componentId: 'a', socketId: 's1', distance: Number.NaN, orientationError: 0.1, proximity: 0 };
+    const infYaw: SnapCandidate = { componentId: 'a', socketId: 's0', distance: 1, orientationError: Number.POSITIVE_INFINITY, proximity: 0 };
+
+    expect(compareCandidates(finite, nanDist)).toBeLessThan(0);
+    expect(compareCandidates(nanDist, finite)).toBeGreaterThan(0);
+    expect(compareCandidates(finite, infYaw)).toBeLessThan(0);
+    expect(compareCandidates(infYaw, finite)).toBeGreaterThan(0);
+    expect(pickCandidate([nanDist, infYaw, finite])?.socketId).toBe('s2');
+  });
+});

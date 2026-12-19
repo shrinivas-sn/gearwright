@@ -73,8 +73,9 @@ export function canAdoptOrientation(
   return component.allowedAxes.includes('y');
 }
 
-/** Smallest angle between two yaws, in [0, π]. */
+/** Smallest angle between two yaws, in [0, π]. Non-finite inputs return worst-case π. */
 export function yawError(from: number, to: number): number {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return Math.PI;
   const twoPi = Math.PI * 2;
   let delta = (to - from) % twoPi;
   if (delta > Math.PI) delta -= twoPi;
@@ -89,7 +90,9 @@ export function socketDistance(componentPose: Pose, socketInstance: SocketInstan
 
 /** Proximity ramp used by the assist: 1 at the socket, 0 at `detectRadius`. */
 export function proximityOf(distance: number, detectRadius: number): number {
-  if (!(detectRadius > 0)) return distance <= 0 ? 1 : 0;
+  if (!Number.isFinite(detectRadius)) return 0;
+  if (!(detectRadius > 0)) return Number.isFinite(distance) && distance <= 0 ? 1 : 0;
+  if (!Number.isFinite(distance)) return 0;
   const clamped = Math.min(Math.max(distance, 0), detectRadius);
   return 1 - clamped / detectRadius;
 }
@@ -109,7 +112,9 @@ export function evaluateCandidate(
   if (!canAdoptOrientation(component, socket)) return 'BadOrientation';
 
   const distance = socketDistance(componentPose, socketInstance);
-  if (distance > detectRadius) return 'OutOfRange';
+  if (!Number.isFinite(distance) || !Number.isFinite(detectRadius) || distance > detectRadius) {
+    return 'OutOfRange';
+  }
   if (blocked) return 'Blocked';
   return 'Compatible';
 }
@@ -118,14 +123,24 @@ export function isCompatibleReason(reason: SnapReason): boolean {
   return reason === 'Compatible';
 }
 
+function compareMetric(a: number, b: number): number {
+  const aFinite = Number.isFinite(a);
+  const bFinite = Number.isFinite(b);
+  if (aFinite !== bFinite) return aFinite ? -1 : 1;
+  if (!aFinite) return 0;
+  return a - b;
+}
+
 /**
  * Total order over candidates (ARCH §21.3 "deterministic competition"): nearest
  * anchor wins, ties break on the smaller orientation error, then on the lowest
  * socket id. Never returns 0 for distinct candidates, so the winner is stable.
  */
 export function compareCandidates(a: SnapCandidate, b: SnapCandidate): number {
-  if (a.distance !== b.distance) return a.distance - b.distance;
-  if (a.orientationError !== b.orientationError) return a.orientationError - b.orientationError;
+  const distanceDiff = compareMetric(a.distance, b.distance);
+  if (distanceDiff !== 0) return distanceDiff;
+  const orientationDiff = compareMetric(a.orientationError, b.orientationError);
+  if (orientationDiff !== 0) return orientationDiff;
   return a.socketId < b.socketId ? -1 : a.socketId > b.socketId ? 1 : 0;
 }
 

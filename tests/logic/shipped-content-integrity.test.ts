@@ -23,6 +23,7 @@ import {
 } from '../../src/levels/shipped-content.ts';
 import { BRANCH_A_INTERACTABLES } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_INTERACTABLES } from '../../src/levels/branch-b.ts';
+import { BRANCH_C_INTERACTABLES } from '../../src/levels/branch-c.ts';
 import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
 import { vec3 } from '../../src/core/vec3.ts';
 import { DEFAULT_PLAYER_TUNING } from '../../src/gameplay/player-controller.ts';
@@ -186,7 +187,7 @@ describe('shipped content — every puzzle is reachable (§6, §7, §25, §26)',
     // (The lab's `crate-far` / `crate-locked` are the M2 *demonstration* targets for the
     // range filter and the disabled filter — deliberately not components, which is why
     // only the socket and box rules below apply to the lab set.)
-    for (const item of [...BRANCH_A_INTERACTABLES, ...BRANCH_B_INTERACTABLES]) {
+    for (const item of [...BRANCH_A_INTERACTABLES, ...BRANCH_B_INTERACTABLES, ...BRANCH_C_INTERACTABLES]) {
       if (item.kind === 'prop' || item.kind === 'scanner') continue;
       expect(componentIds, `no component for branch target ${item.id}`).toContain(item.id);
     }
