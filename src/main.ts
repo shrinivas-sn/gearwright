@@ -1583,7 +1583,11 @@ function boot(): void {
         const result = world.step(dt, raw);
         save.addPlaytime(dt);
         syncForgeVerb();
-        const hazardStep = hazards.step(dt, result.player.position);
+        const hazardStep = hazards.step(
+          dt,
+          result.player.position,
+          result.player.crouched ? DEFAULT_PLAYER_TUNING.crouchCapsule : DEFAULT_PLAYER_TUNING.capsule
+        );
         latestHazardStates = hazardStep.states;
         if (hazardStep.hit !== null) {
           hazardPushVel.x = hazardStep.hit.pushVelocity.x;

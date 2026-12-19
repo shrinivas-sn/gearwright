@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { HazardSystem, type HazardDefinition } from '../../src/gameplay/hazard-system.ts';
+import { DEFAULT_PLAYER_TUNING } from '../../src/gameplay/player-controller.ts';
 
 const STEAM_JET: HazardDefinition = {
   id: 'hazard/test-steam',
@@ -52,5 +53,52 @@ describe('HazardSystem — steam jet & moving press cycles', () => {
     system.step(3.2, { x: 0, y: 0, z: 0 });
     const hit3 = system.step(0.05, inside);
     expect(hit3.hit).not.toBeNull();
+  });
+
+  it('uses canonical DEFAULT_PLAYER_TUNING.capsule by default and respects live crouched capsule height', () => {
+    const overhead: HazardDefinition = {
+      id: 'hazard/test-overhead',
+      kind: 'steam-jet',
+      label: 'Overhead Steam Jet',
+      min: { x: 4, y: 1.3, z: 4 },
+      max: { x: 6, y: 2.5, z: 6 },
+      pushDirection: { x: -1, y: 0, z: 0 },
+      pushSpeed: 6,
+      cycleSeconds: 4,
+      warningSeconds: 1,
+      activeSeconds: 1
+    };
+
+    const crouchedSystem = new HazardSystem([overhead]);
+    crouchedSystem.step(3.2, { x: 0, y: 0, z: 0 });
+    const crouched = crouchedSystem.step(
+      0.05,
+      { x: 5, y: 0, z: 5 },
+      DEFAULT_PLAYER_TUNING.crouchCapsule
+    );
+    expect(crouched.hit).toBeNull();
+
+    const standingSystem = new HazardSystem([overhead]);
+    standingSystem.step(3.2, { x: 0, y: 0, z: 0 });
+    const standing = standingSystem.step(0.05, { x: 5, y: 0, z: 5 });
+    expect(standing.hit).not.toBeNull();
+    expect(standing.hit?.hazardId).toBe('hazard/test-overhead');
+
+    // Edge radius check against DEFAULT_PLAYER_TUNING.capsule.radius.
+    const edgeSystem = new HazardSystem([STEAM_JET]);
+    edgeSystem.step(3.2, { x: 0, y: 0, z: 0 });
+    const miss = edgeSystem.step(0.05, {
+      x: 4 - DEFAULT_PLAYER_TUNING.capsule.radius - 0.01,
+      y: 0,
+      z: 5
+    });
+    expect(miss.hit).toBeNull();
+
+    const graze = edgeSystem.step(0.05, {
+      x: 4 - DEFAULT_PLAYER_TUNING.capsule.radius + 0.01,
+      y: 0,
+      z: 5
+    });
+    expect(graze.hit).not.toBeNull();
   });
 });

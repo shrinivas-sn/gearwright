@@ -8,6 +8,8 @@
  */
 
 import { vec3, vec3Normalize, type Vec3 } from '../core/vec3.ts';
+import type { CapsuleSpec } from '../ports/physics-port.ts';
+import { DEFAULT_PLAYER_TUNING } from './player-controller.ts';
 
 export type HazardKind = 'steam-jet' | 'moving-press';
 export type HazardPhase = 'dormant' | 'warning' | 'active';
@@ -51,21 +53,20 @@ export interface HazardStepResult {
   readonly hit: HazardHit | null;
 }
 
-const PLAYER_RADIUS = 0.32;
-const PLAYER_HEIGHT = 1.7;
 const HIT_COOLDOWN_SECONDS = 0.65;
 
 function overlapsCapsule(
   pos: Vec3,
   min: Vec3,
-  max: Vec3
+  max: Vec3,
+  capsule: Pick<CapsuleSpec, 'radius' | 'height'>
 ): boolean {
-  if (pos.y + PLAYER_HEIGHT < min.y || pos.y > max.y) return false;
+  if (pos.y + capsule.height < min.y || pos.y > max.y) return false;
   const closestX = Math.min(Math.max(pos.x, min.x), max.x);
   const closestZ = Math.min(Math.max(pos.z, min.z), max.z);
   const dx = pos.x - closestX;
   const dz = pos.z - closestZ;
-  return dx * dx + dz * dz <= PLAYER_RADIUS * PLAYER_RADIUS;
+  return dx * dx + dz * dz <= capsule.radius * capsule.radius;
 }
 
 export class HazardSystem {
@@ -77,7 +78,11 @@ export class HazardSystem {
     this.definitions = definitions;
   }
 
-  step(dt: number, playerPosition: Vec3): HazardStepResult {
+  step(
+    dt: number,
+    playerPosition: Vec3,
+    capsule: Pick<CapsuleSpec, 'radius' | 'height'> = DEFAULT_PLAYER_TUNING.capsule
+  ): HazardStepResult {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.elapsed += safeDt;
 
@@ -122,7 +127,7 @@ export class HazardSystem {
         hit === null &&
         phase === 'active' &&
         !this.cooldowns.has(def.id) &&
-        overlapsCapsule(playerPosition, def.min, def.max)
+        overlapsCapsule(playerPosition, def.min, def.max, capsule)
       ) {
         this.cooldowns.set(def.id, HIT_COOLDOWN_SECONDS);
         const dir = vec3Normalize(vec3(), def.pushDirection);

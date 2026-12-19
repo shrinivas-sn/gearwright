@@ -156,4 +156,88 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(size.y).toBeCloseTo(0.25, 5);
     out.dispose();
   });
+
+  it('alignMuzzleLength scales longest axis onto Z, centers X/Y, and seats max.z at 0', () => {
+    // Already Z-longest.
+    const zLong = new THREE.BoxGeometry(0.4, 0.2, 2.0);
+    zLong.translate(1, -2, 3);
+    normalizePropGeometry(zLong, { alignMuzzleLength: 0.65 });
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    zLong.boundingBox!.getSize(size);
+    zLong.boundingBox!.getCenter(center);
+    expect(size.z).toBeCloseTo(0.65, 5);
+    expect(size.x).toBeCloseTo(0.13, 5);
+    expect(size.y).toBeCloseTo(0.065, 5);
+    expect(zLong.boundingBox!.max.z).toBeCloseTo(0, 5);
+    expect(center.x).toBeCloseTo(0, 5);
+    expect(center.y).toBeCloseTo(0, 5);
+    zLong.dispose();
+
+    // X-longest should rotate around Y onto Z.
+    const xLong = new THREE.BoxGeometry(2.0, 0.2, 0.4);
+    normalizePropGeometry(xLong, { alignMuzzleLength: 0.8 });
+    xLong.boundingBox!.getSize(size);
+    expect(size.z).toBeCloseTo(0.8, 5);
+    expect(size.x).toBeCloseTo(0.16, 5);
+    expect(xLong.boundingBox!.max.z).toBeCloseTo(0, 5);
+    xLong.dispose();
+
+    // Y-longest should rotate around X onto Z.
+    const yLong = new THREE.BoxGeometry(0.2, 2.0, 0.4);
+    normalizePropGeometry(yLong, { alignMuzzleLength: 1.0 });
+    yLong.boundingBox!.getSize(size);
+    expect(size.z).toBeCloseTo(1.0, 5);
+    expect(size.y).toBeCloseTo(0.2, 5);
+    expect(yLong.boundingBox!.max.z).toBeCloseTo(0, 5);
+    yLong.dispose();
+  });
+
+  it('baseFitHeight uniformly scales to target height with min.y = 0 and XZ centered', () => {
+    const box = new THREE.BoxGeometry(1.0, 2.0, 0.5);
+    box.translate(4, 5, -3);
+    normalizePropGeometry(box, { baseFitHeight: 1.6 });
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.boundingBox!.getSize(size);
+    box.boundingBox!.getCenter(center);
+
+    expect(box.boundingBox!.min.y).toBeCloseTo(0, 5);
+    expect(box.boundingBox!.max.y).toBeCloseTo(1.6, 5);
+    expect(center.x).toBeCloseTo(0, 5);
+    expect(center.z).toBeCloseTo(0, 5);
+    expect(size.x).toBeCloseTo(0.8, 5);
+    expect(size.z).toBeCloseTo(0.4, 5);
+    box.dispose();
+  });
+
+  it('unitFit fits geometry to [-0.5, 0.5]^3 by default and leaves geometry untouched when false', () => {
+    const fitBox = new THREE.BoxGeometry(4, 2, 0.5);
+    fitBox.translate(2, -1, 3);
+    normalizePropGeometry(fitBox);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    fitBox.boundingBox!.getSize(size);
+    fitBox.boundingBox!.getCenter(center);
+    expect(size.x).toBeCloseTo(1, 5);
+    expect(size.y).toBeCloseTo(1, 5);
+    expect(size.z).toBeCloseTo(1, 5);
+    expect(center.x).toBeCloseTo(0, 5);
+    expect(center.y).toBeCloseTo(0, 5);
+    expect(center.z).toBeCloseTo(0, 5);
+    fitBox.dispose();
+
+    const rawBox = new THREE.BoxGeometry(4, 2, 0.5);
+    rawBox.translate(2, -1, 3);
+    normalizePropGeometry(rawBox, { unitFit: false });
+    rawBox.boundingBox!.getSize(size);
+    rawBox.boundingBox!.getCenter(center);
+    expect(size.x).toBeCloseTo(4, 5);
+    expect(size.y).toBeCloseTo(2, 5);
+    expect(size.z).toBeCloseTo(0.5, 5);
+    expect(center.x).toBeCloseTo(2, 5);
+    expect(center.y).toBeCloseTo(-1, 5);
+    expect(center.z).toBeCloseTo(3, 5);
+    rawBox.dispose();
+  });
 });
