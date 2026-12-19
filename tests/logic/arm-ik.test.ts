@@ -66,6 +66,21 @@ describe('clampGripTarget — a hand never goes past the arm', () => {
     expect(reach).toBe(0);
     expect(Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)).toBe(true);
   });
+
+  it('preserves direction for huge coordinates and rejects hypot overflow', () => {
+    const root = point(0, 1.46, 0);
+    const out = point(0, 0, 0);
+    const reach = clampGripTarget(root, point(1e200, 1.46, 0), 0.04, 0.56, out);
+    expect(reach).toBeCloseTo(0.56 - 1e-3, 6);
+    expect(out.x).toBeCloseTo(0.56 - 1e-3, 6);
+    expect(out.y).toBeCloseTo(1.46, 6);
+    expect(out.z).toBeCloseTo(0, 6);
+
+    // 1.5e308 along two axes overflows Math.hypot to Infinity; degrade safely to root.
+    const overflowReach = clampGripTarget(root, point(1.5e308, 1.5e308, 0), 0.04, 0.56, out);
+    expect(overflowReach).toBe(0);
+    expect(out).toEqual(root);
+  });
 });
 
 describe('splitGrip — two hands bracket a part', () => {
@@ -181,6 +196,16 @@ describe('clampTurnDirection — the wrist settles onto the arm in bounded steps
     expect(clampTurnDirection({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 }, 0.9, out)).toBe(false);
     expect(clampTurnDirection({ x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 0 }, 0.9, out)).toBe(false);
     expect(Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)).toBe(true);
+  });
+
+  it('normalises huge directions without overflowing and rejects hypot overflow', () => {
+    const out = point(0, 0, 0);
+    expect(clampTurnDirection({ x: 0, y: 0, z: -1e200 }, { x: 1e200, y: 0, z: 0 }, 0.5, out)).toBe(true);
+    expect(Math.hypot(out.x, out.y, out.z)).toBeCloseTo(1, 6);
+    expect(Math.acos(-out.z)).toBeCloseTo(0.5, 6);
+
+    expect(clampTurnDirection({ x: 1.5e308, y: 1.5e308, z: 0 }, { x: 0, y: 0, z: -1 }, 0.5, out)).toBe(false);
+    expect(out).toEqual({ x: 0, y: 0, z: 0 });
   });
 });
 
@@ -300,5 +325,20 @@ describe('ElbowPole — one bending plane, turned at a bounded rate', () => {
     pole.update({ x: 0, y: 0, z: -1 }, DOWN, 1 / 60, 8, out);
     expect(out.y).toBeCloseTo(-1, 6);
     expect(angleBetween(before, out)).toBeGreaterThan(0.5);
+  });
+
+  it('handles huge dir/preferred vectors without overflowing or poisoning the pole', () => {
+    const pole = new ElbowPole();
+    const out = point(0, 0, 0);
+    pole.update({ x: 0, y: 0, z: -1e200 }, { x: 1e200, y: 0, z: 0 }, 1 / 60, 8, out);
+    expect(out.x).toBeCloseTo(1, 6);
+    expect(out.y).toBeCloseTo(0, 6);
+    expect(out.z).toBeCloseTo(0, 6);
+
+    // Preferred overflowing Math.hypot must fall back cleanly to a unit perpendicular pole.
+    const overflowPole = new ElbowPole();
+    overflowPole.update({ x: 0, y: 0, z: -1 }, { x: 1.5e308, y: 1.5e308, z: 0 }, 1 / 60, 8, out);
+    expect(Math.hypot(out.x, out.y, out.z)).toBeCloseTo(1, 6);
+    expect(out.z).toBeCloseTo(0, 6);
   });
 });

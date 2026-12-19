@@ -64,8 +64,8 @@ export function clampGripTarget(
   let dx = finite(target.x) - rx;
   let dy = finite(target.y) - ry;
   let dz = finite(target.z) - rz;
-  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (!(distance > EPS)) {
+  const distance = Math.hypot(dx, dy, dz);
+  if (!(distance > EPS) || !Number.isFinite(distance)) {
     out.x = rx;
     out.y = ry;
     out.z = rz;
@@ -77,10 +77,9 @@ export function clampGripTarget(
   // Min reach is a bone-length constraint (a two-bone chain cannot fold tighter than |a−b|);
   // max reach is the straight arm.
   const reach = Math.min(Math.max(distance, min), max - REACH_MARGIN);
-  const scale = reach / distance;
-  out.x = rx + dx * scale;
-  out.y = ry + dy * scale;
-  out.z = rz + dz * scale;
+  out.x = rx + (dx / distance) * reach;
+  out.y = ry + (dy / distance) * reach;
+  out.z = rz + (dz / distance) * reach;
   return reach;
 }
 
@@ -181,8 +180,8 @@ export function carryGripPoint(
   let dx = finite(from.x) - cx;
   let dy = finite(from.y) - cy;
   let dz = finite(from.z) - cz;
-  const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (!(length > EPS)) return 0;
+  const length = Math.hypot(dx, dy, dz);
+  if (!(length > EPS) || !Number.isFinite(length)) return 0;
   dx /= length;
   dy /= length;
   dz /= length;
@@ -340,9 +339,14 @@ export function clampTurnDirection(
   let tx = finite(target.x);
   let ty = finite(target.y);
   let tz = finite(target.z);
-  const currentLength = Math.sqrt(cx * cx + cy * cy + cz * cz);
-  const targetLength = Math.sqrt(tx * tx + ty * ty + tz * tz);
-  if (!(currentLength > EPS) || !(targetLength > EPS)) {
+  const currentLength = Math.hypot(cx, cy, cz);
+  const targetLength = Math.hypot(tx, ty, tz);
+  if (
+    !(currentLength > EPS) ||
+    !Number.isFinite(currentLength) ||
+    !(targetLength > EPS) ||
+    !Number.isFinite(targetLength)
+  ) {
     out.x = 0;
     out.y = 0;
     out.z = 0;
@@ -375,8 +379,8 @@ export function clampTurnDirection(
   let axx = cy * tz - cz * ty;
   let axy = cz * tx - cx * tz;
   let axz = cx * ty - cy * tx;
-  const axisLength = Math.sqrt(axx * axx + axy * axy + axz * axz);
-  if (!(axisLength > EPS)) {
+  const axisLength = Math.hypot(axx, axy, axz);
+  if (!(axisLength > EPS) || !Number.isFinite(axisLength)) {
     // Exactly opposite (or identical to numerical noise): hold the current direction.
     out.x = cx;
     out.y = cy;
@@ -474,8 +478,8 @@ export class ElbowPole {
     let dx = finite(dir.x);
     let dy = finite(dir.y);
     let dz = finite(dir.z);
-    const dirLength = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (!(dirLength > EPS)) {
+    const dirLength = Math.hypot(dx, dy, dz);
+    if (!(dirLength > EPS) || !Number.isFinite(dirLength)) {
       // No direction: leave the elbow wherever it was (a solve will refuse this frame anyway).
       out.x = this.x;
       out.y = this.y;
@@ -494,8 +498,8 @@ export class ElbowPole {
     cx -= dx * along;
     cy -= dy * along;
     cz -= dz * along;
-    let candidateLength = Math.sqrt(cx * cx + cy * cy + cz * cz);
-    if (!(candidateLength > EPS)) {
+    let candidateLength = Math.hypot(cx, cy, cz);
+    if (!(candidateLength > EPS) || !Number.isFinite(candidateLength)) {
       // Preferred is parallel to the aim: any perpendicular will do. Try "down" first (elbows
       // hang below the shoulder→hand line), then "forward", then the character's right, so the
       // fallback is deterministic rather than different on every frame.
@@ -508,10 +512,10 @@ export class ElbowPole {
         cx = ax - dx * alongAxis;
         cy = ay - dy * alongAxis;
         cz = az - dz * alongAxis;
-        candidateLength = Math.sqrt(cx * cx + cy * cy + cz * cz);
-        if (candidateLength > EPS) break;
+        candidateLength = Math.hypot(cx, cy, cz);
+        if (candidateLength > EPS && Number.isFinite(candidateLength)) break;
       }
-      if (!(candidateLength > EPS)) {
+      if (!(candidateLength > EPS) || !Number.isFinite(candidateLength)) {
         // Unreachable for a unit direction, but never divide by zero.
         cx = 1;
         cy = 0;
@@ -543,8 +547,8 @@ export class ElbowPole {
     px -= dx * along;
     py -= dy * along;
     pz -= dz * along;
-    let previousLength = Math.sqrt(px * px + py * py + pz * pz);
-    if (!(previousLength > EPS)) {
+    const previousLength = Math.hypot(px, py, pz);
+    if (!(previousLength > EPS) || !Number.isFinite(previousLength)) {
       // Last frame's pole is now parallel to the aim: there is no continuous answer, so adopt the
       // candidate outright rather than dividing by zero.
       this.x = cx;
@@ -582,18 +586,18 @@ export class ElbowPole {
       let axx = py * cz - pz * cy;
       let axy = pz * cx - px * cz;
       let axz = px * cy - py * cx;
-      let axisLength = Math.sqrt(axx * axx + axy * axy + axz * axz);
-      if (!(axisLength > EPS)) {
+      let axisLength = Math.hypot(axx, axy, axz);
+      if (!(axisLength > EPS) || !Number.isFinite(axisLength)) {
         // Exactly opposite: pick any axis perpendicular to the held pole (deterministic).
         axx = -py;
         axy = px;
         axz = 0;
-        axisLength = Math.sqrt(axx * axx + axy * axy + axz * axz);
-        if (!(axisLength > EPS)) {
+        axisLength = Math.hypot(axx, axy, axz);
+        if (!(axisLength > EPS) || !Number.isFinite(axisLength)) {
           axx = 0;
           axy = -pz;
           axz = py;
-          axisLength = Math.sqrt(axx * axx + axy * axy + axz * axz);
+          axisLength = Math.hypot(axx, axy, axz);
         }
       }
       axx /= axisLength;
@@ -616,8 +620,8 @@ export class ElbowPole {
     nx -= dx * along;
     ny -= dy * along;
     nz -= dz * along;
-    let length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-    if (!(length > EPS)) {
+    let length = Math.hypot(nx, ny, nz);
+    if (!(length > EPS) || !Number.isFinite(length)) {
       nx = cx;
       ny = cy;
       nz = cz;

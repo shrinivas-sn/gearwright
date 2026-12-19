@@ -10,14 +10,14 @@ export function clamp01(t: number): number {
 }
 
 export function lerp(a: number, b: number, t: number): number {
-  if (t >= 1) return b;
+  if (Number.isNaN(t) || t >= 1) return b;
   if (t <= 0) return a;
   return a + (b - a) * t;
 }
 
 /** Shortest-path angle interpolation (radians). */
 export function lerpAngle(a: number, b: number, t: number): number {
-  if (t >= 1) return b;
+  if (Number.isNaN(t) || t >= 1) return b;
   if (t <= 0) return a;
   const full = Math.PI * 2;
   let delta = (b - a) % full;

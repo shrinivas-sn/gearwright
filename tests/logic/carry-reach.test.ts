@@ -159,4 +159,15 @@ describe('carryGripPoint — the hands close on the near face', () => {
     expect(Number.isFinite(distance)).toBe(true);
     expect(Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)).toBe(true);
   });
+
+  it('finds the near face for huge observer coordinates and rejects hypot overflow', () => {
+    const distance = carryGripPoint(centre, GEAR_DEF.halfExtents, 0, { x: 0, y: 1.2, z: -1e200 }, out);
+    expect(distance).toBeCloseTo(0.3, 6);
+    expect(out.x).toBeCloseTo(0, 6);
+    expect(out.y).toBeCloseTo(1.2, 6);
+    expect(out.z).toBeCloseTo(-0.3, 6);
+
+    expect(carryGripPoint(centre, GEAR_DEF.halfExtents, 0, { x: 1.5e308, y: 1.5e308, z: 0 }, out)).toBe(0);
+    expect(out).toEqual(centre);
+  });
 });
