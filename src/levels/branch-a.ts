@@ -642,8 +642,8 @@ const BM1_PROP_DORMANT = 0x2f3439;
 const BM1_BOXES: ReadonlyArray<StructureBox> = [
   // Dynamo plinth (solid) — also the dynamo's physical presence.
   { min: [-1.0, 0, -18.7], max: [1.0, 0.5, -17.5], color: BM1_IRON_COLOR, solid: true },
-  // Crank pedestal (solid), clear of the drive socket's volume.
-  { min: [-3.8, 0, -18.6], max: [-3.0, 0.8, -17.6], color: BM1_IRON_COLOR, solid: true },
+  // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
+  { min: [-3.8, 0, -18.6], max: [-3.0, 0.84, -17.6], color: BM1_IRON_COLOR, solid: true },
   // Gauge post (solid), clear of the line port's volume.
   { min: [2.6, 0, -18.5], max: [3.4, 0.6, -17.7], color: BM1_IRON_COLOR, solid: true },
   // Boiler plinth (solid).

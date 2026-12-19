@@ -302,10 +302,10 @@ const BM2_BOILER_COLOR = 0xc06a4a;
 const BM2_PROP_DORMANT = 0x2f3439;
 
 const BM2_BOXES: ReadonlyArray<StructureBox> = [
-  // Flywheel plinth (solid) — also the flywheel's physical presence.
-  { min: [-1.0, 0, 31.3], max: [1.0, 0.5, 32.5], color: BM2_IRON_COLOR, solid: true },
-  // Crank pedestal (solid), clear of the drive socket's volume.
-  { min: [-3.8, 0, 31.4], max: [-3.0, 0.8, 32.4], color: BM2_IRON_COLOR, solid: true },
+  // Flywheel plinth (solid), flush with the driven shaft underside (y = 0.84).
+  { min: [-1.0, 0, 31.3], max: [1.0, 0.84, 32.5], color: BM2_IRON_COLOR, solid: true },
+  // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
+  { min: [-3.8, 0, 31.4], max: [-3.0, 0.84, 32.4], color: BM2_IRON_COLOR, solid: true },
   // Condenser post (solid), clear of the steam port's volume.
   { min: [2.6, 0, 31.5], max: [3.4, 0.6, 32.3], color: BM2_IRON_COLOR, solid: true },
   // Boiler plinth (solid).
@@ -455,12 +455,12 @@ export const B2_SOCKETS: ReadonlyArray<SocketInstance> = [
 const B2_GOVERNOR_COLOR = 0xb08a4a;
 
 const B2_BOXES: ReadonlyArray<StructureBox> = [
-  // Crank pedestal (solid), clear of the drive socket's volume.
-  { min: [2.9, 0, 22.6], max: [3.5, 0.8, 23.4], color: THERMAL_IRON, solid: true },
+  // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
+  { min: [2.9, 0, 22.6], max: [3.5, 0.84, 23.4], color: THERMAL_IRON, solid: true },
   // Governor plinth (solid) — also the governor's physical presence.
   { min: [5.1, 0, 22.5], max: [6.1, 0.5, 23.5], color: THERMAL_IRON, solid: true },
-  // Gauge post (solid), clear of the steam port's volume.
-  { min: [5.3, 0, 24.4], max: [5.9, 0.5, 25.0], color: THERMAL_IRON, solid: true },
+  // Gauge post (solid), flush with the outlet underside (y = 0.6) and clear of the steam port.
+  { min: [5.3, 0, 24.4], max: [5.9, 0.6, 25.0], color: THERMAL_IRON, solid: true },
   // Boiler plinth (solid).
   { min: [6.5, 0, 24.2], max: [7.5, 0.5, 25.2], color: THERMAL_IRON, solid: true }
 ];

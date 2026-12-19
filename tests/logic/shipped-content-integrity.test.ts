@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { BRANCH_A_ID, BRANCH_B_ID, BRANCH_C_ID, BRANCH_DEFINITIONS } from '../../src/data/branches.ts';
-import { COMPONENT_DEFINITIONS } from '../../src/data/components.ts';
+import { COMPONENT_DEFINITIONS, componentDefinitionOf } from '../../src/data/components.ts';
 import { HUB_STAGE_DEFINITIONS } from '../../src/data/hub-stages.ts';
 import { MACHINE_DEFINITIONS } from '../../src/data/machines.ts';
 import { PUZZLE_DEFINITIONS } from '../../src/data/puzzles/index.ts';
@@ -21,9 +21,45 @@ import {
   SHIPPED_SOCKETS,
   SHIPPED_WORLD
 } from '../../src/levels/shipped-content.ts';
-import { BRANCH_A_INTERACTABLES } from '../../src/levels/branch-a.ts';
-import { BRANCH_B_INTERACTABLES } from '../../src/levels/branch-b.ts';
-import { BRANCH_C_INTERACTABLES } from '../../src/levels/branch-c.ts';
+import {
+  BM1_ANCHORS,
+  BM1_FIXED,
+  BM1_WORLD,
+  BRANCH_A_INTERACTABLES,
+  P3_ANCHORS,
+  P3_FIXED,
+  P3_WORLD
+} from '../../src/levels/branch-a.ts';
+import {
+  B1_ANCHORS,
+  B1_FIXED,
+  B1_WORLD,
+  B2_ANCHORS,
+  B2_FIXED,
+  B2_WORLD,
+  B3_ANCHORS,
+  B3_FIXED,
+  B3_WORLD,
+  BM2_ANCHORS,
+  BM2_FIXED,
+  BM2_WORLD,
+  BRANCH_B_INTERACTABLES
+} from '../../src/levels/branch-b.ts';
+import {
+  BRANCH_C_INTERACTABLES,
+  C1_ANCHORS,
+  C1_FIXED,
+  C1_WORLD,
+  C2_ANCHORS,
+  C2_FIXED,
+  C2_WORLD,
+  C3_ANCHORS,
+  C3_FIXED,
+  C3_WORLD,
+  CM3_ANCHORS,
+  CM3_FIXED,
+  CM3_WORLD
+} from '../../src/levels/branch-c.ts';
 import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
 import { vec3 } from '../../src/core/vec3.ts';
 import { DEFAULT_PLAYER_TUNING } from '../../src/gameplay/player-controller.ts';
@@ -505,5 +541,91 @@ describe('shipped level — PLAN T4.4', () => {
       (item) => item.enabled && physics.isBoxBlocked(item.min, item.max)
     ).map((item) => item.id);
     expect(embedded).toEqual([]);
+  });
+
+  it('seats every pedestal/post-mounted fixed machine component flush on its support with no air gap', () => {
+    const machines = [
+      { label: 'P3', fixed: P3_FIXED, anchors: P3_ANCHORS, world: P3_WORLD },
+      { label: 'BM-1', fixed: BM1_FIXED, anchors: BM1_ANCHORS, world: BM1_WORLD },
+      { label: 'B1', fixed: B1_FIXED, anchors: B1_ANCHORS, world: B1_WORLD },
+      { label: 'B2', fixed: B2_FIXED, anchors: B2_ANCHORS, world: B2_WORLD },
+      { label: 'B3', fixed: B3_FIXED, anchors: B3_ANCHORS, world: B3_WORLD },
+      { label: 'BM-2', fixed: BM2_FIXED, anchors: BM2_ANCHORS, world: BM2_WORLD },
+      { label: 'C1', fixed: C1_FIXED, anchors: C1_ANCHORS, world: C1_WORLD },
+      { label: 'C2', fixed: C2_FIXED, anchors: C2_ANCHORS, world: C2_WORLD },
+      { label: 'C3', fixed: C3_FIXED, anchors: C3_ANCHORS, world: C3_WORLD },
+      { label: 'CM-3', fixed: CM3_FIXED, anchors: CM3_ANCHORS, world: CM3_WORLD }
+    ];
+    const floating: string[] = [];
+
+    for (const machine of machines) {
+      for (const instance of machine.fixed) {
+        const definition = componentDefinitionOf(instance.defId);
+        const anchor = machine.anchors.find((entry) => entry.id === instance.spawnAnchorId);
+        expect(definition, `${machine.label} ${instance.id} missing definition`).not.toBeNull();
+        expect(anchor, `${machine.label} ${instance.id} missing anchor`).toBeDefined();
+        if (!definition || !anchor) continue;
+
+        const minY = anchor.pose.center.y - definition.halfExtents.y;
+        if (minY <= 0.005) continue;
+
+        const minX = anchor.pose.center.x - definition.halfExtents.x;
+        const maxX = anchor.pose.center.x + definition.halfExtents.x;
+        const minZ = anchor.pose.center.z - definition.halfExtents.z;
+        const maxZ = anchor.pose.center.z + definition.halfExtents.z;
+        const maxY = anchor.pose.center.y + definition.halfExtents.y;
+        const isSelf = (mesh: {
+          readonly min: { readonly x: number; readonly y: number; readonly z: number };
+          readonly max: { readonly x: number; readonly y: number; readonly z: number };
+        }): boolean =>
+          Math.abs(mesh.min.x - minX) < 1e-4 &&
+          Math.abs(mesh.max.x - maxX) < 1e-4 &&
+          Math.abs(mesh.min.y - minY) < 1e-4 &&
+          Math.abs(mesh.max.y - maxY) < 1e-4 &&
+          Math.abs(mesh.min.z - minZ) < 1e-4 &&
+          Math.abs(mesh.max.z - maxZ) < 1e-4;
+
+        const supports = machine.world.meshes.filter((mesh) => !isSelf(mesh));
+        const supported = supports.some((mesh) => {
+          const overlapsX = mesh.min.x < maxX && mesh.max.x > minX;
+          const overlapsZ = mesh.min.z < maxZ && mesh.max.z > minZ;
+          // Either anchored inside the plinth/post or resting flush on its top face.
+          return overlapsX && overlapsZ && mesh.min.y <= minY + 0.005 && mesh.max.y >= minY - 0.005;
+        });
+
+        if (!supported) {
+          const bestTop = supports.reduce((top, mesh) => {
+            const overlapsX = mesh.min.x < maxX && mesh.max.x > minX;
+            const overlapsZ = mesh.min.z < maxZ && mesh.max.z > minZ;
+            if (!overlapsX || !overlapsZ || mesh.max.y > minY + 0.005) return top;
+            return Math.max(top, mesh.max.y);
+          }, 0);
+          floating.push(
+            `${machine.label}/${instance.id}: bottom y=${minY.toFixed(2)} above support top y=${bestTop.toFixed(2)}`
+          );
+        }
+      }
+    }
+
+    expect(floating).toEqual([]);
+  });
+
+  it('keeps C1 tuyere post and C3 cast-outlet post separated without overlapping geometry', () => {
+    const overlaps: string[] = [];
+    for (const c1Collider of C1_WORLD.colliders) {
+      for (const c3Collider of C3_WORLD.colliders) {
+        if (c1Collider.max.y <= 0 || c3Collider.max.y <= 0) continue;
+        const ox = c1Collider.min.x < c3Collider.max.x && c1Collider.max.x > c3Collider.min.x;
+        const oy = c1Collider.min.y < c3Collider.max.y && c1Collider.max.y > c3Collider.min.y;
+        const oz = c1Collider.min.z < c3Collider.max.z && c1Collider.max.z > c3Collider.min.z;
+        if (ox && oy && oz) {
+          overlaps.push(
+            `C1 [${c1Collider.min.x},${c1Collider.max.x}]x[${c1Collider.min.z},${c1Collider.max.z}] overlaps C3 [${c3Collider.min.x},${c3Collider.max.x}]x[${c3Collider.min.z},${c3Collider.max.z}]`
+          );
+        }
+      }
+    }
+
+    expect(overlaps).toEqual([]);
   });
 });

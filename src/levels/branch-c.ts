@@ -210,10 +210,10 @@ export const C1_SOCKETS: ReadonlyArray<SocketInstance> = [
   { id: 'socket-c1-flow-b', defId: C1_FLOW_B_DEF.id, pose: c1AnchorPose('anchor/c1-flow-b'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } }
 ];
 
-/** Boiler plinth and tuyere post (solid); the header sits flush on the floor. */
+/** Boiler plinth and tuyere post (solid); west edge of tuyere post clears C3's cast-outlet post (x <= 14.5). */
 const C1_BOXES: ReadonlyArray<StructureBox> = [
   { min: [9.5, 0, 23.0], max: [10.5, 0.5, 24.0], color: CRUCIBLE_IRON, solid: true },
-  { min: [14.4, 0, 23.0], max: [15.4, 0.6, 24.0], color: CRUCIBLE_IRON, solid: true }
+  { min: [14.55, 0, 23.0], max: [15.4, 0.6, 24.0], color: CRUCIBLE_IRON, solid: true }
 ];
 
 export const C1_WORLD: PlacedWorld = {
@@ -290,11 +290,11 @@ export const C3_SOCKETS: ReadonlyArray<SocketInstance> = [
 const C3_CAST_COLOR = 0xb9c0c7;
 const C3_QUENCH_COLOR = 0x5fb8a6;
 
-/** Boiler plinth and the two consumer posts (solid); the header sits flush on the floor. */
+/** Boiler plinth and the two consumer posts (solid, flush with outlet underside at y = 0.6); the header sits flush on the floor. */
 const C3_BOXES: ReadonlyArray<StructureBox> = [
   { min: [19.3, 0, 24.3], max: [20.3, 0.5, 25.3], color: CRUCIBLE_IRON, solid: true },
-  { min: [13.9, 0, 22.9], max: [14.5, 0.5, 23.5], color: CRUCIBLE_IRON, solid: true },
-  { min: [13.9, 0, 26.1], max: [14.5, 0.5, 26.7], color: CRUCIBLE_IRON, solid: true }
+  { min: [13.9, 0, 22.9], max: [14.5, 0.6, 23.5], color: CRUCIBLE_IRON, solid: true },
+  { min: [13.9, 0, 26.1], max: [14.5, 0.6, 26.7], color: CRUCIBLE_IRON, solid: true }
 ];
 
 export const C3_WORLD: PlacedWorld = {
@@ -380,12 +380,12 @@ export const C2_SOCKETS: ReadonlyArray<SocketInstance> = [
 const C2_VESSEL_COLOR = 0xa8b0b8;
 
 const C2_BOXES: ReadonlyArray<StructureBox> = [
-  // Crank pedestal (solid), clear of the drive socket's volume.
-  { min: [9.9, 0, 27.2], max: [10.5, 0.8, 28.0], color: CRUCIBLE_IRON, solid: true },
+  // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
+  { min: [9.9, 0, 27.2], max: [10.5, 0.84, 28.0], color: CRUCIBLE_IRON, solid: true },
   // Vessel plinth (solid) — also the vessel's physical presence.
   { min: [12.4, 0, 27.0], max: [13.6, 0.5, 28.2], color: CRUCIBLE_IRON, solid: true },
-  // Gauge post (solid).
-  { min: [14.7, 0, 25.5], max: [15.3, 0.5, 26.1], color: CRUCIBLE_IRON, solid: true },
+  // Gauge post (solid), flush with the outlet underside (y = 0.6).
+  { min: [14.7, 0, 25.5], max: [15.3, 0.6, 26.1], color: CRUCIBLE_IRON, solid: true },
   // Furnace plinth (solid).
   { min: [14.5, 0, 28.5], max: [15.5, 0.5, 29.5], color: CRUCIBLE_IRON, solid: true }
 ];
@@ -487,8 +487,8 @@ const CM3_OUTLET_COLOR = 0xd2a04f;
 const CM3_PROP_DORMANT = 0x2f3439;
 
 const CM3_BOXES: ReadonlyArray<StructureBox> = [
-  // Crank pedestal (solid), clear of the drive socket's volume.
-  { min: [13.3, 0, 31.6], max: [13.9, 0.8, 32.4], color: CRUCIBLE_IRON, solid: true },
+  // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
+  { min: [13.3, 0, 31.6], max: [13.9, 0.84, 32.4], color: CRUCIBLE_IRON, solid: true },
   // Vessel plinth (solid) — also the vessel's physical presence.
   { min: [15.9, 0, 31.4], max: [16.9, 0.5, 32.6], color: CRUCIBLE_IRON, solid: true },
   // Outlet post (solid), clear of the feed port's volume.
