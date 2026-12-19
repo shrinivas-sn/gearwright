@@ -273,6 +273,51 @@ describe('KinematicPhysics — robustness and determinism', () => {
     expect(Number.isFinite(out.z)).toBe(true);
   });
 
+  it('treats non-finite displacement components as zero instead of launching -60 m', () => {
+    const physics = new KinematicPhysics();
+    const nanMove = move(physics, [2, 1, -3], [Number.NaN, Number.NaN, Number.NaN]);
+    expect(nanMove.out.x).toBeCloseTo(2, 6);
+    expect(nanMove.out.y).toBeCloseTo(1, 6);
+    expect(nanMove.out.z).toBeCloseTo(-3, 6);
+
+    const infMove = move(
+      physics,
+      [2, 1, -3],
+      [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.5]
+    );
+    expect(infMove.out.x).toBeCloseTo(2, 6);
+    expect(infMove.out.y).toBeCloseTo(1, 6);
+    expect(infMove.out.z).toBeCloseTo(-2.5, 6);
+  });
+
+  it('normalises huge finite ray directions without overflowing to NaN and rejects subnormal ones', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([box([5, 0, -2], [6, 3, 2])]);
+
+    const hugeHit = physics.castRay(vec3(0, 1, 0), vec3(1e200, 0, 0), 10);
+    expect(hugeHit).not.toBeNull();
+    expect(hugeHit?.distance).toBeCloseTo(5, 6);
+    expect(hugeHit?.point.x).toBeCloseTo(5, 6);
+    expect(hugeHit?.normal.x).toBeCloseTo(-1, 6);
+
+    expect(physics.castRay(vec3(0, 1, 0), vec3(1e-320, 0, 0), 10)).toBeNull();
+  });
+
+  it('drops non-finite AABB colliders and normalises inverted min/max bounds', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([
+      box([Number.NaN, 0, 0], [1, 1, 1]),
+      box([0, 0, Number.POSITIVE_INFINITY], [1, 1, 1]),
+      box([4, 2, 1], [2, 0, -1]) // inverted on all three axes
+    ]);
+
+    expect(physics.isPoseValid(vec3(3, 0.5, 0), CAPSULE)).toBe(false);
+    const hit = physics.castRay(vec3(0, 1, 0), vec3(1, 0, 0), 10);
+    expect(hit).not.toBeNull();
+    expect(hit?.distance).toBeCloseTo(2, 6);
+    expect(hit?.normal.x).toBeCloseTo(-1, 6);
+  });
+
   it('is deterministic for identical inputs', () => {
     const build = (): KinematicPhysics => {
       const physics = new KinematicPhysics();

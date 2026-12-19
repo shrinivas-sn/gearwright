@@ -74,6 +74,27 @@ function clampFinite(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+function clampDisplacement(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(Math.max(value, -60), 60);
+}
+
+function sanitiseAabb(collider: StaticCollider): InternalCollider | null {
+  if (!vec3IsFinite(collider.min) || !vec3IsFinite(collider.max)) return null;
+  return {
+    min: vec3(
+      Math.min(collider.min.x, collider.max.x),
+      Math.min(collider.min.y, collider.max.y),
+      Math.min(collider.min.z, collider.max.z)
+    ),
+    max: vec3(
+      Math.max(collider.min.x, collider.max.x),
+      Math.max(collider.min.y, collider.max.y),
+      Math.max(collider.min.z, collider.max.z)
+    )
+  };
+}
+
 function sanitiseSpec(spec: CapsuleSpec): ResolvedSpec {
   return {
     radius: clampFinite(spec.radius, 0.05, 2),
@@ -149,18 +170,22 @@ export class KinematicPhysics implements PhysicsPort {
 
   setStaticColliders(colliders: ReadonlyArray<StaticCollider>): void {
     // Deep copy: external mutation of definition data must never move the world.
-    this.colliders = colliders.map((collider) => ({
-      min: vec3(collider.min.x, collider.min.y, collider.min.z),
-      max: vec3(collider.max.x, collider.max.y, collider.max.z)
-    }));
+    const next: InternalCollider[] = [];
+    for (const collider of colliders) {
+      const clean = sanitiseAabb(collider);
+      if (clean) next.push(clean);
+    }
+    this.colliders = next;
     this.rebuildSolids();
   }
 
   setCarryableColliders(colliders: ReadonlyArray<StaticCollider>): void {
-    this.carryables = colliders.map((collider) => ({
-      min: vec3(collider.min.x, collider.min.y, collider.min.z),
-      max: vec3(collider.max.x, collider.max.y, collider.max.z)
-    }));
+    const next: InternalCollider[] = [];
+    for (const collider of colliders) {
+      const clean = sanitiseAabb(collider);
+      if (clean) next.push(clean);
+    }
+    this.carryables = next;
     this.carryableBoxes = [];
     this.rebuildSolids();
   }
@@ -267,9 +292,9 @@ export class KinematicPhysics implements PhysicsPort {
     const resolved = sanitiseSpec(spec);
     const from = vec3(clampWorld(feet.x), clampWorld(feet.y), clampWorld(feet.z));
     const total = vec3(
-      clampFinite(displacement.x, -60, 60),
-      clampFinite(displacement.y, -60, 60),
-      clampFinite(displacement.z, -60, 60)
+      clampDisplacement(displacement.x),
+      clampDisplacement(displacement.y),
+      clampDisplacement(displacement.z)
     );
 
     const length = Math.sqrt(total.x * total.x + total.y * total.y + total.z * total.z);
@@ -375,9 +400,10 @@ interface SlideStep {
 }
 
 function normalisedOrNull(direction: Vec3): Vec3 | null {
-  const lengthSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
-  if (!(lengthSq > 0)) return null;
-  const inverse = 1 / Math.sqrt(lengthSq);
+  const length = Math.hypot(direction.x, direction.y, direction.z);
+  if (!Number.isFinite(length) || !(length > 0)) return null;
+  const inverse = 1 / length;
+  if (!Number.isFinite(inverse)) return null;
   return vec3(direction.x * inverse, direction.y * inverse, direction.z * inverse);
 }
 

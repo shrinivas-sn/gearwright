@@ -92,7 +92,8 @@ function mountScene(
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
   camera.position.set(1.6, 1.5, 2.6);
   camera.lookAt(0, 0.9, 0);
-  scene.add(new THREE.HemisphereLight(0xbfc6cf, 0x2a2e33, 1.1));
+  const hemi = new THREE.HemisphereLight(0xbfc6cf, 0x2a2e33, 1.1);
+  scene.add(hemi);
   const key = new THREE.DirectionalLight(0xfff4e6, 1.6);
   key.position.set(2, 4, 3);
   scene.add(key);
@@ -115,7 +116,7 @@ function mountScene(
     distance: 0
   };
   wireControls(doc, panel, state);
-  return runLoop(host, panel, scene, camera, floor, rig, renderer, state);
+  return runLoop(host, panel, scene, camera, [hemi, key], floor, rig, renderer, state);
 }
 
 
@@ -185,6 +186,7 @@ function runLoop(
   panel: HTMLDivElement,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
+  lights: ReadonlyArray<THREE.Light>,
   floor: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>,
   rig: CharacterRig,
   renderer: THREE.WebGLRenderer,
@@ -241,12 +243,14 @@ function runLoop(
   return {
     ok: true,
     dispose: () => {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(raf);
       view?.removeEventListener('resize', onResize);
       rig.dispose();
       floor.geometry.dispose();
       floor.material.dispose();
+      for (const light of lights) light.dispose();
       scene.clear();
       renderer.dispose();
       host.remove();
