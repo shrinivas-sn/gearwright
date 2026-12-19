@@ -74,6 +74,7 @@ export const CONCEPTUAL_HINTS: Readonly<Record<string, string>> = {
   p2: 'Motion does not keep its sense: the part that carries the drive decides which way the output turns.',
   p3: 'What matters is that pressure can travel from the source to each outlet — and that nothing dead-ends the flow.',
   bm1: 'Some machines ask to be brought up in order: build it, prime it, then drive it. Order is part of the mechanism.',
+  b1: 'One working line is not enough when a header feeds in parallel. Both runs must be filled and able to conduct — a part that fits can still block the flow and jam the machine.',
   b2: 'A machine can want two different things at once — motion and flow arrive by different parts, and the part carrying the drive decides which way the output turns.',
   b3: 'Two consumers can share one source. What matters is that pressure can reach each of them, that the runs actually conduct, and that one part may serve both runs at once.',
   bm2: 'A big machine is brought up in order, like the last one: build it, prime every line it names, then open the throttle. The sequencing is part of the mechanism, not decoration.',
@@ -156,10 +157,14 @@ export const REASON_TEXT: Readonly<Record<ValidationReason, string>> = {
   'safety/no-machine': 'This objective points at a machine that is not here.'
 };
 
+const UNKNOWN_REASON_TEXT = 'This objective cannot be judged.';
+
 /**
  * Plain-language text for one failure reason (§33.1). Total by construction — the record
  * above covers the union, so this always answers with words rather than a raw code.
+ * Runtime callers are guarded with `Object.hasOwn()` so unknown or prototype-key strings
+ * cannot leak `undefined` or `Object.prototype` properties.
  */
 export function reasonPlainText(reason: ValidationReason): string {
-  return REASON_TEXT[reason];
+  return Object.hasOwn(REASON_TEXT, reason) ? REASON_TEXT[reason] : UNKNOWN_REASON_TEXT;
 }

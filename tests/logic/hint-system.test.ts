@@ -10,7 +10,7 @@ import {
   conceptualHintFor,
   reasonPlainText
 } from '../../src/data/hints.ts';
-import { P1_PUZZLE } from '../../src/data/puzzles/index.ts';
+import { P1_PUZZLE, PUZZLE_DEFINITIONS } from '../../src/data/puzzles/index.ts';
 import { MachineGraph } from '../../src/game-state/machine-graph.ts';
 import {
   AUTOMATIC_STALL_CAP,
@@ -469,19 +469,10 @@ describe('hint data — §29.1 naming and the §33.1 vocabulary', () => {
   });
 
   it('ships one conceptual nudge per shipped puzzle, naming the idea and no part', () => {
-    expect(Object.keys(CONCEPTUAL_HINTS).sort()).toEqual([
-      'b2',
-      'b3',
-      'bm1',
-      'bm2',
-      'c1',
-      'c2',
-      'c3',
-      'cm3',
-      'p1',
-      'p2',
-      'p3'
-    ]);
+    const shippedSlugs = PUZZLE_DEFINITIONS.map((puzzle) =>
+      puzzle.id.toLowerCase().replace(/[^a-z0-9]/g, '')
+    ).sort();
+    expect(Object.keys(CONCEPTUAL_HINTS).sort()).toEqual(shippedSlugs);
 
     const authoredIds = [
       ...BRANCH_A_COMPONENTS.map((component) => component.id),
@@ -503,6 +494,7 @@ describe('hint data — §29.1 naming and the §33.1 vocabulary', () => {
     expect(conceptualHintFor('p2')).toBe(CONCEPTUAL_HINTS['p2']);
     expect(conceptualHintFor('BM-1')).toBe(CONCEPTUAL_HINTS['bm1']);
     expect(conceptualHintFor('BM1')).toBe(CONCEPTUAL_HINTS['bm1']);
+    expect(conceptualHintFor('B1')).toBe(CONCEPTUAL_HINTS['b1']);
     expect(conceptualHintFor('B2')).toBe(CONCEPTUAL_HINTS['b2']);
     expect(conceptualHintFor('B3')).toBe(CONCEPTUAL_HINTS['b3']);
     expect(conceptualHintFor('BM-2')).toBe(CONCEPTUAL_HINTS['bm2']);
@@ -514,6 +506,23 @@ describe('hint data — §29.1 naming and the §33.1 vocabulary', () => {
     expect(conceptualHintFor('CM3')).toBe(CONCEPTUAL_HINTS['cm3']);
     expect(conceptualHintFor('')).toBeNull();
     expect(conceptualHintFor('not-a-puzzle')).toBeNull();
+    expect(conceptualHintFor('toString')).toBeNull();
+    expect(conceptualHintFor('__proto__')).toBeNull();
+  });
+
+  it('guards reasonPlainText() against unknown and prototype-key runtime reasons', () => {
+    expect(reasonPlainText('unknown/reason' as ValidationReason)).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(reasonPlainText('toString' as ValidationReason)).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(reasonPlainText('constructor' as ValidationReason)).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(reasonPlainText('__proto__' as ValidationReason)).toBe(
+      'This objective cannot be judged.'
+    );
   });
 
   it('has plain-language text for every reason the validator can declare', () => {
