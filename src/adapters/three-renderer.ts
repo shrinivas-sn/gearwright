@@ -701,7 +701,7 @@ export class ThreeRenderer implements RenderPort {
     const trySwap = async (
       url: string | undefined,
       apply: (geom: THREE.BufferGeometry) => void,
-      options?: { unitFit?: boolean; alignMuzzleLength?: number; baseFitHeight?: number }
+      options?: { unitFit?: boolean; uniformFit?: boolean; alignMuzzleLength?: number; baseFitHeight?: number }
     ): Promise<void> => {
       if (!url) return;
       const geom = await loadNormalizedPropGeometry(url, options);
@@ -752,13 +752,13 @@ export class ThreeRenderer implements RenderPort {
           this.disposables.push(mat);
           const mesh = new THREE.Mesh(g, mat);
           mesh.position.set(0, 6.45, 15.5);
-          mesh.scale.setScalar(1.35);
+          mesh.scale.setScalar(2.4);
           mesh.castShadow = true;
           mesh.receiveShadow = true;
           this.scene.add(mesh);
           this.regulatorCoreMesh = mesh;
         },
-        { unitFit: true }
+        { uniformFit: true }
       ),
       trySwap(
         urls.target,

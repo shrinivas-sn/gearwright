@@ -43,4 +43,14 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     const body = source.slice(start, end);
     expect(body).toContain('pressFrame');
   });
+
+  it('uses uniform scaling (not non-uniform unitFit) when upgrading the Regulator core GLB', () => {
+    const start = source.indexOf('urls.regulator,');
+    const end = source.indexOf('urls.target,', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const block = source.slice(start, end);
+    expect(block).toContain('uniformFit: true');
+    expect(block).not.toContain('unitFit: true');
+  });
 });
