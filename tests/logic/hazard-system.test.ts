@@ -101,4 +101,69 @@ describe('HazardSystem — steam jet & moving press cycles', () => {
     });
     expect(graze.hit).not.toBeNull();
   });
+
+  it('picks the nearest active overlapping hazard and blocks back-to-back hits during global knockback immunity', () => {
+    const farther: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/far',
+      label: 'Far Jet',
+      min: { x: 2, y: 0, z: 4 },
+      max: { x: 6, y: 2, z: 6 }, // center x = 4
+      pushDirection: { x: 1, y: 0, z: 0 },
+      pushSpeed: 6
+    };
+    const nearer: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/near',
+      label: 'Near Jet',
+      min: { x: 4.5, y: 0, z: 4 },
+      max: { x: 6.5, y: 2, z: 6 }, // center x = 5.5
+      pushDirection: { x: -1, y: 0, z: 0 },
+      pushSpeed: 8
+    };
+    const playerAt = { x: 5.3, y: 0, z: 5 }; // |5.3 - 5.5| = 0.2 < |5.3 - 4.0| = 1.3
+
+    const system = new HazardSystem([farther, nearer]);
+    system.step(3.2, { x: 0, y: 0, z: 0 }); // enter active window [3, 4)
+
+    // Tick 1: nearer hazard wins despite appearing second in definition order.
+    const first = system.step(0.05, playerAt);
+    expect(first.hit?.hazardId).toBe('hazard/near');
+    expect(first.hit?.pushVelocity.x).toBeCloseTo(-8, 6);
+
+    // Tick 2 (0.05s later): global knockback immunity prevents the farther overlapping hazard
+    // from cutting off the active knockback and firing a back-to-back hit.
+    const immediateSecond = system.step(0.05, playerAt);
+    expect(immediateSecond.hit).toBeNull();
+
+    // After global knockback immunity expires (0.25s total) while hazard/near is still on its
+    // 0.65s per-hazard cooldown, hazard/far can hit if the player is still inside both.
+    const afterGlobal = system.step(0.25, playerAt);
+    expect(afterGlobal.hit?.hazardId).toBe('hazard/far');
+    expect(afterGlobal.hit?.pushVelocity.x).toBeCloseTo(6, 6);
+
+    // reset() clears both per-hazard and global cooldowns cleanly.
+    system.reset();
+    system.step(3.2, { x: 0, y: 0, z: 0 });
+    const afterReset = system.step(0.05, playerAt);
+    expect(afterReset.hit?.hazardId).toBe('hazard/near');
+  });
+
+  it('breaks exact center-distance ties deterministically by definition order', () => {
+    const firstDef: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/first',
+      pushDirection: { x: 1, y: 0, z: 0 }
+    };
+    const secondDef: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/second',
+      pushDirection: { x: -1, y: 0, z: 0 }
+    };
+
+    const system = new HazardSystem([firstDef, secondDef]);
+    system.step(3.2, { x: 0, y: 0, z: 0 });
+    const hit = system.step(0.05, { x: 5, y: 0, z: 5 });
+    expect(hit.hit?.hazardId).toBe('hazard/first');
+  });
 });

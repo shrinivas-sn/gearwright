@@ -54,6 +54,16 @@ export interface HazardStepResult {
 }
 
 const HIT_COOLDOWN_SECONDS = 0.65;
+/** Brief cross-hazard immunity so a second overlapping hazard cannot interrupt an active knockback (0.18s push). */
+const GLOBAL_HIT_COOLDOWN_SECONDS = 0.25;
+
+function distanceSqToCenterXZ(pos: Vec3, min: Vec3, max: Vec3): number {
+  const cx = (min.x + max.x) * 0.5;
+  const cz = (min.z + max.z) * 0.5;
+  const dx = pos.x - cx;
+  const dz = pos.z - cz;
+  return dx * dx + dz * dz;
+}
 
 function overlapsCapsule(
   pos: Vec3,
@@ -72,6 +82,7 @@ function overlapsCapsule(
 export class HazardSystem {
   private readonly definitions: ReadonlyArray<HazardDefinition>;
   private readonly cooldowns = new Map<string, number>();
+  private globalCooldown = 0;
   private elapsed = 0;
 
   constructor(definitions: ReadonlyArray<HazardDefinition>) {
@@ -85,6 +96,7 @@ export class HazardSystem {
   ): HazardStepResult {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.elapsed += safeDt;
+    this.globalCooldown = Math.max(0, this.globalCooldown - safeDt);
 
     for (const [id, remaining] of this.cooldowns) {
       const next = remaining - safeDt;
@@ -93,7 +105,8 @@ export class HazardSystem {
     }
 
     const states: HazardState[] = [];
-    let hit: HazardHit | null = null;
+    let winningDef: HazardDefinition | null = null;
+    let winningDistSq = Number.POSITIVE_INFINITY;
 
     for (const def of this.definitions) {
       const cycle = Math.max(def.cycleSeconds, 0.5);
@@ -124,20 +137,30 @@ export class HazardSystem {
       });
 
       if (
-        hit === null &&
+        this.globalCooldown <= 0 &&
         phase === 'active' &&
         !this.cooldowns.has(def.id) &&
         overlapsCapsule(playerPosition, def.min, def.max, capsule)
       ) {
-        this.cooldowns.set(def.id, HIT_COOLDOWN_SECONDS);
-        const dir = vec3Normalize(vec3(), def.pushDirection);
-        hit = {
-          hazardId: def.id,
-          kind: def.kind,
-          label: def.label,
-          pushVelocity: vec3(dir.x * def.pushSpeed, 0, dir.z * def.pushSpeed)
-        };
+        const distSq = distanceSqToCenterXZ(playerPosition, def.min, def.max);
+        if (distSq < winningDistSq) {
+          winningDistSq = distSq;
+          winningDef = def;
+        }
       }
+    }
+
+    let hit: HazardHit | null = null;
+    if (winningDef !== null) {
+      this.cooldowns.set(winningDef.id, HIT_COOLDOWN_SECONDS);
+      this.globalCooldown = GLOBAL_HIT_COOLDOWN_SECONDS;
+      const dir = vec3Normalize(vec3(), winningDef.pushDirection);
+      hit = {
+        hazardId: winningDef.id,
+        kind: winningDef.kind,
+        label: winningDef.label,
+        pushVelocity: vec3(dir.x * winningDef.pushSpeed, 0, dir.z * winningDef.pushSpeed)
+      };
     }
 
     return { states, hit };
@@ -145,6 +168,7 @@ export class HazardSystem {
 
   reset(): void {
     this.elapsed = 0;
+    this.globalCooldown = 0;
     this.cooldowns.clear();
   }
 }
