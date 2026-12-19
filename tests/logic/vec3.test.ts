@@ -118,6 +118,14 @@ describe('vec3 — normalise and distance', () => {
     expect(vec3DistanceSq(vec3(1, 1, 1), vec3(4, 5, 1))).toBe(9 + 16);
     expect(vec3Distance(vec3(1, 1, 1), vec3(4, 5, 1))).toBe(5);
   });
+
+  it('computes length and distance without intermediate squared overflow or underflow', () => {
+    expect(vec3Length(vec3(1e200, 0, 0))).toBe(1e200);
+    expect(vec3Length(vec3(0, 1e-200, 0))).toBe(1e-200);
+    expect(vec3Distance(vec3(1e200, 0, 0), vec3(0, 0, 0))).toBe(1e200);
+    expect(vec3Distance(vec3(0, 1e-200, 0), vec3(0, 0, 0))).toBe(1e-200);
+    expect(vec3Length(vec3(1.5e308, 1.5e308, 0))).toBe(Number.POSITIVE_INFINITY);
+  });
 });
 
 describe('vec3 — interpolation, clamp, and guards', () => {

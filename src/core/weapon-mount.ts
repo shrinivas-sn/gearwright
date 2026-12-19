@@ -95,8 +95,8 @@ export function resolveWeaponMount(
   let dx = finite(aim.target.x) - finite(aim.eye.x);
   let dy = finite(aim.target.y) - finite(aim.eye.y);
   let dz = finite(aim.target.z) - finite(aim.eye.z);
-  let length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (!(length > 1e-6)) {
+  let length = Math.hypot(dx, dy, dz);
+  if (!(length > 1e-6) || !Number.isFinite(length)) {
     dx = -Math.sin(yaw);
     dy = 0;
     dz = -Math.cos(yaw);
@@ -139,8 +139,8 @@ export function resolveWeaponMount(
   let ax = aimX - out.muzzle.x;
   let ay = aimY - out.muzzle.y;
   let az = aimZ - out.muzzle.z;
-  const aimLength = Math.sqrt(ax * ax + ay * ay + az * az);
-  if (!(aimLength > 1e-6)) {
+  const aimLength = Math.hypot(ax, ay, az);
+  if (!(aimLength > 1e-6) || !Number.isFinite(aimLength)) {
     ax = dx;
     ay = dy;
     az = dz;

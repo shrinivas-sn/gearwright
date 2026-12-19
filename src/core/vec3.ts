@@ -80,7 +80,7 @@ export function vec3LengthSq(a: Vec3): number {
 }
 
 export function vec3Length(a: Vec3): number {
-  return Math.sqrt(vec3LengthSq(a));
+  return Math.hypot(a.x, a.y, a.z);
 }
 
 /** Normalises `a` into `out`. Zero-length, non-finite, or extreme subnormal input yields the zero vector (never NaN). */
@@ -113,7 +113,7 @@ export function vec3DistanceSq(a: Vec3, b: Vec3): number {
 }
 
 export function vec3Distance(a: Vec3, b: Vec3): number {
-  return Math.sqrt(vec3DistanceSq(a, b));
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 export function vec3Lerp(out: Vec3, a: Vec3, b: Vec3, t: number): Vec3 {

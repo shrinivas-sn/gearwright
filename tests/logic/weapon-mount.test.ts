@@ -122,4 +122,43 @@ describe('resolveWeaponMount — the gun is a function of stance and aim, never 
     // Facing +X (yaw π/2): the fallback aim is (-sin(yaw), 0, -cos(yaw)) = left of the body.
     expect(out.aimDirection.x).toBeLessThan(-0.9999);
   });
+
+  it('handles huge finite aim lines and overflowing spans without NaN or zero vectors', () => {
+    const huge = resolveWeaponMount(
+      { eye: { x: 0, y: 1.6, z: 0 }, target: { x: 1e200, y: 1.6, z: 0 } },
+      STANDING,
+      createWeaponMount()
+    );
+    expect(huge.muzzle.x).toBeCloseTo(WEAPON_MUZZLE_LEAD, 6);
+    const wantedX = AIM_CONVERGENCE_M - WEAPON_MUZZLE_LEAD;
+    const wantedY = 1.6 - WEAPON_SHOULDER_HEIGHT;
+    const wantedZ = -WEAPON_SIDE_OFFSET;
+    const wantedLength = Math.hypot(wantedX, wantedY, wantedZ);
+    expect(huge.aimDirection.x).toBeCloseTo(wantedX / wantedLength, 6);
+    expect(huge.aimDirection.y).toBeCloseTo(wantedY / wantedLength, 6);
+    expect(huge.aimDirection.z).toBeCloseTo(wantedZ / wantedLength, 6);
+
+    const overflow = resolveWeaponMount(
+      { eye: { x: -1.5e308, y: 1.6, z: 0 }, target: { x: 1.5e308, y: 1.6, z: 0 } },
+      { ...STANDING, facingYaw: Math.PI / 2 },
+      createWeaponMount()
+    );
+    expect(Number.isFinite(overflow.muzzle.x)).toBe(true);
+    expect(Number.isFinite(overflow.aimDirection.x)).toBe(true);
+    expect(overflow.aimDirection.x).toBeLessThan(-0.9999);
+
+    const hugeConvergence = resolveWeaponMount(
+      { eye: { x: 1e200, y: 1.6, z: 0 }, target: { x: 1e200, y: 1.6, z: -1e200 } },
+      STANDING,
+      createWeaponMount()
+    );
+    expect(Number.isFinite(hugeConvergence.aimDirection.x)).toBe(true);
+    expect(Number.isFinite(hugeConvergence.aimDirection.y)).toBe(true);
+    expect(Number.isFinite(hugeConvergence.aimDirection.z)).toBe(true);
+    expect(Math.hypot(
+      hugeConvergence.aimDirection.x,
+      hugeConvergence.aimDirection.y,
+      hugeConvergence.aimDirection.z
+    )).toBeCloseTo(1, 6);
+  });
 });

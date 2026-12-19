@@ -322,6 +322,29 @@ describe('solveArmAim — two-bone hand placement', () => {
     expect(hand[1]).toBeCloseTo(1.8, 6);
     expect(hand[2]).toBeCloseTo(0, 6);
   });
+
+  it('handles huge finite targets without squared overflow and rejects overflowing hypot distances', () => {
+    const shoulder = { x: 0.23, y: 1.46, z: 0 };
+    const far = solveArmAim(shoulder, { x: 1e200, y: 1.46, z: 0 }, upper, fore, aim());
+    expect(far).not.toBeNull();
+    if (far !== null) {
+      expect(far.upperX).toBeGreaterThan(0.99);
+      expect(Number.isFinite(far.upperY)).toBe(true);
+      expect(Number.isFinite(far.upperZ)).toBe(true);
+      expect(Math.hypot(far.upperX, far.upperY, far.upperZ)).toBeCloseTo(1, 6);
+    }
+
+    const farMax = solveArmAim(shoulder, { x: 1.5e308, y: 1.46, z: 0 }, upper, fore, aim());
+    expect(farMax).not.toBeNull();
+    if (farMax !== null) {
+      expect(farMax.upperX).toBeGreaterThan(0.99);
+      expect(Number.isFinite(farMax.upperY)).toBe(true);
+      expect(Number.isFinite(farMax.upperZ)).toBe(true);
+    }
+
+    const overflow = solveArmAim(shoulder, { x: 1.5e308, y: 1.5e308, z: 0 }, upper, fore, aim());
+    expect(overflow).toBeNull();
+  });
 });
 
 describe('solveLegAim — two-bone foot planting', () => {

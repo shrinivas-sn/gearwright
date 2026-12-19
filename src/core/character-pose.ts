@@ -369,33 +369,28 @@ function solveTwoBone(
   const b = sanitise(lowerLength, 0);
   if (!(a > 0) || !(b > 0)) return false;
 
-  let dx = target.x - root.x;
-  let dy = target.y - root.y;
-  let dz = target.z - root.z;
-  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (!(distance > 1e-4)) return false;
+  const dx = target.x - root.x;
+  const dy = target.y - root.y;
+  const dz = target.z - root.z;
+  const distance = Math.hypot(dx, dy, dz);
+  if (!(distance > 1e-4) || !Number.isFinite(distance)) return false;
 
   // Out of reach: aim straight at it with a straight joint (clamping the *distance*, not the
   // direction, keeps the limb pointing at the target instead of snapping to a limit).
   const maxReach = a + b - 1e-3;
   const minReach = Math.abs(a - b) + 1e-3;
   const d = Math.min(Math.max(distance, minReach), maxReach);
-  const scale = d / distance;
-  dx *= scale;
-  dy *= scale;
-  dz *= scale;
-
-  const dirX = dx / d;
-  const dirY = dy / d;
-  const dirZ = dz / d;
+  const dirX = dx / distance;
+  const dirY = dy / distance;
+  const dirZ = dz / distance;
 
   let axisX: number;
   let axisZ: number;
   if (mode === 'arm') {
     axisX = -dirZ;
     axisZ = dirX;
-    const axisLength = Math.sqrt(axisX * axisX + axisZ * axisZ);
-    if (axisLength < 1e-4) {
+    const axisLength = Math.hypot(axisX, axisZ);
+    if (axisLength < 1e-4 || !Number.isFinite(axisLength)) {
       // Aiming straight up or down: any horizontal axis works, pick the player's right.
       axisX = 1;
       axisZ = 0;
