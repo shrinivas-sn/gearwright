@@ -6,6 +6,11 @@
 
 ## Shipped state
 
+- **19/12/2026 Range target & Branch B hazard placement fix (`v0.1.3`):**
+  - **Root cause (spatial audit):** `SHIPPED_RANGE_TARGETS` (`src/data/targets.ts`) sat at `z = 1.8` — inside Branch A (Pressure Gallery), hidden behind the `z = 8.0–8.5` partition wall instead of in Crucible Hall. Meanwhile `hazard/steam-jet-b` (`src/data/hazards.ts`) sat at `x: [5.5, 6.9], z: [21.6, 22.8]`, overlapping B2's governor plinth collider (`x: [5.1, 6.1], z: [22.5, 23.5]`) and crowding B2's loose parts `valve-b2` / `shutoff-b2`.
+  - **Fix (`src/data/targets.ts`, `src/data/hazards.ts`):** Moved all three range targets into Crucible Hall's south-east bay (`z = 10.2`, 1.7 m north of the partition wall so it acts as a natural backstop and matches the target recoil tilt toward `-Z`). Moved `hazard/steam-jet-b` into Branch B's open east-center bay (`x: [5.5, 6.9], z: [26.4, 27.6]`), clear of B1, B2, B3, BM-2, and walls, with knockback ending in open aisle space.
+  - **Tests:** Added boundary guard `tests/boundary/world-placement.test.ts` (confirmed red on both bugs before editing) verifying every shipped range target sits inside Crucible Hall clear of colliders/parts/sockets and every shipped hazard sits in clear branch floor space with an unobstructed knockback destination.
+  - **Verification (19/12/2026):** `tsc --noEmit` clean · **Tests** **73 files / 904 tests** passing · **Build** clean (`index-CbHd8uyl.js` 337.34 kB / gzip 97.29 kB, `three-BwjwNJ94.js` 624.62 kB / gzip 158.35 kB) · live Chrome `boot --production`, `guns --production`, and `branch` (full A→B→C, `hubStage: 3`, 3/3 clues) all `problems: []`.
 - **19/12/2026 Branch C decoy jam verification (`v0.1.2`):**
   - **Extended live Chrome `decoy` scenario (`scripts/browser-check.mjs`):** Added step 5 (`shutoff-c3` → `socket-c3-route-a`) and step 6 (`shutoff-cm3` → `socket-cm3-feed`) before the fresh-save gate check (now step 7). Verifies both machines report `jammed`, `outputs: []`, `warnings: ["blocked-path"]`, their authored refusal reason codes (`c3/no-jam`, `c3/cast-route` without blaming `c3/no-overpressure`; `cm3/no-jam`, `cm3/structure-feed`, `cm3/feed-up`), and focused HUD objective titles (`Slag Run`, `Great Crucible`).
   - **Tests:** Added boundary guard `tests/boundary/decoy-coverage.test.ts` (confirmed red before implementation) and expanded `tests/logic/branch-c-crucible.test.ts` with 3 missing decoy tests (`shutoff-c3` alone jamming C3 without blaming the ceiling, `shutoff-cm3` jamming CM-3 on feed, and `plate-cm3` leaving CM-3 drive uncoupled).
@@ -189,7 +194,7 @@ arithmetic correction. Open product question unchanged: what the next upgrade *d
 3. **The next upgrade increment (§28)** — the forge now consumes materials; what the next upgrade
    *does* in gameplay terms is the next product question.
 4. **Completed in `v0.1.2`** — C3 & CM-3 live decoy scenarios now run inside `scripts/browser-check.mjs` (`decoy`), guarded by `tests/boundary/decoy-coverage.test.ts` and logic tests in `tests/logic/branch-c-crucible.test.ts`.
-5. **Quick Index / `upgrade/rotate` live check & next content pass:** Add a live browser-check assertion for `upgrade/rotate` alongside `upgrade/reach` and `upgrade/load` in `forge`, and verify `hazard` knockback + `range` target hit feedback in a dedicated live browser check scenario.
+5. **Quick Index / `upgrade/rotate`, `hazard` & `range` live browser check:** With range targets and Branch B's steam-jet hazard now placed cleanly (`v0.1.3`), add live browser-check assertions for `upgrade/rotate` (in `forge`) plus a dedicated scenario verifying `hazard` knockback and `range` target hit feedback end to end.
 
 **Limits:** the harness's route planner takes every door as open, so it is a *room* tool, never a
 gate check — gating is proven by the boot log and the access-gate suite. `crucible` stands the
