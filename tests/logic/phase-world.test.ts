@@ -789,6 +789,72 @@ describe('PhaseWorld — weapons pass (16/10/2026)', () => {
     expect(result.weapon).toBeNull();
     expect(world.weapons).toBeNull();
   });
+
+  it('publishes rotated carryables as oriented hit volumes so bullets respect yaw', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders(LAB_WORLD.colliders);
+    const barDef = {
+      id: 'def/test-long-bar',
+      kind: 'carryable' as const,
+      tags: [],
+      massClass: 'light' as const,
+      allowedAxes: ['y'] as const,
+      halfExtents: { x: 1.0, y: 0.5, z: 0.18 },
+      grabbable: true
+    };
+    const barCarryable = {
+      instanceId: 'part/long-bar',
+      definition: barDef,
+      spawn: { center: { x: 0, y: 0.5, z: -3 }, yaw: Math.PI / 2 }
+    };
+    const barInteractables = [
+      {
+        id: 'part/long-bar',
+        kind: 'loose' as const,
+        min: { x: -0.18, y: 0, z: -4.0 },
+        max: { x: 0.18, y: 1.0, z: -2.0 },
+        enabled: true,
+        verb: 'Grab',
+        contexts: ['Exploration' as const]
+      }
+    ];
+    const flatAr = WEAPON_DEFINITIONS.map((w) => ({
+      ...w,
+      bulletDrop: 0,
+      spread: { ...w.spread, base: 0, perShot: 0, move: 0 }
+    }));
+    const interaction = new InteractionSystem(physics, barInteractables);
+    const manipulation = new ManipulationSystem(physics, barCarryable, interaction);
+    const weapons = new WeaponSystem(physics, flatAr, ['weapon/ar-vanguard']);
+
+    let aimX = 0.6;
+    const world = new PhaseWorld({
+      input: new InputSystem(),
+      player: new PlayerController(physics, vec3(0, 0, 2)),
+      camera: new CameraRig(physics),
+      interaction,
+      manipulation,
+      weapons,
+      weaponMount: () => ({
+        muzzle: vec3(aimX, 0.5, 0),
+        aimDirection: vec3(0, 0, -1)
+      })
+    });
+
+    // Bar is rotated 90° so it runs along Z from -2.0 to -4.0 and is only x in [-0.18, 0.18].
+    // Shooting along x = 0.6 must miss cleanly (the old unrotated AABB covered x in [-1, 1]).
+    const sideShot = world.step(DT, neutralSample({ primaryPressed: true }));
+    expect(sideShot.weapon?.impacts.some((hit) => hit.hitId === 'part/long-bar')).toBe(false);
+
+    // Wait for cooldown then shoot straight down x = 0: must strike the near face at z = -2.0.
+    run(world, 6, neutralSample());
+    aimX = 0;
+    const centerShot = world.step(DT, neutralSample({ primaryPressed: true }));
+    const barHit = centerShot.weapon?.impacts.find((hit) => hit.hitId === 'part/long-bar');
+    expect(barHit).toBeDefined();
+    expect(barHit!.point.z).toBeCloseTo(-2.0, 2);
+    expect(barHit!.normal.z).toBeCloseTo(1, 5);
+  });
 });
 
 describe('PhaseWorld — §28 carry speed upgrade wiring', () => {

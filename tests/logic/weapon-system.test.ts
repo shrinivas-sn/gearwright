@@ -10,6 +10,7 @@ import {
   DEFAULT_WEAPON_TUNING,
   WeaponSystem,
   segmentBoxEntry,
+  segmentOrientedBoxEntry,
   type HitVolume,
   type WeaponStepInput,
   type WeaponTuning
@@ -188,6 +189,120 @@ describe('segmentBoxEntry — the pure segment/box test', () => {
   it('reports distance 0 for an origin already inside the box', () => {
     const hit = segmentBoxEntry(vec3(0, 0, -2.5), vec3(0, 0, -1), box, 10);
     expect(hit?.distance).toBe(0);
+  });
+});
+
+describe('segmentOrientedBoxEntry — yaw-rotated segment/box test', () => {
+  // Long bar: 2.0 m along local X, 1.0 m tall, 0.4 m thick along local Z.
+  const bar = {
+    center: vec3(0, 0, -3),
+    halfExtents: vec3(1.0, 0.5, 0.2),
+    yaw: Math.PI / 2
+  };
+
+  it('hits the true Z face of a 90-degree rotated bar and reports the outward world normal', () => {
+    const hit = segmentOrientedBoxEntry(vec3(0, 0, 0), vec3(0, 0, -1), bar, 10);
+    expect(hit).not.toBeNull();
+    // At yaw = pi/2, local +X (half 1.0) aligns with world -Z, so the near face is z = -2.0.
+    expect(hit!.distance).toBeCloseTo(2.0, 6);
+    expect(hit!.normal.x).toBeCloseTo(0, 6);
+    expect(hit!.normal.y).toBeCloseTo(0, 6);
+    expect(hit!.normal.z).toBeCloseTo(1, 6);
+  });
+
+  it('misses empty air outside the narrow sides of a 90-degree rotated bar', () => {
+    expect(segmentOrientedBoxEntry(vec3(0.6, 0, 0), vec3(0, 0, -1), bar, 10)).toBeNull();
+    expect(segmentOrientedBoxEntry(vec3(-0.6, 0, 0), vec3(0, 0, -1), bar, 10)).toBeNull();
+  });
+
+  it('misses the inflated AABB corner of a 45-degree rotated bar and rotates the hit normal', () => {
+    const diag = {
+      center: vec3(0, 0, -3),
+      halfExtents: vec3(1.0, 0.5, 0.15),
+      yaw: Math.PI / 4
+    };
+    // Inflated AABB spans |x| <= 0.813 and z in [-3.813, -2.187]. At x = 0.78 the ray enters
+    // the inflated AABB at z = -2.187 (distance 2.187), whereas the rotated bar is empty until
+    // z = -3.568 (distance 3.568). With maxDistance = 3.0 it must miss cleanly.
+    const inflatedAabb = { min: vec3(-0.813, -0.5, -3.813), max: vec3(0.813, 0.5, -2.187) };
+    expect(segmentBoxEntry(vec3(0.78, 0, 0), vec3(0, 0, -1), inflatedAabb, 3.0)).not.toBeNull();
+    expect(segmentOrientedBoxEntry(vec3(0.78, 0, 0), vec3(0, 0, -1), diag, 3.0)).toBeNull();
+    // Longer ray does reach the diagonal +Z face near the far tip.
+    const cornerHit = segmentOrientedBoxEntry(vec3(0.78, 0, 0), vec3(0, 0, -1), diag, 10);
+    expect(cornerHit).not.toBeNull();
+    expect(cornerHit!.distance).toBeGreaterThan(3.5);
+
+    // Shooting the centre strikes the near +Z local face whose world normal is (sin pi/4, 0, cos pi/4).
+    const hit = segmentOrientedBoxEntry(vec3(0, 0, 0), vec3(0, 0, -1), diag, 10);
+    expect(hit).not.toBeNull();
+    expect(hit!.normal.x).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(hit!.normal.y).toBeCloseTo(0, 6);
+    expect(hit!.normal.z).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(Math.hypot(hit!.normal.x, hit!.normal.y, hit!.normal.z)).toBeCloseTo(1, 6);
+  });
+
+  it('stops a WeaponSystem bullet against HitVolume.obb instead of its unrotated AABB', () => {
+    const { system, physics } = makeSystem({
+      loadout: [AR.id],
+      tuning: { poolSize: 8 }
+    });
+    const flatAr: WeaponDefinition = {
+      ...AR,
+      id: 'test/flat-obb',
+      bulletDrop: 0,
+      spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+    };
+    const obbPhysics = new FakePhysics();
+    obbPhysics.planeZ = -40;
+    const obbSystem = new WeaponSystem(obbPhysics, [flatAr], [flatAr.id]);
+    physics.planeZ = -40;
+
+    // A narrow bar centred at z = -3, yawed 45° so its inflated AABB spans x in [-0.85, 0.85]
+    // and z in [-3.85, -2.15]. At x = 0.75 the bar lies behind z = -3.45, so a wall at z = -3.0
+    // intercepts the shot before the real bar (an AABB test would falsely hit the part at -2.15).
+    const rotatedPart: HitVolume = {
+      id: 'pipe-rotated',
+      kind: 'part',
+      min: vec3(-0.85, 0.5, -3.85),
+      max: vec3(0.85, 1.5, -2.15),
+      obb: {
+        center: vec3(0, 1.0, -3.0),
+        halfExtents: vec3(1.0, 0.5, 0.2),
+        yaw: Math.PI / 4
+      }
+    };
+
+    const wallPhysics = new FakePhysics();
+    wallPhysics.planeZ = -3.0;
+    const missSystem = new WeaponSystem(wallPhysics, [flatAr], [flatAr.id]);
+    const miss = missSystem.step(
+      DT,
+      input({
+        firePressed: true,
+        muzzle: vec3(0.75, 1.0, 0),
+        aimDirection: vec3(0, 0, -1),
+        hitVolumes: [rotatedPart]
+      })
+    );
+    expect(miss.impacts).toHaveLength(1);
+    expect(miss.impacts[0]?.hitKind).toBe('world');
+    expect(miss.impacts[0]?.point.z).toBeCloseTo(-3.0, 3);
+
+    const hit = obbSystem.step(
+      DT,
+      input({
+        firePressed: true,
+        muzzle: vec3(0, 1.0, 0),
+        aimDirection: vec3(0, 0, -1),
+        hitVolumes: [rotatedPart]
+      })
+    );
+    expect(hit.impacts).toHaveLength(1);
+    expect(hit.impacts[0]?.hitId).toBe('pipe-rotated');
+    expect(hit.impacts[0]?.normal.x).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(hit.impacts[0]?.normal.z).toBeCloseTo(Math.SQRT1_2, 5);
+    // Keep unused variable referenced cleanly.
+    expect(system.liveBullets).toBe(0);
   });
 });
 

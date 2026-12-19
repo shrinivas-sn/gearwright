@@ -57,6 +57,15 @@ import {
 } from '../data/weapons.ts';
 
 /**
+ * Yaw-rotated box data matching `src/core/geometry.ts` (Three.js `rotation.y = yaw`).
+ */
+export interface HitVolumeObb {
+  readonly center: Vec3;
+  readonly halfExtents: Vec3;
+  readonly yaw: number;
+}
+
+/**
  * A volume a bullet can strike that the physics port's static ray cannot name: a loose part
  * (owned by the manipulation layer) or a range target (owned by the level). The caller
  * resolves ids to world boxes; this system only tests and reports.
@@ -66,6 +75,8 @@ export interface HitVolume {
   readonly kind: 'part' | 'target';
   readonly min: Vec3;
   readonly max: Vec3;
+  /** Optional yaw-rotated footprint; when set, bullets test the true OBB instead of `min`/`max`. */
+  readonly obb?: HitVolumeObb;
 }
 
 export interface WeaponStepInput {
@@ -251,6 +262,12 @@ export interface BoxEntry {
   readonly axis: 'x' | 'y' | 'z';
   /** +1 when the face points along the axis, −1 against it. */
   readonly sign: number;
+}
+
+/** Result of a segment/oriented-box entry test: metres along the segment and world outward normal. */
+export interface OrientedBoxEntry {
+  readonly distance: number;
+  readonly normal: Vec3;
 }
 
 const EMPTY_SHOTS: ReadonlyArray<WeaponShot> = [];
@@ -750,6 +767,20 @@ export class WeaponSystem {
       //    test is parametric, so it is handed the *unit* sweep: its answers are then metres,
       //    the same units as the world hit above and the impact point below.
       for (const volume of volumes) {
+        if (volume.obb !== undefined) {
+          const hit = segmentOrientedBoxEntry(
+            bullet.position,
+            this.scratchUnitSegment,
+            volume.obb,
+            bestDistance
+          );
+          if (hit === null) continue;
+          bestDistance = hit.distance;
+          bestVolume = volume;
+          vec3Set(this.scratchNormal, hit.normal.x, hit.normal.y, hit.normal.z);
+          bestNormal = this.scratchNormal;
+          continue;
+        }
         const hit = segmentBoxEntry(bullet.position, this.scratchUnitSegment, volume, bestDistance);
         if (hit === null) continue;
         bestDistance = hit.distance;
@@ -891,4 +922,56 @@ export function segmentBoxEntry(
   // Starting inside the box: there is no crossed face, so the answer takes the entry face
   // the slabs agree on (or a stable default) rather than inventing a normal.
   return { distance: Math.max(0, enter), axis, sign: enter === 0 ? 1 : sign };
+}
+
+/** Reused input scratch for `segmentOrientedBoxEntry` (never returned or aliased). */
+const OBB_LOCAL_ORIGIN = vec3();
+const OBB_LOCAL_SEGMENT = vec3();
+const OBB_LOCAL_BOX = { min: vec3(), max: vec3() };
+
+/**
+ * Segment vs yaw-rotated box entry test. Transforms the segment into the box's local
+ * frame (inverse of Three.js `rotation.y = yaw`, matching `src/core/geometry.ts`),
+ * delegates to `segmentBoxEntry`, and rotates the hit face normal back to world space.
+ * Pass a unit-length `segment` to read `distance` as metres.
+ */
+export function segmentOrientedBoxEntry(
+  origin: Vec3,
+  segment: Vec3,
+  obb: HitVolumeObb,
+  maxDistance: number
+): OrientedBoxEntry | null {
+  const dx = origin.x - obb.center.x;
+  const dy = origin.y - obb.center.y;
+  const dz = origin.z - obb.center.z;
+  const cos = Math.cos(obb.yaw);
+  const sin = Math.sin(obb.yaw);
+
+  // World -> local: lx = dx·cos − dz·sin, lz = dx·sin + dz·cos.
+  OBB_LOCAL_ORIGIN.x = dx * cos - dz * sin;
+  OBB_LOCAL_ORIGIN.y = dy;
+  OBB_LOCAL_ORIGIN.z = dx * sin + dz * cos;
+  OBB_LOCAL_SEGMENT.x = segment.x * cos - segment.z * sin;
+  OBB_LOCAL_SEGMENT.y = segment.y;
+  OBB_LOCAL_SEGMENT.z = segment.x * sin + segment.z * cos;
+
+  OBB_LOCAL_BOX.min.x = -obb.halfExtents.x;
+  OBB_LOCAL_BOX.min.y = -obb.halfExtents.y;
+  OBB_LOCAL_BOX.min.z = -obb.halfExtents.z;
+  OBB_LOCAL_BOX.max.x = obb.halfExtents.x;
+  OBB_LOCAL_BOX.max.y = obb.halfExtents.y;
+  OBB_LOCAL_BOX.max.z = obb.halfExtents.z;
+
+  const hit = segmentBoxEntry(OBB_LOCAL_ORIGIN, OBB_LOCAL_SEGMENT, OBB_LOCAL_BOX, maxDistance);
+  if (hit === null) return null;
+
+  // Local -> world normal: x maps to (cos, 0, -sin), z maps to (sin, 0, cos).
+  const sign = hit.sign;
+  const normal =
+    hit.axis === 'x'
+      ? vec3(sign * cos, 0, -sign * sin)
+      : hit.axis === 'y'
+        ? vec3(0, sign, 0)
+        : vec3(sign * sin, 0, sign * cos);
+  return { distance: hit.distance, normal };
 }

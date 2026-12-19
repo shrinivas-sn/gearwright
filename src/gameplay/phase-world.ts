@@ -9,6 +9,7 @@
  * by adding one field rather than rewriting the wiring.
  */
 
+import { rotatedHalfExtents } from '../core/geometry.ts';
 import { vec3, vec3Normalize, vec3Sub, type Vec3 } from '../core/vec3.ts';
 import { InputSystem, type ActionState, type RawInputSample } from './input-system.ts';
 import { PlayerController, type PlayerDynamicState } from './player-controller.ts';
@@ -56,6 +57,11 @@ interface PartVolume {
   readonly kind: 'part';
   readonly min: Vec3;
   readonly max: Vec3;
+  readonly obb: {
+    readonly center: Vec3;
+    readonly halfExtents: Vec3;
+    yaw: number;
+  };
 }
 
 /** Chest height of the fallback muzzle above the player's feet (crouched, then standing). */
@@ -164,6 +170,7 @@ export class PhaseWorld {
   private readonly partVolumes = new Map<string, PartVolume>();
   private readonly partVolumeList: PartVolume[] = [];
   private readonly hitVolumeList: HitVolume[] = [];
+  private readonly scratchHalfExtents = vec3();
   /** Fallback mount scratch (used only when no `weaponMount` is composed). */
   private readonly fallbackMuzzle = vec3();
   private readonly fallbackAim = vec3();
@@ -426,19 +433,32 @@ export class PhaseWorld {
           id: part.id,
           kind: 'part',
           min: vec3(),
-          max: vec3()
+          max: vec3(),
+          obb: {
+            center: vec3(),
+            halfExtents: vec3(),
+            yaw: 0
+          }
         };
         this.partVolumes.set(part.id, volume);
       }
-      // Authored half extents, so the box follows the part without a second geometry source.
-      // A yawed part is covered by its axis-aligned box, which is the approximation a bullet
-      // can be given without asking the port a question it deliberately does not answer.
-      volume.min.x = part.center.x - part.halfExtents.x;
-      volume.min.y = part.center.y - part.halfExtents.y;
-      volume.min.z = part.center.z - part.halfExtents.z;
-      volume.max.x = part.center.x + part.halfExtents.x;
-      volume.max.y = part.center.y + part.halfExtents.y;
-      volume.max.z = part.center.z + part.halfExtents.z;
+      // Authored half extents + live yaw: `min`/`max` hold the rotated bounding box and
+      // `obb` carries the true oriented box so bullets never clip empty corners or pass
+      // through a turned part's ends.
+      rotatedHalfExtents(part.halfExtents, part.yaw, this.scratchHalfExtents);
+      volume.min.x = part.center.x - this.scratchHalfExtents.x;
+      volume.min.y = part.center.y - this.scratchHalfExtents.y;
+      volume.min.z = part.center.z - this.scratchHalfExtents.z;
+      volume.max.x = part.center.x + this.scratchHalfExtents.x;
+      volume.max.y = part.center.y + this.scratchHalfExtents.y;
+      volume.max.z = part.center.z + this.scratchHalfExtents.z;
+      volume.obb.center.x = part.center.x;
+      volume.obb.center.y = part.center.y;
+      volume.obb.center.z = part.center.z;
+      volume.obb.halfExtents.x = part.halfExtents.x;
+      volume.obb.halfExtents.y = part.halfExtents.y;
+      volume.obb.halfExtents.z = part.halfExtents.z;
+      volume.obb.yaw = part.yaw;
       this.partVolumeList.push(volume);
     }
     return this.partVolumeList;
