@@ -144,6 +144,16 @@ describe('InputSystem — look clamping (EC-BRN-06)', () => {
     const input = new InputSystem({ bindings: { maxLookDeltaPerStep: 5 } });
     expect(input.sample(neutralSample({ lookDeltaX: 50 })).lookDeltaX).toBe(5);
   });
+
+  it('falls back to the default cap when maxLookDeltaPerStep is non-finite or non-positive', () => {
+    for (const badCap of [Number.NaN, Number.POSITIVE_INFINITY, 0, -5]) {
+      const input = new InputSystem({ bindings: { maxLookDeltaPerStep: badCap } });
+      expect(input.bindingSnapshot.maxLookDeltaPerStep).toBe(DEFAULT_BINDINGS.maxLookDeltaPerStep);
+      const actions = input.sample(neutralSample({ lookDeltaX: 12, lookDeltaY: -8 }));
+      expect(actions.lookDeltaX).toBe(12);
+      expect(actions.lookDeltaY).toBe(-8);
+    }
+  });
 });
 
 describe('InputSystem — context routing', () => {

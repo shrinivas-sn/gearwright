@@ -533,4 +533,57 @@ describe('PlayerController — extreme and non-finite movement intent', () => {
     expect(Number.isFinite(physics.lastDisplacement.x)).toBe(true);
     expect(nan.velocity.x).toBeLessThan(inf.velocity.x);
   });
+
+  it('ignores non-finite nudge, teleport, and setSpawn coordinates', () => {
+    const physics = new FakePhysics();
+    const controller = new PlayerController(physics, vec3(1, 0, 2));
+    controller.step(DT, NEUTRAL);
+    const beforeCalls = physics.calls;
+    const beforePos = controller.snapshot().position;
+
+    controller.nudge(vec3(Number.NaN, 0, 0));
+    controller.nudge(vec3(0, 0, Number.POSITIVE_INFINITY));
+    expect(physics.calls).toBe(beforeCalls);
+    expect(controller.snapshot().position).toEqual(beforePos);
+
+    controller.teleport(vec3(Number.NaN, 5, 0));
+    expect(controller.snapshot().position).toEqual(beforePos);
+    expect(controller.snapshot().groundY).toBe(beforePos.y);
+
+    controller.setSpawn(vec3(Number.POSITIVE_INFINITY, 0, 0));
+    // Force sanitizer fallback via a poisoned physics response.
+    physics.moveAndSlide = (_feet, _disp, _spec, out) => {
+      out.x = Number.NaN;
+      out.y = Number.NaN;
+      out.z = Number.NaN;
+      return { position: out, hitWall: false, hitHead: false, supported: true, groundY: 0 };
+    };
+    const recovered = controller.step(DT, NEUTRAL);
+    expect(recovered.position).toEqual({ x: 1, y: 0, z: 2 });
+  });
+
+  it('clears jump buffer, coyote time, and cooldown across teleport', () => {
+    const physics = new FakePhysics();
+    physics.supported = false;
+    const controller = new PlayerController(physics, vec3(0, 10, 0));
+
+    // Fall past coyote window and seed a jump buffer while airborne.
+    run(controller, 30, NEUTRAL);
+    controller.step(DT, { ...NEUTRAL, jump: true });
+
+    // Teleport to a fresh spawn floor: the stale buffer must not fire on landing.
+    // On the first step after teleport, velocity starts at 0 so gravity alone yields -g*dt.
+    controller.teleport(vec3(5, 0, 5));
+    physics.supported = true;
+    const landed = controller.step(DT, NEUTRAL);
+    expect(landed.grounded).toBe(true);
+    expect(landed.velocity.y).toBeCloseTo(-DEFAULT_PLAYER_TUNING.gravity * DT, 6);
+
+    // Teleport onto a new spot and confirm no stale cooldown blocks a fresh grounded hop.
+    physics.supported = false;
+    controller.teleport(vec3(5, 10, 5));
+    physics.supported = true;
+    const hopped = controller.step(DT, { ...NEUTRAL, jump: true });
+    expect(hopped.velocity.y).toBeCloseTo(DEFAULT_PLAYER_TUNING.jumpSpeed, 5);
+  });
 });

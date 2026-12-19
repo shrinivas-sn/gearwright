@@ -166,7 +166,12 @@ export class InputSystem {
   private lookScaleY = 1;
 
   constructor(options: InputOptions = {}) {
-    this.bindings = { ...DEFAULT_BINDINGS, ...options.bindings };
+    const merged = { ...DEFAULT_BINDINGS, ...options.bindings };
+    const maxLookDeltaPerStep =
+      Number.isFinite(merged.maxLookDeltaPerStep) && merged.maxLookDeltaPerStep > 0
+        ? merged.maxLookDeltaPerStep
+        : DEFAULT_BINDINGS.maxLookDeltaPerStep;
+    this.bindings = { ...merged, maxLookDeltaPerStep };
     this.context = options.context ?? 'Exploration';
   }
 

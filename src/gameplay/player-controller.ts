@@ -327,6 +327,7 @@ export class PlayerController {
 
   /** Apply an external displacement (e.g. hazard pushback) through the physics capsule. */
   nudge(delta: Vec3): void {
+    if (!isFiniteVec3(delta)) return;
     const capsule = this.crouched ? this.tuning.crouchCapsule : this.tuning.capsule;
     this.physics.moveAndSlide(this.position, delta, capsule, this.resolved);
     vec3Sanitize(this.resolved, this.resolved, this.spawn);
@@ -337,12 +338,16 @@ export class PlayerController {
 
   /** Instantly relocate (spawn / checkpoint respawn); zeroes velocity. */
   teleport(position: Vec3): void {
+    if (!isFiniteVec3(position)) return;
     this.position.x = position.x;
     this.position.y = position.y;
     this.position.z = position.z;
     vec3Set(this.velocity, 0, 0, 0);
     this.grounded = false;
     this.groundY = position.y;
+    this.timeSinceGrounded = 0;
+    this.jumpBuffer = 0;
+    this.jumpCooldown = 0;
     // A respawn is a fresh stance: keeping a crouch across a teleport could strand the
     // player crouched in a tight spot they never crouched into.
     this.crouched = false;
@@ -357,6 +362,7 @@ export class PlayerController {
   }
 
   setSpawn(position: Vec3): void {
+    if (!isFiniteVec3(position)) return;
     this.spawn = vec3(position.x, position.y, position.z);
   }
 
@@ -372,6 +378,10 @@ export class PlayerController {
       walkSpeed: this.tuning.walkSpeed
     };
   }
+}
+
+function isFiniteVec3(v: Vec3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }
 
 /** Speed multiplier sanitizer: absent or malformed input means "full speed". */

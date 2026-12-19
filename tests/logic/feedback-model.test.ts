@@ -141,4 +141,20 @@ describe('FeedbackModel — §32.1 translation and dedupe', () => {
       { kind: 'objective-changed', puzzleId: 'P1', reasonCode: 'p1/output-turning' }
     ]);
   });
+
+  it('copies reasonCodes so in-place caller mutation cannot hide objective changes', () => {
+    const model = new FeedbackModel();
+    const mutableReasons = ['p1/drive-through-gear', 'p1/output-turning'];
+
+    expect(
+      model.step({ puzzles: [puzzleUpdate({ reasonCodes: mutableReasons })] }).map((i) => i.kind)
+    ).toEqual(['puzzle-stage', 'objective-changed']);
+
+    // Mutate the same array reference in place as a reused buffer would.
+    mutableReasons.splice(0, 1);
+
+    expect(model.step({ puzzles: [puzzleUpdate({ reasonCodes: mutableReasons })] })).toEqual([
+      { kind: 'objective-changed', puzzleId: 'P1', reasonCode: 'p1/output-turning' }
+    ]);
+  });
 });

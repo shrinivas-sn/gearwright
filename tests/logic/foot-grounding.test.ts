@@ -117,4 +117,38 @@ describe('FootGrounding — where the ground is under each foot', () => {
     flat.step(vec3(0, 0, 0), 0);
     expect(flat.snapshot()).toEqual({ left: null, right: null });
   });
+
+  it('sanitises non-finite or negative tuning values', () => {
+    const physics = new ScriptedGround();
+    const grounding = new FootGrounding(physics, {
+      probeAbove: Number.NaN,
+      probeBelow: Number.NEGATIVE_INFINITY,
+      minDrop: -1
+    });
+    physics.groundY = 0;
+    grounding.step(vec3(0, 0, 0), 0);
+    expect(grounding.snapshot()).toEqual({ left: 0, right: 0 });
+    expect(Number.isFinite(physics.origins[0]?.y)).toBe(true);
+    expect(physics.origins[0]?.y).toBeCloseTo(DEFAULT_FOOT_GROUNDING_TUNING.probeAbove, 9);
+  });
+
+  it('skips raycasts on non-finite pose/yaw and ignores non-finite hit heights', () => {
+    const physics = new ScriptedGround();
+    const grounding = new FootGrounding(physics);
+    grounding.step(vec3(0, 0, 0), 0);
+    expect(grounding.snapshot()).toEqual({ left: 0, right: 0 });
+
+    const callsBefore = physics.origins.length;
+    grounding.step(vec3(Number.NaN, 0, 0), 0);
+    expect(physics.origins.length).toBe(callsBefore);
+    expect(grounding.snapshot()).toEqual({ left: null, right: null });
+
+    grounding.step(vec3(0, 0, 0), Number.POSITIVE_INFINITY);
+    expect(physics.origins.length).toBe(callsBefore);
+    expect(grounding.snapshot()).toEqual({ left: null, right: null });
+
+    physics.groundY = Number.NEGATIVE_INFINITY;
+    grounding.step(vec3(0, 0, 0), 0);
+    expect(grounding.snapshot()).toEqual({ left: null, right: null });
+  });
 });

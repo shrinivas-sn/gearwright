@@ -46,13 +46,27 @@ export class FootGrounding {
 
   constructor(physics: PhysicsPort, tuning: Partial<FootGroundingTuning> = {}) {
     this.physics = physics;
-    const merged = { ...DEFAULT_FOOT_GROUNDING_TUNING, ...tuning };
+    const probeAbove = nonNegativeFinite(tuning.probeAbove, DEFAULT_FOOT_GROUNDING_TUNING.probeAbove);
+    const minDrop = nonNegativeFinite(tuning.minDrop, DEFAULT_FOOT_GROUNDING_TUNING.minDrop);
+    const rawBelow = nonNegativeFinite(tuning.probeBelow, DEFAULT_FOOT_GROUNDING_TUNING.probeBelow);
     // A probe that starts below its own drop floor can never report anything.
-    this.tuning = { ...merged, probeBelow: Math.max(merged.probeBelow, merged.minDrop) };
+    this.tuning = { probeAbove, minDrop, probeBelow: Math.max(rawBelow, minDrop) };
   }
 
   /** Ground height under each foot at `position` (feet) with `facingYaw`, or null for a void. */
   step(position: Vec3, facingYaw: number): void {
+    if (
+      !Number.isFinite(position.x) ||
+      !Number.isFinite(position.y) ||
+      !Number.isFinite(position.z) ||
+      !Number.isFinite(facingYaw)
+    ) {
+      this.left.y = null;
+      this.left.known = true;
+      this.right.y = null;
+      this.right.known = true;
+      return;
+    }
     const sin = Math.sin(facingYaw);
     const cos = Math.cos(facingYaw);
     for (const sample of FOOT_SAMPLES) {
@@ -65,10 +79,11 @@ export class FootGrounding {
       this.origin.y = originY;
       this.origin.z = worldZ;
       const hit = this.physics.castRay(this.origin, DOWN, this.tuning.probeAbove + this.tuning.probeBelow);
-      const drop = hit === null ? null : originY - hit.point.y;
+      const hitY = hit !== null && Number.isFinite(hit.point.y) ? hit.point.y : null;
+      const drop = hitY === null ? null : originY - hitY;
       // No hit (a void below) or a drop shallower than the foot's own depth (the surface it is
       // already standing on) both mean "nothing to plant on": the leg keeps its authored pose.
-      slot.y = hit !== null && drop !== null && drop >= this.tuning.minDrop ? hit.point.y : null;
+      slot.y = hitY !== null && drop !== null && drop >= this.tuning.minDrop ? hitY : null;
       slot.known = true;
     }
   }
@@ -85,4 +100,8 @@ export class FootGrounding {
   snapshot(): { readonly left: number | null; readonly right: number | null } {
     return { left: this.leftGroundY, right: this.rightGroundY };
   }
+}
+
+function nonNegativeFinite(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
 }

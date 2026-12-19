@@ -139,7 +139,7 @@ export class FeedbackModel {
       knownReasons.length !== nextReasons.length ||
       nextReasons.some((code, index) => knownReasons[index] !== code);
     if (changed) {
-      this.reasonCodes.set(puzzle.puzzleId, nextReasons);
+      this.reasonCodes.set(puzzle.puzzleId, [...nextReasons]);
       intents.push({
         kind: 'objective-changed',
         puzzleId: puzzle.puzzleId,
