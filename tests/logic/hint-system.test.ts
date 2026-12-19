@@ -8,7 +8,8 @@ import {
   HINT_LEVEL_DEFINITIONS,
   REASON_TEXT,
   conceptualHintFor,
-  reasonPlainText
+  reasonPlainText,
+  resolveRequirementText
 } from '../../src/data/hints.ts';
 import { P1_PUZZLE, PUZZLE_DEFINITIONS } from '../../src/data/puzzles/index.ts';
 import { MachineGraph } from '../../src/game-state/machine-graph.ts';
@@ -521,6 +522,34 @@ describe('hint data — §29.1 naming and the §33.1 vocabulary', () => {
       'This objective cannot be judged.'
     );
     expect(reasonPlainText('__proto__' as ValidationReason)).toBe(
+      'This objective cannot be judged.'
+    );
+  });
+
+  it('guards resolveRequirementText() against prototype keys and falls back cleanly', () => {
+    const objectiveText: Readonly<Record<string, string>> = {
+      'req-mesh': 'Seat the brass gear on the drive mesh.'
+    };
+
+    expect(resolveRequirementText(objectiveText, 'req-mesh')).toBe(
+      'Seat the brass gear on the drive mesh.'
+    );
+    expect(resolveRequirementText(objectiveText, 'safety/overpressure')).toBe(
+      REASON_TEXT['safety/overpressure']
+    );
+    expect(resolveRequirementText(undefined, 'output/unreached')).toBe(
+      REASON_TEXT['output/unreached']
+    );
+    expect(resolveRequirementText(objectiveText, 'toString')).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(resolveRequirementText(objectiveText, 'constructor')).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(resolveRequirementText(objectiveText, '__proto__')).toBe(
+      'This objective cannot be judged.'
+    );
+    expect(resolveRequirementText(objectiveText, 'hasOwnProperty')).toBe(
       'This objective cannot be judged.'
     );
   });

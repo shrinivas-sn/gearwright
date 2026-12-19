@@ -73,7 +73,7 @@ import { TitleScreen } from './presentation/title-screen.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
 import { loadSettings, saveSettings } from './adapters/settings-store.ts';
-import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, reasonPlainText } from './data/hints.ts';
+import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
 import { UpgradeSystem } from './game-state/upgrade-system.ts';
 import { UPGRADE_DEFINITIONS } from './data/upgrades.ts';
@@ -82,7 +82,6 @@ import { RangeSystem, type RangeTargetState } from './gameplay/range-system.ts';
 import { SHIPPED_HAZARDS } from './data/hazards.ts';
 import { SHIPPED_RANGE_HIT_VOLUMES, SHIPPED_RANGE_TARGETS } from './data/targets.ts';
 import { isCompatible } from './game-state/snap-rules.ts';
-import type { ValidationReason } from './game-state/validator.ts';
 import type { SocketDefinition } from './game-state/component-model.ts';
 import type { Vec3 } from './core/vec3.ts';
 import {
@@ -189,10 +188,7 @@ const OBJECTIVE_TEXT_BY_PUZZLE: ReadonlyMap<string, Readonly<Record<string, stri
  * so the objective line, the scanner's line and the debug overlay can never disagree.
  */
 function requirementText(puzzleId: string, requirementId: string): string {
-  return (
-    OBJECTIVE_TEXT_BY_PUZZLE.get(puzzleId)?.[requirementId] ??
-    reasonPlainText(requirementId as ValidationReason)
-  );
+  return resolveRequirementText(OBJECTIVE_TEXT_BY_PUZZLE.get(puzzleId), requirementId);
 }
 
 /**
@@ -484,7 +480,7 @@ function buildHudRenderer(deps: {
       const kind = top?.kind ?? machine.outputs[0]?.kind;
       if (kind === undefined) return null;
       return {
-        label: OUTPUT_KIND_LABEL[kind] ?? kind,
+        label: Object.hasOwn(OUTPUT_KIND_LABEL, kind) ? OUTPUT_KIND_LABEL[kind] ?? kind : kind,
         value: top?.value ?? 0,
         ceiling: machine.maxOutput ?? null,
         over: (derived?.warnings ?? []).includes('overpressure')
@@ -1295,8 +1291,10 @@ function boot(): void {
     const route: Vec3[] = [];
     for (const nodeId of reveal.route) {
       const separator = nodeId.indexOf(':');
-      const kind = nodeId.slice(0, separator) === 'component' ? 'component' : 'socket';
-      const point = scannerPointOf(kind, nodeId.slice(separator + 1));
+      if (separator < 0) continue;
+      const prefix = nodeId.slice(0, separator);
+      if (prefix !== 'component' && prefix !== 'socket') continue;
+      const point = scannerPointOf(prefix, nodeId.slice(separator + 1));
       if (point !== null) route.push(point.center);
     }
     return { text: requirementText(puzzle.puzzleId, reveal.requirementId), targets, route };
@@ -2122,6 +2120,7 @@ function boot(): void {
     window.clearTimeout(watchdogId);
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', handlePauseKey);
+    canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();
     unbindEvents();

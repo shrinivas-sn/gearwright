@@ -168,3 +168,20 @@ const UNKNOWN_REASON_TEXT = 'This objective cannot be judged.';
 export function reasonPlainText(reason: ValidationReason): string {
   return Object.hasOwn(REASON_TEXT, reason) ? REASON_TEXT[reason] : UNKNOWN_REASON_TEXT;
 }
+
+/**
+ * Plain-language text for one failed requirement id (§33.2 rule 1): prefers the
+ * puzzle's own authored `objectiveText` entry (guarded with `Object.hasOwn()` so
+ * prototype keys like `toString` or `__proto__` can never leak), then falls back to
+ * `reasonPlainText()`.
+ */
+export function resolveRequirementText(
+  objectiveText: Readonly<Record<string, string>> | undefined,
+  requirementId: string
+): string {
+  if (objectiveText !== undefined && Object.hasOwn(objectiveText, requirementId)) {
+    const text = objectiveText[requirementId];
+    if (text !== undefined) return text;
+  }
+  return reasonPlainText(requirementId as ValidationReason);
+}
