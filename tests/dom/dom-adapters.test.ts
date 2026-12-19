@@ -88,6 +88,100 @@ describe('PerfOverlay — debug tooling (ARCH §37)', () => {
     // Toggling after dispose must not throw (listener removed).
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3' }));
   });
+
+  it('sanitises updateIntervalMs, ignores non-finite nowMs, and guards disposed state', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    const overlay = new PerfOverlay(root, { visible: true, updateIntervalMs: Number.NaN });
+    overlay.update(buildOverlayData(10), Number.NaN);
+    expect(root.querySelector('.gw-debug-panel')?.innerHTML).toContain('(waiting for first frame)');
+
+    overlay.update(buildOverlayData(20), Number.POSITIVE_INFINITY);
+    expect(root.querySelector('.gw-debug-panel')?.innerHTML).toContain('(waiting for first frame)');
+
+    // Fallback interval (250 ms) must throttle updates even when NaN was passed.
+    overlay.update(buildOverlayData(40), 1000);
+    overlay.update(buildOverlayData(999), 1100);
+    expect(root.querySelector('.gw-debug-panel')?.innerHTML).toContain('draws 40');
+
+    // A non-finite timestamp after a valid write must not poison lastWriteMs.
+    overlay.update(buildOverlayData(777), Number.NaN);
+    overlay.update(buildOverlayData(888), Number.POSITIVE_INFINITY);
+    overlay.update(buildOverlayData(999), 1150);
+    expect(root.querySelector('.gw-debug-panel')?.innerHTML).toContain('draws 40');
+
+    overlay.update(buildOverlayData(55), 1300);
+    expect(root.querySelector('.gw-debug-panel')?.innerHTML).toContain('draws 55');
+
+    const panel = root.querySelector('.gw-debug-panel');
+    overlay.dispose();
+    overlay.dispose();
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(overlay.visible).toBe(false);
+    expect(overlay.toggle()).toBe(false);
+    expect(overlay.visible).toBe(false);
+
+    // Updating after dispose must not mutate the detached panel.
+    overlay.update(buildOverlayData(1234), 2000);
+    expect(panel?.innerHTML).toContain('draws 55');
+    expect(panel?.innerHTML).not.toContain('draws 1234');
+    removeSpy.mockRestore();
+  });
+
+  it('sanitises non-finite counts and escapes toggleKey before writing innerHTML', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const overlay = new PerfOverlay(root, {
+      visible: true,
+      toggleKey: '<img src=x onerror="alert(1)">',
+      updateIntervalMs: -50
+    });
+    const base = buildOverlayData(42);
+    overlay.update(
+      {
+        ...base,
+        perf: {
+          ...base.perf,
+          fps: Number.NaN,
+          avgFrameMs: Number.POSITIVE_INFINITY,
+          p95FrameMs: -1,
+          avgSteps: Number.NaN
+        },
+        loop: {
+          ...base.loop,
+          frames: Number.POSITIVE_INFINITY,
+          steps: -5,
+          droppedBacklog: Number.NaN
+        },
+        drawCalls: Number.NaN,
+        triangles: Number.POSITIVE_INFINITY,
+        lights: -3
+      },
+      1000
+    );
+
+    const panel = root.querySelector('.gw-debug-panel');
+    expect(panel?.querySelector('img')).toBeNull();
+    expect(panel?.innerHTML).toContain('&lt;img src=x onerror="alert(1)"&gt;');
+    expect(panel?.textContent).toContain('<img src=x onerror="alert(1)">');
+    expect(panel?.innerHTML).not.toContain('NaN');
+    expect(panel?.innerHTML).not.toContain('Infinity');
+    expect(panel?.innerHTML).toContain('0.0 fps');
+    expect(panel?.innerHTML).toContain('draws 0');
+    expect(panel?.innerHTML).toContain('tris 0');
+    expect(panel?.innerHTML).toContain('lights 0');
+
+    // Negative updateIntervalMs must fall back to 250 ms rather than bypassing throttling.
+    overlay.update(buildOverlayData(99), 1100);
+    expect(panel?.innerHTML).toContain('draws 0');
+    overlay.update(buildOverlayData(99), 1300);
+    expect(panel?.innerHTML).toContain('draws 99');
+
+    overlay.dispose();
+  });
 });
 
 describe('bindBrowserEvents — platform plumbing (EC-BRN-01/03/05/07)', () => {

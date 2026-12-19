@@ -28,20 +28,29 @@ export interface PerfOverlayOptions {
   readonly updateIntervalMs?: number;
 }
 
+const DEFAULT_UPDATE_INTERVAL_MS = 250;
+
 export class PerfOverlay {
   private readonly root: HTMLElement;
   private readonly panel: HTMLDivElement;
   private readonly toggleKey: string;
+  private readonly escapedToggleKey: string;
   private readonly updateIntervalMs: number;
 
   private isVisible: boolean;
+  private disposed = false;
   private lastWriteMs = Number.NEGATIVE_INFINITY;
   private lastText = '';
 
   constructor(root: HTMLElement, options: PerfOverlayOptions = {}) {
     this.root = root;
     this.toggleKey = options.toggleKey ?? 'F3';
-    this.updateIntervalMs = options.updateIntervalMs ?? 250;
+    this.escapedToggleKey = escapeHtml(this.toggleKey);
+    const rawInterval = options.updateIntervalMs;
+    this.updateIntervalMs =
+      rawInterval !== undefined && Number.isFinite(rawInterval) && rawInterval >= 0
+        ? rawInterval
+        : DEFAULT_UPDATE_INTERVAL_MS;
     this.isVisible = options.visible ?? true;
 
     this.panel = root.ownerDocument.createElement('div');
@@ -55,10 +64,11 @@ export class PerfOverlay {
   }
 
   get visible(): boolean {
-    return this.isVisible;
+    return !this.disposed && this.isVisible;
   }
 
   toggle(): boolean {
+    if (this.disposed) return false;
     this.isVisible = !this.isVisible;
     this.panel.style.display = this.isVisible ? 'block' : 'none';
     if (this.isVisible) {
@@ -68,7 +78,7 @@ export class PerfOverlay {
   }
 
   update(data: OverlayData, nowMs: number): void {
-    if (!this.isVisible) return;
+    if (this.disposed || !this.isVisible || !Number.isFinite(nowMs)) return;
     if (nowMs - this.lastWriteMs < this.updateIntervalMs) return;
     this.lastWriteMs = nowMs;
 
@@ -79,11 +89,15 @@ export class PerfOverlay {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.isVisible = false;
     this.root.ownerDocument.defaultView?.removeEventListener('keydown', this.handleKeyDown);
     this.panel.remove();
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (this.disposed) return;
     if (event.key === this.toggleKey) {
       this.toggle();
     }
@@ -91,17 +105,17 @@ export class PerfOverlay {
 
   private format(data: OverlayData): string {
     const { perf, loop, lifecycle, drawCalls, triangles, lights } = data;
-    const fps = perf.fps.toFixed(1);
-    const avg = perf.avgFrameMs.toFixed(2);
-    const p95 = perf.p95FrameMs.toFixed(2);
+    const fps = formatFixed(perf.fps, 1);
+    const avg = formatFixed(perf.avgFrameMs, 2);
+    const p95 = formatFixed(perf.p95FrameMs, 2);
 
     return [
-      `<strong>gearwright</strong>  ${lifecycle}`,
+      `<strong>gearwright</strong>  ${escapeHtml(lifecycle)}`,
       `${budge(perf.frameStatus, `${fps} fps`)}  avg ${avg} ms  p95 ${p95} ms`,
-      `steps/frame ${perf.avgSteps.toFixed(2)}  frames ${loop.frames}  steps ${loop.steps}`,
-      `backlog drops ${loop.droppedBacklog}`,
-      `${budge(perf.drawStatus, `draws ${drawCalls}`)}  ${budge(perf.triangleStatus, `tris ${formatCount(triangles)}`)}  ${budge(perf.lightStatus, `lights ${lights}`)}`,
-      `<span class="gw-debug-ok">${this.toggleKey}</span> toggle`
+      `steps/frame ${formatFixed(perf.avgSteps, 2)}  frames ${formatInt(loop.frames)}  steps ${formatInt(loop.steps)}`,
+      `backlog drops ${formatInt(loop.droppedBacklog)}`,
+      `${budge(perf.drawStatus, `draws ${formatInt(drawCalls)}`)}  ${budge(perf.triangleStatus, `tris ${formatCount(triangles)}`)}  ${budge(perf.lightStatus, `lights ${formatInt(lights)}`)}`,
+      `<span class="gw-debug-ok">${this.escapedToggleKey}</span> toggle`
     ].join('\n');
   }
 }
@@ -112,8 +126,27 @@ function budge(status: BudgetStatus, label: string): string {
   return `<span class="${cls}">${label} (${marker})</span>`;
 }
 
+function formatFixed(value: number, digits: number): string {
+  return (Number.isFinite(value) && value >= 0 ? value : 0).toFixed(digits);
+}
+
+function formatInt(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return '0';
+  return String(Math.round(value));
+}
+
 function formatCount(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return '0';
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
   return String(Math.round(value));
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
