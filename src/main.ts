@@ -1846,6 +1846,7 @@ function boot(): void {
     window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     inputSource.dispose();
     audio.dispose();
+    hud.dispose();
     titleScreen?.dispose();
     pauseOverlay.dispose();
     app.dispose();
@@ -2138,6 +2139,7 @@ function boot(): void {
     unbindEvents();
     releaseAudioGesture();
     audio.dispose();
+    hud.dispose();
     disarmPauseNewGame();
     titleScreen?.dispose();
     pauseOverlay.dispose();

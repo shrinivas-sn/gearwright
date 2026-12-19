@@ -757,4 +757,52 @@ describe('Hud — weapon boundary hardening', () => {
     expect(chips.map((chip) => chip.textContent)).toEqual(['1 Carbine', '2 Sledge', '3 Longshot']);
     root.remove();
   });
+
+  it('disposes cleanly: removes button listeners, detaches host, clears toasts, and ignores post-dispose calls', () => {
+    const { root, hud } = mountHud();
+    const hintButton = root.querySelector<HTMLButtonElement>('.gw-hud-hint-button');
+    const scannerButton = root.querySelector<HTMLButtonElement>('.gw-hud-scanner-button');
+    expect(hintButton).not.toBeNull();
+    expect(scannerButton).not.toBeNull();
+
+    const hintRemoveSpy = vi.spyOn(hintButton!, 'removeEventListener');
+    const scannerRemoveSpy = vi.spyOn(scannerButton!, 'removeEventListener');
+    const hintHandler = vi.fn();
+    const scannerHandler = vi.fn();
+    hud.onHintRequest(hintHandler);
+    hud.onScannerRequest(scannerHandler);
+    hud.render(makeSnapshot({ hint: { level: 0, levelName: 'Environmental cue', text: null, keyLabel: 'H', scannerState: 'ready', scannerText: null } }));
+    hud.toast('Active notice', 'info');
+
+    hud.dispose();
+    // Idempotent second call must not remove listeners twice or throw.
+    hud.dispose();
+
+    expect(hintRemoveSpy).toHaveBeenCalledTimes(1);
+    expect(hintRemoveSpy).toHaveBeenCalledWith('click', expect.any(Function));
+    expect(scannerRemoveSpy).toHaveBeenCalledTimes(1);
+    expect(scannerRemoveSpy).toHaveBeenCalledWith('click', expect.any(Function));
+    expect(root.querySelector('.gw-hud')).toBeNull();
+    expect(hud.lastSnapshot).toBeNull();
+
+    // Even if a retained button reference is clicked or new handlers/calls occur after dispose, nothing fires or mutates.
+    const lateHint = vi.fn();
+    const lateScanner = vi.fn();
+    hud.onHintRequest(lateHint);
+    hud.onScannerRequest(lateScanner);
+    hintButton!.click();
+    scannerButton!.click();
+    expect(hintHandler).not.toHaveBeenCalled();
+    expect(scannerHandler).not.toHaveBeenCalled();
+    expect(lateHint).not.toHaveBeenCalled();
+    expect(lateScanner).not.toHaveBeenCalled();
+
+    hud.render(makeSnapshot());
+    expect(hud.lastSnapshot).toBeNull();
+    hud.toast('After dispose', 'warn');
+    hud.update(1);
+    expect(root.querySelector('.gw-hud-toast')).toBeNull();
+
+    root.remove();
+  });
 });

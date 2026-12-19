@@ -556,6 +556,17 @@ export class Hud {
   private hintHandler: (() => void) | null = null;
   private scannerHandler: (() => void) | null = null;
   private lastRendered: HudSnapshot | null = null;
+  private disposed = false;
+
+  private readonly handleHintClick = (): void => {
+    if (this.disposed) return;
+    this.hintHandler?.();
+  };
+
+  private readonly handleScannerClick = (): void => {
+    if (this.disposed) return;
+    this.scannerHandler?.();
+  };
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -625,8 +636,8 @@ export class Hud {
 
     // Buttons are real <button>s: the HUD only *reports* the intent — the owning
     // system decides whether the ladder escalates or the scanner may run (§29).
-    this.hintButton.addEventListener('click', () => this.hintHandler?.());
-    this.scannerButton.addEventListener('click', () => this.scannerHandler?.());
+    this.hintButton.addEventListener('click', this.handleHintClick);
+    this.scannerButton.addEventListener('click', this.handleScannerClick);
 
     // Nothing is known yet: conditional lines start hidden so an empty box can
     // never read as "no requirement outstanding".
@@ -650,6 +661,7 @@ export class Hud {
    * actually changed, so a steady state costs a handful of string comparisons.
    */
   render(snapshot: HudSnapshot): void {
+    if (this.disposed) return;
     this.lastRendered = snapshot;
     this.renderFocus(snapshot.focus);
     this.renderManipulation(snapshot.manipulation);
@@ -1075,6 +1087,7 @@ export class Hud {
    * blocks the sim, never steals focus, and is safe to call before the first render.
    */
   toast(text: string, kind: HudToastKind = 'info'): void {
+    if (this.disposed) return;
     const doc = this.root.ownerDocument;
     const element = doc.createElement('li');
     element.className = `gw-hud-toast gw-hud-toast--${kind}`;
@@ -1115,7 +1128,7 @@ export class Hud {
    * (a bad frame delta is a platform problem, not a gameplay one).
    */
   update(dt: number): void {
-    if (this.toasts.length === 0) return;
+    if (this.disposed || this.toasts.length === 0) return;
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
 
     for (let index = this.toasts.length - 1; index >= 0; index -= 1) {
@@ -1131,12 +1144,30 @@ export class Hud {
 
   /** Intent out (§33.2 rule 2): the HUD reports the request and never applies it. */
   onHintRequest(handler: () => void): void {
+    if (this.disposed) return;
     this.hintHandler = handler;
   }
 
   /** Intent out: the caller checks the blueprint and the scanner's cooldown (§29.3). */
   onScannerRequest(handler: () => void): void {
+    if (this.disposed) return;
     this.scannerHandler = handler;
+  }
+
+  /** Removes button listeners, clears handlers/toasts, and detaches the HUD root. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.hintButton.removeEventListener('click', this.handleHintClick);
+    this.scannerButton.removeEventListener('click', this.handleScannerClick);
+    this.hintHandler = null;
+    this.scannerHandler = null;
+    this.lastRendered = null;
+    for (const entry of this.toasts) {
+      entry.element.remove();
+    }
+    this.toasts.length = 0;
+    this.host.remove();
   }
 }
 

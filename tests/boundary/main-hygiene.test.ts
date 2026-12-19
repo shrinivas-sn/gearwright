@@ -51,9 +51,14 @@ describe('composition root hygiene — src/main.ts', () => {
     expect(body).toContain("window.removeEventListener('unhandledrejection', handleUnhandledRejection);");
     expect(body).toContain('inputSource.dispose();');
     expect(body).toContain('audio.dispose();');
+    expect(body).toContain('hud.dispose();');
     expect(body).toContain('titleScreen?.dispose();');
     expect(body).toContain('pauseOverlay.dispose();');
     expect(body).toContain('app.dispose();');
+  });
+
+  it('disposes hud in shutdown()', () => {
+    expect(source).toMatch(/const shutdown = \(\): void => \{[\s\S]*?hud\.dispose\(\);[\s\S]*?app\.dispose\(\);/);
   });
 
   it('resets pauseNewGame arming state and timer ref on confirm click, resume, and shutdown', () => {
