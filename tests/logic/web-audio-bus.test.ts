@@ -52,6 +52,13 @@ class FakeParam {
   }
 
   cancelScheduledValues(time: number): FakeParam {
+    // Match the W3C Web Audio spec: cancel scheduled changes with time >= startTime.
+    for (let index = this.events.length - 1; index >= 0; index -= 1) {
+      const event = this.events[index];
+      if (event !== undefined && event.kind !== 'cancel' && event.time >= time) {
+        this.events.splice(index, 1);
+      }
+    }
     this.events.push({ kind: 'cancel', value: 0, time });
     return this;
   }
@@ -60,13 +67,16 @@ class FakeParam {
 class FakeNode {
   /** Outgoing connections, so the graph's shape can be asserted from the source side. */
   readonly connects: FakeNode[] = [];
+  disconnectCalls = 0;
 
   connect(destination: FakeNode): FakeNode {
     this.connects.push(destination);
     return destination;
   }
 
-  disconnect(): void {}
+  disconnect(): void {
+    this.disconnectCalls += 1;
+  }
 }
 
 class FakeGain extends FakeNode {
@@ -103,6 +113,8 @@ interface ContextOptions {
   readonly state?: string;
   readonly resume?: 'resolve' | 'reject';
   readonly gainThrows?: boolean;
+  readonly gainFailAfter?: number;
+  readonly closeThrows?: boolean;
 }
 
 class FakeAudioContext {
@@ -139,7 +151,12 @@ class FakeAudioContext {
   }
 
   createGain(): FakeGain {
-    if (this.options.gainThrows === true) throw new Error('no gain for you');
+    if (
+      this.options.gainThrows === true ||
+      (this.options.gainFailAfter !== undefined && this.gains.length >= this.options.gainFailAfter)
+    ) {
+      throw new Error('no gain for you');
+    }
     const gain = new FakeGain();
     this.gains.push(gain);
     return gain;
@@ -165,6 +182,7 @@ class FakeAudioContext {
 
   close(): Promise<void> {
     this.closeCalls += 1;
+    if (this.options.closeThrows === true) throw new Error('close failed');
     this.state = 'closed';
     return Promise.resolve();
   }
@@ -270,6 +288,45 @@ describe('WebAudioBus — the §32.2 graph', () => {
     expect(context.oscillators.length).toBe(MAX_VOICES_PER_BUS);
     expect(context.oscillators.every((oscillator) => oscillator.startCalls === 1)).toBe(true);
     expect(stealFades(context)).toBeGreaterThan(0);
+  });
+
+  it('preserves the steal fade and starts the replacement tone after STEAL_FADE_SECONDS', () => {
+    const context = new FakeAudioContext();
+    const bus = busOver(context);
+    bus.init();
+
+    context.currentTime = 0.5;
+    // Two plays of `attach-click` (2 tones each) fill 3 voices and steal voice 0 on tone 1.
+    // Then a third play steals at `now = 0.5` with `startSeconds = 0` on tone 0.
+    bus.play({ cue: 'attach-click', emitter: null });
+    bus.play({ cue: 'attach-click', emitter: null });
+    bus.play({ cue: 'attach-click', emitter: null });
+
+    const fadeEnd = 0.5 + STEAL_FADE_SECONDS;
+    const fadedGains = context.gains.filter((gain) =>
+      gain.gain.events.some(
+        (event) => event.kind === 'linear' && event.value === 0 && event.time === fadeEnd
+      )
+    );
+    expect(fadedGains.length).toBeGreaterThan(0);
+
+    for (const gain of fadedGains) {
+      const fadeIndex = gain.gain.events.findIndex(
+        (event) => event.kind === 'linear' && event.value === 0 && event.time === fadeEnd
+      );
+      expect(fadeIndex).toBeGreaterThanOrEqual(0);
+      const nextSet = gain.gain.events
+        .slice(fadeIndex + 1)
+        .find((event) => event.kind === 'set' && event.value === 0);
+      expect(nextSet).toBeDefined();
+      expect(nextSet!.time).toBeGreaterThanOrEqual(fadeEnd);
+
+      // Every parameter-change event after the steal fade must stay monotonic in time.
+      const scheduled = gain.gain.events.filter((event) => event.kind !== 'cancel');
+      for (let index = 1; index < scheduled.length; index += 1) {
+        expect(scheduled[index]!.time).toBeGreaterThanOrEqual(scheduled[index - 1]!.time);
+      }
+    }
   });
 
   it('exponential-ramps a glide so a servo slides rather than steps', () => {
@@ -379,8 +436,10 @@ describe('WebAudioBus — unlock and failure (EC-BRN-08)', () => {
   });
 
   it('degrades a hostile context to silence instead of throwing into boot', () => {
-    const bus = busOver(new FakeAudioContext({ gainThrows: true }));
+    const hostile = new FakeAudioContext({ gainThrows: true });
+    const bus = busOver(hostile);
     expect(bus.init()).toBe(false);
+    expect(hostile.closeCalls).toBe(1);
     expect(bus.state).toBe('unavailable');
     expect(() => {
       bus.play({ cue: 'completion', emitter: null });
@@ -390,6 +449,33 @@ describe('WebAudioBus — unlock and failure (EC-BRN-08)', () => {
       bus.dispose();
     }).not.toThrow();
     expect(bus.lastCue).toBeNull();
+  });
+
+  it('disconnects created bus gains and closes the context when init fails partway', () => {
+    const partial = new FakeAudioContext({ gainFailAfter: 2 });
+    const healthy = new FakeAudioContext();
+    const contexts = [partial, healthy];
+    const bus = new WebAudioBus({ contextFactory: () => contexts.shift() ?? null });
+
+    expect(bus.init()).toBe(false);
+    expect(bus.state).toBe('unavailable');
+    expect(partial.gains.length).toBe(2);
+    expect(partial.gains.every((gain) => gain.disconnectCalls === 1)).toBe(true);
+    expect(partial.closeCalls).toBe(1);
+
+    // Failed init does not poison later retry against a healthy context.
+    expect(bus.init()).toBe(true);
+    expect(bus.state).toBe('suspended');
+    expect(healthy.gains.length).toBe(5);
+
+    // A synchronous throw from close() during partial-init rollback still degrades cleanly.
+    const unclosable = new FakeAudioContext({ gainFailAfter: 1, closeThrows: true });
+    const fallback = busOver(unclosable);
+    expect(fallback.init()).toBe(false);
+    expect(unclosable.gains.length).toBe(1);
+    expect(unclosable.gains[0]!.disconnectCalls).toBe(1);
+    expect(unclosable.closeCalls).toBe(1);
+    expect(fallback.state).toBe('unavailable');
   });
 
   it('is a silent null object when the browser has no Web Audio at all', () => {

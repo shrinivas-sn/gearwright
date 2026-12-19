@@ -671,8 +671,10 @@ export class WebAudioBus implements AudioPort {
     }
     if (context === null) return false;
 
+    const createdGains: GainNodeLike[] = [];
     try {
       const master = context.createGain();
+      createdGains.push(master);
       master.gain.setValueAtTime(AUDIO_BUS_LEVELS.master, context.currentTime);
       master.connect(context.destination);
       this.master = master;
@@ -683,6 +685,7 @@ export class WebAudioBus implements AudioPort {
       for (const bus of AUDIO_BUSES) {
         if (bus === 'master') continue;
         const gain = context.createGain();
+        createdGains.push(gain);
         const level = AUDIO_BUS_LEVELS[bus];
         gain.gain.setValueAtTime(level, context.currentTime);
         gain.connect(master);
@@ -690,7 +693,20 @@ export class WebAudioBus implements AudioPort {
       }
     } catch {
       // A hostile or broken implementation must degrade to silence, not throw into boot
-      // (EC-BRN-08). Nothing usable was built, so the port stays a null object.
+      // (EC-BRN-08). Release any partially wired nodes and close the context so nothing
+      // leaks, leaving the port as a null object.
+      for (const gain of createdGains) {
+        try {
+          gain.disconnect();
+        } catch {
+          // Already disconnected or hostile node: keep cleaning up.
+        }
+      }
+      try {
+        void Promise.resolve(context.close()).catch(() => {});
+      } catch {
+        // Already closed (or refusing to close): still degrade to silence.
+      }
       this.master = null;
       this.channels.clear();
       this.context = null;
@@ -832,10 +848,14 @@ export class WebAudioBus implements AudioPort {
   ): void {
     const context = this.context;
     if (context === null) return;
-    const voice = this.acquireVoice(bus, context, now);
-    if (voice === null) return;
+    const acquired = this.acquireVoice(bus, context, now);
+    if (acquired === null) return;
+    const { voice, faded } = acquired;
 
-    const start = now + Math.max(tone.startSeconds, 0);
+    const requestedStart = now + Math.max(tone.startSeconds, 0);
+    // When a voice was stolen with a fade-out ramp ending at `now + STEAL_FADE_SECONDS`,
+    // start the replacement at or after that point so the fade completes click-free.
+    const start = faded ? Math.max(requestedStart, now + STEAL_FADE_SECONDS) : requestedStart;
     const attackEnd = start + Math.max(tone.attackSeconds, 0);
     const holdEnd = attackEnd + Math.max(tone.holdSeconds, 0);
     const end = holdEnd + Math.max(tone.releaseSeconds, 0);
@@ -860,7 +880,12 @@ export class WebAudioBus implements AudioPort {
 
       const gain = voice.gain.gain;
       const peak = clampUnit(tone.gain * scale);
-      gain.cancelScheduledValues(start);
+      // `fadeOut()` already cleared events >= `now` and scheduled the ramp to 0 at
+      // `now + STEAL_FADE_SECONDS`; calling `cancelScheduledValues(start)` when `start`
+      // equals the fade end would cancel that ramp (W3C spec cancels >= startTime).
+      if (!faded) {
+        gain.cancelScheduledValues(start);
+      }
       gain.setValueAtTime(0, start);
       gain.linearRampToValueAtTime(peak, attackEnd);
       gain.setValueAtTime(peak, holdEnd);
@@ -882,7 +907,7 @@ export class WebAudioBus implements AudioPort {
     bus: AudioBusId,
     context: AudioContextLike,
     now: number
-  ): BusVoice | null {
+  ): { readonly voice: BusVoice; readonly faded: boolean } | null {
     let pool = this.pools.get(bus);
     if (pool === undefined) {
       pool = [];
@@ -890,14 +915,14 @@ export class WebAudioBus implements AudioPort {
     }
 
     for (const voice of pool) {
-      if (voice.freeAt <= now) return voice;
+      if (voice.freeAt <= now) return { voice, faded: false };
     }
 
     if (pool.length < MAX_VOICES_PER_BUS) {
       const created = this.createVoice(bus, context);
       if (created === null) return null;
       pool.push(created);
-      return created;
+      return { voice: created, faded: false };
     }
 
     let victim = pool[0];
@@ -905,8 +930,7 @@ export class WebAudioBus implements AudioPort {
     for (const voice of pool) {
       if (voice.freeAt < victim.freeAt) victim = voice;
     }
-    this.fadeOut(victim, now);
-    return victim;
+    return { voice: victim, faded: this.fadeOut(victim, now) };
   }
 
   private createVoice(bus: AudioBusId, context: AudioContextLike): BusVoice | null {
@@ -935,14 +959,16 @@ export class WebAudioBus implements AudioPort {
   }
 
   /** Fade a stolen voice to silence so the steal itself cannot produce a click. */
-  private fadeOut(voice: BusVoice, now: number): void {
+  private fadeOut(voice: BusVoice, now: number): boolean {
     try {
       const gain = voice.gain.gain;
       gain.cancelScheduledValues(now);
       gain.setValueAtTime(clampUnit(gain.value), now);
       gain.linearRampToValueAtTime(0, now + STEAL_FADE_SECONDS);
+      return true;
     } catch {
       // If even the fade fails the voice is simply reused; the envelope rewrite follows.
+      return false;
     }
   }
 
