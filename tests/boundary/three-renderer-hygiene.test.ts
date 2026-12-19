@@ -87,4 +87,28 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
 
     expect(missing).toEqual([]);
   });
+
+  it('guards async upgradePropModels() and upgradePlayerBody() against dispose() races', () => {
+    const propsStart = source.indexOf('async upgradePropModels(');
+    const propsEnd = source.indexOf('syncPlayerMarker(', propsStart);
+    expect(propsStart).toBeGreaterThan(-1);
+    expect(propsEnd).toBeGreaterThan(propsStart);
+    const propsBody = source.slice(propsStart, propsEnd);
+    expect(propsBody).toContain('this.disposed');
+    expect(propsBody).toContain('geom.dispose()');
+
+    const bodyStart = source.indexOf('async upgradePlayerBody(');
+    const bodyEnd = source.indexOf('async upgradePropModels(', bodyStart);
+    expect(bodyStart).toBeGreaterThan(-1);
+    expect(bodyEnd).toBeGreaterThan(bodyStart);
+    const bodyBlock = source.slice(bodyStart, bodyEnd);
+    expect(bodyBlock).toContain('this.disposed');
+    expect(bodyBlock).toContain('body.dispose?.()');
+
+    const disposeStart = source.indexOf('dispose(): void {');
+    const disposeEnd = source.indexOf('private applyViewport()', disposeStart);
+    const disposeBody = source.slice(disposeStart, disposeEnd);
+    expect(disposeBody).toContain('this.disposed = true');
+    expect(disposeBody).toContain('this.body = this.character');
+  });
 });

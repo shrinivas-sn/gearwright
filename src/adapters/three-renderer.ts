@@ -303,6 +303,7 @@ export class ThreeRenderer implements RenderPort {
   private lastRenderAt = 0;
   private renderedFrames = 0;
   private degraded = false;
+  private disposed = false;
   /** The player's body: a procedurally-built skinned humanoid (see `character-rig.ts`). */
   private readonly character = new CharacterRig();
   /**
@@ -597,6 +598,7 @@ export class ThreeRenderer implements RenderPort {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(0x1b1d20, 1);
     this.renderer = renderer;
+    this.disposed = false;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1b1d20);
@@ -699,10 +701,15 @@ export class ThreeRenderer implements RenderPort {
    * and re-mounting it costs nothing but an object swap.
    */
   async upgradePlayerBody(url: string): Promise<boolean> {
-    if (this.scene === null) return false;
+    if (this.disposed || this.scene === null) return false;
     const { loadGltfCharacter } = await import('./gltf-character.ts');
+    if (this.disposed || this.scene === null) return false;
     const body = await loadGltfCharacter({ url });
     if (body === null) return false;
+    if (this.disposed || this.scene === null) {
+      body.dispose?.();
+      return false;
+    }
     this.scene.remove(this.character.object);
     this.scene.add(body.object);
     this.body = body;
@@ -724,8 +731,9 @@ export class ThreeRenderer implements RenderPort {
     readonly regulator?: string;
     readonly target?: string;
   }): Promise<number> {
-    if (this.scene === null) return 0;
+    if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
+    if (this.disposed || this.scene === null) return 0;
     let loaded = 0;
 
     const trySwap = async (
@@ -733,9 +741,13 @@ export class ThreeRenderer implements RenderPort {
       apply: (geom: THREE.BufferGeometry) => void,
       options?: { unitFit?: boolean; uniformFit?: boolean; alignMuzzleLength?: number; baseFitHeight?: number }
     ): Promise<void> => {
-      if (!url) return;
+      if (!url || this.disposed || this.scene === null) return;
       const geom = await loadNormalizedPropGeometry(url, options);
       if (geom === null) return;
+      if (this.disposed || this.scene === null) {
+        geom.dispose();
+        return;
+      }
       this.disposables.push(geom);
       apply(geom);
       loaded += 1;
@@ -1439,13 +1451,17 @@ export class ThreeRenderer implements RenderPort {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
     for (const item of this.disposables) item.dispose();
     this.disposables = [];
     this.lights = [];
     this.character.dispose();
-    if (this.body !== this.character) this.body.dispose?.();
+    if (this.body !== this.character) {
+      this.body.dispose?.();
+      this.body = this.character;
+    }
     this.carryableVisuals.clear();
     this.markerVisuals.clear();
     this.hazardVisuals.clear();
