@@ -371,6 +371,15 @@ export class ThreeRenderer implements RenderPort {
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
+  private hazardShared: {
+    readonly baseMat: THREE.MeshStandardMaterial;
+    readonly baseGeom: THREE.BoxGeometry;
+    readonly headGeom: THREE.BoxGeometry;
+    readonly plumeGeom: THREE.CylinderGeometry;
+    readonly frameMat: THREE.MeshStandardMaterial;
+    readonly pillarGeom: THREE.BoxGeometry;
+    readonly crownGeom: THREE.BoxGeometry;
+  } | null = null;
   private readonly hazardVisuals = new Map<
     string,
     {
@@ -981,6 +990,20 @@ export class ThreeRenderer implements RenderPort {
     }
   }
 
+  private ensureHazardShared() {
+    if (this.hazardShared !== null) return this.hazardShared;
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.7, metalness: 0.6 });
+    const baseGeom = new THREE.BoxGeometry(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
+    const headGeom = new THREE.BoxGeometry(0.85, MOVING_PRESS_GEOMETRY.headBaseHeight, 0.85);
+    const plumeGeom = new THREE.CylinderGeometry(0.28, 0.42, 1, 16);
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x454b52, roughness: 0.6, metalness: 0.7 });
+    const pillarGeom = new THREE.BoxGeometry(0.11, 1, 0.14);
+    const crownGeom = new THREE.BoxGeometry(1.06, MOVING_PRESS_GEOMETRY.crownHeightRatio, 0.34);
+    this.disposables.push(baseMat, baseGeom, headGeom, plumeGeom, frameMat, pillarGeom, crownGeom);
+    this.hazardShared = { baseMat, baseGeom, headGeom, plumeGeom, frameMat, pillarGeom, crownGeom };
+    return this.hazardShared;
+  }
+
   setHazards(states: ReadonlyArray<HazardRenderState>): void {
     if (!this.scene) return;
     const seen = new Set<string>();
@@ -988,38 +1011,32 @@ export class ThreeRenderer implements RenderPort {
       seen.add(state.id);
       let visual = this.hazardVisuals.get(state.id);
       if (!visual) {
+        const shared = this.ensureHazardShared();
         const group = new THREE.Group();
-        const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.7, metalness: 0.6 });
-        const baseGeom = new THREE.BoxGeometry(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
-        const base = new THREE.Mesh(baseGeom, baseMat);
+        const base = new THREE.Mesh(shared.baseGeom, shared.baseMat);
         base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
         const headMat = new THREE.MeshStandardMaterial({ color: 0x8a4836, roughness: 0.45, metalness: 0.65 });
-        const headGeom = new THREE.BoxGeometry(0.85, MOVING_PRESS_GEOMETRY.headBaseHeight, 0.85);
-        const head = new THREE.Mesh(headGeom, headMat);
+        const head = new THREE.Mesh(shared.headGeom, headMat);
         const plumeMat = new THREE.MeshBasicMaterial({
           color: 0xdff4ff,
           transparent: true,
           opacity: 0.0,
           depthWrite: false
         });
-        const plumeGeom = new THREE.CylinderGeometry(0.28, 0.42, 1, 16);
-        const plume = new THREE.Mesh(plumeGeom, plumeMat);
+        const plume = new THREE.Mesh(shared.plumeGeom, plumeMat);
         // Gantry frame for moving-press hazards: two vertical guide pillars and a top crown beam
         // so the drop press reads as industrial machinery instead of a floating block.
         const pressFrame = new THREE.Group();
-        const frameMat = new THREE.MeshStandardMaterial({ color: 0x454b52, roughness: 0.6, metalness: 0.7 });
-        const pillarGeom = new THREE.BoxGeometry(0.11, 1, 0.14);
-        const pillarL = new THREE.Mesh(pillarGeom, frameMat);
+        const pillarL = new THREE.Mesh(shared.pillarGeom, shared.frameMat);
         pillarL.position.set(-0.46, 0.5, 0);
-        const pillarR = new THREE.Mesh(pillarGeom, frameMat);
+        const pillarR = new THREE.Mesh(shared.pillarGeom, shared.frameMat);
         pillarR.position.set(0.46, 0.5, 0);
-        const crownGeom = new THREE.BoxGeometry(1.06, MOVING_PRESS_GEOMETRY.crownHeightRatio, 0.34);
-        const crown = new THREE.Mesh(crownGeom, frameMat);
+        const crown = new THREE.Mesh(shared.crownGeom, shared.frameMat);
         crown.position.set(0, 1, 0);
         pressFrame.add(pillarL, pillarR, crown);
         pressFrame.visible = false;
         group.add(base, head, plume, pressFrame);
-        this.disposables.push(baseMat, baseGeom, headMat, headGeom, plumeMat, plumeGeom, frameMat, pillarGeom, crownGeom);
+        this.disposables.push(headMat, plumeMat);
         this.scene.add(group);
         visual = { group, head, plume, pressFrame };
         this.hazardVisuals.set(state.id, visual);
@@ -1292,8 +1309,10 @@ export class ThreeRenderer implements RenderPort {
       for (const light of this.lights) {
         if (light instanceof THREE.DirectionalLight && light.castShadow) {
           light.shadow.mapSize.set(1024, 1024);
-          light.shadow.map?.dispose();
+          light.shadow.dispose();
           light.shadow.map = null;
+          light.shadow.mapPass = null;
+          light.shadow.needsUpdate = true;
         }
       }
       console.info(`[render] sustained ${this.frameEmaMs.toFixed(1)} ms frames — pixel ratio 1, shadow map 1024`);
@@ -1456,6 +1475,13 @@ export class ThreeRenderer implements RenderPort {
     this.worldDisposables = [];
     for (const item of this.disposables) item.dispose();
     this.disposables = [];
+    for (const light of this.lights) {
+      light.dispose();
+      if (light instanceof THREE.DirectionalLight) {
+        light.shadow.map = null;
+        light.shadow.mapPass = null;
+      }
+    }
     this.lights = [];
     this.character.dispose();
     if (this.body !== this.character) {
@@ -1465,17 +1491,26 @@ export class ThreeRenderer implements RenderPort {
     this.carryableVisuals.clear();
     this.markerVisuals.clear();
     this.hazardVisuals.clear();
+    this.hazardShared = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
+    if (this.scene !== null) {
+      this.scene.environment = null;
+      this.scene.clear();
+    }
     this.environment?.dispose();
     this.environment = null;
-    this.scene?.clear();
     this.scene = null;
     this.camera = null;
     this.renderer?.dispose();
     this.renderer = null;
+    this.degraded = false;
+    this.renderedFrames = 0;
+    this.lastRenderAt = 0;
+    this.frameEmaMs = 16.7;
+    this.lastMarkerAt = 0;
   }
 
   private applyViewport(): void {

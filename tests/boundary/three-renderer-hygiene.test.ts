@@ -111,4 +111,17 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(disposeBody).toContain('this.disposed = true');
     expect(disposeBody).toContain('this.body = this.character');
   });
+
+  it('disposes lights, shadow maps, shared hazard resources, and resets degrade state on dispose()', () => {
+    const start = source.indexOf('dispose(): void {');
+    const end = source.indexOf('private applyViewport()', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    expect(body).toContain('light.dispose()');
+    expect(body).toContain('light.shadow.mapPass = null');
+    expect(body).toContain('this.hazardShared = null');
+    expect(body).toContain('this.scene.environment = null');
+    expect(body).toContain('this.degraded = false');
+  });
 });

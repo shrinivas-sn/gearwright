@@ -313,4 +313,186 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(charMatSpy).toHaveBeenCalledTimes(1);
     expect(charSkelSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('shares static hazard geometries and materials across hazards and disposes them exactly once', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardShared: unknown;
+      hazardVisuals: Map<string, { group: THREE.Group; head: THREE.Mesh; plume: THREE.Mesh }>;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam-jet-b',
+        kind: 'steam-jet',
+        phase: 'active',
+        intensity: 1,
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1, y: 2, z: 1 }
+      },
+      {
+        id: 'hazard/moving-press-c',
+        kind: 'moving-press',
+        phase: 'warning',
+        intensity: 0.5,
+        min: { x: 3, y: 0, z: 0 },
+        max: { x: 4, y: 2.5, z: 1 }
+      }
+    ]);
+
+    const steam = internal.hazardVisuals.get('hazard/steam-jet-b')!;
+    const press = internal.hazardVisuals.get('hazard/moving-press-c')!;
+
+    // Per-hazard mutable materials must remain isolated per hazard instance.
+    expect(steam.head.material).not.toBe(press.head.material);
+    expect(steam.plume.material).not.toBe(press.plume.material);
+
+    const uniqueGeoms = new Set<THREE.BufferGeometry>();
+    const uniqueMats = new Set<THREE.Material>();
+    for (const visual of internal.hazardVisuals.values()) {
+      visual.group.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          if (node.geometry instanceof THREE.BufferGeometry) uniqueGeoms.add(node.geometry);
+          if (node.material instanceof THREE.Material) uniqueMats.add(node.material);
+        }
+      });
+    }
+
+    // 5 shared geometries (base, head, plume, pillar, crown) across both hazards.
+    expect(uniqueGeoms.size).toBe(5);
+    // 2 shared static materials (base, frame) + 2 mutable materials per hazard (head, plume).
+    expect(uniqueMats.size).toBe(6);
+
+    const geomSpies = Array.from(uniqueGeoms, (g) => vi.spyOn(g, 'dispose'));
+    const matSpies = Array.from(uniqueMats, (m) => vi.spyOn(m, 'dispose'));
+
+    renderer.dispose();
+    renderer.dispose();
+
+    expect(internal.hazardShared).toBeNull();
+    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1);
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('disposes lights, shadow map/mapPass, environment, and resets degrade/timing state on dispose()', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      lights: THREE.Light[];
+      environment: THREE.Texture | null;
+      degraded: boolean;
+      renderedFrames: number;
+      frameEmaMs: number;
+      lastRenderAt: number;
+      lastMarkerAt: number;
+    };
+    const scene = new THREE.Scene();
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1);
+    const key = new THREE.DirectionalLight(0xffffff, 1);
+    key.castShadow = true;
+
+    const mapDispose = vi.fn();
+    const mapPassDispose = vi.fn();
+    key.shadow.map = { dispose: mapDispose } as unknown as THREE.RenderTarget;
+    key.shadow.mapPass = { dispose: mapPassDispose } as unknown as THREE.RenderTarget;
+
+    const hemiDispose = vi.spyOn(hemi, 'dispose');
+    const keyDispose = vi.spyOn(key, 'dispose');
+    const envTex = new THREE.Texture();
+    const envDispose = vi.spyOn(envTex, 'dispose');
+
+    scene.add(hemi, key);
+    scene.environment = envTex;
+    internal.scene = scene;
+    internal.lights = [hemi, key];
+    internal.environment = envTex;
+    internal.degraded = true;
+    internal.renderedFrames = 240;
+    internal.frameEmaMs = 31.5;
+    internal.lastRenderAt = 1234;
+    internal.lastMarkerAt = 5678;
+
+    renderer.dispose();
+    renderer.dispose();
+
+    expect(hemiDispose).toHaveBeenCalledTimes(1);
+    expect(keyDispose).toHaveBeenCalledTimes(1);
+    expect(mapDispose).toHaveBeenCalledTimes(1);
+    expect(mapPassDispose).toHaveBeenCalledTimes(1);
+    expect(key.shadow.map).toBeNull();
+    expect(key.shadow.mapPass).toBeNull();
+    expect(envDispose).toHaveBeenCalledTimes(1);
+    expect(scene.environment).toBeNull();
+    expect(internal.lights).toEqual([]);
+    expect(internal.environment).toBeNull();
+    expect(internal.degraded).toBe(false);
+    expect(internal.renderedFrames).toBe(0);
+    expect(internal.frameEmaMs).toBe(16.7);
+    expect(internal.lastRenderAt).toBe(0);
+    expect(internal.lastMarkerAt).toBe(0);
+  });
+
+  it('disposes both shadow.map and shadow.mapPass and schedules update when render() degrades', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      renderer: {
+        render: ReturnType<typeof vi.fn>;
+        setPixelRatio: ReturnType<typeof vi.fn>;
+        setSize: ReturnType<typeof vi.fn>;
+        dispose: ReturnType<typeof vi.fn>;
+      } | null;
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      lights: THREE.Light[];
+      degraded: boolean;
+      pixelRatio: number;
+      renderedFrames: number;
+      frameEmaMs: number;
+      lastRenderAt: number;
+    };
+
+    const webglStub = {
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn()
+    };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    const key = new THREE.DirectionalLight(0xffffff, 1);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+
+    const mapDispose = vi.fn();
+    const mapPassDispose = vi.fn();
+    key.shadow.map = { dispose: mapDispose } as unknown as THREE.RenderTarget;
+    key.shadow.mapPass = { dispose: mapPassDispose } as unknown as THREE.RenderTarget;
+    key.shadow.needsUpdate = false;
+
+    internal.renderer = webglStub;
+    internal.scene = scene;
+    internal.camera = camera;
+    internal.lights = [key];
+    internal.pixelRatio = 1.5;
+    internal.renderedFrames = 180;
+    internal.frameEmaMs = 30;
+    internal.lastRenderAt = 0;
+
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    renderer.render(1);
+    infoSpy.mockRestore();
+
+    expect(internal.degraded).toBe(true);
+    expect(internal.pixelRatio).toBe(1);
+    expect(key.shadow.mapSize.x).toBe(1024);
+    expect(key.shadow.mapSize.y).toBe(1024);
+    expect(mapDispose).toHaveBeenCalledTimes(1);
+    expect(mapPassDispose).toHaveBeenCalledTimes(1);
+    expect(key.shadow.map).toBeNull();
+    expect(key.shadow.mapPass).toBeNull();
+    expect(key.shadow.needsUpdate).toBe(true);
+    expect(webglStub.render).toHaveBeenCalledTimes(1);
+  });
 });
