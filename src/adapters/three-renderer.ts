@@ -73,6 +73,92 @@ const WEAPON_STOCK_LENGTH = 0.24;
 export const WEAPON_REAR_GRIP_OFFSET = 0.30;
 /** Metres back from the muzzle the front hand grips (mid-barrel on the drawn mesh). */
 export const WEAPON_FRONT_GRIP_OFFSET = 0.12;
+
+export interface ShadowBounds {
+  readonly min: { readonly x: number; readonly y: number; readonly z: number };
+  readonly max: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+export interface KeyLightShadowConfig {
+  readonly target: { readonly x: number; readonly y: number; readonly z: number };
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly near: number;
+  readonly far: number;
+}
+
+/** World AABB enclosing Crucible Hall, Branches A/B/C, and the Great Regulator core. */
+export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
+  min: { x: -21, y: -1, z: -21 },
+  max: { x: 25, y: 8, z: 34 }
+};
+
+/** Directional key light offset from the shadow bounds center. */
+export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
+
+/**
+ * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
+ * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
+ */
+export function computeKeyLightShadowConfig(
+  bounds: ShadowBounds,
+  offset: { readonly x: number; readonly y: number; readonly z: number },
+  padding = 2
+): KeyLightShadowConfig {
+  const target = {
+    x: (bounds.min.x + bounds.max.x) / 2,
+    y: 0,
+    z: (bounds.min.z + bounds.max.z) / 2
+  };
+  const position = {
+    x: target.x + offset.x,
+    y: target.y + offset.y,
+    z: target.z + offset.z
+  };
+
+  const probe = new THREE.OrthographicCamera();
+  probe.position.set(position.x, position.y, position.z);
+  probe.up.set(0, 1, 0);
+  probe.lookAt(target.x, target.y, target.z);
+  probe.updateMatrixWorld(true);
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let minDist = Number.POSITIVE_INFINITY;
+  let maxDist = Number.NEGATIVE_INFINITY;
+
+  const corner = new THREE.Vector3();
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        corner.set(x, y, z).applyMatrix4(probe.matrixWorldInverse);
+        const dist = -corner.z;
+        minX = Math.min(minX, corner.x);
+        maxX = Math.max(maxX, corner.x);
+        minY = Math.min(minY, corner.y);
+        maxY = Math.max(maxY, corner.y);
+        minDist = Math.min(minDist, dist);
+        maxDist = Math.max(maxDist, dist);
+      }
+    }
+  }
+
+  return {
+    target,
+    position,
+    left: minX - padding,
+    right: maxX + padding,
+    bottom: minY - padding,
+    top: maxY + padding,
+    near: Math.max(0.5, minDist - padding),
+    far: maxDist + padding
+  };
+}
 /** Pools, not growth: a sustained fight costs what a single shot costs (the plan's budget rule). */
 const TRACER_CAPACITY = 24;
 const IMPACT_CAPACITY = 16;
@@ -261,6 +347,7 @@ export class ThreeRenderer implements RenderPort {
       readonly group: THREE.Group;
       readonly head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       readonly plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+      readonly pressFrame: THREE.Group;
     }
   >();
   private targetGeometry: THREE.BufferGeometry;
@@ -875,10 +962,24 @@ export class ThreeRenderer implements RenderPort {
         });
         const plumeGeom = new THREE.CylinderGeometry(0.28, 0.42, 1, 16);
         const plume = new THREE.Mesh(plumeGeom, plumeMat);
-        group.add(base, head, plume);
-        this.disposables.push(baseMat, baseGeom, headMat, headGeom, plumeMat, plumeGeom);
+        // Gantry frame for moving-press hazards: two vertical guide pillars and a top crown beam
+        // so the drop press reads as industrial machinery instead of a floating block.
+        const pressFrame = new THREE.Group();
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0x454b52, roughness: 0.6, metalness: 0.7 });
+        const pillarGeom = new THREE.BoxGeometry(0.11, 1, 0.14);
+        const pillarL = new THREE.Mesh(pillarGeom, frameMat);
+        pillarL.position.set(-0.46, 0.5, 0);
+        const pillarR = new THREE.Mesh(pillarGeom, frameMat);
+        pillarR.position.set(0.46, 0.5, 0);
+        const crownGeom = new THREE.BoxGeometry(1.06, 0.12, 0.34);
+        const crown = new THREE.Mesh(crownGeom, frameMat);
+        crown.position.set(0, 1, 0);
+        pressFrame.add(pillarL, pillarR, crown);
+        pressFrame.visible = false;
+        group.add(base, head, plume, pressFrame);
+        this.disposables.push(baseMat, baseGeom, headMat, headGeom, plumeMat, plumeGeom, frameMat, pillarGeom, crownGeom);
         this.scene.add(group);
-        visual = { group, head, plume };
+        visual = { group, head, plume, pressFrame };
         this.hazardVisuals.set(state.id, visual);
       }
 
@@ -892,6 +993,7 @@ export class ThreeRenderer implements RenderPort {
       visual.group.visible = true;
 
       if (state.kind === 'steam-jet') {
+        visual.pressFrame.visible = false;
         visual.head.visible = true;
         visual.head.scale.set(0.55, 0.25, 0.55);
         visual.head.position.set(0, 0.1, 0);
@@ -907,6 +1009,8 @@ export class ThreeRenderer implements RenderPort {
         visual.plume.material.opacity = state.phase === 'active' ? 0.45 * state.intensity + 0.15 : 0.28;
       } else {
         visual.plume.visible = false;
+        visual.pressFrame.visible = true;
+        visual.pressFrame.scale.set(1, sy, 1);
         visual.head.visible = true;
         visual.head.scale.set(0.85, 0.55, 0.85);
         // Raised in dormant, trembling in warning, slammed down in active.
@@ -1319,6 +1423,9 @@ export class ThreeRenderer implements RenderPort {
     if (this.body !== this.character) this.body.dispose?.();
     this.carryableVisuals.clear();
     this.markerVisuals.clear();
+    this.hazardVisuals.clear();
+    this.targetVisuals.clear();
+    this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.environment?.dispose();
@@ -1342,18 +1449,19 @@ export class ThreeRenderer implements RenderPort {
     scene.add(hemisphere);
     this.lights.push(hemisphere);
 
+    const shadowConfig = computeKeyLightShadowConfig(SHIPPED_SHADOW_BOUNDS, KEY_LIGHT_OFFSET);
     const key = new THREE.DirectionalLight(0xfff4e6, 2.0);
-    key.position.set(10, 18, 8);
-    key.target.position.set(0, 0, 0);
+    key.position.set(shadowConfig.position.x, shadowConfig.position.y, shadowConfig.position.z);
+    key.target.position.set(shadowConfig.target.x, shadowConfig.target.y, shadowConfig.target.z);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     const shadowCamera = key.shadow.camera;
-    shadowCamera.left = -24;
-    shadowCamera.right = 24;
-    shadowCamera.top = 24;
-    shadowCamera.bottom = -24;
-    shadowCamera.near = 1;
-    shadowCamera.far = 70;
+    shadowCamera.left = shadowConfig.left;
+    shadowCamera.right = shadowConfig.right;
+    shadowCamera.top = shadowConfig.top;
+    shadowCamera.bottom = shadowConfig.bottom;
+    shadowCamera.near = shadowConfig.near;
+    shadowCamera.far = shadowConfig.far;
     shadowCamera.updateProjectionMatrix();
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.02;
