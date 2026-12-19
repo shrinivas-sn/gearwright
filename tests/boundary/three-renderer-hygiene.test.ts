@@ -55,4 +55,36 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(block).toContain('uniformFit: true');
     expect(block).not.toContain('unitFit: true');
   });
+
+  it('tracks every non-aliased constructor *Geometry field in this.disposables', () => {
+    const start = source.indexOf('constructor(options: RendererOptions = {}) {');
+    const end = source.indexOf('init(canvas: HTMLCanvasElement): boolean {', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const ctor = source.slice(start, end);
+
+    const pushStart = ctor.indexOf('this.disposables.push(');
+    const pushEnd = ctor.indexOf(');', pushStart);
+    expect(pushStart).toBeGreaterThan(-1);
+    expect(pushEnd).toBeGreaterThan(pushStart);
+    const pushBlock = ctor.slice(pushStart, pushEnd);
+
+    const aliasPattern = /this\.(\w+Geometry)\s*=\s*this\.\w+Geometry\s*;/g;
+    const aliased = new Set<string>();
+    for (const match of ctor.matchAll(aliasPattern)) {
+      if (match[1]) aliased.add(match[1]);
+    }
+
+    const assignedPattern = /this\.(\w+Geometry)\s*=\s*(?!this\.\w+Geometry\s*;)/g;
+    const missing: string[] = [];
+    for (const match of ctor.matchAll(assignedPattern)) {
+      const name = match[1];
+      if (!name || aliased.has(name)) continue;
+      if (!pushBlock.includes(`this.${name}`)) {
+        missing.push(name);
+      }
+    }
+
+    expect(missing).toEqual([]);
+  });
 });

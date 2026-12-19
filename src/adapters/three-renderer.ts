@@ -560,6 +560,7 @@ export class ThreeRenderer implements RenderPort {
       this.carryableGeometry,
       this.gearGeometry,
       this.pipeGeometry,
+      this.targetGeometry,
       this.markerGeometry,
       this.pulseMesh.geometry,
       this.pulseMaterial,
