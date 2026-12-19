@@ -690,8 +690,13 @@ export class GltfCharacterBody implements PlayerBody {
     chain.fingers.getWorldPosition(this.vHandTip);
     chain.elbow.getWorldPosition(this.vElbow);
 
-    // A finger bone sitting on the wrist gives no axis; do not invent one.
-    if (this.vHandTip.distanceToSquared(this.vWrist) < MIN_AXIS * MIN_AXIS) return;
+    // A finger bone sitting on the wrist (or non-finite offset) gives no axis; do not invent one.
+    const tipDistance = Math.hypot(
+      this.vHandTip.x - this.vWrist.x,
+      this.vHandTip.y - this.vWrist.y,
+      this.vHandTip.z - this.vWrist.z
+    );
+    if (!Number.isFinite(tipDistance) || tipDistance < MIN_AXIS) return;
     const current = unitInto(this.vUpper.subVectors(this.vHandTip, this.vWrist));
     const forearm = unitInto(this.vFore.subVectors(this.vWrist, this.vElbow));
     if (!clampTurnDirection(current, forearm, WRIST_TURN_RATE * Math.max(dt, 0), this.vWristDir)) {
@@ -760,7 +765,12 @@ export class GltfCharacterBody implements PlayerBody {
     desired: THREE.Vector3,
     blend: number
   ): void {
-    if (current.lengthSq() < MIN_AXIS * MIN_AXIS || desired.lengthSq() < MIN_AXIS * MIN_AXIS) return;
+    const currentLen = Math.hypot(current.x, current.y, current.z);
+    const desiredLen = Math.hypot(desired.x, desired.y, desired.z);
+    if (
+      !Number.isFinite(currentLen) || currentLen < MIN_AXIS ||
+      !Number.isFinite(desiredLen) || desiredLen < MIN_AXIS
+    ) return;
     this.qDelta.setFromUnitVectors(current, desired);
     if (blend >= 1) this.qBlend.copy(this.qDelta);
     else this.qBlend.identity().slerp(this.qDelta, Math.max(blend, 0));
@@ -790,8 +800,10 @@ function directionBetween(
   return { x: dx / length, y: dy / length, z: dz / length };
 }
 
-/** Normalise in place; a degenerate vector becomes +Z so a solve can never write a NaN bone. */
+/** Normalise in place; a degenerate or non-finite vector becomes +Z so a solve can never write a NaN bone. */
 function unitInto(vector: THREE.Vector3): THREE.Vector3 {
-  const length = vector.length();
-  return length > MIN_AXIS ? vector.multiplyScalar(1 / length) : vector.set(0, 0, 1);
+  const length = Math.hypot(vector.x, vector.y, vector.z);
+  return Number.isFinite(length) && length > MIN_AXIS
+    ? vector.set(vector.x / length, vector.y / length, vector.z / length)
+    : vector.set(0, 0, 1);
 }

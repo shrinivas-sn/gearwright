@@ -748,4 +748,59 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.disposables.length).toBe(0);
     expect(internal.scannerRoute.visible).toBe(false);
   });
+
+  it('hides weapon on non-finite aimDirection and normalises huge finite aimDirection in setWeaponView()', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      weaponGroup: THREE.Group;
+      weaponDrawn: boolean;
+      weaponGripRear: { x: number; y: number; z: number };
+      weaponGripFront: { x: number; y: number; z: number };
+    };
+
+    // NaN / Infinity aimDirection must hide the weapon instead of writing NaN into grips or quaternion.
+    renderer.setWeaponView({
+      weaponId: 'weapon/ar',
+      weaponClass: 'assault',
+      muzzle: { x: 1, y: 2, z: 3 },
+      aimDirection: { x: Number.NaN, y: 0, z: 0 },
+      adsBlend: 0,
+      holstered: false
+    });
+    expect(internal.weaponGroup.visible).toBe(false);
+    expect(internal.weaponDrawn).toBe(false);
+
+    renderer.setWeaponView({
+      weaponId: 'weapon/ar',
+      weaponClass: 'assault',
+      muzzle: { x: 1, y: 2, z: 3 },
+      aimDirection: { x: Number.POSITIVE_INFINITY, y: 0, z: 0 },
+      adsBlend: 0,
+      holstered: false
+    });
+    expect(internal.weaponGroup.visible).toBe(false);
+    expect(internal.weaponDrawn).toBe(false);
+
+    // Huge finite aimDirection (1e200) must normalise cleanly to +X without collapsing to zero.
+    renderer.setWeaponView({
+      weaponId: 'weapon/ar',
+      weaponClass: 'assault',
+      muzzle: { x: 1, y: 2, z: 3 },
+      aimDirection: { x: 1e200, y: 0, z: 0 },
+      adsBlend: 0,
+      holstered: false
+    });
+    expect(internal.weaponGroup.visible).toBe(true);
+    expect(internal.weaponDrawn).toBe(true);
+    expect(internal.weaponGripFront.x).toBeCloseTo(1 - 0.12, 6);
+    expect(internal.weaponGripRear.x).toBeCloseTo(1 - 0.30, 6);
+    expect(internal.weaponGripFront.y).toBeCloseTo(2, 6);
+    expect(internal.weaponGripFront.z).toBeCloseTo(3, 6);
+    expect(Number.isFinite(internal.weaponGroup.quaternion.x)).toBe(true);
+    expect(Number.isFinite(internal.weaponGroup.quaternion.y)).toBe(true);
+    expect(Number.isFinite(internal.weaponGroup.quaternion.z)).toBe(true);
+    expect(Number.isFinite(internal.weaponGroup.quaternion.w)).toBe(true);
+
+    renderer.dispose();
+  });
 });

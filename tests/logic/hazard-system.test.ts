@@ -166,4 +166,68 @@ describe('HazardSystem — steam jet & moving press cycles', () => {
     const hit = system.step(0.05, { x: 5, y: 0, z: 5 });
     expect(hit.hit?.hazardId).toBe('hazard/first');
   });
+
+  it('avoids squared-distance overflow/underflow in overlap and nearest-hazard checks', () => {
+    // Huge finite center coordinates (1e200): squared dx/dz overflows to Infinity.
+    const hugeFar: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/huge-far',
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 4e200, y: 2, z: 2 } // center x = 2e200
+    };
+    const hugeNear: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/huge-near',
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 2e200, y: 2, z: 2 } // center x = 1e200
+    };
+    const hugeSystem = new HazardSystem([hugeFar, hugeNear]);
+    hugeSystem.step(3.2, { x: -10, y: 0, z: -10 });
+    const hugeHit = hugeSystem.step(
+      0.05,
+      { x: 1.1e200, y: 0, z: 1 },
+      { radius: 0.35, height: 1.8 }
+    );
+    expect(hugeHit.hit?.hazardId).toBe('hazard/huge-near');
+
+    // Huge finite non-touching distance (dx = 3e200, radius = 2e200) must not collide.
+    const hugeMissSystem = new HazardSystem([
+      {
+        ...STEAM_JET,
+        id: 'hazard/huge-miss',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1e200, y: 2, z: 2 }
+      }
+    ]);
+    hugeMissSystem.step(3.2, { x: -10, y: 0, z: -10 });
+    const hugeMiss = hugeMissSystem.step(
+      0.05,
+      { x: 4e200, y: 0, z: 1 },
+      { radius: 2e200, height: 1.8 }
+    );
+    expect(hugeMiss.hit).toBeNull();
+
+    // Sub-square tiny non-touching gap (dx = 1e-200, radius = 0.5e-200) must not collide.
+    const tinySystem = new HazardSystem([
+      {
+        ...STEAM_JET,
+        id: 'hazard/tiny',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 0, y: 2, z: 2 }
+      }
+    ]);
+    tinySystem.step(3.2, { x: -10, y: 0, z: -10 });
+    const tinyMiss = tinySystem.step(
+      0.05,
+      { x: 1e-200, y: 0, z: 1 },
+      { radius: 0.5e-200, height: 1.8 }
+    );
+    expect(tinyMiss.hit).toBeNull();
+
+    // Negative or NaN capsule radius must never report an overlap.
+    const invalidRadiusSystem = new HazardSystem([STEAM_JET]);
+    invalidRadiusSystem.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(invalidRadiusSystem.step(0.05, { x: 5, y: 0, z: 5 }, { radius: -1, height: 1.8 }).hit).toBeNull();
+    expect(invalidRadiusSystem.step(0.05, { x: 5, y: 0, z: 5 }, { radius: Number.NaN, height: 1.8 }).hit).toBeNull();
+  });
 });

@@ -57,12 +57,10 @@ const HIT_COOLDOWN_SECONDS = 0.65;
 /** Brief cross-hazard immunity so a second overlapping hazard cannot interrupt an active knockback (0.18s push). */
 const GLOBAL_HIT_COOLDOWN_SECONDS = 0.25;
 
-function distanceSqToCenterXZ(pos: Vec3, min: Vec3, max: Vec3): number {
-  const cx = (min.x + max.x) * 0.5;
-  const cz = (min.z + max.z) * 0.5;
-  const dx = pos.x - cx;
-  const dz = pos.z - cz;
-  return dx * dx + dz * dz;
+function distanceToCenterXZ(pos: Vec3, min: Vec3, max: Vec3): number {
+  const cx = min.x * 0.5 + max.x * 0.5;
+  const cz = min.z * 0.5 + max.z * 0.5;
+  return Math.hypot(pos.x - cx, pos.z - cz);
 }
 
 function overlapsCapsule(
@@ -74,9 +72,7 @@ function overlapsCapsule(
   if (pos.y + capsule.height < min.y || pos.y > max.y) return false;
   const closestX = Math.min(Math.max(pos.x, min.x), max.x);
   const closestZ = Math.min(Math.max(pos.z, min.z), max.z);
-  const dx = pos.x - closestX;
-  const dz = pos.z - closestZ;
-  return dx * dx + dz * dz <= capsule.radius * capsule.radius;
+  return Math.hypot(pos.x - closestX, pos.z - closestZ) <= capsule.radius;
 }
 
 export class HazardSystem {
@@ -106,7 +102,7 @@ export class HazardSystem {
 
     const states: HazardState[] = [];
     let winningDef: HazardDefinition | null = null;
-    let winningDistSq = Number.POSITIVE_INFINITY;
+    let winningDist = Number.POSITIVE_INFINITY;
 
     for (const def of this.definitions) {
       const cycle = Math.max(def.cycleSeconds, 0.5);
@@ -142,9 +138,9 @@ export class HazardSystem {
         !this.cooldowns.has(def.id) &&
         overlapsCapsule(playerPosition, def.min, def.max, capsule)
       ) {
-        const distSq = distanceSqToCenterXZ(playerPosition, def.min, def.max);
-        if (distSq < winningDistSq) {
-          winningDistSq = distSq;
+        const dist = distanceToCenterXZ(playerPosition, def.min, def.max);
+        if (dist < winningDist || (winningDef === null && !Number.isNaN(dist))) {
+          winningDist = dist;
           winningDef = def;
         }
       }

@@ -176,7 +176,7 @@ export function circleOverlapsBox(
   const closestZ = Math.min(Math.max(cz, minZ), maxZ);
   const dx = cx - closestX;
   const dz = cz - closestZ;
-  return dx * dx + dz * dz < radius * radius;
+  return Math.hypot(dx, dz) < radius;
 }
 
 /**
@@ -208,7 +208,7 @@ export function circleOverlapsOrientedBox(
   const qz = Math.min(Math.max(lz, -halfZ), halfZ);
   const ex = lx - qx;
   const ez = lz - qz;
-  return ex * ex + ez * ez < radius * radius;
+  return Math.hypot(ex, ez) < radius;
 }
 
 /**

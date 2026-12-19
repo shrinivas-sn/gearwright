@@ -99,6 +99,24 @@ describe('geometry — circle footprint', () => {
     expect(circleOverlapsOrientedBox(0, 0, 0.05, 0, 0, VALVE_HALF.x, VALVE_HALF.z, Math.PI / 4)).toBe(true);
     expect(circleOverlapsOrientedBox(0, 0.26, 0.05, 0, 0, VALVE_HALF.x, VALVE_HALF.z, Math.PI / 4)).toBe(false);
   });
+
+  it('avoids squared-distance overflow/underflow and rejects negative radius', () => {
+    // Huge finite scales: dx² overflows to Infinity.
+    expect(circleOverlapsBox(1e200, 0, 2e200, 0, 0, 0, 0)).toBe(true);
+    expect(circleOverlapsBox(3e200, 0, 2e200, 0, 0, 0, 0)).toBe(false);
+    expect(circleOverlapsOrientedBox(1e200, 0, 2e200, 0, 0, 0, 0, Math.PI / 4)).toBe(true);
+    expect(circleOverlapsOrientedBox(3e200, 0, 2e200, 0, 0, 0, 0, Math.PI / 4)).toBe(false);
+
+    // Tiny finite scales: dx² underflows to 0.
+    expect(circleOverlapsBox(1e-200, 0, 2e-200, 0, 0, 0, 0)).toBe(true);
+    expect(circleOverlapsBox(2e-200, 0, 1e-200, 0, 0, 0, 0)).toBe(false);
+    expect(circleOverlapsOrientedBox(1e-200, 0, 2e-200, 0, 0, 0, 0, 0)).toBe(true);
+    expect(circleOverlapsOrientedBox(2e-200, 0, 1e-200, 0, 0, 0, 0, 0)).toBe(false);
+
+    // Negative radius must never square to a positive overlap threshold.
+    expect(circleOverlapsBox(0, 0, -1, -1, -1, 1, 1)).toBe(false);
+    expect(circleOverlapsOrientedBox(0, 0, -1, 0, 0, 1, 1, Math.PI / 4)).toBe(false);
+  });
 });
 
 describe('geometry — footprint points', () => {

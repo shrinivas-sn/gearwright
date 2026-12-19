@@ -73,6 +73,8 @@ const WEAPON_STOCK_LENGTH = 0.24;
 export const WEAPON_REAR_GRIP_OFFSET = 0.30;
 /** Metres back from the muzzle the front hand grips (mid-barrel on the drawn mesh). */
 export const WEAPON_FRONT_GRIP_OFFSET = 0.12;
+/** Minimum aim-vector length accepted by `setWeaponView()` (matches `sqrt(1e-9)`). */
+const MIN_WEAPON_AIM_LENGTH = 3.1622776601683795e-5;
 
 export interface ShadowBounds {
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
@@ -1356,15 +1358,20 @@ export class ThreeRenderer implements RenderPort {
     }
     const muzzle = this.muzzleScratch.set(state.muzzle.x, state.muzzle.y, state.muzzle.z);
     this.aimScratch.set(state.aimDirection.x, state.aimDirection.y, state.aimDirection.z);
+    const aimLength = Math.hypot(this.aimScratch.x, this.aimScratch.y, this.aimScratch.z);
     if (
       !Number.isFinite(muzzle.x) || !Number.isFinite(muzzle.y) || !Number.isFinite(muzzle.z) ||
-      this.aimScratch.lengthSq() < 1e-9
+      !Number.isFinite(aimLength) || aimLength < MIN_WEAPON_AIM_LENGTH
     ) {
       this.weaponGroup.visible = false;
       this.weaponDrawn = false;
       return;
     }
-    this.aimScratch.normalize();
+    this.aimScratch.set(
+      this.aimScratch.x / aimLength,
+      this.aimScratch.y / aimLength,
+      this.aimScratch.z / aimLength
+    );
     this.weaponGroup.position.copy(muzzle);
     this.weaponGroup.lookAt(
       muzzle.x + this.aimScratch.x,
