@@ -743,6 +743,12 @@ export class WeaponSystem {
     for (const bullet of this.bullets) {
       if (!bullet.active) continue;
 
+      const remainingRange = bullet.range - bullet.travelled;
+      if (!(remainingRange > 0)) {
+        bullet.active = false;
+        continue;
+      }
+
       bullet.velocity.y -= bullet.drop * dt;
       const segmentX = bullet.velocity.x * dt;
       const segmentY = bullet.velocity.y * dt;
@@ -754,12 +760,13 @@ export class WeaponSystem {
         bullet.active = false;
         continue;
       }
+      const maxCheckDistance = Math.min(segmentLength, remainingRange);
       vec3Set(this.scratchSegment, segmentX, segmentY, segmentZ);
       vec3Scale(this.scratchUnitSegment, this.scratchSegment, 1 / segmentLength);
 
       // 1. Static world.
-      const worldHit = this.physics.castRay(bullet.position, this.scratchSegment, segmentLength);
-      let bestDistance = worldHit === null ? segmentLength : worldHit.distance;
+      const worldHit = this.physics.castRay(bullet.position, this.scratchSegment, maxCheckDistance);
+      let bestDistance = worldHit === null ? maxCheckDistance : worldHit.distance;
       let bestNormal: Vec3 | null = worldHit === null ? null : worldHit.normal;
       let bestVolume: HitVolume | null = null;
 
@@ -818,11 +825,14 @@ export class WeaponSystem {
       }
 
       // 3. Still flying.
+      if (segmentLength >= remainingRange) {
+        bullet.active = false;
+        continue;
+      }
       bullet.position.x += segmentX;
       bullet.position.y += segmentY;
       bullet.position.z += segmentZ;
       bullet.travelled += segmentLength;
-      if (bullet.travelled > bullet.range) bullet.active = false;
     }
   }
 

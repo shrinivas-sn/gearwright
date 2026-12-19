@@ -1055,3 +1055,116 @@ describe('WeaponSystem — impact ordering and exact-distance ties', () => {
     expect(result.impacts[0]?.distance).toBeCloseTo(1.5, 6);
   });
 });
+
+describe('WeaponSystem — bullet range clipping', () => {
+  const flatShort: WeaponDefinition = {
+    ...AR,
+    id: 'test/flat-short-range',
+    bulletSpeed: 120, // sweeps 4.0 m per 1/30 s step
+    bulletDrop: 0,
+    range: 10, // step 1: 0..4, step 2: 4..8, step 3: 8..12 (remaining 2 m)
+    spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+  };
+
+  it('does not hit a static world wall beyond bullet.range on the final step', () => {
+    const physics = new FakePhysics();
+    physics.planeZ = -11.0; // beyond range 10 m, inside step 3's 8..12 m sweep
+    const system = new WeaponSystem(physics, [flatShort], [flatShort.id]);
+
+    const step1 = system.step(DT, input({ firePressed: true }));
+    expect(step1.impacts).toHaveLength(0);
+    const step2 = system.step(DT, input({}));
+    expect(step2.impacts).toHaveLength(0);
+    const step3 = system.step(DT, input({}));
+    expect(step3.impacts).toHaveLength(0);
+    expect(system.liveBullets).toBe(0);
+  });
+
+  it('does not hit an AABB or OBB HitVolume beyond bullet.range on the final step', () => {
+    const aabbPastRange: HitVolume = {
+      id: 'target-past-aabb',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -12.0),
+      max: vec3(0.5, 2.0, -10.5)
+    };
+    const obbPastRange: HitVolume = {
+      id: 'target-past-obb',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -12.0),
+      max: vec3(0.5, 2.0, -10.5),
+      obb: {
+        center: vec3(0, 1.25, -11.25),
+        halfExtents: vec3(0.5, 0.75, 0.75),
+        yaw: 0
+      }
+    };
+
+    for (const volume of [aabbPastRange, obbPastRange]) {
+      const system = new WeaponSystem(new FakePhysics(), [flatShort], [flatShort.id]);
+      const r1 = system.step(DT, input({ firePressed: true, hitVolumes: [volume] }));
+      const r2 = system.step(DT, input({ hitVolumes: [volume] }));
+      const r3 = system.step(DT, input({ hitVolumes: [volume] }));
+      expect(r1.impacts).toHaveLength(0);
+      expect(r2.impacts).toHaveLength(0);
+      expect(r3.impacts).toHaveLength(0);
+      expect(system.liveBullets).toBe(0);
+    }
+  });
+
+  it('still hits a target or wall sitting at the exact bullet.range boundary', () => {
+    const physics = new FakePhysics();
+    physics.planeZ = -10.0;
+    const worldSystem = new WeaponSystem(physics, [flatShort], [flatShort.id]);
+    worldSystem.step(DT, input({ firePressed: true }));
+    worldSystem.step(DT, input({}));
+    const worldStep3 = worldSystem.step(DT, input({}));
+    expect(worldStep3.impacts).toHaveLength(1);
+    expect(worldStep3.impacts[0]?.hitKind).toBe('world');
+    expect(worldStep3.impacts[0]?.point.z).toBeCloseTo(-10.0, 6);
+
+    const exactTarget: HitVolume = {
+      id: 'target-exact-range',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -11.0),
+      max: vec3(0.5, 2.0, -10.0)
+    };
+    const volSystem = new WeaponSystem(new FakePhysics(), [flatShort], [flatShort.id]);
+    volSystem.step(DT, input({ firePressed: true, hitVolumes: [exactTarget] }));
+    volSystem.step(DT, input({ hitVolumes: [exactTarget] }));
+    const volStep3 = volSystem.step(DT, input({ hitVolumes: [exactTarget] }));
+    expect(volStep3.impacts).toHaveLength(1);
+    expect(volStep3.impacts[0]?.hitId).toBe('target-exact-range');
+    expect(volStep3.impacts[0]?.point.z).toBeCloseTo(-10.0, 6);
+  });
+
+  it('expires immediately without casting or hitting when range is 0', () => {
+    const zeroRange: WeaponDefinition = { ...flatShort, id: 'test/zero-range', range: 0 };
+    const physics = new FakePhysics();
+    const system = new WeaponSystem(physics, [zeroRange], [zeroRange.id]);
+    const overlapping: HitVolume = {
+      id: 'at-muzzle',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -0.5),
+      max: vec3(0.5, 2.0, 0.5)
+    };
+
+    const result = system.step(DT, input({ firePressed: true, hitVolumes: [overlapping] }));
+    expect(result.shots).toHaveLength(1);
+    expect(result.impacts).toHaveLength(0);
+    expect(physics.castCalls).toBe(0);
+    expect(system.liveBullets).toBe(0);
+  });
+
+  it('deactivates on the exact step where travelled reaches range', () => {
+    const exactMultiple: WeaponDefinition = {
+      ...flatShort,
+      id: 'test/exact-multiple-range',
+      range: 8 // 2 steps of 4.0 m
+    };
+    const system = new WeaponSystem(new FakePhysics(), [exactMultiple], [exactMultiple.id]);
+    system.step(DT, input({ firePressed: true }));
+    expect(system.liveBullets).toBe(1);
+    system.step(DT, input({}));
+    expect(system.liveBullets).toBe(0);
+  });
+});
