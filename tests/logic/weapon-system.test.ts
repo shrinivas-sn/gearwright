@@ -690,3 +690,63 @@ describe('WeaponSystem — the read model', () => {
     expect(middle).toBeLessThan(0.9);
   });
 });
+
+describe('WeaponSystem — aim basis stability across pitch changes', () => {
+  it('does not collapse or drift spread after firing up 45 deg then down 45 deg', () => {
+    const { system } = makeSystem({ loadout: ['weapon/ar-vanguard'] });
+    const fresh = makeSystem({ loadout: ['weapon/ar-vanguard'] }).system;
+    const cooldownSteps = Math.ceil(60 / AR.rpm / DT) + 1;
+
+    // Firing +45 deg then -45 deg previously left scratchUp collinear with the new aim,
+    // zeroing scratchRight and scratchUp permanently for the rest of the session.
+    const up45 = vec3(0, Math.SQRT1_2, -Math.SQRT1_2);
+    const down45 = vec3(0, -Math.SQRT1_2, -Math.SQRT1_2);
+    system.step(DT, input({ firePressed: true, aimDirection: up45 }));
+    run(system, cooldownSteps, { fireHeld: false, aimDirection: up45 });
+    system.step(DT, input({ firePressed: true, aimDirection: down45 }));
+    run(system, cooldownSteps + 30, { fireHeld: false, aimDirection: AHEAD });
+
+    // Hold trigger to advance to spray index 2 (SPREAD_PATTERN[1] = { x: 0, y: -1 }).
+    system.step(DT, input({ firePressed: true, fireHeld: true, aimDirection: AHEAD }));
+    fresh.step(DT, input({ firePressed: true, fireHeld: true, aimDirection: AHEAD }));
+    run(system, cooldownSteps - 1, { fireHeld: true, aimDirection: AHEAD });
+    run(fresh, cooldownSteps - 1, { fireHeld: true, aimDirection: AHEAD });
+
+    let secondShot = system.step(DT, input({ fireHeld: true, aimDirection: AHEAD })).shots;
+    let baselineSecondShot = fresh.step(DT, input({ fireHeld: true, aimDirection: AHEAD })).shots;
+    for (let i = 0; i < 4 && secondShot.length === 0; i += 1) {
+      secondShot = system.step(DT, input({ fireHeld: true, aimDirection: AHEAD })).shots;
+      baselineSecondShot = fresh.step(DT, input({ fireHeld: true, aimDirection: AHEAD })).shots;
+    }
+
+    expect(secondShot).toHaveLength(1);
+    expect(baselineSecondShot).toHaveLength(1);
+    const shot = secondShot[0]!;
+    const base = baselineSecondShot[0]!;
+    expect(shot.direction.y).toBeCloseTo(base.direction.y, 6);
+    expect(shot.direction.x).toBeCloseTo(base.direction.x, 6);
+    expect(shot.direction.z).toBeCloseTo(base.direction.z, 6);
+    expect(Math.abs(shot.direction.y)).toBeGreaterThan(0.001);
+  });
+
+  it('maintains a valid spread cone when aiming straight up and straight down', () => {
+    const { system } = makeSystem({ loadout: ['weapon/ar-vanguard'] });
+    const cooldownSteps = Math.ceil(60 / AR.rpm / DT) + 1;
+
+    for (const verticalAim of [vec3(0, 1, 0), vec3(0, -1, 0)]) {
+      system.step(DT, input({ firePressed: true, fireHeld: true, aimDirection: verticalAim }));
+      run(system, cooldownSteps - 1, { fireHeld: true, aimDirection: verticalAim });
+      let shot = system.step(DT, input({ fireHeld: true, aimDirection: verticalAim })).shots[0];
+      for (let i = 0; i < 4 && shot === undefined; i += 1) {
+        shot = system.step(DT, input({ fireHeld: true, aimDirection: verticalAim })).shots[0];
+      }
+      expect(shot).toBeDefined();
+      expect(vec3Length(shot!.direction)).toBeCloseTo(1, 5);
+      // With SPREAD_PATTERN[1] = { x: 0, y: -1 }, the second shot must deflect off the vertical axis.
+      const lateral = Math.hypot(shot!.direction.x, shot!.direction.z);
+      expect(lateral).toBeGreaterThan(0.001);
+      // Wait for trigger release before testing the opposite pole.
+      run(system, cooldownSteps + 5, { fireHeld: false, aimDirection: verticalAim });
+    }
+  });
+});

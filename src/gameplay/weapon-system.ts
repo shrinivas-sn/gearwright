@@ -584,8 +584,15 @@ export class WeaponSystem {
 
     // Aim basis: a small-angle tilt of the converged aim direction, so the cone is a real
     // cone in world space rather than a yaw/pitch pair that would skew near the poles.
+    // Always re-seed scratchUp from world up (with a horizontal fallback at zenith/nadir)
+    // so prior shots never poison or twist the basis.
     vec3Copy(this.scratchForward, input.aimDirection);
     vec3Normalize(this.scratchForward, this.scratchForward);
+    if (Math.abs(this.scratchForward.y) > 0.99) {
+      vec3Set(this.scratchUp, 0, 0, 1);
+    } else {
+      vec3Set(this.scratchUp, 0, 1, 0);
+    }
     vec3Cross(this.scratchRight, this.scratchUp, this.scratchForward);
     vec3Normalize(this.scratchRight, this.scratchRight);
     vec3Cross(this.scratchUp, this.scratchForward, this.scratchRight);
