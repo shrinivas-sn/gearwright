@@ -28,6 +28,22 @@ export class PauseOverlay {
   private readonly detail: HTMLElement;
   private readonly extra: HTMLElement;
   private resumeHandler: (() => void) | null = null;
+  private disposed = false;
+
+  // Any click resumes, except on controls that live inside the panel (settings, buttons
+  // marked no-resume) — a slider drag must never unpause the game.
+  private readonly handleClick = (event: MouseEvent): void => {
+    if (this.disposed || !this.visible) return;
+    const target = event.target as { closest?: (selector: string) => Element | null } | null;
+    if (
+      target !== null &&
+      typeof target.closest === 'function' &&
+      target.closest('input, select, label, .gw-pause-noresume') !== null
+    ) {
+      return;
+    }
+    this.resumeHandler?.();
+  };
 
   constructor(root: HTMLElement) {
     const doc = root.ownerDocument;
@@ -40,38 +56,40 @@ export class PauseOverlay {
     if (detail === null || extra === null) throw new Error('ERR-PAUSE-01: pause skeleton incomplete');
     this.detail = detail;
     this.extra = extra;
-    // Any click resumes, except on controls that live inside the panel (settings, buttons
-    // marked no-resume) — a slider drag must never unpause the game.
-    this.element.addEventListener('click', (event) => {
-      const target = event.target as Element | null;
-      if (target !== null && target.closest('input, select, label, .gw-pause-noresume') !== null) return;
-      this.resumeHandler?.();
-    });
+    this.element.addEventListener('click', this.handleClick);
   }
 
   onResume(handler: () => void): void {
+    if (this.disposed) return;
     this.resumeHandler = handler;
   }
 
   show(cause: PauseCause): void {
+    if (this.disposed) return;
     this.detail.textContent = CAUSE_TEXT[cause];
     this.element.classList.remove('gw-pause--hidden');
   }
 
   hide(): void {
+    if (this.disposed) return;
     this.element.classList.add('gw-pause--hidden');
   }
 
   get visible(): boolean {
-    return !this.element.classList.contains('gw-pause--hidden');
+    return !this.disposed && !this.element.classList.contains('gw-pause--hidden');
   }
 
   /** Extra panel content (controls table, settings) mounted by the composition root. */
   mountExtra(content: HTMLElement): void {
+    if (this.disposed) return;
     this.extra.appendChild(content);
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.element.removeEventListener('click', this.handleClick);
+    this.resumeHandler = null;
     this.element.remove();
   }
 }

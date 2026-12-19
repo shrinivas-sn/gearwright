@@ -9,6 +9,23 @@ export interface SettingsViewData {
   readonly volume: number;
 }
 
+const SENSITIVITY_MIN = 0.25;
+const SENSITIVITY_MAX = 3;
+const DEFAULT_SENSITIVITY = 1;
+const VOLUME_MIN = 0;
+const VOLUME_MAX = 1;
+const DEFAULT_VOLUME = 0.8;
+
+function clampRange(value: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
+}
+
+function parseRangeInput(raw: string, min: number, max: number): number | null {
+  if (raw.trim() === '') return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.min(Math.max(parsed, min), max) : null;
+}
+
 export function buildSettingsPanel(
   doc: Document,
   initial: SettingsViewData,
@@ -18,9 +35,9 @@ export function buildSettingsPanel(
   panel.className = 'gw-settings';
 
   const current = {
-    sensitivity: initial.sensitivity,
-    invertY: initial.invertY,
-    volume: initial.volume
+    sensitivity: clampRange(initial.sensitivity, SENSITIVITY_MIN, SENSITIVITY_MAX, DEFAULT_SENSITIVITY),
+    invertY: initial.invertY === true,
+    volume: clampRange(initial.volume, VOLUME_MIN, VOLUME_MAX, DEFAULT_VOLUME)
   };
 
   const emit = (): void => {
@@ -38,13 +55,13 @@ export function buildSettingsPanel(
   sensLabel.textContent = 'Mouse sensitivity';
   const sensInput = doc.createElement('input');
   sensInput.type = 'range';
-  sensInput.min = '0.25';
-  sensInput.max = '3';
+  sensInput.min = String(SENSITIVITY_MIN);
+  sensInput.max = String(SENSITIVITY_MAX);
   sensInput.step = '0.05';
-  sensInput.value = String(initial.sensitivity);
+  sensInput.value = String(current.sensitivity);
   sensInput.addEventListener('input', () => {
-    const val = Number(sensInput.value);
-    if (Number.isFinite(val)) {
+    const val = parseRangeInput(sensInput.value, SENSITIVITY_MIN, SENSITIVITY_MAX);
+    if (val !== null) {
       current.sensitivity = val;
       emit();
     }
@@ -58,7 +75,7 @@ export function buildSettingsPanel(
   invertLabel.textContent = 'Invert vertical look';
   const invertInput = doc.createElement('input');
   invertInput.type = 'checkbox';
-  invertInput.checked = initial.invertY;
+  invertInput.checked = current.invertY;
   invertInput.addEventListener('change', () => {
     current.invertY = invertInput.checked;
     emit();
@@ -72,13 +89,13 @@ export function buildSettingsPanel(
   volLabel.textContent = 'Volume';
   const volInput = doc.createElement('input');
   volInput.type = 'range';
-  volInput.min = '0';
-  volInput.max = '1';
+  volInput.min = String(VOLUME_MIN);
+  volInput.max = String(VOLUME_MAX);
   volInput.step = '0.05';
-  volInput.value = String(initial.volume);
+  volInput.value = String(current.volume);
   volInput.addEventListener('input', () => {
-    const val = Number(volInput.value);
-    if (Number.isFinite(val)) {
+    const val = parseRangeInput(volInput.value, VOLUME_MIN, VOLUME_MAX);
+    if (val !== null) {
       current.volume = val;
       emit();
     }

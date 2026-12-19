@@ -20,11 +20,39 @@ export class TitleScreen {
   private readonly element: HTMLDivElement;
   private readonly startButton: HTMLButtonElement;
   private readonly newButton: HTMLButtonElement;
+  private readonly toggleButton: HTMLButtonElement;
   private readonly controls: HTMLElement;
   private startHandler: (() => void) | null = null;
   private newGameHandler: (() => void) | null = null;
   private newArmed = false;
   private disarmTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+
+  private readonly handleStart = (): void => {
+    if (this.disposed) return;
+    this.startHandler?.();
+  };
+
+  private readonly handleToggle = (): void => {
+    if (this.disposed) return;
+    this.controls.classList.toggle('gw-title--hidden');
+  };
+
+  // Two-step confirm: New Game erases progress, so the first click only arms it for 4 s.
+  private readonly handleNew = (): void => {
+    if (this.disposed) return;
+    if (!this.newArmed) {
+      this.newArmed = true;
+      this.newButton.textContent = 'Click again to erase progress';
+      this.disarmTimer = setTimeout(() => {
+        if (this.disposed) return;
+        this.disarmNewGame();
+      }, 4000);
+      return;
+    }
+    this.disarmNewGame();
+    this.newGameHandler?.();
+  };
 
   constructor(root: HTMLElement, options: { readonly hasSave: boolean; readonly controlsTable: HTMLElement }) {
     const doc = root.ownerDocument;
@@ -41,47 +69,55 @@ export class TitleScreen {
     }
     this.startButton = start;
     this.newButton = fresh;
+    this.toggleButton = toggle;
     this.controls = controls;
     this.startButton.textContent = options.hasSave ? 'Continue' : 'Start';
     this.newButton.textContent = 'New game';
     this.newButton.hidden = !options.hasSave;
     this.controls.appendChild(options.controlsTable);
-    this.startButton.addEventListener('click', () => this.startHandler?.());
-    toggle.addEventListener('click', () => this.controls.classList.toggle('gw-title--hidden'));
-    // Two-step confirm: New Game erases progress, so the first click only arms it for 4 s.
-    this.newButton.addEventListener('click', () => {
-      if (!this.newArmed) {
-        this.newArmed = true;
-        this.newButton.textContent = 'Click again to erase progress';
-        this.disarmTimer = setTimeout(() => {
-          this.newArmed = false;
-          this.newButton.textContent = 'New game';
-        }, 4000);
-        return;
-      }
-      if (this.disarmTimer !== null) clearTimeout(this.disarmTimer);
-      this.newGameHandler?.();
-    });
+    this.startButton.addEventListener('click', this.handleStart);
+    this.toggleButton.addEventListener('click', this.handleToggle);
+    this.newButton.addEventListener('click', this.handleNew);
+  }
+
+  private disarmNewGame(): void {
+    if (this.disarmTimer !== null) {
+      clearTimeout(this.disarmTimer);
+      this.disarmTimer = null;
+    }
+    this.newArmed = false;
+    this.newButton.textContent = 'New game';
   }
 
   onStart(handler: () => void): void {
+    if (this.disposed) return;
     this.startHandler = handler;
   }
 
   onNewGame(handler: () => void): void {
+    if (this.disposed) return;
     this.newGameHandler = handler;
   }
 
   get visible(): boolean {
-    return !this.element.classList.contains('gw-title--hidden');
+    return !this.disposed && !this.element.classList.contains('gw-title--hidden');
   }
 
   hide(): void {
+    if (this.disposed) return;
+    this.disarmNewGame();
     this.element.classList.add('gw-title--hidden');
   }
 
   dispose(): void {
-    if (this.disarmTimer !== null) clearTimeout(this.disarmTimer);
+    if (this.disposed) return;
+    this.disposed = true;
+    this.disarmNewGame();
+    this.startButton.removeEventListener('click', this.handleStart);
+    this.toggleButton.removeEventListener('click', this.handleToggle);
+    this.newButton.removeEventListener('click', this.handleNew);
+    this.startHandler = null;
+    this.newGameHandler = null;
     this.element.remove();
   }
 }

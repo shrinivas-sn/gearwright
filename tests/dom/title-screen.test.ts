@@ -90,4 +90,53 @@ describe('TitleScreen — PLAN T6.2', () => {
     screen.dispose();
     expect(document.querySelector('.gw-title')).toBeNull();
   });
+
+  it('disarms New Game on second click and on hide, detaches listeners on dispose, and ignores post-dispose clicks/timers', () => {
+    vi.useFakeTimers();
+    try {
+      const table = document.createElement('table');
+      const screen = new TitleScreen(document.body, { hasSave: true, controlsTable: table });
+      const onStart = vi.fn();
+      const onNewGame = vi.fn();
+      screen.onStart(onStart);
+      screen.onNewGame(onNewGame);
+
+      const startBtn = document.querySelector<HTMLButtonElement>('.gw-title-start')!;
+      const newBtn = document.querySelector<HTMLButtonElement>('.gw-title-new')!;
+      const toggleBtn = document.querySelector<HTMLButtonElement>('.gw-title-controls-toggle')!;
+      const controls = document.querySelector<HTMLElement>('.gw-title-controls')!;
+
+      // Confirming New Game should reset the armed state so a third click must re-arm first.
+      newBtn.click();
+      expect(newBtn.textContent).toBe('Click again to erase progress');
+      newBtn.click();
+      expect(onNewGame).toHaveBeenCalledTimes(1);
+      expect(newBtn.textContent).toBe('New game');
+      newBtn.click();
+      expect(onNewGame).toHaveBeenCalledTimes(1);
+      expect(newBtn.textContent).toBe('Click again to erase progress');
+
+      // Hiding disarms pending confirmation and clears the 4s timer.
+      screen.hide();
+      expect(newBtn.textContent).toBe('New game');
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Disposing twice is idempotent and stops retained buttons from firing handlers.
+      screen.dispose();
+      screen.dispose();
+      expect(screen.visible).toBe(false);
+
+      startBtn.click();
+      newBtn.click();
+      newBtn.click();
+      toggleBtn.click();
+
+      expect(onStart).not.toHaveBeenCalled();
+      expect(onNewGame).toHaveBeenCalledTimes(1);
+      expect(controls.classList.contains('gw-title--hidden')).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
