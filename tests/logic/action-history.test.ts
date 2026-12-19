@@ -65,6 +65,17 @@ describe('ActionHistory — the §12.2 staged log (ADR-018)', () => {
     expect(history.actions).toEqual(['two']);
   });
 
+  it('falls back to DEFAULT_ACTION_LIMIT for non-finite limits instead of disabling the FIFO cap', () => {
+    for (const limit of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const history = new ActionHistory({ limit });
+      for (let i = 0; i < DEFAULT_ACTION_LIMIT + 5; i += 1) {
+        history.append(`act-${i}`);
+      }
+      expect(history.size).toBe(DEFAULT_ACTION_LIMIT);
+      expect(history.actions[0]).toBe('act-5');
+    }
+  });
+
   it('coversAll answers order-flexible priming ("any order" per §7)', () => {
     const priming = ['bm1/prime-feed', 'bm1/prime-return', 'bm1/prime-bleed'];
     expect(coversAll(['bm1/prime-bleed', 'bm1/prime-feed', 'bm1/prime-return'], priming)).toBe(true);

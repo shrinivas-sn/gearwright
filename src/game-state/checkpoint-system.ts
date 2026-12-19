@@ -31,14 +31,22 @@ export interface CheckpointSnapshot {
 
 export class CheckpointSystem {
   private current: CheckpointSnapshot;
+  private readonly fallback: CheckpointSnapshot;
   private readonly defined: ReadonlyMap<string, CheckpointDefinition>;
 
   constructor(
     definitions: ReadonlyArray<CheckpointDefinition> = [],
-    fallback: CheckpointDefinition = { id: FALLBACK_CHECKPOINT_ID, anchorId: 'spawn/lab' }
+    fallback?: CheckpointDefinition
   ) {
     this.defined = new Map(definitions.map((definition) => [definition.id, definition]));
-    this.current = { id: fallback.id, anchorId: fallback.anchorId };
+    const resolved =
+      fallback ??
+      this.defined.get(FALLBACK_CHECKPOINT_ID) ?? {
+        id: FALLBACK_CHECKPOINT_ID,
+        anchorId: 'spawn/lab'
+      };
+    this.fallback = { id: resolved.id, anchorId: resolved.anchorId };
+    this.current = { ...this.fallback };
   }
 
   /** The anchor a load/respawn must use (spawn searches nearest clearance, EC-PC-04). */
@@ -72,20 +80,16 @@ export class CheckpointSystem {
     return this.defined.has(checkpointId);
   }
 
-  /** Restore from a save. Accepts only defined checkpoints; falls back otherwise. */
+  /** Restore from a save. Accepts only defined checkpoints (authoritative anchor); falls back otherwise. */
   restore(snapshot: CheckpointSnapshot): void {
-    this.current = this.defined.has(snapshot.id) ? { ...snapshot } : this.snapshot;
+    const definition = this.defined.get(snapshot.id);
+    this.current = definition
+      ? { id: definition.id, anchorId: definition.anchorId }
+      : { ...this.fallback };
   }
 
   /** New Game: back to the bootstrap checkpoint (ARCH §12.2). */
   resetAll(): void {
-    this.current = this.fallbackSnapshot;
-  }
-
-  private get fallbackSnapshot(): CheckpointSnapshot {
-    const [only] = this.defined.keys();
-    return only !== undefined && only === FALLBACK_CHECKPOINT_ID
-      ? { ...this.defined.get(FALLBACK_CHECKPOINT_ID)! }
-      : { id: FALLBACK_CHECKPOINT_ID, anchorId: 'spawn/lab' };
+    this.current = { ...this.fallback };
   }
 }

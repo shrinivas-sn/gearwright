@@ -115,6 +115,27 @@ describe('MachineGraph — structural change signal', () => {
     expect(graph.recomputeIfDirty()).toMatchObject({ reason: 'reset', attachments: 2 });
   });
 
+  it('enforces a 1-to-1 bijection in reset() when edges duplicate a component or socket', () => {
+    const graph = new MachineGraph();
+    graph.reset([
+      { componentId: 'gear-a', socketId: 'socket-1' },
+      { componentId: 'gear-a', socketId: 'socket-2' },
+      { componentId: 'gear-b', socketId: 'socket-1' },
+      { componentId: 'gear-c', socketId: 'socket-3' }
+    ]);
+
+    expect(graph.attachmentCount).toBe(2);
+    expect(graph.attachments).toEqual([
+      { componentId: 'gear-a', socketId: 'socket-1' },
+      { componentId: 'gear-c', socketId: 'socket-3' }
+    ]);
+    expect(graph.attachmentOf('gear-a')).toBe('socket-1');
+    expect(graph.occupantOf('socket-1')).toBe('gear-a');
+    expect(graph.occupantOf('socket-2')).toBeNull();
+    expect(graph.isSocketFree('socket-2')).toBe(true);
+    expect(graph.attachmentOf('gear-b')).toBeNull();
+  });
+
   it('produces identical results for identical command scripts', () => {
     const run = (): unknown => {
       const graph = new MachineGraph();

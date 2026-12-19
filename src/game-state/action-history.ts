@@ -89,7 +89,9 @@ export class ActionHistory {
   private versionValue = 0;
 
   constructor(options: { readonly limit?: number | undefined } = {}) {
-    this.limit = Math.max(1, Math.floor(options.limit ?? DEFAULT_ACTION_LIMIT));
+    const raw = options.limit;
+    this.limit =
+      raw !== undefined && Number.isFinite(raw) ? Math.max(1, Math.floor(raw)) : DEFAULT_ACTION_LIMIT;
   }
 
   /** Record an action. Blank ids are refused (`false`); a repeat is allowed. */

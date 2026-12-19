@@ -342,6 +342,7 @@ export class MachineGraph {
     this.byComponent.clear();
     this.bySocket.clear();
     for (const edge of attachments) {
+      if (this.byComponent.has(edge.componentId) || this.bySocket.has(edge.socketId)) continue;
       this.byComponent.set(edge.componentId, edge.socketId);
       this.bySocket.set(edge.socketId, edge.componentId);
     }

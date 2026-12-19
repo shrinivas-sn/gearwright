@@ -71,8 +71,10 @@ export class InventorySystem {
 
   addMaterial(kind: MaterialKind, amount: number): InventoryGrantResult {
     if (!isMaterialKind(kind)) return 'UnknownMaterial';
-    if (!Number.isInteger(amount) || amount <= 0) return 'InvalidAmount';
-    this.materials[kind] += amount;
+    if (!Number.isSafeInteger(amount) || amount <= 0) return 'InvalidAmount';
+    const next = this.materials[kind] + amount;
+    if (!Number.isSafeInteger(next)) return 'InvalidAmount';
+    this.materials[kind] = next;
     return 'Ok';
   }
 
@@ -126,12 +128,24 @@ export class InventorySystem {
    */
   restore(snapshot: InventorySnapshot): void {
     this.partsOwned.clear();
-    for (const part of snapshot.parts) this.partsOwned.add(part);
+    if (Array.isArray(snapshot.parts)) {
+      for (const part of snapshot.parts) {
+        if (typeof part === 'string') this.partsOwned.add(part);
+      }
+    }
     this.blueprintsOwned.clear();
-    for (const blueprint of snapshot.blueprints) this.blueprintsOwned.add(blueprint);
+    if (Array.isArray(snapshot.blueprints)) {
+      for (const blueprint of snapshot.blueprints) {
+        if (typeof blueprint === 'string') this.blueprintsOwned.add(blueprint);
+      }
+    }
     this.materials = emptyMaterials();
-    for (const [kind, count] of Object.entries(snapshot.materials)) {
-      if (isMaterialKind(kind)) this.materials[kind] = count;
+    if (snapshot.materials && typeof snapshot.materials === 'object') {
+      for (const [kind, count] of Object.entries(snapshot.materials)) {
+        if (isMaterialKind(kind) && Number.isSafeInteger(count) && count >= 0) {
+          this.materials[kind] = count;
+        }
+      }
     }
   }
 
