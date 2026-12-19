@@ -35,13 +35,15 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).not.toContain('shadowCamera.left = -24');
   });
 
-  it('builds a gantry frame (guide pillars and crown beam) for moving-press hazards', () => {
+  it('builds a gantry frame (guide pillars and crown beam) and uses computeMovingPressHeadY for moving-press hazards', () => {
     const start = source.indexOf('setHazards(states: ReadonlyArray<HazardRenderState>): void {');
     const end = source.indexOf('setRangeTargets(', start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const body = source.slice(start, end);
     expect(body).toContain('pressFrame');
+    expect(body).toContain('computeMovingPressHeadY(');
+    expect(body).not.toContain('? 0.35');
   });
 
   it('uses uniform scaling (not non-uniform unitFit) when upgrading the Regulator core GLB', () => {

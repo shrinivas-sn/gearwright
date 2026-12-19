@@ -159,6 +159,35 @@ export function computeKeyLightShadowConfig(
     far: maxDist + padding
   };
 }
+
+/** Shared moving-press mesh proportions so ram contact matches the base plate exactly. */
+export const MOVING_PRESS_GEOMETRY = {
+  baseHeight: 0.08,
+  headBaseHeight: 0.45,
+  headScaleY: 0.55,
+  crownHeightRatio: 0.12
+} as const;
+
+/**
+ * Compute the local Y center of a moving-press ram head so:
+ * - `active` seats the bottom of the head flush on the base plate top,
+ * - `dormant` parks raised beneath the gantry crown beam,
+ * - `warning` lowers/trembles strictly between base contact and crown clearance.
+ */
+export function computeMovingPressHeadY(
+  height: number,
+  phase: 'dormant' | 'warning' | 'active',
+  intensity: number
+): number {
+  const sy = Math.max(0.2, height);
+  const headHalfH = (MOVING_PRESS_GEOMETRY.headBaseHeight * MOVING_PRESS_GEOMETRY.headScaleY) / 2;
+  const activeY = MOVING_PRESS_GEOMETRY.baseHeight + headHalfH;
+  const maxY = Math.max(activeY, sy * (1 - MOVING_PRESS_GEOMETRY.crownHeightRatio / 2) - headHalfH);
+  if (phase === 'active') return activeY;
+  if (phase === 'dormant') return Math.min(Math.max(sy * 0.82, activeY), maxY);
+  const clampedIntensity = Math.min(Math.max(intensity, 0), 1);
+  return Math.min(Math.max(sy * 0.78 - clampedIntensity * 0.25, activeY), maxY);
+}
 /** Pools, not growth: a sustained fight costs what a single shot costs (the plan's budget rule). */
 const TRACER_CAPACITY = 24;
 const IMPACT_CAPACITY = 16;
@@ -948,11 +977,11 @@ export class ThreeRenderer implements RenderPort {
       if (!visual) {
         const group = new THREE.Group();
         const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.7, metalness: 0.6 });
-        const baseGeom = new THREE.BoxGeometry(1, 0.08, 1);
+        const baseGeom = new THREE.BoxGeometry(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
         const base = new THREE.Mesh(baseGeom, baseMat);
-        base.position.y = 0.04;
+        base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
         const headMat = new THREE.MeshStandardMaterial({ color: 0x8a4836, roughness: 0.45, metalness: 0.65 });
-        const headGeom = new THREE.BoxGeometry(0.85, 0.45, 0.85);
+        const headGeom = new THREE.BoxGeometry(0.85, MOVING_PRESS_GEOMETRY.headBaseHeight, 0.85);
         const head = new THREE.Mesh(headGeom, headMat);
         const plumeMat = new THREE.MeshBasicMaterial({
           color: 0xdff4ff,
@@ -971,7 +1000,7 @@ export class ThreeRenderer implements RenderPort {
         pillarL.position.set(-0.46, 0.5, 0);
         const pillarR = new THREE.Mesh(pillarGeom, frameMat);
         pillarR.position.set(0.46, 0.5, 0);
-        const crownGeom = new THREE.BoxGeometry(1.06, 0.12, 0.34);
+        const crownGeom = new THREE.BoxGeometry(1.06, MOVING_PRESS_GEOMETRY.crownHeightRatio, 0.34);
         const crown = new THREE.Mesh(crownGeom, frameMat);
         crown.position.set(0, 1, 0);
         pressFrame.add(pillarL, pillarR, crown);
@@ -1012,14 +1041,9 @@ export class ThreeRenderer implements RenderPort {
         visual.pressFrame.visible = true;
         visual.pressFrame.scale.set(1, sy, 1);
         visual.head.visible = true;
-        visual.head.scale.set(0.85, 0.55, 0.85);
-        // Raised in dormant, trembling in warning, slammed down in active.
-        const travelY =
-          state.phase === 'active'
-            ? 0.35
-            : state.phase === 'warning'
-              ? sy * 0.78 - state.intensity * 0.25
-              : sy * 0.82;
+        visual.head.scale.set(0.85, MOVING_PRESS_GEOMETRY.headScaleY, 0.85);
+        // Raised in dormant, trembling in warning, seated flush on the base plate in active.
+        const travelY = computeMovingPressHeadY(sy, state.phase, state.intensity);
         visual.head.position.set(0, travelY, 0);
         visual.head.material.emissive.setHex(
           state.phase === 'active' ? 0xd24830 : state.phase === 'warning' ? 0xd48a20 : 0x111418

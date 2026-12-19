@@ -109,7 +109,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
 
     const reg = readGlbBounds('regulator_core.glb');
     expect(reg.size[0]).toBeCloseTo(reg.size[2], 3);
-    expect(reg.size[1]).toBeLessThan(reg.size[0] * 0.35);
+    // Inner gimbal ring is tilted 45 deg around X (not 0.785 deg), so vertical span is ~0.5x diameter.
+    expect(reg.size[1] / reg.size[0]).toBeGreaterThan(0.4);
+    expect(reg.size[1] / reg.size[0]).toBeLessThan(0.65);
+
+    // Mounted above the Great Regulator cap (y = 5.6) at y = 6.45, scale 2.4, wobble +-0.15 rad.
+    const maxDim = Math.max(...reg.size);
+    const halfH = (reg.size[1] / maxDim) * 0.5 * 2.4;
+    const radius = (reg.size[2] / maxDim) * 0.5 * 2.4;
+    const lowestWobbledY = 6.45 - (radius * Math.sin(0.15) + halfH * Math.cos(0.15));
+    expect(lowestWobbledY).toBeGreaterThan(5.6);
+  });
+
+  it('angles rifle.glb magazine forward and pistol grip backward in degrees (not tiny radian values)', () => {
+    const bounds = readGlbBounds('rifle.glb');
+
+    // Mag bottom vertices (z > 0, y < -0.15): tilted +10 deg so front edge sits higher than rear edge.
+    const magBottom = bounds.vertices.filter(([, y, z]) => y < -0.15 && z > 0);
+    expect(magBottom.length).toBeGreaterThanOrEqual(4);
+    const magRearY = Math.min(...magBottom.filter(([, , z]) => z < 0.05).map(([, y]) => y));
+    const magFrontY = Math.max(...magBottom.filter(([, , z]) => z > 0.05).map(([, y]) => y));
+    expect(magFrontY - magRearY).toBeGreaterThan(0.01);
+
+    // Pistol grip bottom vertices (z < 0, y < -0.12): tilted -14 deg so rear edge sits higher than front edge.
+    const gripBottom = bounds.vertices.filter(([, y, z]) => y < -0.12 && z < 0);
+    expect(gripBottom.length).toBeGreaterThanOrEqual(4);
+    const gripFrontY = Math.min(...gripBottom.filter(([, , z]) => z > -0.09).map(([, y]) => y));
+    const gripRearY = Math.max(...gripBottom.filter(([, , z]) => z < -0.09).map(([, y]) => y));
+    expect(gripRearY - gripFrontY).toBeGreaterThan(0.01);
   });
 
   it('uniformFit preserves aspect ratio and centers the geometry at the origin', () => {
