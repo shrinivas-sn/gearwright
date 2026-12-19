@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { UPGRADE_DEFINITIONS, UPGRADE_LOAD, UPGRADE_REACH, UPGRADE_ROTATE } from '../../src/data/upgrades.ts';
+import { CARRY_RUN_SCALE, CARRY_WALK_SCALE } from '../../src/gameplay/phase-world.ts';
 import { InventorySystem, type MaterialKind } from '../../src/game-state/inventory-system.ts';
 import {
   UpgradeSystem,
@@ -79,6 +80,23 @@ describe('UpgradeSystem — the §28 modifier pipeline', () => {
     expect(upgrades.valueOf('interactRange', 3)).toBeCloseTo(3.5, 6);
     expect(upgrades.purchase(UPGRADE_REACH, pay)).toBe('Ok');
     expect(upgrades.valueOf('interactRange', 3)).toBeCloseTo(4, 6);
+  });
+
+  it('scales carried walk and run speed with upgrade/load and clamps at a free run', () => {
+    const { upgrades, pay } = shipped({ sealant: 2, scrap: 2, alloy: 2, brass: 2 });
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE)).toBeCloseTo(CARRY_WALK_SCALE, 6);
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE)).toBeCloseTo(CARRY_RUN_SCALE, 6);
+
+    expect(upgrades.purchase(UPGRADE_LOAD, pay)).toBe('Ok');
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE)).toBeCloseTo(CARRY_WALK_SCALE * 1.12, 6);
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE)).toBeCloseTo(CARRY_RUN_SCALE * 1.12, 6);
+
+    expect(upgrades.purchase(UPGRADE_LOAD, pay)).toBe('Ok');
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE)).toBeCloseTo(
+      CARRY_WALK_SCALE * 1.12 * 1.12,
+      6
+    );
+    expect(upgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE)).toBe(1);
   });
 
   it('scales part rotation speed with upgrade/rotate and clamps to [1, 2]', () => {

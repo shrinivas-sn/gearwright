@@ -27,6 +27,8 @@ import { FootGrounding } from './gameplay/foot-grounding.ts';
 import { DEFAULT_PLAYER_TUNING, PlayerController } from './gameplay/player-controller.ts';
 import { CameraRig } from './gameplay/camera-rig.ts';
 import {
+  CARRY_RUN_SCALE,
+  CARRY_WALK_SCALE,
   PhaseWorld,
   type WeaponMount,
   type WeaponMountRequest
@@ -710,7 +712,7 @@ function boot(): void {
   };
   const interaction = new InteractionSystem(physics, [...SHIPPED_INTERACTABLES]);
 
-  // ARCH §28: the upgrade pipeline. Its modifiers are read through `valueOf` by the two
+  // ARCH §28: the upgrade pipeline. Its modifiers are read through `valueOf` by the
   // consumers below and by nothing else; the levels are canonical save state.
   const upgrades = new UpgradeSystem(UPGRADE_DEFINITIONS);
 
@@ -1509,9 +1511,9 @@ function boot(): void {
     weapons: weapons ?? undefined,
     weaponMount: resolveWeaponMount,
     rangeTargets: weapons === null ? undefined : SHIPPED_RANGE_HIT_VOLUMES,
-    // §28: a carried part moves at the upgraded rate. The pipeline is L1, so the world
-    // asks for the multiplier rather than importing it (see `WorldSystems.carrySpeedScale`).
-    carrySpeedScale: () => upgrades.valueOf('carrySpeedScale', 1)
+    // §28: a carried part moves at the upgraded rate. Pass the base carry scale (0.6 / 0.85)
+    // so `UpgradeSystem.valueOf` lifts it before clamping at 1.0 instead of clamping 1.12 -> 1.
+    carrySpeedScale: (base) => upgrades.valueOf('carrySpeedScale', base)
   });
 
   /**
@@ -2169,7 +2171,10 @@ function boot(): void {
         const next = options[0] ?? null;
         return {
           interactionRange: interaction.range,
-          carrySpeedScale: upgrades.valueOf('carrySpeedScale', 1),
+          carrySpeedScale: upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE),
+          carryWalkScale: upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE),
+          carryRunScale: upgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE),
+          rotateSpeedScale: upgrades.valueOf('rotateSpeedScale', 1),
           levels: upgrades.snapshot(),
           next:
             next === null

@@ -35,8 +35,8 @@ import type { PuzzleSystem, PuzzleUpdate } from '../game-state/puzzle-system.ts'
  * run a real (and slower than empty-handed) option: 0.6 walking, 0.85 at a run
  * (7.4 m/s → 6.29 m/s carrying, 4.44 m/s carrying at a walk).
  */
-const CARRY_WALK_SCALE = 0.6;
-const CARRY_RUN_SCALE = 0.85;
+export const CARRY_WALK_SCALE = 0.6;
+export const CARRY_RUN_SCALE = 0.85;
 
 /** A part's muzzle point and the direction it is aimed along (weapons pass). */
 export interface WeaponMount {
@@ -81,11 +81,13 @@ export interface WorldSystems {
    */
   readonly puzzles?: ReadonlyArray<PuzzleSystem> | undefined;
   /**
-   * §28 upgrade hook: a multiplier on the carried walk/run scales. Absent = 1 (the shipped
-   * feel). The composition provides it from `UpgradeSystem.valueOf`, so this file never
-   * imports L1 state and a headless world keeps the base scales exactly.
+   * §28 upgrade hook: resolves the effective carried walk/run scale from its base
+   * (`CARRY_WALK_SCALE` or `CARRY_RUN_SCALE`). Absent = base (the shipped feel). The
+   * composition delegates to `UpgradeSystem.valueOf('carrySpeedScale', base)`, so this
+   * file never imports L1 state and `upgrade/load` actually lifts 0.6 / 0.85 instead of
+   * being clamped at 1.0 before multiplication.
    */
-  readonly carrySpeedScale?: (() => number) | undefined;
+  readonly carrySpeedScale?: ((base: number) => number) | undefined;
   /** Optional from M6 onward: the deterministic feedback model (§32.1). */
   readonly feedback?: FeedbackModel | undefined;
   /**
@@ -241,7 +243,7 @@ export class PhaseWorld {
       // fact in this file). Holding a part keeps its own slow strafe — heavier at a walk
       // than at a run, so the part's mass reads as weight rather than as a tax.
       speedScale: holding
-        ? (actions.run ? CARRY_RUN_SCALE : CARRY_WALK_SCALE) * this.carrySpeedMultiplier()
+        ? this.carrySpeedFor(actions.run ? CARRY_RUN_SCALE : CARRY_WALK_SCALE)
         : this.weaponMoveScale,
       jump: actions.jump,
       // Stance pass: crouch is locomotion state, so it goes to the player owner with the
@@ -399,13 +401,14 @@ export class PhaseWorld {
   }
 
   /**
-   * §28 hook read: the composition's carried-speed multiplier, defended here so a bad
-   * provider cannot make the player move backwards or faster than a free run. Clamped to
-   * (0, 1]; anything non-finite falls back to 1, which is the shipped feel.
+   * §28 hook read: the composition's effective carried speed scale for the given base
+   * (`CARRY_WALK_SCALE` / `CARRY_RUN_SCALE`), defended here so a bad provider cannot make
+   * the player move backwards or faster than a free run. Clamped to (0, 1]; anything
+   * non-finite or non-positive falls back to `base`, which is the shipped feel.
    */
-  private carrySpeedMultiplier(): number {
-    const provided = this.systems.carrySpeedScale?.();
-    if (provided === undefined || !Number.isFinite(provided) || provided <= 0) return 1;
+  private carrySpeedFor(base: number): number {
+    const provided = this.systems.carrySpeedScale?.(base);
+    if (provided === undefined || !Number.isFinite(provided) || provided <= 0) return base;
     return Math.min(provided, 1);
   }
 

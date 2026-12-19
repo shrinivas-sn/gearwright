@@ -6,7 +6,14 @@ import { LOADOUT, WEAPON_DEFINITIONS } from '../../src/data/weapons.ts';
 import { WeaponSystem } from '../../src/gameplay/weapon-system.ts';
 import { CameraRig, DEFAULT_CAMERA_TUNING } from '../../src/gameplay/camera-rig.ts';
 import { InputSystem, neutralSample } from '../../src/gameplay/input-system.ts';
-import { PhaseWorld, type WorldStepResult } from '../../src/gameplay/phase-world.ts';
+import {
+  CARRY_RUN_SCALE,
+  CARRY_WALK_SCALE,
+  PhaseWorld,
+  type WorldStepResult
+} from '../../src/gameplay/phase-world.ts';
+import { UPGRADE_DEFINITIONS, UPGRADE_LOAD } from '../../src/data/upgrades.ts';
+import { UpgradeSystem } from '../../src/game-state/upgrade-system.ts';
 import { PlayerController } from '../../src/gameplay/player-controller.ts';
 import { LAB_WORLD } from '../../src/levels/lab-world.ts';
 import type { RawInputSample } from '../../src/ports/input-port.ts';
@@ -781,5 +788,59 @@ describe('PhaseWorld — weapons pass (16/10/2026)', () => {
     const result = world.step(DT, neutralSample({ primaryPressed: true }));
     expect(result.weapon).toBeNull();
     expect(world.weapons).toBeNull();
+  });
+});
+
+describe('PhaseWorld — §28 carry speed upgrade wiring', () => {
+  function buildCarryWorld(upgrades: UpgradeSystem): { world: PhaseWorld; manipulation: ManipulationSystem } {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders(LAB_WORLD.colliders);
+    const interaction = new InteractionSystem(physics, LAB_INTERACTABLES);
+    const manipulation = new ManipulationSystem(physics, LAB_CARRYABLE, interaction);
+    const world = new PhaseWorld({
+      input: new InputSystem(),
+      player: new PlayerController(
+        physics,
+        vec3(LAB_WORLD.spawn.x, LAB_WORLD.spawn.y, LAB_WORLD.spawn.z)
+      ),
+      camera: new CameraRig(physics),
+      interaction,
+      manipulation,
+      carrySpeedScale: (base: number) => upgrades.valueOf('carrySpeedScale', base)
+    });
+    return { world, manipulation };
+  }
+
+  function grabAndMeasure(upgrades: UpgradeSystem, sprint: boolean): number {
+    const { world, manipulation } = buildCarryWorld(upgrades);
+    for (let i = 0; i < 4; i += 1) world.step(DT, neutralSample({ lookDeltaY: -120 }));
+    for (let i = 0; i < 8; i += 1) world.step(DT, neutralSample());
+    world.step(DT, neutralSample({ pressed: new Set(['KeyE']) }));
+    world.step(DT, neutralSample());
+    expect(manipulation.isHolding).toBe(true);
+
+    const startZ = world.player.snapshot().position.z;
+    const keys = sprint ? new Set(['KeyS', 'ShiftLeft']) : new Set(['KeyS']);
+    for (let i = 0; i < 20; i += 1) {
+      world.step(DT, neutralSample({ held: keys }));
+    }
+    return Math.abs(world.player.snapshot().position.z - startZ);
+  }
+
+  it('increases carried walk and run distance when upgrade/load is forged', () => {
+    const baseUpgrades = new UpgradeSystem(UPGRADE_DEFINITIONS);
+    const upgraded = new UpgradeSystem(UPGRADE_DEFINITIONS);
+    expect(upgraded.purchase(UPGRADE_LOAD, () => true)).toBe('Ok');
+
+    const baseWalk = grabAndMeasure(baseUpgrades, false);
+    const upgradedWalk = grabAndMeasure(upgraded, false);
+    expect(upgradedWalk).toBeGreaterThan(baseWalk * 1.05);
+
+    const baseRun = grabAndMeasure(baseUpgrades, true);
+    const upgradedRun = grabAndMeasure(upgraded, true);
+    expect(upgradedRun).toBeGreaterThan(baseRun * 1.05);
+
+    expect(baseUpgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE)).toBeCloseTo(CARRY_WALK_SCALE, 6);
+    expect(baseUpgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE)).toBeCloseTo(CARRY_RUN_SCALE, 6);
   });
 });

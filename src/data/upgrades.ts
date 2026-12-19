@@ -1,11 +1,11 @@
 /**
  * CONTENT — upgrade definitions (ARCH §28, §40 `data/`).
  *
- * Two upgrades, two levels each, spending the four materials every branch already pays:
+ * Three upgrades, two levels each, spending the four materials every branch already pays:
  * the §27.1 promise that materials are "only used for upgrades/repairs" finally has a
- * reader. Both are **numeric** modifiers (§28.2's split: capability unlocks ride
- * blueprints), and both stay clear of §28.3 rule 2 — reach and carried speed change how
- * the player works, never what a socket accepts or a puzzle requires.
+ * reader. All three are **numeric** modifiers (§28.2's split: capability unlocks ride
+ * blueprints), and stay clear of §28.3 rule 2 — reach, carried speed and rotation speed
+ * change how the player works, never what a socket accepts or a puzzle requires.
  *
  * Costs are deliberately affordable before Branch C: Branch A alone pays 5 scrap, 5
  * brass, 2 sealant and 1 alloy, which is exactly `upgrade/reach` 1–2. A player who never
