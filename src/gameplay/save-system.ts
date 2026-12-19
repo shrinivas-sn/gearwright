@@ -293,10 +293,14 @@ export class SaveSystem {
     for (const slot of ['checkpoint', 'autosave'] as const) {
       const entry = this.storage.read(slot);
       if (entry !== null && entry.payload !== null) {
-        candidates.push({ slot, payload: entry.payload, savedAt: entry.savedAt });
+        const savedAt = Number.isFinite(entry.savedAt) ? entry.savedAt : Number.NEGATIVE_INFINITY;
+        candidates.push({ slot, payload: entry.payload, savedAt });
       }
     }
-    candidates.sort((a, b) => b.savedAt - a.savedAt);
+    candidates.sort((a, b) => {
+      if (a.savedAt === b.savedAt) return 0;
+      return a.savedAt > b.savedAt ? -1 : 1;
+    });
 
     let lastFailure = 'no valid save in either slot';
     for (const candidate of candidates) {
@@ -306,7 +310,7 @@ export class SaveSystem {
         continue;
       }
       // Playtime resumes from the save's value.
-      this.playtimeOffsetSec = decoded.save.meta.playtimeSec;
+      this.playtimeOffsetSec = Math.max(0, decoded.save.meta.playtimeSec);
       const notes = this.codec.apply(decoded.save, saveTargets(this.deps));
       // Poses are handed over last, and only after `apply()` rebuilt the graph: the
       // `attached` flag the handler reads is the *restored* edge set, not the boot one.

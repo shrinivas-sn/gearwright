@@ -135,6 +135,17 @@ describe('ProgressionSystem — branch state is derived, never stored (ARCH §26
     expect(system.branchState(BRANCH_A_ID)).toBe('Available');
     expect(system.hubStage.id).toBe('stage/dormant');
   });
+
+  it('restoreClues ignores non-array input and filters non-string entries', () => {
+    const system = progression();
+    system.discoverClue('clue/initial');
+
+    system.restoreClues([7, null, 'clue/valid', undefined] as unknown as ReadonlyArray<string>);
+    expect(system.discoveredClueIds).toEqual(['clue/valid']);
+
+    system.restoreClues(null as unknown as ReadonlyArray<string>);
+    expect(system.discoveredClueIds).toEqual([]);
+  });
 });
 
 describe('PuzzleSystem gating — Locked / Available are real states (ARCH §25)', () => {

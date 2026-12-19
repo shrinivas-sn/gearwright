@@ -400,8 +400,8 @@ export class SaveCodec {
       }
     }
     for (const value of Object.values(save.inventory['materials'])) {
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        return fail('schema', 'material counts must be non-negative integers');
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+        return fail('schema', 'material counts must be non-negative safe integers');
       }
     }
     for (const grant of save.rewards['granted']) {
@@ -429,12 +429,15 @@ export class SaveCodec {
   apply(save: SaveFile, targets: SaveTargets): ReadonlyArray<SaveLoadNote> {
     this.log.length = 0;
 
-    // --- EC-SAVE-06: drop edges that reference unknown ids --------------------
+    // --- EC-SAVE-06: drop edges that reference unknown ids or duplicate bindings ---
     const known = new Set(this.knownComponentIds);
     const machineEdges = new Map<string, Attachment[]>();
+    const seenComponents = new Set<string>();
+    const seenSockets = new Set<string>();
     let droppedDuplicateEdges = 0;
-    for (const [machineId, entry] of Object.entries(save.machines)) {
-      const seen = new Set<string>();
+    for (const machineId of [...Object.keys(save.machines)].sort()) {
+      const entry = save.machines[machineId];
+      if (!entry) continue;
       const edges: Attachment[] = [];
       for (const edge of entry.edges) {
         if (!known.has(edge.componentId) || !known.has(edge.socketId)) {
@@ -444,11 +447,12 @@ export class SaveCodec {
           });
           continue;
         }
-        if (seen.has(edge.componentId)) {
+        if (seenComponents.has(edge.componentId) || seenSockets.has(edge.socketId)) {
           droppedDuplicateEdges += 1;
           continue;
         }
-        seen.add(edge.componentId);
+        seenComponents.add(edge.componentId);
+        seenSockets.add(edge.socketId);
         edges.push({ ...edge });
       }
       machineEdges.set(machineId, edges);

@@ -182,7 +182,10 @@ export class ProgressionSystem {
   /** §31.5 load protocol: the saved seen-id set replaces the current one. */
   restoreClues(clueIds: ReadonlyArray<string>): void {
     this.clueIds.clear();
-    for (const clueId of clueIds) this.clueIds.add(clueId);
+    if (!Array.isArray(clueIds)) return;
+    for (const clueId of clueIds) {
+      if (typeof clueId === 'string') this.clueIds.add(clueId);
+    }
   }
 
   /**

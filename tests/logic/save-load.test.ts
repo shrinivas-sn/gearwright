@@ -307,6 +307,68 @@ describe('save/load — round-trip + version + malformed data (TEST §11)', () =
     expect(codecInstance.decode(JSON.stringify(withMissingSocket))).toMatchObject({ ok: false, reason: 'schema' });
   });
 
+  it('rejects unsafe-integer material counts in decode', () => {
+    const codecInstance = codec();
+    const base = JSON.parse(codecInstance.encode(codecInstance.capture(captureInput()))) as Record<string, unknown>;
+    (base['inventory'] as Record<string, unknown>)['materials'] = { scrap: 1e25, brass: 0, sealant: 0, alloy: 0 };
+    expect(codecInstance.decode(JSON.stringify(base))).toMatchObject({ ok: false, reason: 'schema' });
+  });
+
+  it('drops duplicate componentId and socketId edges across machines deterministically and reports them', () => {
+    const codecInstance = codec();
+    const input = captureInput({
+      machineEdges: [
+        {
+          machineId: 'M-b',
+          edges: [
+            { componentId: 'gear-a', socketId: 'socket-shaft-b' },
+            { componentId: 'plate-a', socketId: 'socket-mesh' }
+          ]
+        },
+        {
+          machineId: 'M-a',
+          edges: [
+            { componentId: 'gear-a', socketId: 'socket-mesh' },
+            { componentId: 'shaft-a', socketId: 'socket-mesh' }
+          ]
+        }
+      ]
+    });
+    // Preserve unsorted key insertion order (M-b before M-a) to test determinism.
+    const rawSave: SaveFile = {
+      ...codecInstance.capture(input),
+      machines: {
+        'M-b': {
+          edges: [
+            { componentId: 'gear-a', socketId: 'socket-shaft-b' },
+            { componentId: 'plate-a', socketId: 'socket-mesh' }
+          ]
+        },
+        'M-a': {
+          edges: [
+            { componentId: 'gear-a', socketId: 'socket-mesh' },
+            { componentId: 'shaft-a', socketId: 'socket-mesh' }
+          ]
+        }
+      }
+    };
+    const graph = new MachineGraph();
+    const notes = codecInstance.apply(rawSave, {
+      ledger: new RewardLedger(),
+      inventory: new InventorySystem(),
+      checkpoint: new CheckpointSystem(),
+      graph,
+      puzzles: []
+    });
+    // Sorted order puts M-a first: gear-a -> socket-mesh wins; the other 3 edges conflict on componentId or socketId.
+    expect(graph.attachmentOf('gear-a')).toBe('socket-mesh');
+    expect(graph.attachmentOf('shaft-a')).toBeNull();
+    expect(graph.attachmentOf('plate-a')).toBeNull();
+    expect(graph.attachmentCount).toBe(1);
+    const dupNote = notes.find((note) => note.code === 'duplicate-machine-edges-dropped');
+    expect(dupNote?.detail).toContain('3 duplicate');
+  });
+
   it('machine edges referencing removed ids are dropped, the rest survives (EC-SAVE-06)', () => {
     const codecInstance = codec();
     const withGhost = captureInput({
@@ -403,6 +465,24 @@ describe('save/load — the write protocol (EC-SAVE-01/04/12, §31.3)', () => {
     const loaded = save.load();
     expect(loaded.ok).toBe(false);
     if (!loaded.ok) expect(loaded.reason).toBe('SaveLoadFailed');
+  });
+
+  it('prefers finite savedAt over non-finite metadata and clamps negative restored playtime to 0', () => {
+    const storage = new FakeStorage();
+    const { save } = system(storage);
+    const codecInstance = codec();
+
+    // checkpoint has NaN savedAt (corrupted metadata), autosave has valid finite savedAt and negative playtimeSec.
+    const valid = codecInstance.capture(captureInput({ savedAt: 1000, playtimeSec: -15 }));
+    storage.writePending('checkpoint', codecInstance.encode(valid), Number.NaN);
+    storage.promote('checkpoint');
+    storage.writePending('autosave', codecInstance.encode(valid), 1000);
+    storage.promote('autosave');
+
+    const loaded = save.load();
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) expect(loaded.slot).toBe('autosave');
+    expect(save.playtimeSec).toBe(0);
   });
 
   it('storage-unavailable writes fail typed and leave nothing behind', () => {
