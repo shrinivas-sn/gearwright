@@ -37,7 +37,8 @@ const SIMULATION_ACTIVE: ReadonlySet<LifecycleState> = new Set<LifecycleState>([
 
 export class Lifecycle {
   private currentState: LifecycleState = 'booting';
-  private stateBeforeInterruption: LifecycleState | null = null;
+  private suspendedFrom: LifecycleState | null = null;
+  private failedFrom: LifecycleState | null = null;
   private lastError: unknown = null;
   private readonly listeners = new Set<LifecycleListener>();
 
@@ -83,31 +84,31 @@ export class Lifecycle {
    */
   suspend(reason: LifecycleReason = 'visibility'): boolean {
     if (this.currentState !== 'running' && this.currentState !== 'paused') return false;
-    this.stateBeforeInterruption = this.currentState;
+    this.suspendedFrom = this.currentState;
     return this.transition('suspended', reason);
   }
 
   /** suspended -> the state that was active before suspension. */
   restore(reason: LifecycleReason = 'visibility'): boolean {
-    if (this.currentState !== 'suspended' || this.stateBeforeInterruption === null) return false;
-    const target = this.stateBeforeInterruption;
-    this.stateBeforeInterruption = null;
+    if (this.currentState !== 'suspended' || this.suspendedFrom === null) return false;
+    const target = this.suspendedFrom;
+    this.suspendedFrom = null;
     return this.transition(target, reason);
   }
 
   /** Any live state -> error (recoverable; see `recover`). */
   fail(error: unknown, reason: LifecycleReason = 'context-loss'): boolean {
     if (this.currentState === 'unloaded' || this.currentState === 'error') return false;
-    this.stateBeforeInterruption = this.currentState;
+    this.failedFrom = this.currentState;
     this.lastError = error;
     return this.transition('error', reason);
   }
 
   /** error -> the state that was active before the failure (EC-BRN-07 rebuild path). */
   recover(reason: LifecycleReason = 'recover'): boolean {
-    if (this.currentState !== 'error' || this.stateBeforeInterruption === null) return false;
-    const target = this.stateBeforeInterruption;
-    this.stateBeforeInterruption = null;
+    if (this.currentState !== 'error' || this.failedFrom === null) return false;
+    const target = this.failedFrom;
+    this.failedFrom = null;
     this.lastError = null;
     return this.transition(target, reason);
   }
@@ -115,7 +116,8 @@ export class Lifecycle {
   /** Terminal: releases resources; nothing may transition out of `unloaded`. */
   unload(reason: LifecycleReason = 'shutdown'): boolean {
     if (this.currentState === 'unloaded') return false;
-    this.stateBeforeInterruption = null;
+    this.suspendedFrom = null;
+    this.failedFrom = null;
     return this.transition('unloaded', reason);
   }
 

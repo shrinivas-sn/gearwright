@@ -111,6 +111,25 @@ describe('Lifecycle — invalid transitions are rejected by value, not thrown (A
     expect(lifecycle.recover()).toBe(false);
   });
 
+  it('preserves the pre-suspension state across a fail/recover cycle while suspended', () => {
+    for (const startPaused of [false, true]) {
+      const lifecycle = new Lifecycle();
+      lifecycle.start();
+      if (startPaused) lifecycle.requestPause('user');
+
+      expect(lifecycle.suspend('visibility')).toBe(true);
+      expect(lifecycle.fail(new Error('ERR-WebGLContextLost'), 'context-loss')).toBe(true);
+      expect(lifecycle.state).toBe('error');
+
+      expect(lifecycle.recover('recover')).toBe(true);
+      expect(lifecycle.state).toBe('suspended');
+
+      expect(lifecycle.restore('visibility')).toBe(true);
+      expect(lifecycle.state).toBe(startPaused ? 'paused' : 'running');
+      expect(lifecycle.error).toBeNull();
+    }
+  });
+
   it('rejects a second fail() while already in error state', () => {
     const lifecycle = new Lifecycle();
     lifecycle.start();

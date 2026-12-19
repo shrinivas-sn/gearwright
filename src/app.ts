@@ -80,13 +80,25 @@ export interface App {
   dispose(): void;
 }
 
+function sanitiseDimension(value: number): number {
+  return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1;
+}
+
+function sanitiseViewport(next: ViewportSize): ViewportSize {
+  return {
+    width: sanitiseDimension(next.width),
+    height: sanitiseDimension(next.height),
+    pixelRatio: Number.isFinite(next.pixelRatio) && next.pixelRatio > 0 ? next.pixelRatio : 1
+  };
+}
+
 export function createApp(deps: AppDeps): App {
   const clock = deps.clock ?? realClock;
   const lifecycle = new Lifecycle();
   const perf = new FrameStatsRecorder(deps.perfBudget ?? {});
   const overlay = deps.overlay ?? null;
 
-  let viewport: ViewportSize = { ...deps.initialViewport };
+  let viewport: ViewportSize = sanitiseViewport(deps.initialViewport);
   let disposed = false;
   let booted = false;
 
@@ -161,11 +173,7 @@ export function createApp(deps: AppDeps): App {
 
     resize(next: ViewportSize): void {
       if (disposed) return;
-      viewport = {
-        width: Math.max(1, Math.floor(next.width)),
-        height: Math.max(1, Math.floor(next.height)),
-        pixelRatio: Number.isFinite(next.pixelRatio) && next.pixelRatio > 0 ? next.pixelRatio : 1
-      };
+      viewport = sanitiseViewport(next);
       deps.renderPort.resize(viewport.width, viewport.height, viewport.pixelRatio);
     },
 
@@ -178,6 +186,7 @@ export function createApp(deps: AppDeps): App {
     },
 
     handleVisibilityChange(hidden: boolean): void {
+      if (disposed) return;
       if (hidden) {
         deps.world?.clearInput();
         lifecycle.suspend('visibility');
@@ -189,6 +198,7 @@ export function createApp(deps: AppDeps): App {
     },
 
     handleFocusChange(focused: boolean): void {
+      if (disposed) return;
       // Focus loss pauses rather than continuing with stale input state (EC-BRN-05).
       // Regaining focus never auto-resumes: the player resumes deliberately.
       if (!focused) {
@@ -198,6 +208,8 @@ export function createApp(deps: AppDeps): App {
     },
 
     handleContextLost(): void {
+      if (disposed) return;
+      deps.world?.clearInput();
       lifecycle.fail(new Error('ERR-WebGLContextLost'), 'context-loss');
     },
 

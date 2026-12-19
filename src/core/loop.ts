@@ -72,8 +72,8 @@ export class FixedStepLoop {
     if (!isFinitePositive(merged.fixedDt)) {
       throw new RangeError('FixedStepLoop: fixedDt must be a finite number > 0');
     }
-    if (!Number.isInteger(merged.maxSubSteps) || merged.maxSubSteps < 1) {
-      throw new RangeError('FixedStepLoop: maxSubSteps must be an integer >= 1');
+    if (!Number.isSafeInteger(merged.maxSubSteps) || merged.maxSubSteps < 1) {
+      throw new RangeError('FixedStepLoop: maxSubSteps must be a safe integer >= 1');
     }
     if (!isFinitePositive(merged.maxFrameDelta)) {
       throw new RangeError('FixedStepLoop: maxFrameDelta must be a finite number > 0');
@@ -94,19 +94,21 @@ export class FixedStepLoop {
     }
 
     const previous = this.lastTimestampMs;
-    this.lastTimestampMs = nowMs;
-
     if (previous === null) {
+      this.lastTimestampMs = nowMs;
       return { steps: 0, alpha: 0, droppedBacklog: false };
     }
 
     const rawDeltaSeconds = (nowMs - previous) / 1000;
-    // A non-positive delta (clock going backwards, duplicate timestamp) is ignored.
+    // A non-positive or non-finite delta (clock going backwards, duplicate timestamp, huge jump) is ignored
+    // without rewinding `lastTimestampMs`, so the next valid sample measures from the established origin.
     if (!Number.isFinite(rawDeltaSeconds) || rawDeltaSeconds <= 0) {
       this.lastRawFrameDelta = 0;
       this.lastFrameDelta = 0;
       return { steps: 0, alpha: this.currentAlpha(), droppedBacklog: false };
     }
+
+    this.lastTimestampMs = nowMs;
 
     this.lastRawFrameDelta = rawDeltaSeconds;
     const frameDelta = Math.min(rawDeltaSeconds, this.config.maxFrameDelta);

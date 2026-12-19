@@ -254,8 +254,57 @@ describe('app lifecycle integration (EC-BRN-03/05/07)', () => {
     harness.port.resizes.length = 0;
 
     harness.app.resize({ width: 0, height: -10, pixelRatio: Number.NaN });
+    harness.app.resize({
+      width: Number.NaN,
+      height: Number.POSITIVE_INFINITY,
+      pixelRatio: Number.POSITIVE_INFINITY
+    });
 
-    expect(harness.port.resizes).toEqual([[1, 1, 1]]);
+    expect(harness.port.resizes).toEqual([
+      [1, 1, 1],
+      [1, 1, 1]
+    ]);
+  });
+
+  it('sanitises initialViewport before start()', () => {
+    const port = new FakeRenderPort();
+    const app = createApp({
+      canvas: {} as HTMLCanvasElement,
+      renderPort: port,
+      initialViewport: {
+        width: Number.NaN,
+        height: Number.POSITIVE_INFINITY,
+        pixelRatio: Number.NEGATIVE_INFINITY
+      }
+    });
+
+    expect(app.snapshot().viewport).toEqual({ width: 1, height: 1, pixelRatio: 1 });
+  });
+
+  it('clears world input on context loss and skips input clearing after dispose()', () => {
+    const port = new FakeRenderPort();
+    const clearInput = vi.fn();
+    const app = createApp({
+      canvas: {} as HTMLCanvasElement,
+      renderPort: port,
+      initialViewport: { width: 800, height: 600, pixelRatio: 1 },
+      world: {
+        sample: undefined,
+        step: () => {},
+        present: () => {},
+        clearInput
+      }
+    });
+
+    app.start();
+    app.handleContextLost();
+    expect(clearInput).toHaveBeenCalledTimes(1);
+
+    app.dispose();
+    app.handleVisibilityChange(true);
+    app.handleFocusChange(false);
+    app.handleContextLost();
+    expect(clearInput).toHaveBeenCalledTimes(1);
   });
 });
 

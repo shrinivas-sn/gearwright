@@ -123,7 +123,7 @@ describe('FixedStepLoop — clock sanitisation (ARCH §38)', () => {
     expect(harness.loop.stats.steps).toBe(0);
   });
 
-  it('ignores duplicate timestamps and backwards clock movement', () => {
+  it('ignores duplicate timestamps and backwards clock movement without rewinding the origin', () => {
     const harness = createHarness();
     advanceFrames(harness.loop, [0, 34]);
 
@@ -133,6 +133,12 @@ describe('FixedStepLoop — clock sanitisation (ARCH §38)', () => {
     expect(duplicate.steps).toBe(0);
     expect(backwards.steps).toBe(0);
     expect(harness.loop.stats.steps).toBe(1);
+
+    // Next forward sample measures from 34 ms (34 ms elapsed -> 1 step), not from 10 ms (58 ms -> extra debt).
+    const resumed = harness.loop.advance(68);
+    expect(resumed.steps).toBe(1);
+    expect(harness.loop.stats.lastRawFrameDelta).toBeCloseTo(0.034, 5);
+    expect(harness.loop.stats.droppedBacklog).toBe(0);
   });
 });
 
@@ -189,6 +195,7 @@ describe('FixedStepLoop — reset and counters', () => {
     expect(() => createHarness({ fixedDt: 0 })).toThrow(RangeError);
     expect(() => createHarness({ maxSubSteps: 0 })).toThrow(RangeError);
     expect(() => createHarness({ maxSubSteps: 2.5 })).toThrow(RangeError);
+    expect(() => createHarness({ maxSubSteps: 1e25 })).toThrow(RangeError);
     expect(() => createHarness({ maxFrameDelta: -1 })).toThrow(RangeError);
   });
 });
