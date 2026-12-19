@@ -106,6 +106,28 @@ describe('FrameStatsRecorder — sanitisation and reset', () => {
     expect(recorder.snapshot().avgSteps).toBe(0);
   });
 
+  it('ignores non-finite and negative render statistics without poisoning worst-case highs', () => {
+    const recorder = new FrameStatsRecorder({ drawCallCeiling: 150, triangleCeiling: 250_000, lightCeiling: 8 }, 5);
+    recorder.record({ frameMs: 16, steps: 1, drawCalls: 40, triangles: 50_000, lights: 3 });
+    recorder.record({
+      frameMs: 16,
+      steps: 1,
+      drawCalls: Number.NaN,
+      triangles: Number.POSITIVE_INFINITY,
+      lights: Number.NEGATIVE_INFINITY
+    });
+    recorder.record({ frameMs: 16, steps: 1, drawCalls: -10, triangles: -500, lights: -2 });
+
+    const snapshot = recorder.snapshot();
+
+    expect(snapshot.worstDrawCalls).toBe(40);
+    expect(snapshot.worstTriangles).toBe(50_000);
+    expect(snapshot.worstLights).toBe(3);
+    expect(snapshot.drawStatus).toBe('ok');
+    expect(snapshot.triangleStatus).toBe('ok');
+    expect(snapshot.lightStatus).toBe('ok');
+  });
+
   it('reset clears every derived value', () => {
     const recorder = new FrameStatsRecorder({}, 5);
     recorder.record({ frameMs: 16, steps: 2, drawCalls: 10 });

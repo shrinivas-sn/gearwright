@@ -451,6 +451,16 @@ export class WeaponSystem {
     return true;
   }
 
+  /** Clear transient input-driven latches (blur / visibility loss) without dropping reload or bullets. */
+  suspend(): void {
+    this.adsBlend = 0;
+    this.burstRemaining = 0;
+    this.triggerHeldLastStep = false;
+    this.kickPitch = 0;
+    this.kickYaw = 0;
+    this.refreshView();
+  }
+
   /** Drop every runtime state that must not survive a respawn or a fresh load. */
   reset(): void {
     for (const bullet of this.bullets) bullet.active = false;

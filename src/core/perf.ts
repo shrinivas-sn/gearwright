@@ -99,9 +99,18 @@ export class FrameStatsRecorder {
     this.stepsTotal += steps;
     this.samplesTotal += 1;
 
-    this.worstDrawCalls = Math.max(this.worstDrawCalls, sample.drawCalls ?? 0);
-    this.worstTriangles = Math.max(this.worstTriangles, sample.triangles ?? 0);
-    this.worstLights = Math.max(this.worstLights, sample.lights ?? 0);
+    const drawCalls = sample.drawCalls;
+    if (drawCalls !== undefined && Number.isFinite(drawCalls) && drawCalls > this.worstDrawCalls) {
+      this.worstDrawCalls = drawCalls;
+    }
+    const triangles = sample.triangles;
+    if (triangles !== undefined && Number.isFinite(triangles) && triangles > this.worstTriangles) {
+      this.worstTriangles = triangles;
+    }
+    const lights = sample.lights;
+    if (lights !== undefined && Number.isFinite(lights) && lights > this.worstLights) {
+      this.worstLights = lights;
+    }
   }
 
   reset(): void {

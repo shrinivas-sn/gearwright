@@ -524,9 +524,13 @@ export class PhaseWorld {
   clearInput(): void {
     this.systems.manipulation?.suspend();
     this.manipulationContextActive = false;
-    // The trigger is not held through a blur either: the next step's kick is nothing.
+    // The trigger and aim stance are not held through a blur either.
+    this.systems.weapons?.suspend();
     this.pendingRecoil.pitch = 0;
     this.pendingRecoil.yaw = 0;
+    this.cameraAds.blend = 0;
+    this.cameraAds.fovScale = 1;
+    this.weaponMoveScale = 1;
     // Both the input and interaction contexts return to Exploration: play resumes
     // in the base context with no held object and no stale one-shot latches.
     this.systems.interaction?.setContext('Exploration');

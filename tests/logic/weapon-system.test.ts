@@ -1168,3 +1168,53 @@ describe('WeaponSystem — bullet range clipping', () => {
     expect(system.liveBullets).toBe(0);
   });
 });
+
+describe('WeaponSystem — suspend clears input latches without dropping world state', () => {
+  it('clears ADS blend, burst queue, trigger latch, and recoil kick while keeping live bullets and reloads', () => {
+    const burstWeapon: WeaponDefinition = {
+      ...AR,
+      id: 'test/burst-suspend',
+      fireModes: ['burst'],
+      burstCount: 3,
+      rpm: 900,
+      reloadTime: 1.0,
+      bulletSpeed: 60,
+      range: 60,
+      spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+    };
+    const system = new WeaponSystem(new FakePhysics(), [burstWeapon], [burstWeapon.id]);
+
+    // Build full ADS and fire the first round of a 3-round burst.
+    run(system, 30, { ads: true });
+    expect(system.snapshot().adsBlend).toBeGreaterThan(0.95);
+    expect(system.snapshot().moveScale).toBeLessThan(1);
+
+    const first = system.step(DT, input({ ads: true, firePressed: true, fireHeld: true }));
+    expect(first.shots).toHaveLength(1);
+    expect(system.liveBullets).toBe(1);
+
+    // Suspend (blur / visibility loss): clears ADS/burst/trigger/kick immediately.
+    system.suspend();
+    const afterSuspend = system.snapshot();
+    expect(afterSuspend.adsBlend).toBe(0);
+    expect(afterSuspend.moveScale).toBe(1);
+    expect(system.liveBullets).toBe(1);
+
+    // Next steps with neutral input must NOT continue firing the queued burst rounds.
+    const postSuspend = run(system, 10, {});
+    expect(postSuspend.flatMap((step) => step.shots)).toHaveLength(0);
+    expect(system.snapshot().magazine).toBe(burstWeapon.magazineSize - 1);
+
+    // A fresh trigger pull after suspend starts spray index back at 1.
+    const nextPull = system.step(DT, input({ firePressed: true, fireHeld: true }));
+    expect(nextPull.shots).toHaveLength(1);
+    expect(nextPull.shots[0]?.index).toBe(1);
+
+    // An in-progress reload survives suspend cleanly.
+    system.step(DT, input({ reload: true, ads: true }));
+    expect(system.isReloading).toBe(true);
+    system.suspend();
+    expect(system.isReloading).toBe(true);
+    expect(system.snapshot().adsBlend).toBe(0);
+  });
+});

@@ -783,6 +783,38 @@ describe('PhaseWorld — weapons pass (16/10/2026)', () => {
     expect(aim.world.camera.currentFov()).toBeLessThan(DEFAULT_CAMERA_TUNING.fov);
   });
 
+  it('clears stale ADS zoom and moveScale across clearInput()', () => {
+    const hip = buildWeaponWorld();
+    run(hip.world, 30, neutralSample());
+    const hipStart = hip.world.player.snapshot().position;
+    const hipStep = hip.world.step(DT, held('KeyS'));
+    const hipDist = Math.abs(hipStep.player.position.z - hipStart.z);
+
+    const aim = buildWeaponWorld();
+    run(aim.world, 30, neutralSample({ secondaryHeld: true }));
+    expect(aim.world.camera.currentFov()).toBeLessThan(DEFAULT_CAMERA_TUNING.fov);
+    expect(aim.weapons.snapshot().adsBlend).toBeGreaterThan(0.95);
+    expect(aim.weapons.snapshot().moveScale).toBeLessThan(1);
+
+    // Blur / visibility loss clears ADS both on PhaseWorld and WeaponSystem.
+    aim.world.clearInput();
+    expect(aim.weapons.snapshot().adsBlend).toBe(0);
+    expect(aim.weapons.snapshot().moveScale).toBe(1);
+
+    const resumeStart = aim.world.player.snapshot().position;
+    const resumed = aim.world.step(DT, held('KeyS'));
+    const resumedDist = Math.abs(resumed.player.position.z - resumeStart.z);
+    // Very first step after resume must move at full hip speed (not stale ADS speed).
+    expect(resumedDist).toBeCloseTo(hipDist, 5);
+    expect(resumed.weapon?.view.adsBlend).toBe(0);
+    expect(resumed.weapon?.view.moveScale).toBe(1);
+    // And the next step must stay unzoomed instead of snapping back to stale weapon ADS.
+    const following = aim.world.step(DT, held('KeyS'));
+    expect(following.weapon?.view.adsBlend).toBe(0);
+    expect(following.weapon?.view.moveScale).toBe(1);
+    expect(aim.world.camera.currentFov()).toBeCloseTo(DEFAULT_CAMERA_TUNING.fov, 4);
+  });
+
   it('leaves the pre-pass game alone when no weapon system is composed', () => {
     const { world } = buildWorld();
     const result = world.step(DT, neutralSample({ primaryPressed: true }));
