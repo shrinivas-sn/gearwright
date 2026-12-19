@@ -70,6 +70,7 @@ import { ScannerOverlay, type ScannerSpec, type ScannerState } from './presentat
 import { Hud, type HudSnapshot, type HudObjectiveView, type HudMachineMeter, type HudResourceView, type HudLogView, type HudHintView, type HudCaptureView, type HudScannerState, type HudSocketState, type HudWeaponView } from './presentation/hud.ts';
 import { PauseOverlay, type PauseCause } from './presentation/pause-overlay.ts';
 import { TitleScreen } from './presentation/title-screen.ts';
+import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
 import { loadSettings, saveSettings } from './adapters/settings-store.ts';
@@ -631,14 +632,6 @@ function weaponRefusalText(refused: 'empty' | 'reloading' | 'swapping' | 'cooldo
     default:
       return null;
   }
-}
-
-function showFatalScreen(root: HTMLElement, title: string, detail: string): void {
-  const panel = root.ownerDocument.createElement('div');
-  panel.className = 'gw-debug-panel';
-  panel.style.cssText = 'top:50%;left:50%;transform:translate(-50%,-50%);max-width:520px;white-space:normal';
-  panel.innerHTML = `<strong>${title}</strong><br><br>${detail}`;
-  root.appendChild(panel);
 }
 
 function boot(): void {
@@ -1230,8 +1223,10 @@ function boot(): void {
     errorAnnounced = true;
     hud.toast('Something went wrong. Your progress up to the last autosave is safe — reload the page if the game misbehaves.', 'error');
   };
-  window.addEventListener('error', (event) => announceError(event.error ?? event.message));
-  window.addEventListener('unhandledrejection', (event) => announceError(event.reason));
+  const handleWindowError = (event: ErrorEvent): void => announceError(event.error ?? event.message);
+  const handleUnhandledRejection = (event: PromiseRejectionEvent): void => announceError(event.reason);
+  window.addEventListener('error', handleWindowError);
+  window.addEventListener('unhandledrejection', handleUnhandledRejection);
 
   // PLAN T1.2: a paused game shows why it is paused and resumes on a click.
   const pauseOverlay = new PauseOverlay(document.body);
@@ -1842,12 +1837,19 @@ function boot(): void {
   appRef.current = app;
 
   if (!app.start()) {
+    const failedState = app.snapshot().lifecycle;
     showFatalScreen(
       debugRoot,
       'Renderer could not start',
-      `The render port failed to initialise. State: <code>${app.snapshot().lifecycle}</code>. See the console for details.`
+      ['The render port failed to initialise. State: ', { code: failedState }, '. See the console for details.']
     );
+    window.removeEventListener('error', handleWindowError);
+    window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     inputSource.dispose();
+    audio.dispose();
+    titleScreen?.dispose();
+    pauseOverlay.dispose();
+    app.dispose();
     return;
   }
 
@@ -1879,19 +1881,24 @@ function boot(): void {
   pauseNewGame.textContent = 'New game';
   let pauseNewArmed = false;
   let pauseDisarmTimer: ReturnType<typeof setTimeout> | null = null;
-  pauseNewGame.addEventListener('click', () => {
+  const handlePauseNewGameClick = (): void => {
     if (!pauseNewArmed) {
       pauseNewArmed = true;
       pauseNewGame.textContent = 'Click again to erase progress';
       pauseDisarmTimer = setTimeout(() => {
+        pauseDisarmTimer = null;
         pauseNewArmed = false;
         pauseNewGame.textContent = 'New game';
       }, 4000);
       return;
     }
     if (pauseDisarmTimer !== null) clearTimeout(pauseDisarmTimer);
+    pauseDisarmTimer = null;
+    pauseNewArmed = false;
+    pauseNewGame.textContent = 'New game';
     startNewGame();
-  });
+  };
+  pauseNewGame.addEventListener('click', handlePauseNewGameClick);
   pauseExtras.append(pauseNewGame);
   pauseExtras.prepend(
     buildSettingsPanel(document, settings, (next) => {
@@ -2120,6 +2127,9 @@ function boot(): void {
     window.clearTimeout(watchdogId);
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', handlePauseKey);
+    window.removeEventListener('error', handleWindowError);
+    window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
     canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();

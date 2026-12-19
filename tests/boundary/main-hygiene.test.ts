@@ -29,4 +29,36 @@ describe('composition root hygiene — src/main.ts', () => {
   it('removes the canvas pointerdown listener in shutdown()', () => {
     expect(source).toContain("canvas.removeEventListener('pointerdown', handleCanvasPointer);");
   });
+
+  it('avoids innerHTML and delegates fatal screen rendering to showFatalScreen()', () => {
+    expect(source).not.toMatch(/\.innerHTML\b/);
+    expect(source).toContain("from './presentation/fatal-screen.ts'");
+  });
+
+  it('removes global error listeners and pauseNewGame click listener in shutdown()', () => {
+    expect(source).toContain("window.addEventListener('error', handleWindowError);");
+    expect(source).toContain("window.addEventListener('unhandledrejection', handleUnhandledRejection);");
+    expect(source).toContain("window.removeEventListener('error', handleWindowError);");
+    expect(source).toContain("window.removeEventListener('unhandledrejection', handleUnhandledRejection);");
+    expect(source).toContain("pauseNewGame.removeEventListener('click', handlePauseNewGameClick);");
+  });
+
+  it('cleans up boot listeners and disposables when app.start() fails', () => {
+    const startFailBlock = source.match(/if \(!app\.start\(\)\) \{([\s\S]*?)\n  \}/);
+    expect(startFailBlock).not.toBeNull();
+    const body = startFailBlock?.[1] ?? '';
+    expect(body).toContain("window.removeEventListener('error', handleWindowError);");
+    expect(body).toContain("window.removeEventListener('unhandledrejection', handleUnhandledRejection);");
+    expect(body).toContain('inputSource.dispose();');
+    expect(body).toContain('audio.dispose();');
+    expect(body).toContain('titleScreen?.dispose();');
+    expect(body).toContain('pauseOverlay.dispose();');
+    expect(body).toContain('app.dispose();');
+  });
+
+  it('resets pauseNewGame arming state and timer ref on confirm click', () => {
+    expect(source).toMatch(
+      /pauseDisarmTimer = null;\s*pauseNewArmed = false;\s*pauseNewGame\.textContent = 'New game';\s*startNewGame\(\);/
+    );
+  });
 });
