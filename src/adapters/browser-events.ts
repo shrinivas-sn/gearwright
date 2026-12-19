@@ -29,6 +29,9 @@ export interface BindOptions {
  * Bind platform listeners and return an unsubscribe function.
  * The returned disposer is always safe to call more than once.
  */
+const positiveFinite = (value: number): number | null =>
+  Number.isFinite(value) && value > 0 ? value : null;
+
 export function bindBrowserEvents(
   win: Window,
   canvas: HTMLCanvasElement,
@@ -37,20 +40,23 @@ export function bindBrowserEvents(
 ): () => void {
   const coalesceResize = options.coalesceResize ?? true;
   let pendingResizeFrame: number | null = null;
+  let disposed = false;
 
   const readSize = (): { width: number; height: number; pixelRatio: number } => ({
-    width: win.innerWidth || canvas.clientWidth || 1,
-    height: win.innerHeight || canvas.clientHeight || 1,
-    pixelRatio: win.devicePixelRatio || 1
+    width: positiveFinite(win.innerWidth) ?? positiveFinite(canvas.clientWidth) ?? 1,
+    height: positiveFinite(win.innerHeight) ?? positiveFinite(canvas.clientHeight) ?? 1,
+    pixelRatio: positiveFinite(win.devicePixelRatio) ?? 1
   });
 
   const applyResize = (): void => {
     pendingResizeFrame = null;
+    if (disposed) return;
     const { width, height, pixelRatio } = readSize();
     handlers.onResize(width, height, pixelRatio);
   };
 
   const handleResize = (): void => {
+    if (disposed) return;
     if (!coalesceResize) {
       applyResize();
       return;
@@ -90,6 +96,8 @@ export function bindBrowserEvents(
   canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
   return () => {
+    if (disposed) return;
+    disposed = true;
     if (pendingResizeFrame !== null) {
       win.cancelAnimationFrame(pendingResizeFrame);
       pendingResizeFrame = null;

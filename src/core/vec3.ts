@@ -83,16 +83,22 @@ export function vec3Length(a: Vec3): number {
   return Math.sqrt(vec3LengthSq(a));
 }
 
-/** Normalises `a` into `out`. Zero-length input yields the zero vector (never NaN). */
+/** Normalises `a` into `out`. Zero-length, non-finite, or extreme subnormal input yields the zero vector (never NaN). */
 export function vec3Normalize(out: Vec3, a: Vec3): Vec3 {
-  const length = vec3Length(a);
-  if (!(length > 0)) {
+  const length = Math.hypot(a.x, a.y, a.z);
+  if (!(length > 0) || !Number.isFinite(length)) {
     out.x = 0;
     out.y = 0;
     out.z = 0;
     return out;
   }
   const inverse = 1 / length;
+  if (!Number.isFinite(inverse)) {
+    out.x = 0;
+    out.y = 0;
+    out.z = 0;
+    return out;
+  }
   out.x = a.x * inverse;
   out.y = a.y * inverse;
   out.z = a.z * inverse;

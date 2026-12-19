@@ -90,6 +90,30 @@ describe('vec3 — normalise and distance', () => {
     expect(vec3IsFinite(out)).toBe(true);
   });
 
+  it('normalises extreme overflow/subnormal vectors safely without NaN', () => {
+    const out = vec3();
+
+    vec3Normalize(out, vec3(1e200, 0, 0));
+    expect(out).toEqual({ x: 1, y: 0, z: 0 });
+    expect(vec3IsFinite(out)).toBe(true);
+
+    vec3Normalize(out, vec3(0, 1e-200, 0));
+    expect(out.x).toBe(0);
+    expect(out.y).toBeCloseTo(1, 12);
+    expect(out.z).toBe(0);
+    expect(vec3IsFinite(out)).toBe(true);
+
+    // Extreme subnormal whose reciprocal overflows to Infinity collapses to zero instead of NaN.
+    vec3Normalize(out, vec3(1e-320, 0, 0));
+    expect(out).toEqual({ x: 0, y: 0, z: 0 });
+    expect(vec3IsFinite(out)).toBe(true);
+
+    // Non-finite component collapses cleanly to zero.
+    vec3Normalize(out, vec3(Number.POSITIVE_INFINITY, 1, 0));
+    expect(out).toEqual({ x: 0, y: 0, z: 0 });
+    expect(vec3IsFinite(out)).toBe(true);
+  });
+
   it('measures distance and squared distance', () => {
     expect(vec3DistanceSq(vec3(1, 1, 1), vec3(4, 5, 1))).toBe(9 + 16);
     expect(vec3Distance(vec3(1, 1, 1), vec3(4, 5, 1))).toBe(5);

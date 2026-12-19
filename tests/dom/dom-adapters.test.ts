@@ -173,6 +173,92 @@ describe('bindBrowserEvents — platform plumbing (EC-BRN-01/03/05/07)', () => {
     expect(harness.handlers.onFocusChange).not.toHaveBeenCalled();
     expect(harness.handlers.onContextLost).not.toHaveBeenCalled();
   });
+
+  it('sanitises non-positive and non-finite viewport dimensions and pixel ratio', () => {
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    const origDpr = window.devicePixelRatio;
+    const handlers = {
+      onResize: vi.fn(),
+      onVisibilityChange: vi.fn(),
+      onFocusChange: vi.fn(),
+      onContextLost: vi.fn(),
+      onContextRestored: vi.fn()
+    };
+
+    try {
+      Object.defineProperty(canvas, 'clientWidth', { value: 640, configurable: true });
+      Object.defineProperty(canvas, 'clientHeight', { value: -20, configurable: true });
+      Object.defineProperty(window, 'innerWidth', { value: -100, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: Number.POSITIVE_INFINITY, configurable: true });
+      Object.defineProperty(window, 'devicePixelRatio', { value: Number.NaN, configurable: true });
+
+      const unbind = bindBrowserEvents(window, canvas, handlers, { coalesceResize: false });
+      window.dispatchEvent(new Event('resize'));
+      expect(handlers.onResize).toHaveBeenCalledWith(640, 1, 1);
+
+      Object.defineProperty(window, 'devicePixelRatio', { value: -2, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+      expect(handlers.onResize).toHaveBeenLastCalledWith(640, 1, 1);
+
+      Object.defineProperty(window, 'devicePixelRatio', { value: Number.POSITIVE_INFINITY, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+      expect(handlers.onResize).toHaveBeenLastCalledWith(640, 1, 1);
+
+      unbind();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origInnerHeight, configurable: true });
+      Object.defineProperty(window, 'devicePixelRatio', { value: origDpr, configurable: true });
+    }
+  });
+
+  it('coalesces resize frames, cancels pending rAF on unbind, and ignores late callbacks', () => {
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const queued: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued.push(cb);
+      return queued.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const removeWinSpy = vi.spyOn(window, 'removeEventListener');
+    const handlers = {
+      onResize: vi.fn(),
+      onVisibilityChange: vi.fn(),
+      onFocusChange: vi.fn(),
+      onContextLost: vi.fn(),
+      onContextRestored: vi.fn()
+    };
+
+    try {
+      const unbind = bindBrowserEvents(window, canvas, handlers);
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('orientationchange'));
+
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      expect(handlers.onResize).not.toHaveBeenCalled();
+
+      unbind();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(cancelSpy).toHaveBeenCalledWith(1);
+      const removedAfterFirst = removeWinSpy.mock.calls.length;
+
+      // Double unbind must be a no-op (no duplicate listener removals).
+      unbind();
+      expect(removeWinSpy.mock.calls.length).toBe(removedAfterFirst);
+
+      // Even if a host fires a queued callback after cancellation, onResize must not run.
+      queued[0]?.(16);
+      expect(handlers.onResize).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      removeWinSpy.mockRestore();
+    }
+  });
 });
 
 describe('bindFirstGesture — EC-BRN-08 audio unlock (ADR-011)', () => {
