@@ -128,6 +128,64 @@ describe('DomInputSource — pointer-lock handshake', () => {
     canvas.remove();
   });
 
+  it('clears all held input, look deltas, and pointer-lock state on dispose and ignores later lock requests', async () => {
+    const { canvas, request } = makeCanvas();
+    const changes: boolean[] = [];
+    const source = new DomInputSource({
+      keyTarget: window,
+      mouseTarget: canvas,
+      lockTarget: canvas,
+      onPointerLockChange: (locked) => changes.push(locked)
+    });
+
+    // Establish pointer lock, held keys, pressed/released edges, look deltas, and both mouse buttons.
+    try {
+      setPointerLockElement(canvas);
+      document.dispatchEvent(new Event('pointerlockchange'));
+      expect(source.isPointerLocked).toBe(true);
+      expect(changes).toEqual([true]);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+      canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
+      canvas.dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
+      const move = new MouseEvent('mousemove');
+      Object.defineProperty(move, 'movementX', { value: 18 });
+      Object.defineProperty(move, 'movementY', { value: -9 });
+      canvas.dispatchEvent(move);
+
+      source.dispose();
+      source.dispose(); // idempotent
+
+      // Disposing clears lock state silently (must not trigger teardown pause callback).
+      expect(source.isPointerLocked).toBe(false);
+      expect(changes).toEqual([true]);
+      expect(source.pendingLookX).toBe(0);
+      expect(source.pendingLookY).toBe(0);
+
+      const sample = source.sample();
+      expect(sample.held.size).toBe(0);
+      expect(sample.pressed.size).toBe(0);
+      expect(sample.released.size).toBe(0);
+      expect(sample.lookDeltaX).toBe(0);
+      expect(sample.lookDeltaY).toBe(0);
+      expect(sample.primaryHeld).toBe(false);
+      expect(sample.primaryPressed).toBe(false);
+      expect(sample.primaryReleased).toBe(false);
+      expect(sample.secondaryHeld).toBe(false);
+      expect(sample.secondaryPressed).toBe(false);
+      expect(sample.secondaryReleased).toBe(false);
+
+      // Disposed source must not ask the browser for pointer lock.
+      await source.requestPointerLock();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      setPointerLockElement(null);
+      canvas.remove();
+    }
+  });
+
   it('is a safe no-op without a lock target (headless tooling, non-DOM wiring)', async () => {
     const { canvas } = makeCanvas();
     const source = new DomInputSource({ keyTarget: window, mouseTarget: canvas });

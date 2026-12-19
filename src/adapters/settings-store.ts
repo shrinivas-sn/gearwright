@@ -19,11 +19,15 @@ export function loadSettings(): PlayerSettings {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<Record<keyof PlayerSettings, unknown>>;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return DEFAULT_SETTINGS;
+    }
+    const record = parsed as Partial<Record<keyof PlayerSettings, unknown>>;
     return {
-      sensitivity: clampNumber(parsed.sensitivity, 0.25, 3, DEFAULT_SETTINGS.sensitivity),
-      invertY: parsed.invertY === true,
-      volume: clampNumber(parsed.volume, 0, 1, DEFAULT_SETTINGS.volume)
+      sensitivity: clampNumber(record.sensitivity, 0.25, 3, DEFAULT_SETTINGS.sensitivity),
+      invertY: record.invertY === true,
+      volume: clampNumber(record.volume, 0, 1, DEFAULT_SETTINGS.volume)
     };
   } catch {
     return DEFAULT_SETTINGS;

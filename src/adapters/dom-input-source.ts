@@ -61,6 +61,7 @@ export class DomInputSource {
   private previousSecondary = false;
   private pointerLocked = false;
   private lockErrored = false;
+  private disposed = false;
   private readonly isBrowser: boolean;
 
   constructor(options: DomInputOptions) {
@@ -86,7 +87,11 @@ export class DomInputSource {
   }
 
   dispose(): void {
-    if (!this.isBrowser) return;
+    this.clearAll();
+    this.pointerLocked = false;
+    this.lockErrored = false;
+    if (!this.isBrowser || this.disposed) return;
+    this.disposed = true;
     this.keyTarget.removeEventListener('keydown', this.handleKeyDown);
     this.keyTarget.removeEventListener('keyup', this.handleKeyUp);
     this.mouseTarget.removeEventListener('mousemove', this.handleMouseMove);
@@ -161,7 +166,7 @@ export class DomInputSource {
    * in a non-DOM environment: it no-ops instead of throwing.
    */
   async requestPointerLock(): Promise<void> {
-    if (!this.isBrowser || this.lockTarget === null || this.pointerLocked) return;
+    if (!this.isBrowser || this.disposed || this.lockTarget === null || this.pointerLocked) return;
     this.lockErrored = false;
     try {
       const request = this.lockTarget.requestPointerLock() as unknown;
