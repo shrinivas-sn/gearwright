@@ -534,6 +534,7 @@ export class PhaseWorld {
     // Both the input and interaction contexts return to Exploration: play resumes
     // in the base context with no held object and no stale one-shot latches.
     this.systems.interaction?.setContext('Exploration');
+    this.systems.interaction?.reset();
     this.systems.input.setContext('Exploration');
     this.systems.input.clearSnapshot();
   }

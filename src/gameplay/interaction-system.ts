@@ -114,7 +114,19 @@ export class InteractionSystem {
     context: InteractionContext = 'Exploration'
   ) {
     this.physics = physics;
-    this.tuning = { ...DEFAULT_INTERACTION_TUNING, ...tuning };
+    const range =
+      tuning.range !== undefined && Number.isFinite(tuning.range) && tuning.range > 0
+        ? tuning.range
+        : DEFAULT_INTERACTION_TUNING.range;
+    const stableSteps =
+      tuning.stableSteps !== undefined && Number.isFinite(tuning.stableSteps) && tuning.stableSteps >= 1
+        ? Math.floor(tuning.stableSteps)
+        : DEFAULT_INTERACTION_TUNING.stableSteps;
+    const switchSteps =
+      tuning.switchSteps !== undefined && Number.isFinite(tuning.switchSteps) && tuning.switchSteps >= 1
+        ? Math.floor(tuning.switchSteps)
+        : DEFAULT_INTERACTION_TUNING.switchSteps;
+    this.tuning = { range, stableSteps, switchSteps };
     this.context = context;
     this.setInteractables(interactables);
   }
@@ -157,8 +169,18 @@ export class InteractionSystem {
   setInteractables(interactables: ReadonlyArray<Interactable>): void {
     this.byId = new Map(interactables.map((item) => [item.id, item]));
     this.mirrorVolumes();
-    if (this.currentFocus && !this.byId.has(this.currentFocus.id)) {
-      this.currentFocus = null;
+    if (this.currentFocus !== null) {
+      const replacement = this.byId.get(this.currentFocus.id);
+      if (
+        !replacement ||
+        !replacement.enabled ||
+        !this.isVisibleInContext(replacement) ||
+        replacement.kind !== this.currentFocus.kind ||
+        replacement.verb !== this.currentFocus.verb ||
+        (replacement.socketId ?? null) !== this.currentFocus.socketId
+      ) {
+        this.currentFocus = null;
+      }
     }
     this.pendingId = null;
     this.pendingSteps = 0;
@@ -284,7 +306,9 @@ export class InteractionSystem {
 
     // The ray still only has to travel from the eye to the first target it meets;
     // the range limit is applied to the reach from the player afterwards.
-    const hits = this.physics.queryInteractionRay(origin, direction, this.tuning.range + cameraArmAllowance(camera));
+    const maxRayDistance = this.tuning.range + cameraArmAllowance(camera);
+    if (!Number.isFinite(maxRayDistance) || maxRayDistance <= 0) return null;
+    const hits = this.physics.queryInteractionRay(origin, direction, maxRayDistance);
 
     let best: FocusTarget | null = null;
     let bestPriority = Number.POSITIVE_INFINITY;
@@ -292,8 +316,9 @@ export class InteractionSystem {
       const item = this.byId.get(hit.id);
       if (!item || !item.enabled) continue;
       if (!this.isVisibleInContext(item)) continue;
+      if (!Number.isFinite(hit.distance) || hit.distance < 0) continue;
       const reach = distanceTo(camera.anchor, hit.point);
-      if (reach > this.tuning.range) continue;
+      if (!Number.isFinite(reach) || reach > this.tuning.range) continue;
       // LOS is an eye-space test: the same ray, stopped just short of the target.
       if (this.isBlocked(origin, direction, hit.distance)) continue;
       if (this.physics.isBoxBlocked(item.min, item.max)) continue;

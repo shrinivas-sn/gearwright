@@ -529,6 +529,14 @@ export class ManipulationSystem {
   restorePose(instanceId: string, pose: Pose): boolean {
     const record = this.records.get(instanceId);
     if (!record || this.isHolding) return false;
+    if (
+      !Number.isFinite(pose.center.x) ||
+      !Number.isFinite(pose.center.y) ||
+      !Number.isFinite(pose.center.z) ||
+      !Number.isFinite(pose.yaw)
+    ) {
+      return false;
+    }
     this.restore(record, pose);
     record.lastValidPose = this.quantisePose(record.pose);
     record.preGrabPose = this.clonePose(record.pose);

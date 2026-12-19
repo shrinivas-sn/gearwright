@@ -313,4 +313,96 @@ describe('InteractionSystem — state hygiene', () => {
     expect(calls).toHaveLength(1);
     expect(Number.isFinite(calls[0]!.maxDistance)).toBe(true);
   });
+
+  it('sanitises non-finite or non-positive tuning values in the constructor', () => {
+    const physics = new KinematicPhysics();
+    const crate = target('crate', 'loose', [-0.3, 0.5, -2.5], [0.3, 1.1, -1.5]);
+    const system = new InteractionSystem(physics, [crate], {
+      range: Number.NaN,
+      stableSteps: 0,
+      switchSteps: Number.POSITIVE_INFINITY
+    });
+
+    expect(system.range).toBe(DEFAULT_INTERACTION_TUNING.range);
+    // With sanitised stableSteps (3), the first two steps must not acquire focus yet.
+    expect(system.update(LOOK_FORWARD)).toBeNull();
+    expect(system.update(LOOK_FORWARD)).toBeNull();
+    expect(system.focus).toBeNull();
+    expect(system.update(LOOK_FORWARD)?.current?.id).toBe('crate');
+
+    // A second system with Infinity range and NaN stableSteps falls back cleanly as well.
+    const system2 = new InteractionSystem(physics, [crate], {
+      range: Number.POSITIVE_INFINITY,
+      stableSteps: Number.NaN,
+      switchSteps: -2
+    });
+    expect(system2.range).toBe(DEFAULT_INTERACTION_TUNING.range);
+    expect(system2.update(LOOK_FORWARD)).toBeNull();
+    expect(system2.update(LOOK_FORWARD)).toBeNull();
+    expect(system2.update(LOOK_FORWARD)?.current?.id).toBe('crate');
+  });
+
+  it('clears stale focus in setInteractables() when the replacement is disabled, hidden, or changed', () => {
+    const crate = target('crate', 'loose', [-0.3, 0.5, -2.5], [0.3, 1.1, -1.5], { verb: 'Grab' });
+    const { system } = makeSystem([crate]);
+    updateN(system, LOOK_FORWARD, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('crate');
+
+    // Disabled replacement with same id clears focus immediately.
+    system.setInteractables([{ ...crate, enabled: false }]);
+    expect(system.focus).toBeNull();
+
+    // Re-focus, then replace with context-hidden item.
+    system.setInteractables([crate]);
+    updateN(system, LOOK_FORWARD, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('crate');
+    system.setInteractables([{ ...crate, contexts: ['ScannerMode'] }]);
+    expect(system.focus).toBeNull();
+
+    // Re-focus, then replace with changed verb/kind/socketId.
+    system.setInteractables([crate]);
+    updateN(system, LOOK_FORWARD, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.verb).toBe('Grab');
+    system.setInteractables([{ ...crate, kind: 'attached', verb: 'Remove' }]);
+    expect(system.focus).toBeNull();
+  });
+
+  it('ignores non-finite hit points/distances and skips overflowing camera arm rays', () => {
+    const physics = new KinematicPhysics();
+    const crate = target('crate', 'loose', [-0.3, 0.5, -2.5], [0.3, 1.1, -1.5]);
+    const valid = target('valid', 'loose', [-0.3, 0.5, -2.6], [0.3, 1.1, -1.6]);
+    let rayCalls = 0;
+    let castCalls = 0;
+    physics.queryInteractionRay = () => {
+      rayCalls += 1;
+      return [
+        { id: 'crate', distance: Number.NaN, point: vec3(0, 0.8, -1.5), normal: vec3(0, 0, 1) },
+        { id: 'crate', distance: 1.5, point: vec3(Number.NaN, 0.8, -1.5), normal: vec3(0, 0, 1) },
+        { id: 'valid', distance: 1.6, point: vec3(0, 0.8, -1.6), normal: vec3(0, 0, 1) }
+      ];
+    };
+    const origCast = physics.castRay.bind(physics);
+    physics.castRay = (origin, direction, maxDistance) => {
+      castCalls += 1;
+      expect(Number.isFinite(maxDistance)).toBe(true);
+      return origCast(origin, direction, maxDistance);
+    };
+
+    const system = new InteractionSystem(physics, [crate, valid]);
+    updateN(system, LOOK_FORWARD, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('valid');
+    expect(Number.isFinite(system.focus!.distance)).toBe(true);
+    expect(castCalls).toBeGreaterThan(0);
+
+    // Overflowing camera arm (1.5e308 on two axes) must skip physics query instead of passing Infinity.
+    rayCalls = 0;
+    expect(
+      system.update({
+        eye: vec3(0, 0.8, 0),
+        target: vec3(0, 0.8, -1),
+        anchor: vec3(1.5e308, 0.8, 1.5e308)
+      })?.current
+    ).toBeNull();
+    expect(rayCalls).toBe(0);
+  });
 });

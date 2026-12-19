@@ -377,6 +377,31 @@ describe('PhaseWorld — M3 grab / carry / release wiring (ARCH §14 order, §19
     expect(harness.interaction.activeContext).toBe('Exploration');
     expect(harness.world.input.actions.moveZ).toBe(0);
   });
+
+  it('clears interaction focus across clearInput() even when already in Exploration context', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders(LAB_WORLD.colliders);
+    const interaction = new InteractionSystem(physics, LAB_INTERACTABLES);
+    const manipulation = new ManipulationSystem(physics, LAB_CARRYABLE, interaction);
+    const world = new PhaseWorld({
+      input: new InputSystem(),
+      player: new PlayerController(
+        physics,
+        vec3(LAB_WORLD.spawn.x, LAB_WORLD.spawn.y, LAB_WORLD.spawn.z)
+      ),
+      camera: new CameraRig(physics),
+      interaction,
+      manipulation
+    });
+
+    for (let i = 0; i < 4; i += 1) world.step(DT, neutralSample({ lookDeltaY: -120 }));
+    for (let i = 0; i < 8; i += 1) world.step(DT, neutralSample());
+    expect(interaction.activeContext).toBe('Exploration');
+    expect(interaction.focus).not.toBeNull();
+
+    world.clearInput();
+    expect(interaction.focus).toBeNull();
+  });
 });
 
 describe('PhaseWorld — M4 snap / attach wiring (ARCH §14 steps 6–7, §21)', () => {

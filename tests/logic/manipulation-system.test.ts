@@ -1454,4 +1454,24 @@ describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
     });
     expect(sm.currentPose.center).toEqual(beforeBad);
   });
+
+  it('rejects non-finite poses in restorePose() without corrupting state', () => {
+    const physics = new KinematicPhysics();
+    const gear: CarryableBinding = {
+      instanceId: 'gear',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 1, y: 0.9, z: 2 }, yaw: 0.25 }
+    };
+    const sm = new ManipulationSystem(physics, gear, null);
+    const before = sm.lastValidPoseOf('gear');
+    expect(before).not.toBeNull();
+
+    expect(sm.restorePose('gear', { center: { x: Number.NaN, y: 0.9, z: 2 }, yaw: 0 })).toBe(false);
+    expect(sm.restorePose('gear', { center: { x: 1, y: Number.POSITIVE_INFINITY, z: 2 }, yaw: 0 })).toBe(false);
+    expect(sm.restorePose('gear', { center: { x: 1, y: 0.9, z: Number.NEGATIVE_INFINITY }, yaw: 0 })).toBe(false);
+    expect(sm.restorePose('gear', { center: { x: 1, y: 0.9, z: 2 }, yaw: Number.NaN })).toBe(false);
+
+    expect(sm.currentPose).toEqual(before);
+    expect(sm.lastValidPoseOf('gear')).toEqual(before);
+  });
 });
