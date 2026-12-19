@@ -1424,4 +1424,34 @@ describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
     expect(sm.lastValidPoseOf('gear')!.center.y).toBeCloseTo(0.9, 4);
     expect(sm.lastValidPoseOf('gear')!.center.y).not.toBeCloseTo(0.72, 3);
   });
+
+  it('clamps huge finite hold deltas to maxLinearSpeed and ignores non-finite deltas', () => {
+    const physics = new KinematicPhysics();
+    const gear: CarryableBinding = {
+      instanceId: 'gear',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 0, y: 0.9, z: 0 }, yaw: 0 }
+    };
+    const tuning = { ...DEFAULT_MANIPULATION_TUNING, softDetach: false };
+    const sm = new ManipulationSystem(physics, gear, null, null, tuning);
+    grab(sm, gear);
+
+    const startX = sm.currentPose.center.x;
+    const expectedStep = tuning.maxLinearSpeed * DT;
+
+    // Huge finite player position overflows dx^2 under Math.sqrt, collapsing motion to 0.
+    step(sm, {
+      player: { position: { x: 1e200, y: 0, z: 0 }, facingYaw: 0, cameraYaw: 0 }
+    });
+    expect(sm.currentPose.center.x - startX).toBeCloseTo(expectedStep, 5);
+    expect(Number.isFinite(sm.currentPose.center.y)).toBe(true);
+    expect(Number.isFinite(sm.currentPose.center.z)).toBe(true);
+
+    // Non-finite player position must not move or poison the held pose.
+    const beforeBad = { ...sm.currentPose.center };
+    step(sm, {
+      player: { position: { x: Number.POSITIVE_INFINITY, y: 0, z: 0 }, facingYaw: 0, cameraYaw: 0 }
+    });
+    expect(sm.currentPose.center).toEqual(beforeBad);
+  });
 });

@@ -41,7 +41,6 @@ import {
   vec3Cross,
   vec3Normalize,
   vec3Sanitize,
-  vec3Scale,
   vec3Set,
   type Vec3
 } from '../core/vec3.ts';
@@ -763,16 +762,19 @@ export class WeaponSystem {
       const segmentX = bullet.velocity.x * dt;
       const segmentY = bullet.velocity.y * dt;
       const segmentZ = bullet.velocity.z * dt;
-      const segmentLength = Math.sqrt(
-        segmentX * segmentX + segmentY * segmentY + segmentZ * segmentZ
-      );
-      if (segmentLength <= 1e-6) {
+      const segmentLength = Math.hypot(segmentX, segmentY, segmentZ);
+      if (!Number.isFinite(segmentLength) || segmentLength <= 1e-6) {
         bullet.active = false;
         continue;
       }
       const maxCheckDistance = Math.min(segmentLength, remainingRange);
       vec3Set(this.scratchSegment, segmentX, segmentY, segmentZ);
-      vec3Scale(this.scratchUnitSegment, this.scratchSegment, 1 / segmentLength);
+      vec3Set(
+        this.scratchUnitSegment,
+        segmentX / segmentLength,
+        segmentY / segmentLength,
+        segmentZ / segmentLength
+      );
 
       // 1. Static world.
       const worldHit = this.physics.castRay(bullet.position, this.scratchSegment, maxCheckDistance);

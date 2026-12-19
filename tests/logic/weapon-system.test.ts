@@ -1218,3 +1218,45 @@ describe('WeaponSystem — suspend clears input latches without dropping world s
     expect(system.snapshot().adsBlend).toBe(0);
   });
 });
+
+describe('WeaponSystem — extreme and non-finite bullet segments', () => {
+  it('normalises huge finite bullet segments via Math.hypot and deactivates non-finite segments', () => {
+    const hugeWeapon: WeaponDefinition = {
+      ...AR,
+      id: 'test/huge-speed',
+      bulletSpeed: 1e200,
+      bulletDrop: 0,
+      range: 10,
+      spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+    };
+    const target: HitVolume = {
+      id: 'target-huge',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0)
+    };
+    const hugeSystem = new WeaponSystem(new FakePhysics(), [hugeWeapon], [hugeWeapon.id]);
+    const hugeResult = hugeSystem.step(DT, input({ firePressed: true, hitVolumes: [target] }));
+    expect(hugeResult.impacts).toHaveLength(1);
+    expect(hugeResult.impacts[0]?.hitId).toBe('target-huge');
+    expect(hugeResult.impacts[0]?.distance).toBeCloseTo(2.0, 6);
+
+    const infiniteWeapon: WeaponDefinition = {
+      ...hugeWeapon,
+      id: 'test/infinite-speed',
+      bulletSpeed: Number.POSITIVE_INFINITY
+    };
+    const physics = new FakePhysics();
+    let castRayCalls = 0;
+    const origCastRay = physics.castRay.bind(physics);
+    physics.castRay = (origin, direction, maxDistance) => {
+      castRayCalls += 1;
+      return origCastRay(origin, direction, maxDistance);
+    };
+    const infiniteSystem = new WeaponSystem(physics, [infiniteWeapon], [infiniteWeapon.id]);
+    const infiniteResult = infiniteSystem.step(DT, input({ firePressed: true, hitVolumes: [target] }));
+    expect(infiniteResult.impacts).toHaveLength(0);
+    expect(infiniteSystem.liveBullets).toBe(0);
+    expect(castRayCalls).toBe(0);
+  });
+});

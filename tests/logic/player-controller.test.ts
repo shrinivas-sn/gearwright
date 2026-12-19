@@ -511,3 +511,26 @@ describe('PlayerController — GOD-MODE ADR-019 hop', () => {
     expect(after.velocity.y).toBeCloseTo(-1, 6);
   });
 });
+
+describe('PlayerController — extreme and non-finite movement intent', () => {
+  it('normalises huge finite intent and ignores non-finite intent without poisoning velocity', () => {
+    const physics = new FakePhysics();
+    const controller = new PlayerController(physics, vec3(0, 0, 0));
+
+    // Huge finite moveX overflows intentX^2 under Math.sqrt, collapsing intent to zero.
+    const huge = controller.step(DT, { ...NEUTRAL, moveX: 1e200, moveZ: 0 });
+    expect(Number.isFinite(huge.velocity.x)).toBe(true);
+    expect(huge.velocity.x).toBeGreaterThan(0);
+
+    // Non-finite moveX must be ignored (decelerate cleanly) instead of producing NaN velocity.
+    const inf = controller.step(DT, { ...NEUTRAL, moveX: Number.POSITIVE_INFINITY, moveZ: 0 });
+    expect(Number.isFinite(inf.velocity.x)).toBe(true);
+    expect(Number.isFinite(physics.lastDisplacement.x)).toBe(true);
+    expect(inf.velocity.x).toBeLessThan(huge.velocity.x);
+
+    const nan = controller.step(DT, { ...NEUTRAL, moveX: Number.NaN, moveZ: 0 });
+    expect(Number.isFinite(nan.velocity.x)).toBe(true);
+    expect(Number.isFinite(physics.lastDisplacement.x)).toBe(true);
+    expect(nan.velocity.x).toBeLessThan(inf.velocity.x);
+  });
+});

@@ -78,10 +78,7 @@ const PRIORITY: Record<InteractableKind, number> = {
 const LOS_EPSILON = 1e-3;
 
 function distanceTo(a: Vec3, b: Vec3): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  const dz = a.z - b.z;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 /**
@@ -279,12 +276,11 @@ export class InteractionSystem {
       y: camera.target.y - camera.eye.y,
       z: camera.target.z - camera.eye.z
     };
-    const lengthSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
-    if (!(lengthSq > 0)) return null;
-    const inverse = 1 / Math.sqrt(lengthSq);
-    direction.x *= inverse;
-    direction.y *= inverse;
-    direction.z *= inverse;
+    const length = Math.hypot(direction.x, direction.y, direction.z);
+    if (!(length > 0) || !Number.isFinite(length)) return null;
+    direction.x /= length;
+    direction.y /= length;
+    direction.z /= length;
 
     // The ray still only has to travel from the eye to the first target it meets;
     // the range limit is applied to the reach from the player afterwards.

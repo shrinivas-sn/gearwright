@@ -275,4 +275,42 @@ describe('InteractionSystem — state hygiene', () => {
     expect(updateN(system, lookSocket, DEFAULT_INTERACTION_TUNING.stableSteps)).toBeNull();
     expect(system.focus).toBeNull();
   });
+
+  it('normalises extreme finite aim spans without NaN and rejects non-finite aims', () => {
+    const physics = new KinematicPhysics();
+    const calls: Array<{ direction: Vec3; maxDistance: number }> = [];
+    const origQuery = physics.queryInteractionRay.bind(physics);
+    physics.queryInteractionRay = (origin, direction, maxDistance) => {
+      calls.push({ direction: { ...direction }, maxDistance });
+      return origQuery(origin, direction, maxDistance);
+    };
+    const system = new InteractionSystem(physics, []);
+
+    // Huge finite aim span overflows dx^2+dy^2+dz^2 under Math.sqrt, collapsing direction to zero.
+    system.update({ eye: vec3(0, 0.8, 0), target: vec3(0, 0.8, -1e200), anchor: vec3(0, 0.8, -0.2) });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.direction).toEqual({ x: 0, y: 0, z: -1 });
+
+    // Tiny finite aim span underflows lengthSq to 0 under Math.sqrt.
+    calls.length = 0;
+    system.update({ eye: vec3(0, 0.8, 0), target: vec3(0, 0.8, -1e-200), anchor: vec3(0, 0.8, -0.2) });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.direction).toEqual({ x: 0, y: 0, z: -1 });
+
+    // Overflowing Math.hypot span (1.5e308 on two axes) and Infinity must be rejected without calling physics.
+    calls.length = 0;
+    expect(
+      system.update({ eye: vec3(0, 0.8, 0), target: vec3(1.5e308, 0.8, -1.5e308), anchor: vec3(0, 0.8, -0.2) })
+    ).toBeNull();
+    expect(
+      system.update({ eye: vec3(0, 0.8, 0), target: vec3(0, 0.8, Number.NEGATIVE_INFINITY), anchor: vec3(0, 0.8, -0.2) })
+    ).toBeNull();
+    expect(calls).toHaveLength(0);
+
+    // Huge finite camera arm allowance must stay finite instead of overflowing to Infinity.
+    calls.length = 0;
+    system.update({ eye: vec3(0, 0.8, 0), target: vec3(0, 0.8, -1), anchor: vec3(1e200, 0.8, 0) });
+    expect(calls).toHaveLength(1);
+    expect(Number.isFinite(calls[0]!.maxDistance)).toBe(true);
+  });
 });

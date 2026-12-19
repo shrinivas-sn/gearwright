@@ -954,7 +954,7 @@ export class ManipulationSystem {
     const dx = record.pose.center.x - playerPosition.x;
     const dy = record.pose.center.y - (playerPosition.y + this.tuning.holdHeight);
     const dz = record.pose.center.z - playerPosition.z;
-    return Math.sqrt(dx * dx + dy * dy + dz * dz) > this.tuning.maxHoldRange;
+    return Math.hypot(dx, dy, dz) > this.tuning.maxHoldRange;
   }
 
   /**
@@ -1180,15 +1180,15 @@ export class ManipulationSystem {
 
     // Explicit speed clamp, no impulse accumulation (EC-PHY-04).
     const limit = this.tuning.maxLinearSpeed * dt;
-    const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (length > limit && length > 0) {
-      const scale = limit / length;
-      dx *= scale;
-      dy *= scale;
-      dz *= scale;
+    const length = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(length) || !(length > 0)) return;
+    if (length > limit) {
+      dx = (dx / length) * limit;
+      dy = (dy / length) * limit;
+      dz = (dz / length) * limit;
     }
-    const travel = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (!(travel > 1e-9)) return;
+    const travel = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(travel) || !(travel > 1e-9)) return;
 
     const dirX = dx / travel;
     const dirY = dy / travel;

@@ -297,7 +297,7 @@ export class KinematicPhysics implements PhysicsPort {
       clampDisplacement(displacement.z)
     );
 
-    const length = Math.sqrt(total.x * total.x + total.y * total.y + total.z * total.z);
+    const length = Math.hypot(total.x, total.y, total.z);
     const substeps = Math.max(1, Math.ceil(length / SUBSTEP_LENGTH));
     const sub = vec3(total.x / substeps, total.y / substeps, total.z / substeps);
 

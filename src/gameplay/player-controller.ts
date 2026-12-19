@@ -185,8 +185,8 @@ export class PlayerController {
     const forwardZ = -cos;
     const intentX = forwardX * input.moveZ + cos * input.moveX;
     const intentZ = forwardZ * input.moveZ + -sin * input.moveX;
-    const intentLength = Math.sqrt(intentX * intentX + intentZ * intentZ);
-    const hasIntent = intentLength > 1e-6;
+    const intentLength = Math.hypot(intentX, intentZ);
+    const hasIntent = Number.isFinite(intentLength) && intentLength > 1e-6;
 
     // Sprinting is a standing stance: crouched, the run modifier is simply ignored
     // rather than scaled, so "crouch-walk" is one unambiguous speed.
@@ -197,8 +197,12 @@ export class PlayerController {
       stanceScale *
       clampSpeedScale(input.speedScale);
     if (hasIntent) {
-      const inverse = 1 / intentLength;
-      vec3Set(this.horizontal, intentX * inverse * maxSpeed, 0, intentZ * inverse * maxSpeed);
+      vec3Set(
+        this.horizontal,
+        (intentX / intentLength) * maxSpeed,
+        0,
+        (intentZ / intentLength) * maxSpeed
+      );
     } else {
       vec3Set(this.horizontal, 0, 0, 0);
     }
@@ -211,10 +215,8 @@ export class PlayerController {
     this.velocity.z += (this.horizontal.z - this.velocity.z) * blend;
 
     // 3. Face the direction of travel at a capped turn rate (no snapping).
-    const currentSpeed = Math.sqrt(
-      this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z
-    );
-    if (currentSpeed > 0.4) {
+    const currentSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (Number.isFinite(currentSpeed) && currentSpeed > 0.4) {
       const targetYaw = Math.atan2(-this.velocity.x, -this.velocity.z);
       let diff = targetYaw - this.facingYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
