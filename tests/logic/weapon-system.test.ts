@@ -931,3 +931,127 @@ describe('WeaponSystem — custom loadout ballistics', () => {
     expect(openSystem.liveBullets).toBe(0);
   });
 });
+
+describe('WeaponSystem — impact ordering and exact-distance ties', () => {
+  const flatWeapon: WeaponDefinition = {
+    ...AR,
+    id: 'test/flat-ties',
+    bulletSpeed: 120, // sweeps 4.0 m per 1/30 s step
+    bulletDrop: 0,
+    range: 40,
+    spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+  };
+
+  it('keeps static worldHit on an exact-distance tie with an AABB HitVolume', () => {
+    const physics = new FakePhysics();
+    physics.planeZ = -2.0;
+    const system = new WeaponSystem(physics, [flatWeapon], [flatWeapon.id]);
+    const flushPart: HitVolume = {
+      id: 'part-flush',
+      kind: 'part',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0)
+    };
+
+    const result = system.step(DT, input({ firePressed: true, hitVolumes: [flushPart] }));
+    expect(result.impacts).toHaveLength(1);
+    expect(result.impacts[0]?.hitKind).toBe('world');
+    expect(result.impacts[0]?.hitId).toBeNull();
+    expect(result.impacts[0]?.distance).toBeCloseTo(2.0, 6);
+  });
+
+  it('keeps static worldHit on an exact-distance tie with an OBB HitVolume', () => {
+    const physics = new FakePhysics();
+    physics.planeZ = -2.0;
+    const system = new WeaponSystem(physics, [flatWeapon], [flatWeapon.id]);
+    const flushObb: HitVolume = {
+      id: 'obb-flush',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0),
+      obb: {
+        center: vec3(0, 1.25, -2.5),
+        halfExtents: vec3(0.5, 0.75, 0.5),
+        yaw: 0
+      }
+    };
+
+    const result = system.step(DT, input({ firePressed: true, hitVolumes: [flushObb] }));
+    expect(result.impacts).toHaveLength(1);
+    expect(result.impacts[0]?.hitKind).toBe('world');
+    expect(result.impacts[0]?.hitId).toBeNull();
+    expect(result.impacts[0]?.distance).toBeCloseTo(2.0, 6);
+  });
+
+  it('keeps the earlier HitVolume on an exact-distance tie between volumes', () => {
+    const system = new WeaponSystem(new FakePhysics(), [flatWeapon], [flatWeapon.id]);
+    const first: HitVolume = {
+      id: 'vol-first',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0)
+    };
+    const secondAabb: HitVolume = {
+      id: 'vol-second-aabb',
+      kind: 'part',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0)
+    };
+    const secondObb: HitVolume = {
+      id: 'vol-second-obb',
+      kind: 'part',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -2.0),
+      obb: {
+        center: vec3(0, 1.25, -2.5),
+        halfExtents: vec3(0.5, 0.75, 0.5),
+        yaw: 0
+      }
+    };
+
+    const aabbTie = system.step(DT, input({ firePressed: true, hitVolumes: [first, secondAabb] }));
+    expect(aabbTie.impacts).toHaveLength(1);
+    expect(aabbTie.impacts[0]?.hitId).toBe('vol-first');
+    expect(aabbTie.impacts[0]?.hitKind).toBe('target');
+
+    system.reset();
+    const obbTie = system.step(DT, input({ firePressed: true, hitVolumes: [first, secondObb] }));
+    expect(obbTie.impacts).toHaveLength(1);
+    expect(obbTie.impacts[0]?.hitId).toBe('vol-first');
+    expect(obbTie.impacts[0]?.hitKind).toBe('target');
+  });
+
+  it('still registers a HitVolume sitting at the exact end of the step segment when no world hit exists', () => {
+    const system = new WeaponSystem(new FakePhysics(), [flatWeapon], [flatWeapon.id]);
+    // 120 m/s * (1/30 s) = 4.0 m segment length; front face sits right at z = -4.0.
+    const endTarget: HitVolume = {
+      id: 'target-at-end',
+      kind: 'target',
+      min: vec3(-0.5, 0.5, -5.0),
+      max: vec3(0.5, 2.0, -4.0)
+    };
+
+    const result = system.step(DT, input({ firePressed: true, hitVolumes: [endTarget] }));
+    expect(result.impacts).toHaveLength(1);
+    expect(result.impacts[0]?.hitId).toBe('target-at-end');
+    expect(result.impacts[0]?.distance).toBeCloseTo(4.0, 6);
+  });
+
+  it('still picks a strictly nearer HitVolume over worldHit', () => {
+    const physics = new FakePhysics();
+    physics.planeZ = -2.0;
+    const system = new WeaponSystem(physics, [flatWeapon], [flatWeapon.id]);
+    const nearer: HitVolume = {
+      id: 'part-nearer',
+      kind: 'part',
+      min: vec3(-0.5, 0.5, -3.0),
+      max: vec3(0.5, 2.0, -1.5)
+    };
+
+    const result = system.step(DT, input({ firePressed: true, hitVolumes: [nearer] }));
+    expect(result.impacts).toHaveLength(1);
+    expect(result.impacts[0]?.hitKind).toBe('part');
+    expect(result.impacts[0]?.hitId).toBe('part-nearer');
+    expect(result.impacts[0]?.distance).toBeCloseTo(1.5, 6);
+  });
+});

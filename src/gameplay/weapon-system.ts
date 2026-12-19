@@ -766,6 +766,8 @@ export class WeaponSystem {
       // 2. Volumes: loose parts and range targets, which the static ray cannot name. The box
       //    test is parametric, so it is handed the *unit* sweep: its answers are then metres,
       //    the same units as the world hit above and the impact point below.
+      //    Matches KinematicPhysics.castRay's strict `<` ordering: once a hit exists, an
+      //    equal-distance volume never overwrites static world geometry or an earlier volume.
       for (const volume of volumes) {
         if (volume.obb !== undefined) {
           const hit = segmentOrientedBoxEntry(
@@ -774,7 +776,7 @@ export class WeaponSystem {
             volume.obb,
             bestDistance
           );
-          if (hit === null) continue;
+          if (hit === null || (bestNormal !== null && hit.distance >= bestDistance)) continue;
           bestDistance = hit.distance;
           bestVolume = volume;
           vec3Set(this.scratchNormal, hit.normal.x, hit.normal.y, hit.normal.z);
@@ -782,7 +784,7 @@ export class WeaponSystem {
           continue;
         }
         const hit = segmentBoxEntry(bullet.position, this.scratchUnitSegment, volume, bestDistance);
-        if (hit === null) continue;
+        if (hit === null || (bestNormal !== null && hit.distance >= bestDistance)) continue;
         bestDistance = hit.distance;
         bestVolume = volume;
         const sign = hit.sign;
