@@ -220,4 +220,97 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loadNormalizedPropGeometryMock).not.toHaveBeenCalled();
     expect(loadGltfCharacterMock).not.toHaveBeenCalled();
   });
+
+  it('hides removed hazard/target visuals when definitions shrink and disposes all runtime resources exactly once across double dispose()', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      character: {
+        geometry: THREE.BufferGeometry;
+        material: THREE.Material;
+        skeleton: THREE.Skeleton;
+      };
+      hazardVisuals: Map<string, { group: THREE.Group }>;
+      targetVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam-jet-b',
+        kind: 'steam-jet',
+        phase: 'active',
+        intensity: 1,
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1, y: 2, z: 1 }
+      },
+      {
+        id: 'hazard/moving-press-c',
+        kind: 'moving-press',
+        phase: 'warning',
+        intensity: 0.5,
+        min: { x: 3, y: 0, z: 0 },
+        max: { x: 4, y: 2.5, z: 1 }
+      }
+    ]);
+    renderer.setRangeTargets([
+      { id: 'target/a', baseCenter: { x: 1, y: 0, z: 2 }, hitFlash: 0 },
+      { id: 'target/b', baseCenter: { x: 3, y: 0, z: 2 }, hitFlash: 0.8 }
+    ]);
+
+    // Shrink both lists: removed ids remain pooled (hidden) rather than churn-destroyed.
+    renderer.setHazards([
+      {
+        id: 'hazard/moving-press-c',
+        kind: 'moving-press',
+        phase: 'active',
+        intensity: 1,
+        min: { x: 3, y: 0, z: 0 },
+        max: { x: 4, y: 2.5, z: 1 }
+      }
+    ]);
+    renderer.setRangeTargets([{ id: 'target/b', baseCenter: { x: 3, y: 0, z: 2 }, hitFlash: 0.2 }]);
+
+    expect(internal.hazardVisuals.get('hazard/steam-jet-b')?.group.visible).toBe(false);
+    expect(internal.hazardVisuals.get('hazard/moving-press-c')?.group.visible).toBe(true);
+    expect(internal.targetVisuals.get('target/a')?.mesh.visible).toBe(false);
+    expect(internal.targetVisuals.get('target/b')?.mesh.visible).toBe(true);
+
+    // Collect every unique geometry/material attached to runtime hazard & target groups.
+    const runtimeGeoms = new Set<THREE.BufferGeometry>();
+    const runtimeMats = new Set<THREE.Material>();
+    for (const visual of internal.hazardVisuals.values()) {
+      visual.group.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          if (node.geometry instanceof THREE.BufferGeometry) runtimeGeoms.add(node.geometry);
+          if (node.material instanceof THREE.Material) runtimeMats.add(node.material);
+        }
+      });
+    }
+    for (const visual of internal.targetVisuals.values()) {
+      runtimeGeoms.add(visual.mesh.geometry);
+      runtimeMats.add(visual.material);
+    }
+
+    const geomSpies = Array.from(runtimeGeoms, (g) => vi.spyOn(g, 'dispose'));
+    const matSpies = Array.from(runtimeMats, (m) => vi.spyOn(m, 'dispose'));
+    const charGeomSpy = vi.spyOn(internal.character.geometry, 'dispose');
+    const charMatSpy = vi.spyOn(internal.character.material, 'dispose');
+    const charSkelSpy = vi.spyOn(internal.character.skeleton, 'dispose');
+
+    expect(runtimeGeoms.size).toBeGreaterThan(0);
+    expect(runtimeMats.size).toBeGreaterThan(0);
+
+    renderer.dispose();
+    renderer.dispose();
+
+    expect(internal.hazardVisuals.size).toBe(0);
+    expect(internal.targetVisuals.size).toBe(0);
+    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1);
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(charGeomSpy).toHaveBeenCalledTimes(1);
+    expect(charMatSpy).toHaveBeenCalledTimes(1);
+    expect(charSkelSpy).toHaveBeenCalledTimes(1);
+  });
 });

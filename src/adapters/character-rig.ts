@@ -225,6 +225,7 @@ export class CharacterRig implements PlayerBody {
   private readonly material: THREE.MeshStandardMaterial;
   private readonly skeleton: THREE.Skeleton;
   private readonly bones = new Map<CharacterJointId, THREE.Bone>();
+  private disposed = false;
   private readonly pose: CharacterPose = createCharacterPose();
   private readonly poseInput: Mutable<CharacterPoseInput> = {
     speed: 0,
@@ -509,6 +510,8 @@ export class CharacterRig implements PlayerBody {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.geometry.dispose();
     this.material.dispose();
     this.skeleton.dispose();

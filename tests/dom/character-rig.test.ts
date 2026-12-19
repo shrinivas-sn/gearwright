@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CharacterRig, type CharacterUpdate } from '../../src/adapters/character-rig.ts';
 import { CHARACTER_ANKLE_HEIGHT } from '../../src/core/character-pose.ts';
@@ -453,5 +453,27 @@ describe('CharacterRig — the player’s body (procedural skinned humanoid)', (
 
     rig.dispose();
     expect(rig.object.children.length).toBe(0);
+  });
+
+  it('makes dispose() idempotent so geometry, material, and skeleton are freed exactly once', () => {
+    const rig = new CharacterRig();
+    const internal = rig as unknown as {
+      geometry: THREE.BufferGeometry;
+      material: THREE.Material;
+      skeleton: THREE.Skeleton;
+      bones: Map<string, THREE.Bone>;
+    };
+    const geomSpy = vi.spyOn(internal.geometry, 'dispose');
+    const matSpy = vi.spyOn(internal.material, 'dispose');
+    const skeletonSpy = vi.spyOn(internal.skeleton, 'dispose');
+
+    rig.dispose();
+    rig.dispose();
+
+    expect(geomSpy).toHaveBeenCalledTimes(1);
+    expect(matSpy).toHaveBeenCalledTimes(1);
+    expect(skeletonSpy).toHaveBeenCalledTimes(1);
+    expect(rig.object.children).toHaveLength(0);
+    expect(internal.bones.size).toBe(0);
   });
 });
