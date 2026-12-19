@@ -213,6 +213,8 @@ interface Bullet {
   /** Origin kept per bullet so an impact can draw its own tracer. */
   readonly origin: Vec3;
   travelled: number;
+  drop: number;
+  range: number;
   weaponId: string;
   weaponClass: WeaponClass;
 }
@@ -337,6 +339,8 @@ export class WeaponSystem {
         velocity: vec3(),
         origin: vec3(),
         travelled: 0,
+        drop: 0,
+        range: 0,
         weaponId: '',
         weaponClass: 'ar'
       });
@@ -701,6 +705,8 @@ export class WeaponSystem {
       bullet.velocity.y = direction.y * definition.bulletSpeed;
       bullet.velocity.z = direction.z * definition.bulletSpeed;
       bullet.travelled = 0;
+      bullet.drop = definition.bulletDrop;
+      bullet.range = definition.range;
       bullet.weaponId = definition.id;
       bullet.weaponClass = definition.class;
       const live = this.liveBullets;
@@ -720,11 +726,7 @@ export class WeaponSystem {
     for (const bullet of this.bullets) {
       if (!bullet.active) continue;
 
-      const definition = weaponDefinitionOf(bullet.weaponId);
-      const drop = definition?.bulletDrop ?? 9.8;
-      const range = definition?.range ?? 90;
-
-      bullet.velocity.y -= drop * dt;
+      bullet.velocity.y -= bullet.drop * dt;
       const segmentX = bullet.velocity.x * dt;
       const segmentY = bullet.velocity.y * dt;
       const segmentZ = bullet.velocity.z * dt;
@@ -787,7 +789,7 @@ export class WeaponSystem {
       bullet.position.y += segmentY;
       bullet.position.z += segmentZ;
       bullet.travelled += segmentLength;
-      if (bullet.travelled > range) bullet.active = false;
+      if (bullet.travelled > bullet.range) bullet.active = false;
     }
   }
 

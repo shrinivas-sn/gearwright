@@ -750,3 +750,69 @@ describe('WeaponSystem — aim basis stability across pitch changes', () => {
     }
   });
 });
+
+describe('WeaponSystem — custom loadout ballistics', () => {
+  it('uses authored bulletDrop and range for custom definitions missing from the global table', () => {
+    const custom: WeaponDefinition = {
+      ...AR,
+      id: 'test/custom-ballistics',
+      name: 'Custom Ballistics',
+      bulletSpeed: 100,
+      bulletDrop: 0,
+      range: 15,
+      spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+    };
+    const physics = new FakePhysics();
+    physics.planeZ = -12;
+    const flatSystem = new WeaponSystem(physics, [custom], [custom.id]);
+
+    const start = flatSystem.step(DT, input({ firePressed: true }));
+    expect(start.shots).toHaveLength(1);
+
+    let impact = start.impacts[0] ?? null;
+    for (let step = 0; step < 10 && impact === null; step += 1) {
+      impact = flatSystem.step(DT, input({})).impacts[0] ?? null;
+    }
+    expect(impact).not.toBeNull();
+    // With bulletDrop = 0, a level shot stays exactly at muzzle height (fallback 9.8 drops ~0.06 m).
+    expect(impact!.point.y).toBeCloseTo(MUZZLE.y, 6);
+
+    // Open air: at 100 m/s with range = 15 m, bullet expires on step 5 (16.67 m > 15 m),
+    // well before the global fallback range of 90 m.
+    const rangePhysics = new FakePhysics();
+    const rangeSystem = new WeaponSystem(rangePhysics, [custom], [custom.id]);
+    rangeSystem.step(DT, input({ firePressed: true }));
+    expect(rangeSystem.liveBullets).toBe(1);
+    run(rangeSystem, 6, {});
+    expect(rangeSystem.liveBullets).toBe(0);
+  });
+
+  it('uses the slot definition instead of the global table when ids collide', () => {
+    const overrideAr: WeaponDefinition = {
+      ...AR,
+      bulletSpeed: 120,
+      bulletDrop: 30,
+      range: 12,
+      spread: { ...AR.spread, base: 0, perShot: 0, move: 0 }
+    };
+    const physics = new FakePhysics();
+    physics.planeZ = -10;
+    const system = new WeaponSystem(physics, [overrideAr], [AR.id]);
+
+    const start = system.step(DT, input({ firePressed: true }));
+    let impact = start.impacts[0] ?? null;
+    for (let step = 0; step < 10 && impact === null; step += 1) {
+      impact = system.step(DT, input({})).impacts[0] ?? null;
+    }
+    expect(impact).not.toBeNull();
+    // Global AR has bulletDrop = 9.8 (drops ~0.039 m over 10 m at 120 m/s); override has 30 (~0.12 m).
+    const dropFromMuzzle = MUZZLE.y - impact!.point.y;
+    expect(dropFromMuzzle).toBeGreaterThan(0.08);
+
+    // Range 12 m at 120 m/s expires in <= 4 steps (global AR range is 90+ m).
+    const openSystem = new WeaponSystem(new FakePhysics(), [overrideAr], [AR.id]);
+    openSystem.step(DT, input({ firePressed: true }));
+    run(openSystem, 5, {});
+    expect(openSystem.liveBullets).toBe(0);
+  });
+});
