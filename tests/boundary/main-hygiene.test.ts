@@ -56,9 +56,20 @@ describe('composition root hygiene — src/main.ts', () => {
     expect(body).toContain('app.dispose();');
   });
 
-  it('resets pauseNewGame arming state and timer ref on confirm click', () => {
+  it('resets pauseNewGame arming state and timer ref on confirm click, resume, and shutdown', () => {
+    expect(source).toContain("from './presentation/focus-puzzle.ts'");
     expect(source).toMatch(
-      /pauseDisarmTimer = null;\s*pauseNewArmed = false;\s*pauseNewGame\.textContent = 'New game';\s*startNewGame\(\);/
+      /disarmPauseNewGame = \(\): void => \{\s*if \(pauseDisarmTimer !== null\) clearTimeout\(pauseDisarmTimer\);\s*pauseDisarmTimer = null;\s*pauseNewArmed = false;\s*pauseNewGame\.textContent = 'New game';\s*\};/
     );
+    expect(source).toMatch(/disarmPauseNewGame\(\);\s*startNewGame\(\);/);
+    expect(source).toMatch(/\} else if \(transition\.to === 'running'\) \{\s*pauseOverlay\.hide\(\);\s*disarmPauseNewGame\(\);/);
+    expect(source).toMatch(/const shutdown = \(\): void => \{[\s\S]*?disarmPauseNewGame\(\);[\s\S]*?pauseOverlay\.dispose\(\);/);
+  });
+
+  it('routes all focus-to-puzzle lookups through resolveFocusedPuzzle() / puzzleOfFocus()', () => {
+    expect(source).not.toMatch(/puzzleOfComponent\(focus/);
+    expect(source).not.toMatch(/hudRendered\.puzzleOfComponent\(/);
+    expect(source).toContain('hudRendered.puzzleOfFocus(focusedNow)');
+    expect(source).toContain('resolveFocusedPuzzle(');
   });
 });

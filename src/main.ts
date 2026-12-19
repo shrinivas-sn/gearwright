@@ -71,6 +71,7 @@ import { Hud, type HudSnapshot, type HudObjectiveView, type HudMachineMeter, typ
 import { PauseOverlay, type PauseCause } from './presentation/pause-overlay.ts';
 import { TitleScreen } from './presentation/title-screen.ts';
 import { showFatalScreen } from './presentation/fatal-screen.ts';
+import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
 import { loadSettings, saveSettings } from './adapters/settings-store.ts';
@@ -336,7 +337,7 @@ function buildHudRenderer(deps: {
     readonly level: number;
     readonly maxLevel: number;
   }>;
-}): { render: () => void; puzzleOfComponent: (id: string) => PuzzleSystem | null } {
+}): { render: () => void; puzzleOfFocus: (focus: FocusIdentity | null) => PuzzleSystem | null } {
   const {
     hud,
     hints,
@@ -398,10 +399,12 @@ function buildHudRenderer(deps: {
       : puzzleSystems.find((system) => system.puzzleId === required) ?? null;
   };
 
+  const puzzleOfFocus = (focus: FocusIdentity | null): PuzzleSystem | null =>
+    resolveFocusedPuzzle(focus, puzzleOfComponent, puzzleOfMachineFromFocus);
+
   // Intent out (§33.2 rule 2): the HUD reports the request; the ladder escalates.
   hud.onHintRequest(() => {
-    const focus = interaction.focus;
-    const puzzle = focus === null ? null : puzzleOfComponent(focus.id);
+    const puzzle = puzzleOfFocus(interaction.focus);
     if (puzzle === null) {
       hud.toast('No puzzle in view — stand at a machine to ask for a hint.', 'info');
       return;
@@ -414,12 +417,7 @@ function buildHudRenderer(deps: {
     // §29.3: the reveal answers for the puzzle the player is looking at — the same
     // derivation the hint key uses — and it stays visual-only: the composition hands the
     // world an overlay and nothing else, so a scan can never bypass interaction.
-    const focused = interaction.focus;
-    const puzzle =
-      focused === null
-        ? null
-        : puzzleOfComponent(focused.id) ?? puzzleOfMachineFromFocus(focused.id);
-    scannerRequest(puzzle);
+    scannerRequest(puzzleOfFocus(interaction.focus));
   });
 
   const render = (): void => {
@@ -457,8 +455,7 @@ function buildHudRenderer(deps: {
     // The puzzle whose machine (or a required part of it) is under the reticle —
     // the same derivation the hint key and the stall clock read, so every surface
     // names the same puzzle (§33.2 rule 1).
-    const focusedPuzzle =
-      focus === null ? null : puzzleOfComponent(focus.id) ?? puzzleOfMachineFromFocus(focus.id);
+    const focusedPuzzle = puzzleOfFocus(focus);
     const inProgressPuzzle = puzzleSystems.find((system) => system.state === 'InProgress') ?? null;
     const activePuzzle = focusedPuzzle ?? inProgressPuzzle;
 
@@ -588,7 +585,7 @@ function buildHudRenderer(deps: {
     hud.render(snapshot);
   };
 
-  return { render, puzzleOfComponent };
+  return { render, puzzleOfFocus };
 
   /**
    * Fallback when the focus target is neither a component nor a puzzle part: a
@@ -1551,6 +1548,7 @@ function boot(): void {
     state: 'available' as 'available' | 'preview' | 'occupied'
   }));
 
+  let disarmPauseNewGame: () => void = () => {};
   const app: App = createApp({
     canvas,
     renderPort,
@@ -1615,7 +1613,7 @@ function boot(): void {
         // fires on the step the target changes, so a KeyH request while steadily
         // looking at a puzzle would be dropped by the engagement report.
         const focusedNow = interaction.focus;
-        const focusedPuzzle = focusedNow === null ? null : hudRendered.puzzleOfComponent(focusedNow.id);
+        const focusedPuzzle = hudRendered.puzzleOfFocus(focusedNow);
         const engagement: HintEngagement = {
           puzzleId: focusedPuzzle?.puzzleId ?? null,
           puzzleState: focusedPuzzle?.state ?? 'InProgress',
@@ -1831,6 +1829,7 @@ function boot(): void {
         pendingPauseCause = 'user';
       } else if (transition.to === 'running') {
         pauseOverlay.hide();
+        disarmPauseNewGame();
       }
     }
   });
@@ -1881,6 +1880,12 @@ function boot(): void {
   pauseNewGame.textContent = 'New game';
   let pauseNewArmed = false;
   let pauseDisarmTimer: ReturnType<typeof setTimeout> | null = null;
+  disarmPauseNewGame = (): void => {
+    if (pauseDisarmTimer !== null) clearTimeout(pauseDisarmTimer);
+    pauseDisarmTimer = null;
+    pauseNewArmed = false;
+    pauseNewGame.textContent = 'New game';
+  };
   const handlePauseNewGameClick = (): void => {
     if (!pauseNewArmed) {
       pauseNewArmed = true;
@@ -1892,10 +1897,7 @@ function boot(): void {
       }, 4000);
       return;
     }
-    if (pauseDisarmTimer !== null) clearTimeout(pauseDisarmTimer);
-    pauseDisarmTimer = null;
-    pauseNewArmed = false;
-    pauseNewGame.textContent = 'New game';
+    disarmPauseNewGame();
     startNewGame();
   };
   pauseNewGame.addEventListener('click', handlePauseNewGameClick);
@@ -2136,7 +2138,7 @@ function boot(): void {
     unbindEvents();
     releaseAudioGesture();
     audio.dispose();
-    if (pauseDisarmTimer !== null) clearTimeout(pauseDisarmTimer);
+    disarmPauseNewGame();
     titleScreen?.dispose();
     pauseOverlay.dispose();
     app.dispose();
