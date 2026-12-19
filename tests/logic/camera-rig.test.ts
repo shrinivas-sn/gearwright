@@ -505,3 +505,49 @@ describe('CameraRig — weapons pass (ADS)', () => {
     expect(broken.currentFov()).toBe(DEFAULT_CAMERA_TUNING.fov);
   });
 });
+
+describe('CameraRig — non-finite input hardening', () => {
+  it('ignores non-finite look deltas and facingYaw without poisoning yaw/pitch', () => {
+    const rig = new CameraRig(new FakePhysics());
+    step(rig, { lookDeltaX: 10, lookDeltaY: -10 });
+    const yawBefore = rig.currentYaw;
+    const poseBefore = rig.snapshot();
+
+    const afterBadLook = step(rig, {
+      lookDeltaX: Number.NaN,
+      lookDeltaY: Number.POSITIVE_INFINITY,
+      idleTime: DEFAULT_CAMERA_TUNING.recenterDelay + 1,
+      facingYaw: Number.NaN
+    });
+
+    expect(Number.isFinite(rig.currentYaw)).toBe(true);
+    expect(rig.currentYaw).toBeCloseTo(yawBefore, 9);
+    expect(Number.isFinite(afterBadLook.eye.x)).toBe(true);
+    expect(Number.isFinite(afterBadLook.eye.y)).toBe(true);
+    expect(Number.isFinite(afterBadLook.eye.z)).toBe(true);
+    expect(afterBadLook.eye.y).toBeCloseTo(poseBefore.eye.y, 6);
+  });
+
+  it('ignores non-finite player positions and non-finite occlusion hit distances', () => {
+    const physics = new FakePhysics();
+    const rig = new CameraRig(physics);
+
+    const first = step(rig, { x: Number.NaN, y: Number.POSITIVE_INFINITY, z: 2 });
+    expect(Number.isFinite(first.target.x)).toBe(true);
+    expect(Number.isFinite(first.target.y)).toBe(true);
+    expect(Number.isFinite(first.eye.x)).toBe(true);
+    expect(Number.isFinite(first.eye.y)).toBe(true);
+    expect(first.target.z).toBe(2);
+
+    physics.hit = { distance: Number.NaN, point: vec3(), normal: vec3() };
+    const afterBadHit = step(rig, { x: 1, y: 0, z: 2 });
+    expect(Number.isFinite(afterBadHit.eye.x)).toBe(true);
+    expect(Number.isFinite(afterBadHit.eye.y)).toBe(true);
+    expect(Number.isFinite(afterBadHit.eye.z)).toBe(true);
+
+    const previewed = rig.previewPose({ anchor: afterBadHit.target, pendingLookX: 0, pendingLookY: 0, dt: DT });
+    expect(Number.isFinite(previewed.eye.x)).toBe(true);
+    expect(Number.isFinite(previewed.eye.y)).toBe(true);
+    expect(Number.isFinite(previewed.eye.z)).toBe(true);
+  });
+});

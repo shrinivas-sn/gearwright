@@ -884,6 +884,12 @@ describe('save/load — §28 upgrade levels (M12)', () => {
     expect(decoded.ok).toBe(false);
     if (decoded.ok) return;
     expect(decoded.reason).toBe('schema');
+
+    const unsafe = JSON.stringify({
+      ...codecInstance.capture(captureInput()),
+      upgrades: { levels: { [UPGRADE_REACH]: 1e25 } }
+    });
+    expect(codecInstance.decode(unsafe)).toMatchObject({ ok: false, reason: 'schema' });
   });
 
   it('SaveSystem captures and restores the levels, and New Game clears them', () => {

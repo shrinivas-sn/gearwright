@@ -376,4 +376,41 @@ describe('SnapSystem — determinism and hygiene', () => {
     expect(DEFAULT_SNAP_TUNING.detectRadius).toBeGreaterThan(0);
     expect(DEFAULT_SNAP_TUNING.maxAssist).toBeLessThan(1);
   });
+
+  it('sanitises invalid constructor tuning so detectRadius, padding, and assist stay safe', () => {
+    const { snap } = build(
+      [resolved(socketInstance('socket-a', { x: 3, y: 0.7, z: -2 }, vec3(1.2, 1, 1.2)))],
+      CRATE_DEF,
+      {
+        detectRadius: Number.NaN,
+        detectionPadding: -5,
+        assistThreshold: Number.POSITIVE_INFINITY,
+        maxAssist: 1
+      }
+    );
+
+    const candidate = snap.update({ heldId: 'crate-a', heldPose: HELD_AT_DOCK });
+    expect(candidate).not.toBeNull();
+    expect(Number.isFinite(candidate!.proximity)).toBe(true);
+    expect(Number.isFinite(candidate!.assistWeight)).toBe(true);
+    expect(candidate!.assistWeight).toBeGreaterThan(0);
+    expect(candidate!.assistWeight).toBeLessThan(1);
+    expect(candidate!.assistWeight).toBeLessThanOrEqual(DEFAULT_SNAP_TUNING.maxAssist);
+  });
+
+  it('ignores non-finite held poses in update and refuses them in commit', () => {
+    const { snap, graph } = build([resolved(socketInstance('socket-a'))]);
+    snap.update({ heldId: 'crate-a', heldPose: HELD_AT_DOCK });
+    expect(snap.candidate).not.toBeNull();
+
+    const nanPose: Pose = { center: { x: Number.NaN, y: 0.8, z: -2 }, yaw: 0 };
+    expect(snap.update({ heldId: 'crate-a', heldPose: nanPose })).toBeNull();
+    expect(snap.candidate).toBeNull();
+
+    snap.update({ heldId: 'crate-a', heldPose: HELD_AT_DOCK });
+    expect(snap.candidate).not.toBeNull();
+    const infYawPose: Pose = { center: { x: 3, y: 0.8, z: -2 }, yaw: Number.POSITIVE_INFINITY };
+    expect(snap.commit('crate-a', 'socket-a', infYawPose)).toMatchObject({ ok: false, reason: 'OutOfRange' });
+    expect(graph.attachmentCount).toBe(0);
+  });
 });

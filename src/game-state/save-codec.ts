@@ -360,8 +360,8 @@ export class SaveCodec {
         return fail('schema', 'upgrades.levels must be an object');
       }
       for (const [upgradeId, level] of Object.entries(save['upgrades']['levels'])) {
-        if (!Number.isInteger(level) || (level as number) < 1) {
-          return fail('schema', `upgrades.levels[${upgradeId}] must be a positive integer`);
+        if (typeof level !== 'number' || !Number.isSafeInteger(level) || level < 1) {
+          return fail('schema', `upgrades.levels[${upgradeId}] must be a positive safe integer`);
         }
       }
     }

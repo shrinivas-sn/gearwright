@@ -157,7 +157,25 @@ export class SnapSystem implements SnapSession {
     }
     this.sockets = sockets;
     this.socketIdList = sockets.map((socket) => socket.instance.id);
-    this.tuning = { ...DEFAULT_SNAP_TUNING, ...tuning };
+    const merged = { ...DEFAULT_SNAP_TUNING, ...tuning };
+    this.tuning = {
+      detectRadius:
+        Number.isFinite(merged.detectRadius) && merged.detectRadius > 0
+          ? merged.detectRadius
+          : DEFAULT_SNAP_TUNING.detectRadius,
+      detectionPadding:
+        Number.isFinite(merged.detectionPadding) && merged.detectionPadding >= 0
+          ? merged.detectionPadding
+          : DEFAULT_SNAP_TUNING.detectionPadding,
+      assistThreshold:
+        Number.isFinite(merged.assistThreshold) && merged.assistThreshold >= 0 && merged.assistThreshold < 1
+          ? merged.assistThreshold
+          : DEFAULT_SNAP_TUNING.assistThreshold,
+      maxAssist:
+        Number.isFinite(merged.maxAssist) && merged.maxAssist >= 0 && merged.maxAssist < 1
+          ? merged.maxAssist
+          : DEFAULT_SNAP_TUNING.maxAssist
+    };
     this.mirrorSocketVolumes();
   }
 
@@ -227,7 +245,12 @@ export class SnapSystem implements SnapSession {
   update(input: SnapStepInput): SnapCandidateView | null {
     this.events.length = 0;
 
-    if (input.heldId === null || input.heldPose === null || !this.bindings.has(input.heldId)) {
+    if (
+      input.heldId === null ||
+      input.heldPose === null ||
+      !isFinitePose(input.heldPose) ||
+      !this.bindings.has(input.heldId)
+    ) {
       this.clearCandidate();
       return null;
     }
@@ -255,6 +278,10 @@ export class SnapSystem implements SnapSession {
   commit(componentId: string, socketId: string, heldPose: Pose): SnapCommitResult {
     const candidate = this.currentCandidate;
     if (candidate === null || candidate.componentId !== componentId || candidate.socketId !== socketId) {
+      return this.refuse(componentId, socketId, 'OutOfRange');
+    }
+
+    if (!isFinitePose(heldPose)) {
       return this.refuse(componentId, socketId, 'OutOfRange');
     }
 
@@ -360,6 +387,7 @@ export class SnapSystem implements SnapSession {
   }
 
   private assistWeight(proximity: number): number {
+    if (!Number.isFinite(proximity)) return 0;
     const threshold = Math.min(Math.max(this.tuning.assistThreshold, 0), 0.999);
     const ramped = (proximity - threshold) / (1 - threshold);
     const clamped = Math.min(Math.max(ramped, 0), 1);
@@ -415,4 +443,13 @@ export class SnapSystem implements SnapSession {
       }))
     );
   }
+}
+
+function isFinitePose(pose: Pose): boolean {
+  return (
+    Number.isFinite(pose.center.x) &&
+    Number.isFinite(pose.center.y) &&
+    Number.isFinite(pose.center.z) &&
+    Number.isFinite(pose.yaw)
+  );
 }

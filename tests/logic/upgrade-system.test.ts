@@ -201,6 +201,13 @@ describe('UpgradeSystem — snapshot and restore', () => {
     expect(upgrades.valueOf('interactRange', 3)).toBe(4);
   });
 
+  it('ignores unsafe-integer upgrade levels during restore', () => {
+    const { upgrades } = shipped();
+    upgrades.restore({ [UPGRADE_REACH]: 1e25 });
+    expect(upgrades.levelOf(UPGRADE_REACH)).toBe(0);
+    expect(upgrades.valueOf('interactRange', 3)).toBe(3);
+  });
+
   it('resetAll returns a new game to nothing forged', () => {
     const { upgrades, pay } = shipped({ scrap: 9, brass: 9 });
     upgrades.purchase(UPGRADE_REACH, pay);

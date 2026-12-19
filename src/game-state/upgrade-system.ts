@@ -270,7 +270,7 @@ export class UpgradeSystem {
     for (const [id, level] of Object.entries(levels)) {
       const definition = this.definitions.get(id);
       if (definition === undefined) continue;
-      if (!Number.isInteger(level) || level < 1) continue;
+      if (!Number.isSafeInteger(level) || level < 1) continue;
       this.levels.set(id, Math.min(level, definition.maxLevel));
     }
   }

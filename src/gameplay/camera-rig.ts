@@ -160,6 +160,7 @@ export class CameraRig {
   private readonly desired: Vec3;
   private readonly target: Vec3;
   private readonly desiredTarget: Vec3;
+  private readonly lastPlayerPosition: Vec3;
   private readonly direction: Vec3;
   private readonly right: Vec3;
   private readonly up: Vec3;
@@ -189,6 +190,7 @@ export class CameraRig {
     this.desired = vec3();
     this.target = vec3();
     this.desiredTarget = vec3();
+    this.lastPlayerPosition = vec3();
     this.direction = vec3();
     this.right = vec3();
     this.up = vec3(0, 1, 0);
@@ -208,13 +210,16 @@ export class CameraRig {
     this.recentreBehindPlayer(input, clampedDt);
     this.advanceModeBlend(input, clampedDt);
     this.solveDistances();
-    this.desiredTarget.x = input.player.position.x;
+    if (Number.isFinite(input.player.position.x)) this.lastPlayerPosition.x = input.player.position.x;
+    if (Number.isFinite(input.player.position.y)) this.lastPlayerPosition.y = input.player.position.y;
+    if (Number.isFinite(input.player.position.z)) this.lastPlayerPosition.z = input.player.position.z;
+    this.desiredTarget.x = this.lastPlayerPosition.x;
     this.desiredTarget.y =
-      input.player.position.y +
+      this.lastPlayerPosition.y +
       this.tuning.targetHeight +
       this.tuning.manipulationLift * this.modeBlend +
       this.tuning.adsTargetLift * this.adsBlend;
-    this.desiredTarget.z = input.player.position.z;
+    this.desiredTarget.z = this.lastPlayerPosition.z;
     this.applyShoulderOffset();
     this.placeAndCollide();
 
@@ -290,7 +295,9 @@ export class CameraRig {
     // included — the preview must not shorten it a second time.
     let arm = this.armLength;
     const hit = this.physics.castSphere(input.anchor, this.tuning.collisionRadius, direction, arm + this.tuning.skin);
-    if (hit) arm = Math.min(arm, Math.max(this.tuning.minDistance, hit.distance - this.tuning.skin));
+    if (hit && Number.isFinite(hit.distance)) {
+      arm = Math.min(arm, Math.max(this.tuning.minDistance, hit.distance - this.tuning.skin));
+    }
     return {
       eye: {
         x: input.anchor.x + direction.x * arm,
@@ -347,14 +354,17 @@ export class CameraRig {
     // the pitch UP (`+`), so the view rises. Pitch is still the *view* angle (negative looks
     // down), so the clamps are unchanged; `invertY` in `InputSystem.setLookScale` flips this
     // one layer down for players who want the conventional mapping.
-    this.yaw = wrapAngle(this.yaw - input.lookDeltaX * this.tuning.yawSpeed * dt);
-    const nextPitch = this.pitch + input.lookDeltaY * this.tuning.pitchSpeed * dt;
+    const lookX = Number.isFinite(input.lookDeltaX) ? input.lookDeltaX : 0;
+    const lookY = Number.isFinite(input.lookDeltaY) ? input.lookDeltaY : 0;
+    this.yaw = wrapAngle(this.yaw - lookX * this.tuning.yawSpeed * dt);
+    const nextPitch = this.pitch + lookY * this.tuning.pitchSpeed * dt;
     this.pitch = Math.min(this.tuning.maxPitch, Math.max(this.tuning.minPitch, nextPitch));
   }
 
   private recentreBehindPlayer(input: CameraStepInput, dt: number): void {
     if (input.playerMoving === false) return;
-    if (input.idleTime < this.tuning.recenterDelay) return;
+    if (!Number.isFinite(input.idleTime) || input.idleTime < this.tuning.recenterDelay) return;
+    if (!Number.isFinite(input.player.facingYaw)) return;
     // Camera yaw aligns with the player's facing so the eye sits behind them
     // (yaw 0 = looking toward -Z, three.js convention).
     const targetYaw = wrapAngle(input.player.facingYaw);
@@ -378,7 +388,7 @@ export class CameraRig {
       this.scratchRight,
       shoulder + this.tuning.skin
     );
-    const offset = hit ? Math.max(0, hit.distance - this.tuning.skin) : shoulder;
+    const offset = hit && Number.isFinite(hit.distance) ? Math.max(0, hit.distance - this.tuning.skin) : shoulder;
     this.desiredTarget.x += this.scratchRight.x * offset;
     this.desiredTarget.z += this.scratchRight.z * offset;
   }
@@ -436,7 +446,7 @@ export class CameraRig {
     // Occlusion hysteresis (EC-PC-06): entering is eager, leaving is a smoothed
     // return (ARCH §17) that only releases past a clearance margin, so the
     // camera never strobes between two occluders and never sticks once clear.
-    if (hit) {
+    if (hit && Number.isFinite(hit.distance)) {
       const pulled = Math.max(this.tuning.minDistance, hit.distance - this.tuning.skin);
       this.occludedDistance = previousOccluded === null ? pulled : Math.min(previousOccluded, pulled);
     } else if (previousOccluded !== null) {
