@@ -5,7 +5,7 @@
  * composition actually does: boot logs, HUD read-outs, focus acquisition from real
  * vantages, a played BM-1 sequence, console errors, and §36 budget numbers.
  *
- * Usage: node scripts/browser-check.mjs [boot|title|focus|hold|press|arms|dock|crucible|decoy|forge|bm1|branch|b2audit] [--production]
+ * Usage: node scripts/browser-check.mjs [boot|title|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|bm1|branch|b2audit] [--production]
  */
 
 import { spawn } from 'node:child_process';
@@ -304,6 +304,18 @@ window.__probe = {
     const dev = window.__gearwrightDev;
     if (dev === undefined || dev === null || typeof dev.readUpgrades !== 'function') return null;
     return dev.readUpgrades();
+  },
+  /** Live industrial hazard states (phase, intensity, world bounds). */
+  hazards: () => {
+    const dev = window.__gearwrightDev;
+    if (dev === undefined || dev === null || typeof dev.hazardStates !== 'function') return null;
+    return dev.hazardStates();
+  },
+  /** Live shooting range state (total hits + per-target hitCount/hitFlash). */
+  range: () => {
+    const dev = window.__gearwrightDev;
+    if (dev === undefined || dev === null || typeof dev.rangeState !== 'function') return null;
+    return dev.rangeState();
   },
   hud: () => {
     const text = (selector) => {
@@ -2813,6 +2825,218 @@ async function scenarioForge(cdp) {
       `forge: the reach was not re-derived on load (${restored.interactionRange})`
     );
   }
+
+  // 6. Affordable-fallback & Quick Indexing (upgrade/rotate): with 3 scrap + 3 brass and
+  //    zero sealant, upgrade/reach L2 and upgrade/load L1 are unaffordable — so the bench
+  //    (readUpgrades, verb, and press) must skip both and offer upgrade/rotate L1 directly.
+  await evaluate(cdp, 'window.__probe.teleport(0, 0.06, 12.0)');
+  await sleep(500);
+  await evaluate(cdp, 'window.__probe.grantMaterials({ scrap: 3, brass: 3 })');
+  await sleep(200);
+  const beforeRotate = await upgrades();
+  report.data.forge.rotateBefore = beforeRotate;
+  if (beforeRotate?.next?.id !== 'upgrade/rotate') {
+    report.problems.push(
+      `forge: expected next affordable upgrade to be upgrade/rotate, got ${JSON.stringify(beforeRotate?.next ?? null)}`
+    );
+  }
+  const aimedRotate = await focusTarget(cdp, 'forge/regulator', forgeBox, 3.4);
+  report.data.forge.rotateFocus = aimedRotate === null ? 'NOT FOCUSABLE' : aimedRotate.focus;
+  if (aimedRotate === null) {
+    report.problems.push('forge: could not re-focus Regulator for Quick Indexing');
+    return;
+  }
+  if (!/Quick Indexing/.test(aimedRotate.focus.verb)) {
+    report.problems.push(
+      `forge: prompt did not switch to affordable Quick Indexing (verb "${aimedRotate.focus.verb}")`
+    );
+  }
+  const rotateLogsBefore = report.logs.length;
+  await tapKey(cdp, 'KeyE');
+  await sleep(900);
+  drainConsole(cdp);
+  const afterRotate = await upgrades();
+  const hudRotate = await evaluate(cdp, 'window.__probe.hud()');
+  const rotateFresh = report.logs.slice(rotateLogsBefore).join('\n');
+  report.data.forge.rotateAfter = {
+    upgrades: afterRotate,
+    upgradeRows: hudRotate.upgradeRows,
+    materialsAfter: await materials(),
+    autosaved: /\[save\] autosave written/.test(rotateFresh)
+  };
+  if (afterRotate?.levels?.['upgrade/rotate'] !== 1) {
+    report.problems.push(
+      `forge: pressing E did not forge upgrade/rotate L1 (levels ${JSON.stringify(afterRotate?.levels ?? null)})`
+    );
+  } else if (!(afterRotate.rotateSpeedScale > beforeRotate.rotateSpeedScale)) {
+    report.problems.push(
+      `forge: rotateSpeedScale did not increase (${beforeRotate.rotateSpeedScale} → ${afterRotate.rotateSpeedScale})`
+    );
+  } else if (!report.data.forge.rotateAfter.autosaved) {
+    report.problems.push('forge: forging upgrade/rotate did not autosave');
+  } else if (
+    !(hudRotate.upgradeRows ?? []).some(
+      (row) => row.hidden !== true && /1\/2/.test(row.text ?? '') && row.text.includes('Quick Indexing')
+    )
+  ) {
+    report.problems.push(
+      `forge: the HUD does not show Quick Indexing 1/2 (rows ${JSON.stringify(hudRotate.upgradeRows ?? [])})`
+    );
+  }
+
+  // Reload to confirm both upgrades and rotateSpeedScale survive.
+  await boot(cdp);
+  drainConsole(cdp);
+  const restoredRotate = await upgrades();
+  report.data.forge.rotateReload = restoredRotate;
+  if (
+    restoredRotate?.levels?.[expectedCost.id] !== 1 ||
+    restoredRotate?.levels?.['upgrade/rotate'] !== 1
+  ) {
+    report.problems.push(
+      `forge: reload lost upgrade/reach or upgrade/rotate (levels ${JSON.stringify(restoredRotate?.levels ?? null)})`
+    );
+  } else if (!(restoredRotate.rotateSpeedScale > 1)) {
+    report.problems.push(
+      `forge: rotateSpeedScale was not re-derived on reload (${restoredRotate.rotateSpeedScale})`
+    );
+  }
+}
+
+/**
+ * SANDBOX — shooting range targets (ADR-020) and Branch B/C industrial hazards (ARCH §3).
+ *
+ * Verifies live composition end to end:
+ *   - Crucible Hall range target `target/range-mid` (z = 10.2) registers a real bullet hit,
+ *     bumps `hitCount`/`totalHits`, sets `hitFlash`, logs `[range]`, and shows the HUD toast.
+ *   - Branch B `hazard/steam-jet-b` (x 5.5–6.9, z 26.4–27.6) cycles through warning/active,
+ *     pushes the player capsule westward, and raises its warning toast.
+ *   - Branch C `hazard/moving-press-c` (x 21.3–22.7, z 21.8–23.2) cycles through active,
+ *     pushes the player capsule westward, and raises its warning toast.
+ */
+async function scenarioSandbox(cdp) {
+  report.data.sandbox = {};
+
+  // 1. Shooting range target in Crucible Hall south-east bay (target/range-mid at 7.2, 10.2).
+  await evaluate(cdp, 'window.__probe.teleport(7.2, 0.06, 13.0)');
+  await sleep(300);
+  const aimInfo = await evaluate(
+    cdp,
+    `(async () => {
+      await window.__probe.pitchHome();
+      await window.__probe.aimYaw(0);
+      const distZ = 13.0 - 10.2;
+      const targetPitch = Math.atan2(1.225 - 1.4, distZ);
+      await window.__probe.pitchTo(targetPitch);
+      await window.__probe.aimYaw(0);
+      const st = window.__probe.state();
+      return { eye: st.eye, yaw: st.yaw, targetPitch };
+    })()`
+  );
+  await sleep(350);
+  const rangeBefore = await evaluate(cdp, 'window.__probe.range()');
+  const rangeLogsBefore = report.logs.length;
+  await mouseDown(cdp, 'left');
+  await sleep(300);
+  await mouseUp(cdp, 'left');
+  await sleep(250);
+  drainConsole(cdp);
+  const rangeAfter = await evaluate(cdp, 'window.__probe.range()');
+  const rangeHud = await evaluate(cdp, 'window.__probe.hud()');
+  const rangeLogs = report.logs.slice(rangeLogsBefore).join('\n');
+  const midTarget = (rangeAfter?.targets ?? []).find((t) => t.id === 'target/range-mid') ?? null;
+  const rangeToastHit = (rangeHud?.toasts ?? []).some((text) => /Range Target 2/i.test(text ?? ''));
+  report.data.sandbox.range = {
+    aimInfo,
+    before: rangeBefore,
+    after: rangeAfter,
+    midTarget,
+    toastHit: rangeToastHit,
+    logged: /\[range\] target\/range-mid hit #1/.test(rangeLogs)
+  };
+  if (rangeAfter === null) {
+    report.problems.push('sandbox: rangeState probe is unavailable');
+  } else if ((rangeAfter.totalHits ?? 0) < 1 || (midTarget?.hitCount ?? 0) < 1) {
+    report.problems.push(
+      `sandbox: shot did not hit target/range-mid (totalHits ${rangeAfter.totalHits}, mid ${JSON.stringify(midTarget)})`
+    );
+  } else if (!rangeToastHit) {
+    report.problems.push(
+      `sandbox: range hit did not raise HUD toast (toasts ${JSON.stringify(rangeHud?.toasts ?? [])})`
+    );
+  } else if (!report.data.sandbox.range.logged) {
+    report.problems.push('sandbox: range hit did not emit [range] log line');
+  }
+
+  // 2. Branch B and C industrial hazards: wait through at most one full cycle for active pushback.
+  const testHazard = async (hazardId, x, y, z, toastRe, maxWaitMs) => {
+    await evaluate(cdp, `window.__probe.teleport(${x}, ${y}, ${z})`);
+    await sleep(150);
+    const startPos = await evaluate(cdp, 'window.__probe.state().pos');
+    const seenPhases = new Set();
+    let pushedPos = startPos;
+    let toastSeen = false;
+    let minX = startPos.x;
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      const sample = await evaluate(
+        cdp,
+        `(() => ({
+          pos: window.__probe.state().pos,
+          hazards: window.__probe.hazards() ?? [],
+          toasts: window.__probe.hud()?.toasts ?? []
+        }))()`
+      );
+      const entry = sample.hazards.find((h) => h.id === hazardId);
+      if (entry) seenPhases.add(entry.phase);
+      if (sample.pos.x < minX) {
+        minX = sample.pos.x;
+        pushedPos = sample.pos;
+      }
+      if (sample.toasts.some((text) => toastRe.test(text ?? ''))) {
+        toastSeen = true;
+      }
+      if (seenPhases.has('active') && minX < startPos.x - 0.5 && toastSeen) break;
+      await sleep(120);
+    }
+    const deltaX = Number((minX - startPos.x).toFixed(3));
+    const result = {
+      hazardId,
+      startX: Number(startPos.x.toFixed(3)),
+      minX: Number(minX.toFixed(3)),
+      deltaX,
+      pushedPos,
+      seenPhases: [...seenPhases],
+      toastSeen
+    };
+    if (!seenPhases.has('active')) {
+      report.problems.push(`sandbox: ${hazardId} never entered active phase (${[...seenPhases].join(', ')})`);
+    }
+    if (!(deltaX < -0.5)) {
+      report.problems.push(`sandbox: ${hazardId} did not knock player westward (deltaX ${deltaX} m)`);
+    }
+    if (!toastSeen) {
+      report.problems.push(`sandbox: ${hazardId} knockback did not raise warning toast`);
+    }
+    return result;
+  };
+
+  report.data.sandbox.steamJetB = await testHazard(
+    'hazard/steam-jet-b',
+    6.2,
+    0.06,
+    27.0,
+    /High-Pressure Steam Vent/i,
+    6000
+  );
+  report.data.sandbox.movingPressC = await testHazard(
+    'hazard/moving-press-c',
+    22.0,
+    0.06,
+    22.5,
+    /Forging Drop Press/i,
+    5500
+  );
 }
 
 /**
@@ -3496,6 +3720,7 @@ async function main() {
   if (SCENARIO === 'crucible') await scenarioCrucible(cdp);
   if (SCENARIO === 'decoy') await scenarioDecoy(cdp);
   if (SCENARIO === 'forge') await scenarioForge(cdp);
+  if (SCENARIO === 'sandbox') await scenarioSandbox(cdp);
   if (SCENARIO === 'guns') await scenarioGuns(cdp);
   if (SCENARIO === 'bm1') await scenarioBm1(cdp);
   if (SCENARIO === 'branch') await scenarioBranch(cdp);

@@ -716,25 +716,42 @@ function boot(): void {
   // consumers below and by nothing else; the levels are canonical save state.
   const upgrades = new UpgradeSystem(UPGRADE_DEFINITIONS);
 
+  const nextForgeOption = () => {
+    const options = upgrades.forgeOptions();
+    // Prefer the first affordable upgrade so an unaffordable level 2 never blocks an affordable
+    // level 1 on another track; fall back to the first option to report the shortfall.
+    return (
+      options.find((opt) => opt.costs.every((c) => inventory.materialCount(c.kind) >= c.amount)) ??
+      options[0] ??
+      null
+    );
+  };
+
   /**
    * The forge's verb, written from the live pipeline: which upgrade is next, how far it has
    * come, and what it costs — "the next thing", never a menu. A maxed upgrade leaves the list
    * and the remaining one takes its place; with everything forged the verb says so.
    */
   const forgeVerb = (): string => {
-    const options = upgrades.forgeOptions();
-    const next =
-      options.find((opt) => opt.costs.every((c) => inventory.materialCount(c.kind) >= c.amount)) ??
-      options[0];
-    if (next === undefined) return 'Forge — all upgrades forged';
+    const next = nextForgeOption();
+    if (next === null) return 'Forge — all upgrades forged';
     const cost = next.costs.map((entry) => `${entry.amount} ${entry.kind}`).join(' + ');
     return `Forge ${next.title} (${next.level}/${next.maxLevel}) — ${cost}`;
+  };
+
+  let lastForgeVerb = '';
+  const syncForgeVerb = (): void => {
+    const nextVerb = forgeVerb();
+    if (nextVerb === lastForgeVerb) return;
+    lastForgeVerb = nextVerb;
+    interaction.upsertInteractables([forgeInteractable(nextVerb)]);
   };
 
   const hazards = new HazardSystem(SHIPPED_HAZARDS);
   let latestHazardStates: ReadonlyArray<HazardState> = [];
   const range = new RangeSystem(SHIPPED_RANGE_TARGETS);
   let rangeTargetRenderStates: ReadonlyArray<RangeTargetState> = [];
+  let latestRangeTotalHits = 0;
   let hazardPushRemaining = 0;
   const hazardPushVel = { x: 0, y: 0, z: 0 };
 
@@ -1000,7 +1017,9 @@ function boot(): void {
       if (announce) gameLog(`[clue] plate awake: ${clue.id} — ${clue.title} (inspect the Great Regulator)`);
     }
   };
+  // Replace once at boot with the authored level + hub targets; later updates use upsert.
   interaction.setInteractables([...SHIPPED_INTERACTABLES, ...hubTargets()]);
+  lastForgeVerb = forgeVerb();
   // --- ADR-018: the staged props (BM-1's priming lines + engage lever) ------------
   // Their `enabled` state is a function of the machine's *derived* state, installed
   // after the load for the same reason the hub plates are: a restored save that ends
@@ -1065,13 +1084,8 @@ function boot(): void {
    * "materials are gone" and "the upgrade works" from ever disagreeing.
    */
   const forgeOnce = (savedAt: number): void => {
-    const options = upgrades.forgeOptions();
-    if (options.length === 0) return;
-    // Prefer the first affordable upgrade so an unaffordable level 2 never blocks an affordable
-    // level 1 on another track; fall back to the first option to report the shortfall.
-    const before =
-      options.find((opt) => opt.costs.every((c) => inventory.materialCount(c.kind) >= c.amount)) ??
-      options[0]!;
+    const before = nextForgeOption();
+    if (before === null) return;
     const result = upgrades.purchase(before.id, (costs) => {
       // Atomic over kinds: check them all, then spend them all (a two-kind cost must never
       // half-charge). The inventory owns the counts, so the check goes through it too.
@@ -1099,6 +1113,7 @@ function boot(): void {
     applyUpgrades();
     // Refresh hub targets so the prompt names the next upgrade (or says the bench is empty)
     // without dropping installed staged-rig interactables or runtime target mutations.
+    lastForgeVerb = forgeVerb();
     interaction.upsertInteractables(hubTargets());
     const write = save.save('autosave', savedAt, saveWorldView, knownComponentIds);
     if (!write.ok) console.warn('[save] autosave failed:', write.failure);
@@ -1567,6 +1582,7 @@ function boot(): void {
         interp.primed = true;
         const result = world.step(dt, raw);
         save.addPlaytime(dt);
+        syncForgeVerb();
         const hazardStep = hazards.step(dt, result.player.position);
         latestHazardStates = hazardStep.states;
         if (hazardStep.hit !== null) {
@@ -1588,6 +1604,7 @@ function boot(): void {
         }
         const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
         rangeTargetRenderStates = rangeStep.states;
+        latestRangeTotalHits = rangeStep.totalHits;
         if (rangeStep.hits.length > 0) {
           const lastHit = rangeStep.hits[rangeStep.hits.length - 1]!;
           hud.toast(`${lastHit.label} — hit #${lastHit.hitCount} (total ${rangeStep.totalHits})`, 'info');
@@ -2166,9 +2183,13 @@ function boot(): void {
         }
         return inventory.materialCounts;
       },
+      hazardStates: () => latestHazardStates,
+      rangeState: () => ({
+        totalHits: latestRangeTotalHits,
+        targets: rangeTargetRenderStates
+      }),
       readUpgrades: () => {
-        const options = upgrades.forgeOptions();
-        const next = options[0] ?? null;
+        const next = nextForgeOption();
         return {
           interactionRange: interaction.range,
           carrySpeedScale: upgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE),
