@@ -52,13 +52,20 @@ export interface RegistryIntegrityError {
 export class ComponentRegistry {
   private readonly definitions = new Map<string, ComponentDefinition>();
   private readonly instances = new Map<string, ComponentInstance>();
+  private readonly duplicateInstanceIds: string[] = [];
 
   constructor(
     definitions: ReadonlyArray<ComponentDefinition> = [],
     instances: ReadonlyArray<ComponentInstance> = []
   ) {
     for (const definition of definitions) this.definitions.set(definition.id, definition);
-    for (const instance of instances) this.instances.set(instance.id, instance);
+    for (const instance of instances) {
+      if (this.instances.has(instance.id)) {
+        this.duplicateInstanceIds.push(instance.id);
+        continue;
+      }
+      this.instances.set(instance.id, instance);
+    }
   }
 
   /** Register a definition (level load / test fixture). Replaces by id. */
@@ -104,7 +111,8 @@ export class ComponentRegistry {
   /** Heaviest mass class this registry declares (load-time sanity check). */
   massRankOf(instanceId: string): number | null {
     const definition = this.definitionFor(instanceId);
-    return definition ? MASS_RANK[definition.massClass] : null;
+    if (!definition || !Object.hasOwn(MASS_RANK, definition.massClass)) return null;
+    return MASS_RANK[definition.massClass];
   }
 
   /** Every instance, sorted by id: deterministic iteration (ARCH §23.2). */
@@ -132,7 +140,17 @@ export class ComponentRegistry {
    */
   checkIntegrity(requiredInstanceIds: ReadonlyArray<string> = []): ReadonlyArray<RegistryIntegrityError> {
     const errors: RegistryIntegrityError[] = [];
-    const seen = new Set<string>();
+
+    for (const definition of [...this.definitions.values()].sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    )) {
+      if (!Object.hasOwn(MASS_RANK, definition.massClass)) {
+        errors.push({
+          code: 'UnknownMassClass',
+          detail: `${definition.id} declares unknown mass class ${String(definition.massClass)}`
+        });
+      }
+    }
 
     for (const instance of this.all) {
       if (!this.definitions.has(instance.defId)) {
@@ -141,10 +159,12 @@ export class ComponentRegistry {
           detail: `${instance.id} references unknown definition ${instance.defId}`
         });
       }
-      if (seen.has(instance.id)) {
-        errors.push({ code: 'DuplicateInstance', detail: instance.id });
-      }
-      seen.add(instance.id);
+    }
+
+    for (const duplicateId of [...this.duplicateInstanceIds].sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0
+    )) {
+      errors.push({ code: 'DuplicateInstance', detail: duplicateId });
     }
 
     for (const required of requiredInstanceIds) {
