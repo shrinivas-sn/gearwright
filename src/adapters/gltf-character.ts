@@ -170,6 +170,7 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly previousPosition = new THREE.Vector3();
   private readonly lastHold = new THREE.Vector3();
   private first = true;
+  private disposed = false;
   private hasLastHold = false;
   private lastHolding = false;
   private carryBlend = 0;
@@ -487,9 +488,52 @@ export class GltfCharacterBody implements PlayerBody {
   }
 
   dispose(): void {
-    this.mixer?.stopAllAction();
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.mixer !== null) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.mixer.getRoot());
+    }
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
+    const skeletons = new Set<THREE.Skeleton>();
+    for (const mesh of this.skinned) {
+      skeletons.add(mesh.skeleton);
+    }
+    this.object.traverse((node) => {
+      if (node instanceof THREE.SkinnedMesh) {
+        skeletons.add(node.skeleton);
+      }
+      if (
+        node instanceof THREE.Mesh ||
+        node instanceof THREE.Line ||
+        node instanceof THREE.LineSegments ||
+        node instanceof THREE.Points
+      ) {
+        if (node.geometry instanceof THREE.BufferGeometry) {
+          geometries.add(node.geometry);
+        }
+        const material: unknown = node.material;
+        if (Array.isArray(material)) {
+          for (const entry of material) {
+            if (entry instanceof THREE.Material) materials.add(entry);
+          }
+        } else if (material instanceof THREE.Material) {
+          materials.add(material);
+        }
+      }
+    });
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
+    }
+    for (const skeleton of skeletons) skeleton.dispose();
+    for (const geometry of geometries) geometry.dispose();
+    for (const texture of textures) texture.dispose();
+    for (const material of materials) material.dispose();
     this.object.clear();
-    for (const mesh of this.skinned) mesh.skeleton.dispose();
   }
 
   /** Play a clip as a weight-0 participant, so a cross-fade is a weight write, not a rebuild. */
