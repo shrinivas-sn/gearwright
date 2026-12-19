@@ -62,6 +62,7 @@ describe('Validator — the P1 machine (correct configuration validates)', () =>
 
     expect(result.satisfied).toBe(false);
     expect(result.reasonCodes).toEqual(['req-mesh', 'req-drive', 'req-output', 'req-running']);
+    expect(result.requirements.find((entry) => entry.id === 'req-mesh')?.reason).toBe('componentAt/missing');
     expect(result.requirements.find((entry) => entry.id === 'req-drive')?.reason).toBe('connected/unreachable');
     expect(result.requirements.find((entry) => entry.id === 'req-output')?.reason).toBe('output/unreached');
   });
@@ -181,6 +182,19 @@ describe('Validator — requirement kinds (ARCH §24.1)', () => {
     expect(
       evaluate({ id: 'r', kind: 'componentAt', componentTag: 'gear', socketKind: 'shaft-mount', count: 1 }, { graph, content }).reason
     ).toBe('componentAt/missing');
+  });
+
+  it('distinguishes an empty known socket kind from an unknown socket kind in componentAt', () => {
+    const graph = p1Graph(); // gear-mount socket exists in content.sockets, currently empty
+    const content = p1Content();
+
+    expect(
+      evaluate({ id: 'r', kind: 'componentAt', componentTag: 'gear', socketKind: 'gear-mount', count: 1 }, { graph, content }).reason
+    ).toBe('componentAt/missing');
+    // P1's placed sockets contain no pipe-port instances at all.
+    expect(
+      evaluate({ id: 'r', kind: 'componentAt', componentTag: 'valve', socketKind: 'pipe-port', count: 1 }, { graph, content }).reason
+    ).toBe('componentAt/unknown-socket-kind');
   });
 
   it('reads outputs with min / equals / direction, and reports each refusal', () => {
@@ -455,5 +469,19 @@ describe('Validator — transform independence (ARCH §24.3, A-8)', () => {
 
     expect(result.satisfied).toBe(true);
     expect(MESH_SOCKET_DEF.ownerPortId).toBe('mesh');
+  });
+
+  it('sanitises non-finite and negative previousStreak values', () => {
+    const graph = p1Graph();
+    graph.attach('gear-a', 'socket-mesh');
+    const content = p1Content();
+
+    expect(evaluateRequirements(P1_REQUIRED, { graph, content, previousStreak: Number.NaN, stableSteps: 3 }).streak).toBe(1);
+    expect(evaluateRequirements(P1_REQUIRED, { graph, content, previousStreak: Number.POSITIVE_INFINITY, stableSteps: 3 }).streak).toBe(1);
+    expect(evaluateRequirements(P1_REQUIRED, { graph, content, previousStreak: -5, stableSteps: 3 }).streak).toBe(1);
+    expect(evaluateRequirements(P1_REQUIRED, { graph, content, previousStreak: 2.9, stableSteps: 3 })).toMatchObject({
+      streak: 3,
+      confirmed: true
+    });
   });
 });

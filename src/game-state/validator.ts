@@ -186,7 +186,11 @@ export function evaluateRequirements(
   const stableSteps = Number.isFinite(rawStableSteps)
     ? Math.max(1, Math.floor(rawStableSteps))
     : DEFAULT_STABLE_STEPS;
-  const streak = satisfied ? (context.previousStreak ?? 0) + 1 : 0;
+  const rawPreviousStreak = context.previousStreak ?? 0;
+  const previousStreak = Number.isFinite(rawPreviousStreak)
+    ? Math.max(0, Math.floor(rawPreviousStreak))
+    : 0;
+  const streak = satisfied ? previousStreak + 1 : 0;
 
   return {
     satisfied,
@@ -241,7 +245,12 @@ export function evaluate(requirement: Requirement, context: ValidationContext): 
 
     case 'componentAt': {
       let count = 0;
-      let knownKind = false;
+      const knownKind = context.content.sockets.some((socket) => {
+        const definition = context.content.socketDefinitions.find(
+          (candidate) => candidate.id === socket.defId
+        );
+        return definition?.socketKind === requirement.socketKind;
+      });
       for (const edge of context.graph.attachments) {
         const instance = context.content.registry.get(edge.componentId);
         if (!instance) continue;
@@ -250,7 +259,6 @@ export function evaluate(requirement: Requirement, context: ValidationContext): 
           ? context.content.socketDefinitions.find((candidate) => candidate.id === socket.defId)
           : null;
         if (!definition || definition.socketKind !== requirement.socketKind) continue;
-        knownKind = true;
         if (context.content.registry.hasTag(edge.componentId, requirement.componentTag)) count += 1;
       }
       if (!knownKind && count < requirement.count) return fail('componentAt/unknown-socket-kind');
