@@ -354,6 +354,14 @@ body {
   color: var(--gw-compatible);
 }
 
+.gw-hud-socket--reward {
+  color: var(--gw-powered);
+}
+
+.gw-hud-socket--punish {
+  color: var(--gw-hazardous);
+}
+
 .gw-hud-socket--occupied {
   color: var(--gw-unpowered);
 }

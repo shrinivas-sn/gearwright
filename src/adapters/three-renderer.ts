@@ -23,8 +23,10 @@ import {
   type FeedbackPulseKind,
   type FeedbackPulseState,
   type FocusMarkerState,
+  type HazardRenderState,
   type LabWorldMesh,
   type PlayerMarkerState,
+  type RangeTargetRenderState,
   type RenderPort,
   type RenderStats,
   type ScannerOverlayState,
@@ -244,11 +246,31 @@ export class ThreeRenderer implements RenderPort {
    * keep the draw cost flat as content grows.
    */
   private readonly carryableGeometry: THREE.BoxGeometry;
-  private readonly gearGeometry: THREE.BufferGeometry;
-  private readonly pipeGeometry: THREE.BufferGeometry;
+  private crateGeometry: THREE.BufferGeometry;
+  private gearGeometry: THREE.BufferGeometry;
+  private pipeGeometry: THREE.BufferGeometry;
+  private valveGeometry: THREE.BufferGeometry;
+  private plateGeometry: THREE.BufferGeometry;
+  private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
+  private readonly hazardVisuals = new Map<
+    string,
+    {
+      readonly group: THREE.Group;
+      readonly head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      readonly plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+    }
+  >();
+  private targetGeometry: THREE.BufferGeometry;
+  private readonly targetVisuals = new Map<
+    string,
+    {
+      readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      readonly material: THREE.MeshStandardMaterial;
+    }
+  >();
   /**
    * Scanner reveal (M10, §29.3): one pooled highlight per entity id (a box for a named
    * entity, an octahedron for a candidate) plus a single flow-path polyline whose buffer
@@ -316,8 +338,13 @@ export class ThreeRenderer implements RenderPort {
     // per-id meshes and materials are created lazily in `setCarryables` /
     // `setSnapMarkers`, because the level decides how many exist.
     this.carryableGeometry = new THREE.BoxGeometry(1, 1, 1);
+    this.crateGeometry = this.carryableGeometry;
     this.gearGeometry = buildGearGeometry(12);
     this.pipeGeometry = buildPipeGeometry();
+    this.valveGeometry = this.pipeGeometry;
+    this.plateGeometry = this.carryableGeometry;
+    this.targetGeometry = new THREE.BoxGeometry(0.65, 1.55, 0.14);
+    this.targetGeometry.translate(0, 0.775, 0);
     this.markerGeometry = new THREE.BoxGeometry(1, 1, 1);
 
     // Feedback pulse (M6): one short, localised burst, drawn only while the L4
@@ -566,6 +593,101 @@ export class ThreeRenderer implements RenderPort {
   }
 
   /**
+   * Swap procedural carryable, weapon, and Regulator geometries for Sculta-generated `.glb`
+   * models loaded lazily in the background. Any failed load leaves its procedural fallback
+   * untouched.
+   */
+  async upgradePropModels(urls: {
+    readonly gear?: string;
+    readonly valve?: string;
+    readonly pipe?: string;
+    readonly plate?: string;
+    readonly crate?: string;
+    readonly rifle?: string;
+    readonly regulator?: string;
+    readonly target?: string;
+  }): Promise<number> {
+    if (this.scene === null) return 0;
+    const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
+    let loaded = 0;
+
+    const trySwap = async (
+      url: string | undefined,
+      apply: (geom: THREE.BufferGeometry) => void,
+      options?: { unitFit?: boolean; alignMuzzleLength?: number; baseFitHeight?: number }
+    ): Promise<void> => {
+      if (!url) return;
+      const geom = await loadNormalizedPropGeometry(url, options);
+      if (geom === null) return;
+      this.disposables.push(geom);
+      apply(geom);
+      loaded += 1;
+    };
+
+    await Promise.all([
+      trySwap(urls.gear, (g) => {
+        this.gearGeometry = g;
+      }),
+      trySwap(urls.valve, (g) => {
+        this.valveGeometry = g;
+      }),
+      trySwap(urls.pipe, (g) => {
+        this.pipeGeometry = g;
+      }),
+      trySwap(urls.plate, (g) => {
+        this.plateGeometry = g;
+      }),
+      trySwap(urls.crate, (g) => {
+        this.crateGeometry = g;
+      }),
+      trySwap(
+        urls.rifle,
+        (g) => {
+          this.weaponMesh.geometry = g;
+        },
+        { alignMuzzleLength: 0.65 }
+      ),
+      trySwap(
+        urls.regulator,
+        (g) => {
+          if (this.scene === null) return;
+          if (this.regulatorCoreMesh !== null) {
+            this.regulatorCoreMesh.geometry = g;
+            return;
+          }
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0xd2b04f,
+            metalness: 0.78,
+            roughness: 0.32,
+            emissive: 0x3a2c0a,
+            emissiveIntensity: 0.45
+          });
+          this.disposables.push(mat);
+          const mesh = new THREE.Mesh(g, mat);
+          mesh.position.set(0, 6.45, 15.5);
+          mesh.scale.setScalar(1.35);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+          this.regulatorCoreMesh = mesh;
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.target,
+        (g) => {
+          this.targetGeometry = g;
+          for (const visual of this.targetVisuals.values()) {
+            visual.mesh.geometry = g;
+          }
+        },
+        { baseFitHeight: 1.59 }
+      )
+    ]);
+    return loaded;
+  }
+
+  /**
    * Drive the player's body for this frame. The character animates itself from the state it is
    * handed here plus the held part it last saw in `setCarryables` (which runs later in the same
    * frame — a 33 ms lag on the grip, invisible and never fed back into logic).
@@ -630,7 +752,15 @@ export class ThreeRenderer implements RenderPort {
       seen.add(state.id);
       const visual = this.carryableVisual(state.id);
       const geometry =
-        state.visual === 'gear' ? this.gearGeometry : state.visual === 'pipe' ? this.pipeGeometry : this.carryableGeometry;
+        state.visual === 'gear'
+          ? this.gearGeometry
+          : state.visual === 'valve'
+            ? this.valveGeometry
+            : state.visual === 'pipe'
+              ? this.pipeGeometry
+              : state.visual === 'plate'
+                ? this.plateGeometry
+                : this.crateGeometry;
       if (visual.mesh.geometry !== geometry) visual.mesh.geometry = geometry;
       visual.mesh.position.set(center.x, center.y, center.z);
       visual.mesh.scale.set(
@@ -718,6 +848,119 @@ export class ThreeRenderer implements RenderPort {
       visual.mesh.visible = true;
     }
     for (const [id, visual] of this.markerVisuals) {
+      if (!seen.has(id)) visual.mesh.visible = false;
+    }
+  }
+
+  setHazards(states: ReadonlyArray<HazardRenderState>): void {
+    if (!this.scene) return;
+    const seen = new Set<string>();
+    for (const state of states) {
+      seen.add(state.id);
+      let visual = this.hazardVisuals.get(state.id);
+      if (!visual) {
+        const group = new THREE.Group();
+        const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.7, metalness: 0.6 });
+        const baseGeom = new THREE.BoxGeometry(1, 0.08, 1);
+        const base = new THREE.Mesh(baseGeom, baseMat);
+        base.position.y = 0.04;
+        const headMat = new THREE.MeshStandardMaterial({ color: 0x8a4836, roughness: 0.45, metalness: 0.65 });
+        const headGeom = new THREE.BoxGeometry(0.85, 0.45, 0.85);
+        const head = new THREE.Mesh(headGeom, headMat);
+        const plumeMat = new THREE.MeshBasicMaterial({
+          color: 0xdff4ff,
+          transparent: true,
+          opacity: 0.0,
+          depthWrite: false
+        });
+        const plumeGeom = new THREE.CylinderGeometry(0.28, 0.42, 1, 16);
+        const plume = new THREE.Mesh(plumeGeom, plumeMat);
+        group.add(base, head, plume);
+        this.disposables.push(baseMat, baseGeom, headMat, headGeom, plumeMat, plumeGeom);
+        this.scene.add(group);
+        visual = { group, head, plume };
+        this.hazardVisuals.set(state.id, visual);
+      }
+
+      const cx = (state.min.x + state.max.x) / 2;
+      const cz = (state.min.z + state.max.z) / 2;
+      const sx = Math.max(0.2, state.max.x - state.min.x);
+      const sy = Math.max(0.2, state.max.y - state.min.y);
+      const sz = Math.max(0.2, state.max.z - state.min.z);
+      visual.group.position.set(cx, state.min.y, cz);
+      visual.group.scale.set(sx, 1, sz);
+      visual.group.visible = true;
+
+      if (state.kind === 'steam-jet') {
+        visual.head.visible = true;
+        visual.head.scale.set(0.55, 0.25, 0.55);
+        visual.head.position.set(0, 0.1, 0);
+        visual.head.material.emissive.setHex(
+          state.phase === 'active' ? 0x88ccee : state.phase === 'warning' ? 0xc47a20 : 0x111418
+        );
+        visual.head.material.emissiveIntensity = state.phase === 'dormant' ? 0.15 : 0.85;
+        visual.plume.visible = state.phase !== 'dormant';
+        const plumeH = sy * (state.phase === 'active' ? 0.95 : 0.32);
+        visual.plume.scale.set(1, plumeH, 1);
+        visual.plume.position.set(0, plumeH / 2 + 0.08, 0);
+        visual.plume.material.color.setHex(state.phase === 'active' ? 0xe4f6ff : 0xf4a840);
+        visual.plume.material.opacity = state.phase === 'active' ? 0.45 * state.intensity + 0.15 : 0.28;
+      } else {
+        visual.plume.visible = false;
+        visual.head.visible = true;
+        visual.head.scale.set(0.85, 0.55, 0.85);
+        // Raised in dormant, trembling in warning, slammed down in active.
+        const travelY =
+          state.phase === 'active'
+            ? 0.35
+            : state.phase === 'warning'
+              ? sy * 0.78 - state.intensity * 0.25
+              : sy * 0.82;
+        visual.head.position.set(0, travelY, 0);
+        visual.head.material.emissive.setHex(
+          state.phase === 'active' ? 0xd24830 : state.phase === 'warning' ? 0xd48a20 : 0x111418
+        );
+        visual.head.material.emissiveIntensity = state.phase === 'dormant' ? 0.15 : 0.9;
+      }
+    }
+    for (const [id, visual] of this.hazardVisuals) {
+      if (!seen.has(id)) visual.group.visible = false;
+    }
+  }
+
+  setRangeTargets(states: ReadonlyArray<RangeTargetRenderState>): void {
+    if (!this.scene) return;
+    const seen = new Set<string>();
+    for (const state of states) {
+      seen.add(state.id);
+      let visual = this.targetVisuals.get(state.id);
+      if (!visual) {
+        const material = new THREE.MeshStandardMaterial({
+          color: 0xd2553c,
+          roughness: 0.45,
+          metalness: 0.45,
+          emissive: 0x30120c,
+          emissiveIntensity: 0.25
+        });
+        const mesh = new THREE.Mesh(this.targetGeometry, material);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        this.disposables.push(material);
+        this.scene.add(mesh);
+        visual = { mesh, material };
+        this.targetVisuals.set(state.id, visual);
+      }
+      if (visual.mesh.geometry !== this.targetGeometry) {
+        visual.mesh.geometry = this.targetGeometry;
+      }
+      visual.mesh.position.set(state.baseCenter.x, state.baseCenter.y, state.baseCenter.z);
+      const flash = Math.min(Math.max(state.hitFlash, 0), 1);
+      visual.mesh.rotation.x = -flash * 0.28;
+      visual.material.emissive.setHex(flash > 0.05 ? 0xf2a63c : 0x30120c);
+      visual.material.emissiveIntensity = 0.25 + flash * 0.95;
+      visual.mesh.visible = true;
+    }
+    for (const [id, visual] of this.targetVisuals) {
       if (!seen.has(id)) visual.mesh.visible = false;
     }
   }
@@ -927,6 +1170,11 @@ export class ThreeRenderer implements RenderPort {
         camera.updateProjectionMatrix();
       }
     }
+    if (this.regulatorCoreMesh !== null) {
+      this.regulatorCoreMesh.rotation.y = now * 0.00035;
+      this.regulatorCoreMesh.rotation.x = Math.sin(now * 0.0005) * 0.15;
+    }
+
     renderer.render(scene, camera);
   }
 

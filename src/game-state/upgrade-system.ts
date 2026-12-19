@@ -35,11 +35,14 @@ export type UpgradeCategory =
   /** ARCH §18's `interactRange`, in metres. */
   | 'interactRange'
   /** Multiplier on the carried walk/run speeds the manipulation layer scales. */
-  | 'carrySpeedScale';
+  | 'carrySpeedScale'
+  /** Multiplier on part rotation speed while carrying. */
+  | 'rotateSpeedScale';
 
 export const UPGRADE_CATEGORIES: ReadonlyArray<UpgradeCategory> = [
   'interactRange',
-  'carrySpeedScale'
+  'carrySpeedScale',
+  'rotateSpeedScale'
 ];
 
 export interface UpgradeCost {
@@ -133,7 +136,9 @@ const CATEGORY_BOUNDS: Readonly<Partial<Record<UpgradeCategory, { min: number; m
   // the aisle, which is a different game; 4 m is two levels of half a metre.
   interactRange: { min: 1, max: 4 },
   // Carried locomotion starts at 0.6 walk / 0.85 run and must stay under a free run.
-  carrySpeedScale: { min: 0.1, max: 1 }
+  carrySpeedScale: { min: 0.1, max: 1 },
+  // Part rotation speed multiplier (1x base up to 2x).
+  rotateSpeedScale: { min: 1, max: 2 }
 };
 
 export class UpgradeSystem {

@@ -1,0 +1,6 @@
+# Great Regulator centerpiece turbine/gyro ring
+ring_outer = torus(R=0.85, r=0.075, segs=32, rings=14)
+ring_inner = torus(R=0.58, r=0.055, segs=28, rings=12) | rot(0.785, 0, 0)
+core_hub = cyl(r=0.26, h=0.42, segs=20) | bevel(top_rim, 0.02) | bevel(bottom_rim, 0.02)
+fin = box(0.06, 0.72, 0.18) | radial(4, r=0, axis=z)
+regulator = ring_outer | add(ring_inner) | add(core_hub) | add(fin) | mat("regulator_bronze", color=(0.76, 0.60, 0.30), metallic=0.82, roughness=0.32)

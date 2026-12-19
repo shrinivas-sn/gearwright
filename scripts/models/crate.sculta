@@ -1,0 +1,6 @@
+# Reinforced industrial equipment crate
+core = box(0.76, 0.76, 0.76) | bevel(all, 0.025)
+rib_x = box(0.80, 0.14, 0.80)
+rib_y = box(0.14, 0.80, 0.80)
+rib_z = box(0.80, 0.80, 0.14)
+crate = core | add(rib_x) | add(rib_y) | add(rib_z) | mat("crate_alloy", color=(0.55, 0.68, 0.66), metallic=0.45, roughness=0.55)

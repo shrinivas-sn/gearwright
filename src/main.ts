@@ -75,6 +75,10 @@ import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, reasonPlainText } from './da
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
 import { UpgradeSystem } from './game-state/upgrade-system.ts';
 import { UPGRADE_DEFINITIONS } from './data/upgrades.ts';
+import { HazardSystem, type HazardState } from './gameplay/hazard-system.ts';
+import { RangeSystem, type RangeTargetState } from './gameplay/range-system.ts';
+import { SHIPPED_HAZARDS } from './data/hazards.ts';
+import { SHIPPED_RANGE_HIT_VOLUMES, SHIPPED_RANGE_TARGETS } from './data/targets.ts';
 import { isCompatible } from './game-state/snap-rules.ts';
 import type { ValidationReason } from './game-state/validator.ts';
 import type { SocketDefinition } from './game-state/component-model.ts';
@@ -270,7 +274,9 @@ function buildFeedbackView(
     visualOf: (componentId) => {
       const tags = content.registry.definitionFor(componentId)?.tags ?? [];
       if (tags.includes('gear')) return 'gear';
-      if (tags.includes('valve') || tags.includes('pipe')) return 'pipe';
+      if (tags.includes('valve')) return 'valve';
+      if (tags.includes('pipe')) return 'pipe';
+      if (tags.includes('plate')) return 'plate';
       return 'box';
     }
   };
@@ -438,6 +444,8 @@ function buildHudRenderer(deps: {
       const compatible = heldDef !== null && socketDef !== null && isCompatible(heldDef, socketDef);
       if (!compatible) socketState = 'invalid';
       else if (snap.isSocketOccupied(candidate.socketId)) socketState = 'blocked';
+      else if (candidate.band === 'reward') socketState = 'reward';
+      else if (candidate.band === 'punish') socketState = 'punish';
       else socketState = 'preview';
     } else if (manipulation.isHolding) {
       socketState = 'invalid'; // carrying, but nothing in reach accepts the part
@@ -713,11 +721,20 @@ function boot(): void {
    */
   const forgeVerb = (): string => {
     const options = upgrades.forgeOptions();
-    const next = options[0];
+    const next =
+      options.find((opt) => opt.costs.every((c) => inventory.materialCount(c.kind) >= c.amount)) ??
+      options[0];
     if (next === undefined) return 'Forge — all upgrades forged';
     const cost = next.costs.map((entry) => `${entry.amount} ${entry.kind}`).join(' + ');
     return `Forge ${next.title} (${next.level}/${next.maxLevel}) — ${cost}`;
   };
+
+  const hazards = new HazardSystem(SHIPPED_HAZARDS);
+  let latestHazardStates: ReadonlyArray<HazardState> = [];
+  const range = new RangeSystem(SHIPPED_RANGE_TARGETS);
+  let rangeTargetRenderStates: ReadonlyArray<RangeTargetState> = [];
+  let hazardPushRemaining = 0;
+  const hazardPushVel = { x: 0, y: 0, z: 0 };
 
   /**
    * §28's one indirection point, applied where the reach is consumed: the interaction system
@@ -726,6 +743,7 @@ function boot(): void {
    */
   const applyUpgrades = (): void => {
     interaction.setRange(upgrades.valueOf('interactRange', DEFAULT_INTERACTION_TUNING.range));
+    manipulation.setRotateSpeedScale(upgrades.valueOf('rotateSpeedScale', 1));
   };
 
   // L1 truth (M4/M5): the level's components, sockets and machines, plus the puzzle
@@ -1021,21 +1039,17 @@ function boot(): void {
   /** One-way latch per machine: the props install once and stay usable for the session. */
   const installedRigs = new Set<string>();
   const syncStagedProps = (): void => {
+    const newlyInstalled: Interactable[] = [];
     let installed = false;
     for (const rig of STAGED_RIGS) {
       if (installedRigs.has(rig.machineId) || !structureComplete(rig.machineId)) continue;
       installedRigs.add(rig.machineId);
       installed = true;
+      newlyInstalled.push(...rig.interactables(true));
       gameLog(`[staged] ${rig.machineId} structure complete — priming lines are live`);
     }
     if (!installed) return;
-    interaction.setInteractables([
-      ...SHIPPED_INTERACTABLES,
-      ...hubTargets(),
-      ...STAGED_RIGS.filter((rig) => installedRigs.has(rig.machineId)).flatMap((rig) =>
-        rig.interactables(true)
-      )
-    ]);
+    interaction.upsertInteractables([...hubTargets(), ...newlyInstalled]);
   };
   syncStagedProps();
 
@@ -1049,8 +1063,13 @@ function boot(): void {
    * "materials are gone" and "the upgrade works" from ever disagreeing.
    */
   const forgeOnce = (savedAt: number): void => {
-    const before = upgrades.forgeOptions()[0] ?? null;
-    if (before === null) return;
+    const options = upgrades.forgeOptions();
+    if (options.length === 0) return;
+    // Prefer the first affordable upgrade so an unaffordable level 2 never blocks an affordable
+    // level 1 on another track; fall back to the first option to report the shortfall.
+    const before =
+      options.find((opt) => opt.costs.every((c) => inventory.materialCount(c.kind) >= c.amount)) ??
+      options[0]!;
     const result = upgrades.purchase(before.id, (costs) => {
       // Atomic over kinds: check them all, then spend them all (a two-kind cost must never
       // half-charge). The inventory owns the counts, so the check goes through it too.
@@ -1076,9 +1095,9 @@ function boot(): void {
     gameLog(`[upgrade] ${before.id} → level ${level} (${upgrades.forgeOptions().length} still on the bench)`);
     hud.toast(`${before.title} forged — ${level}/${before.maxLevel}`, 'info');
     applyUpgrades();
-    // Reinstall so the prompt names the next upgrade (or says the bench is empty). The
-    // interaction set is keyed by id, so this cannot duplicate the target or move it.
-    interaction.setInteractables([...SHIPPED_INTERACTABLES, ...hubTargets()]);
+    // Refresh hub targets so the prompt names the next upgrade (or says the bench is empty)
+    // without dropping installed staged-rig interactables or runtime target mutations.
+    interaction.upsertInteractables(hubTargets());
     const write = save.save('autosave', savedAt, saveWorldView, knownComponentIds);
     if (!write.ok) console.warn('[save] autosave failed:', write.failure);
     else gameLog('[save] autosave written (forge trigger)');
@@ -1489,6 +1508,7 @@ function boot(): void {
     // result (`weapon: null`) and the pre-pass camera behaviour byte for byte.
     weapons: weapons ?? undefined,
     weaponMount: resolveWeaponMount,
+    rangeTargets: weapons === null ? undefined : SHIPPED_RANGE_HIT_VOLUMES,
     // §28: a carried part moves at the upgraded rate. The pipeline is L1, so the world
     // asks for the multiplier rather than importing it (see `WorldSystems.carrySpeedScale`).
     carrySpeedScale: () => upgrades.valueOf('carrySpeedScale', 1)
@@ -1545,6 +1565,32 @@ function boot(): void {
         interp.primed = true;
         const result = world.step(dt, raw);
         save.addPlaytime(dt);
+        const hazardStep = hazards.step(dt, result.player.position);
+        latestHazardStates = hazardStep.states;
+        if (hazardStep.hit !== null) {
+          hazardPushVel.x = hazardStep.hit.pushVelocity.x;
+          hazardPushVel.y = 0;
+          hazardPushVel.z = hazardStep.hit.pushVelocity.z;
+          hazardPushRemaining = 0.18;
+          hud.toast(`${hazardStep.hit.label} — pushed back`, 'warn');
+          audio?.play({ cue: 'attach-refused', emitter: result.player.position });
+        }
+        if (hazardPushRemaining > 0) {
+          const pushDt = Math.min(dt, hazardPushRemaining);
+          hazardPushRemaining = Math.max(0, hazardPushRemaining - dt);
+          player.nudge({
+            x: hazardPushVel.x * pushDt,
+            y: 0,
+            z: hazardPushVel.z * pushDt
+          });
+        }
+        const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
+        rangeTargetRenderStates = rangeStep.states;
+        if (rangeStep.hits.length > 0) {
+          const lastHit = rangeStep.hits[rangeStep.hits.length - 1]!;
+          hud.toast(`${lastHit.label} — hit #${lastHit.hitCount} (total ${rangeStep.totalHits})`, 'info');
+          gameLog(`[range] ${lastHit.targetId} hit #${lastHit.hitCount} (total ${rangeStep.totalHits})`);
+        }
         // §29.2 hint ladder (M10): one fixed step of the anti-annoyance rules, fed
         // by the engagement report the composition owes it — which puzzle the player
         // is inside and whether they are working its machine. Derived from the same
@@ -1727,6 +1773,8 @@ function boot(): void {
               : 'available';
         }
         renderPort.setSnapMarkers(snapMarkerStates);
+        renderPort.setHazards?.(latestHazardStates);
+        if (weapons !== null) renderPort.setRangeTargets?.(rangeTargetRenderStates);
 
         const focus = interaction.focus;
         renderPort.setFocusMarker(
@@ -1917,6 +1965,23 @@ function boot(): void {
   } else {
     bodySettled('proc');
   }
+
+  // Upgrade carryable props, weapon, and Great Regulator core with Sculta-built GLB models.
+  // Procedural fallbacks stay active until each file resolves (and on any fetch failure).
+  void renderPort.upgradePropModels({
+    gear: new URL('../assets/models/gear.glb', import.meta.url).href,
+    valve: new URL('../assets/models/valve.glb', import.meta.url).href,
+    pipe: new URL('../assets/models/pipe.glb', import.meta.url).href,
+    plate: new URL('../assets/models/plate.glb', import.meta.url).href,
+    crate: new URL('../assets/models/crate.glb', import.meta.url).href,
+    rifle: new URL('../assets/models/rifle.glb', import.meta.url).href,
+    regulator: new URL('../assets/models/regulator_core.glb', import.meta.url).href,
+    target: new URL('../assets/models/target.glb', import.meta.url).href
+  }).then((count) => {
+    if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
+  }).catch(() => {
+    /* keep procedural fallback geometries */
+  });
 
   const unbindEvents = bindBrowserEvents(window, canvas, {
     onResize: (width, height, pixelRatio) => app.resize({ width, height, pixelRatio }),

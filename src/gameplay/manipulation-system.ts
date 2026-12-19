@@ -350,6 +350,7 @@ export class ManipulationSystem {
   private detachGrace = 0;
 
   private blocked = false;
+  private rotateSpeedScale = 1;
   private readonly events: ManipulationEvent[] = [];
 
   // Scratch (no per-step allocation).
@@ -420,6 +421,11 @@ export class ManipulationSystem {
   addBinding(binding: CarryableBinding): void {
     this.upsertRecord(binding);
     this.publishAll(true);
+  }
+
+  /** §28 upgrade hook: scale carried part rotation speed (clamped [1, 2]). */
+  setRotateSpeedScale(scale: number): void {
+    this.rotateSpeedScale = Number.isFinite(scale) ? Math.min(Math.max(scale, 1), 2) : 1;
   }
 
   get state(): ManipulationState {
@@ -1094,7 +1100,7 @@ export class ManipulationSystem {
 
     // Refuse an increment that would rotate the box into geometry: the object is
     // never embedded, even transiently (ARCH §20.3 "objects entering walls").
-    const nextYaw = record.pose.yaw + rotate * this.tuning.rotateSpeed * dt;
+    const nextYaw = record.pose.yaw + rotate * this.tuning.rotateSpeed * this.rotateSpeedScale * dt;
     if (!this.tryYaw(record, nextYaw)) {
       this.blocked = true;
       record.blocked = true;

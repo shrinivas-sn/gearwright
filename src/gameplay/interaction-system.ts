@@ -168,6 +168,19 @@ export class InteractionSystem {
   }
 
   /**
+   * Add or update the supplied interactables by id without discarding unrelated
+   * entries, runtime volume moves, kind/verb flips, or enabled flags.
+   * Mirrors volumes to physics while leaving focus stability untouched.
+   */
+  upsertInteractables(interactables: ReadonlyArray<Interactable>): void {
+    if (interactables.length === 0) return;
+    for (const item of interactables) {
+      this.byId.set(item.id, item);
+    }
+    this.mirrorVolumes();
+  }
+
+  /**
    * M3 addition — keep the mirrored geometry of a *moving* target in sync (the
    * carryable in the player's hands). Geometry only: focus/pending state and world
    * state are untouched, so the §18 contract ("never changes world state") holds,

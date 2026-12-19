@@ -23,9 +23,11 @@ import {
   isCompatibleReason,
   pickCandidate,
   proximityOf,
+  snapFeedbackBand,
   socketDistance,
   yawError,
   type SnapCandidate,
+  type SnapFeedbackBand,
   type SnapReason
 } from '../game-state/snap-rules.ts';
 import { rotatedHalfExtents } from '../core/geometry.ts';
@@ -75,6 +77,10 @@ export interface SnapCandidateView {
   readonly proximity: number;
   /** How strongly the hold pose is eased toward the socket (never 1). */
   readonly assistWeight: number;
+  /** Feedback band (`SNAP-ASSIST.md`): reward / neutral / punish. */
+  readonly band?: SnapFeedbackBand | undefined;
+  /** Absolute yaw error (rad) between held pose and socket's `snapYaw`. */
+  readonly orientationError?: number | undefined;
 }
 
 export interface SnapStepInput {
@@ -313,13 +319,16 @@ export class SnapSystem implements SnapSession {
     const socket = resolvedById.get(winner.socketId);
     if (!socket) return null;
 
+    const band = snapFeedbackBand(winner.distance, winner.orientationError);
     return {
       componentId: winner.componentId,
       socketId: winner.socketId,
       targetPose: assignedPose(socket.instance, socket.definition),
       distance: winner.distance,
       proximity: winner.proximity,
-      assistWeight: this.assistWeight(winner.proximity)
+      assistWeight: band === 'punish' ? 0 : this.assistWeight(winner.proximity),
+      band,
+      orientationError: winner.orientationError
     };
   }
 

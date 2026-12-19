@@ -1,0 +1,12 @@
+# Industrial flanged handwheel valve
+# Pipe axis along X, handwheel on top (+Z in Sculta -> +Y in glTF)
+body = cyl(r=0.11, h=0.46, segs=20, axis=x)
+flange_l = cyl(r=0.17, h=0.04, segs=20, axis=x) | move(-0.21, 0, 0)
+flange_r = cyl(r=0.17, h=0.04, segs=20, axis=x) | move(0.21, 0, 0)
+bonnet = cyl(r=0.07, h=0.18, segs=16) | move(0, 0, 0.11)
+stem = cyl(r=0.025, h=0.14, segs=12) | move(0, 0, 0.24)
+wheel_rim = torus(R=0.16, r=0.022, segs=24, rings=12) | move(0, 0, 0.30)
+spoke_x = box(0.30, 0.024, 0.020) | move(0, 0, 0.30)
+spoke_y = box(0.024, 0.30, 0.020) | move(0, 0, 0.30)
+hub = cyl(r=0.045, h=0.04, segs=16) | move(0, 0, 0.30)
+valve = body | add(flange_l) | add(flange_r) | add(bonnet) | add(stem) | add(wheel_rim) | add(spoke_x) | add(spoke_y) | add(hub) | mat("valve_brass", color=(0.82, 0.68, 0.32), metallic=0.75, roughness=0.38)

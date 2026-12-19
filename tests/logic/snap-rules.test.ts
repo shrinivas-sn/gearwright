@@ -12,6 +12,7 @@ import {
   isCompatibleReason,
   pickCandidate,
   proximityOf,
+  snapFeedbackBand,
   socketDistance,
   yawError,
   type SnapCandidate,
@@ -135,5 +136,16 @@ describe('snap rules — assigned pose', () => {
 
     expect(assigned.center).toEqual(SOCKET.pose.center);
     expect(assigned.yaw).toBe(MOUNT_A_DEF.snapYaw);
+  });
+});
+
+describe('snap rules — reward/neutral/punish feedback bands', () => {
+  it('classifies close and aligned as reward, close and misaligned as punish, else neutral', () => {
+    expect(snapFeedbackBand(0.2, 0.1)).toBe('reward');
+    expect(snapFeedbackBand(0.45, 0.35)).toBe('reward');
+    expect(snapFeedbackBand(0.3, 0.7)).toBe('neutral');
+    expect(snapFeedbackBand(0.8, 0.1)).toBe('neutral');
+    expect(snapFeedbackBand(0.3, 1.2)).toBe('punish');
+    expect(snapFeedbackBand(0.8, 2.0)).toBe('neutral');
   });
 });

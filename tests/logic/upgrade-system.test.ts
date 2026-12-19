@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { UPGRADE_DEFINITIONS, UPGRADE_LOAD, UPGRADE_REACH } from '../../src/data/upgrades.ts';
+import { UPGRADE_DEFINITIONS, UPGRADE_LOAD, UPGRADE_REACH, UPGRADE_ROTATE } from '../../src/data/upgrades.ts';
 import { InventorySystem, type MaterialKind } from '../../src/game-state/inventory-system.ts';
 import {
   UpgradeSystem,
@@ -81,6 +81,15 @@ describe('UpgradeSystem — the §28 modifier pipeline', () => {
     expect(upgrades.valueOf('interactRange', 3)).toBeCloseTo(4, 6);
   });
 
+  it('scales part rotation speed with upgrade/rotate and clamps to [1, 2]', () => {
+    const { upgrades, pay } = shipped({ scrap: 3, brass: 6, alloy: 3 });
+    expect(upgrades.valueOf('rotateSpeedScale', 1)).toBe(1);
+    expect(upgrades.purchase(UPGRADE_ROTATE, pay)).toBe('Ok');
+    expect(upgrades.valueOf('rotateSpeedScale', 1)).toBeCloseTo(1.25, 6);
+    expect(upgrades.purchase(UPGRADE_ROTATE, pay)).toBe('Ok');
+    expect(upgrades.valueOf('rotateSpeedScale', 1)).toBeCloseTo(1.5625, 6);
+  });
+
   it('never lets a modifier escape its category bounds', () => {
     const { upgrades, pay } = shipped({ scrap: 4, brass: 5, sealant: 2 });
     upgrades.purchase(UPGRADE_REACH, pay);
@@ -133,14 +142,14 @@ describe('UpgradeSystem — purchasing', () => {
   it('reports what the forge can offer, in authored order', () => {
     const { upgrades } = shipped();
     const options = upgrades.forgeOptions();
-    expect(options.map((option) => option.id)).toEqual([UPGRADE_REACH, UPGRADE_LOAD]);
+    expect(options.map((option) => option.id)).toEqual([UPGRADE_REACH, UPGRADE_LOAD, UPGRADE_ROTATE]);
     expect(options[0]?.level).toBe(0);
     expect(options[0]?.maxLevel).toBe(2);
     // A maxed upgrade leaves the offer list — the forge has nothing to sell.
     const { upgrades: second, pay } = shipped({ scrap: 9, brass: 9, sealant: 9, alloy: 9 });
     second.purchase(UPGRADE_REACH, pay);
     second.purchase(UPGRADE_REACH, pay);
-    expect(second.forgeOptions().map((option) => option.id)).toEqual([UPGRADE_LOAD]);
+    expect(second.forgeOptions().map((option) => option.id)).toEqual([UPGRADE_LOAD, UPGRADE_ROTATE]);
   });
 });
 

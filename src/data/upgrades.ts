@@ -19,6 +19,8 @@ import type { UpgradeDefinition } from '../game-state/upgrade-system.ts';
 export const UPGRADE_REACH = 'upgrade/reach';
 /** Load — the carried walk/run scale, +12% per level on the manipulation layer's base. */
 export const UPGRADE_LOAD = 'upgrade/load';
+/** Rotate — carried part rotation speed, +25% per level. */
+export const UPGRADE_ROTATE = 'upgrade/rotate';
 
 export const UPGRADE_DEFINITIONS: ReadonlyArray<UpgradeDefinition> = [
   {
@@ -69,6 +71,30 @@ export const UPGRADE_DEFINITIONS: ReadonlyArray<UpgradeDefinition> = [
         cost: [
           { kind: 'alloy', amount: 2 },
           { kind: 'brass', amount: 2 }
+        ]
+      }
+    ]
+  },
+  {
+    id: UPGRADE_ROTATE,
+    title: 'Quick Indexing',
+    description: 'Turn carried parts faster.',
+    maxLevel: 2,
+    levels: [
+      {
+        additive: {},
+        multiplicative: { rotateSpeedScale: 1.25 },
+        cost: [
+          { kind: 'scrap', amount: 3 },
+          { kind: 'brass', amount: 3 }
+        ]
+      },
+      {
+        additive: {},
+        multiplicative: { rotateSpeedScale: 1.25 },
+        cost: [
+          { kind: 'alloy', amount: 3 },
+          { kind: 'brass', amount: 3 }
         ]
       }
     ]

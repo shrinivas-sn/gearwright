@@ -156,3 +156,21 @@ export function assignedPose(socketInstance: SocketInstance, socket: SocketDefin
 export function poseCenter(pose: Pose): Vec3 {
   return pose.center;
 }
+
+/**
+ * Feedback band for a `Compatible` snap candidate (`DOCS/CONTEXT/SNAP-ASSIST.md`).
+ * Pure feedback/assist signal — never changes whether a part can attach (§21.3).
+ */
+export type SnapFeedbackBand = 'reward' | 'neutral' | 'punish';
+
+export const SNAP_BAND_REWARD_DIST = 0.45;
+export const SNAP_BAND_REWARD_YAW = 0.35; // ~20°
+export const SNAP_BAND_PUNISH_YAW = 1.05; // ~60°
+
+export function snapFeedbackBand(distance: number, orientationError: number): SnapFeedbackBand {
+  if (distance <= SNAP_BAND_REWARD_DIST) {
+    if (orientationError <= SNAP_BAND_REWARD_YAW) return 'reward';
+    if (orientationError > SNAP_BAND_PUNISH_YAW) return 'punish';
+  }
+  return 'neutral';
+}

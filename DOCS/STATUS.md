@@ -1,11 +1,22 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-17 | **Phase:** Post-Overhaul · physics & mechanics pass; C3 arithmetic corrected; forge check verified
+**Branch:** `main` | **Date:** 2026-12-19 | **Phase:** Post-Overhaul · Sculta 3D models, Snap Assist bands, Forge 3rd upgrade, Hazards, Range targets, Interactable preservation
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; log + numbers `DOCS/WORK/2026-12-17/WORK.md`; previous pass `DOCS/WORK/2026-10-27/WORK.md`; research note `DOCS/CONTEXT/PHYSICS-MECHANICS.md`; text moved out `DOCS/WORK/archive.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
 ## Shipped state
 
+- **19/12/2026 interaction preservation & harness pass (`v0.1.0`):**
+  - **Preserve interactables on `forgeOnce` / `syncStagedProps` (`src/gameplay/interaction-system.ts`, `src/main.ts`):** Added `InteractionSystem.upsertInteractables()` to add/update targets by `id` without discarding unrelated entries, moved carryable volumes (`moveVolume`), `attached`/`Remove` kind flips (`setKind`), or occupied socket flags (`setEnabled`). Replaced full `setInteractables(...)` calls in `syncStagedProps` and `forgeOnce` with `upsertInteractables(...)`, leaving only the single boot replacement. Added unit test in `tests/logic/interaction-system.test.ts` and boundary guard in `tests/boundary/interaction-preserve.test.ts`.
+  - **Browser harness `dockInto` snap-cue fix (`scripts/browser-check.mjs`):** Updated dockable-socket matching in `dockInto` and the press-setup helper to accept the 18/12 snap-assist cues (`Aligned — confirm to dock`, `Seat it square — rotate to align`) in addition to `compatible` (dropping `bm1` from a 13m12s retry loop that missed docking to a 1m0s full BM-1 completion).
+  - **Verification (19/12/2026):** `tsc --noEmit` clean · **Tests** **70 files / 895 tests** passing · **Build** clean (`index-CtXkUzNU.js` 337.21 kB / gzip 97.26 kB, `three-BwjwNJ94.js` 624.62 kB / gzip 158.35 kB) · live Chrome `forge`, `boot --production`, and `bm1` all `problems: []` (`bm1` completed assembly → 3/3 priming lines → engage → `BM-1:milestone/bm1-pressure-dynamo applied` + autosave).
+- **18/12/2026 polish & mechanics pass — Sculta 3D props, Snap Assist cues, Forge fix + 3rd upgrade, Hazards, Range targets:**
+  - **Sculta 3D GLB models (`assets/models/`, `scripts/models/`, `src/adapters/gltf-props.ts`):** Generated 8 watertight `.glb` models (`gear`, `valve`, `pipe`, `plate`, `crate`, `rifle`, `target`, `regulator_core`) and wired lazy background swapping into `ThreeRenderer.upgradePropModels` with procedural fallbacks intact.
+  - **Snap Assist Reward/Punish bands (`src/game-state/snap-rules.ts`, `src/gameplay/snap-system.ts`, `src/presentation/hud.ts`):** Implemented `snapFeedbackBand` (`reward`, `neutral`, `punish`), zeroed `assistWeight` in `punish` band, and added HUD cues (`Aligned — confirm to dock` / `Seat it square — rotate to align`).
+  - **Forge fix + 3rd upgrade (`src/data/upgrades.ts`, `src/game-state/upgrade-system.ts`, `src/gameplay/manipulation-system.ts`, `src/main.ts`):** Fixed `forgeOnce` / `forgeVerb` to pick the first *affordable* upgrade rather than stalling on `[0]`, and added `upgrade/rotate` ("Quick Indexing", +25% carried rotation speed per level, 2 levels).
+  - **Industrial hazards (`src/gameplay/hazard-system.ts`, `src/data/hazards.ts`, `src/adapters/three-renderer.ts`):** Built deterministic `steam-jet` (Branch B) and `moving-press` (Branch C) hazards with telegraph warning/active phases, capsule pushback via `PlayerController.nudge`, HUD warning toast, and pooled 3D visuals.
+  - **Sandbox shooting range (`src/data/targets.ts`, `src/gameplay/range-system.ts`, `src/gameplay/phase-world.ts`, `src/adapters/three-renderer.ts`, `src/main.ts`):** Added 3 shootable range targets in Crucible Hall wired into `WeaponSystem`'s `HitVolume` (`kind: 'target'`), backed by deterministic `RangeSystem` (`tests/logic/range-system.test.ts`) for per-target/total hit tracking, flash decay, HUD toast, and `[range]` log output.
+  - **Verification (18/12/2026):** `tsc --noEmit` clean, **69 test files / 892 tests** passing, `npm run build` clean (`index` 337.15 kB / gzip 97.24 kB + 8 GLBs), live Chrome `boot --production`, `guns --production`, `forge`, `arms` all `problems: []` (`[props] 8 3D model(s) loaded (glb)`). Added `scripts/auto-loop.ps1` for scheduled unattended `agy --print` cycles.
 - **Physics & mechanics pass (17/12/2026) — the boxes, carry and puzzle flow fixed at the source.**
   - The player capsule is a **circle** in XZ (was a square that reached `r·√2` into corners);
     `depenetrate` now pushes out toward the nearest face on each axis (the old signs pushed an
@@ -168,7 +179,7 @@ arithmetic correction. Open product question unchanged: what the next upgrade *d
    reward pulse is presentation-only). Then it is a small, testable change.
 3. **The next upgrade increment (§28)** — the forge now consumes materials; what the next upgrade
    *does* in gameplay terms is the next product question.
-4. **The decoy build, live — mostly landed 27/10.** A new `decoy` scenario walks each puzzle
+4. **C3 & CM-3 live decoy scenarios (`scripts/browser-check.mjs`):** Extend `decoy` to exercise C3's jam and CM-3's jam live in Chrome.
    through the SM's own `unlock()`/`begin()` (a dev-only `puzzleOpen`, the two calls
    `syncBranchAccess` makes when a branch opens) so the refusal is a *reason the player reads*,
    not just a machine state: a **shut-off valve** in C1's blast port jams the machine, empties

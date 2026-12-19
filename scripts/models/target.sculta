@@ -1,0 +1,6 @@
+# Shooting range target on a pedestal stand (facing -Z in glTF, +Y up -> Y is height in glTF, so Z-up in Sculta)
+base = box(0.50, 0.40, 0.06) | bevel(top_rim, 0.01) | move(0, 0, 0.03)
+post = cyl(r=0.045, h=1.05, segs=16) | move(0, 0, 0.55)
+plate_outer = cyl(r=0.34, h=0.05, segs=24, axis=y) | move(0, 0, 1.25)
+ring_inner = cyl(r=0.14, h=0.07, segs=20, axis=y) | move(0, 0, 1.25)
+target = base | add(post) | add(plate_outer) | add(ring_inner) | mat("target_steel", color=(0.82, 0.36, 0.26), metallic=0.40, roughness=0.45)

@@ -323,6 +323,16 @@ export class PlayerController {
     return this.snapshot();
   }
 
+  /** Apply an external displacement (e.g. hazard pushback) through the physics capsule. */
+  nudge(delta: Vec3): void {
+    const capsule = this.crouched ? this.tuning.crouchCapsule : this.tuning.capsule;
+    this.physics.moveAndSlide(this.position, delta, capsule, this.resolved);
+    vec3Sanitize(this.resolved, this.resolved, this.spawn);
+    this.position.x = this.resolved.x;
+    this.position.y = this.resolved.y;
+    this.position.z = this.resolved.z;
+  }
+
   /** Instantly relocate (spawn / checkpoint respawn); zeroes velocity. */
   teleport(position: Vec3): void {
     this.position.x = position.x;

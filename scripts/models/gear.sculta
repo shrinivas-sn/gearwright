@@ -1,0 +1,6 @@
+# Industrial spoked gear (Z-up in Sculta -> Y-up in glTF)
+# Unit-ish radius ~0.30 m, thickness ~0.14 m, centered at origin
+teeth = gear(12, m=0.045, h=0.14, bore=0.07)
+hub = pipe(ro=0.11, ri=0.06, h=0.18) | bevel(top_rim, 0.01) | bevel(bottom_rim, 0.01)
+hole = cyl(r=0.042, h=0.20, segs=16) | move(0.165, 0, 0) | radial(6, r=0, axis=z)
+body = teeth | add(hub) | cut(hole) | mat("gear_steel", color=(0.72, 0.76, 0.80), metallic=0.82, roughness=0.35)

@@ -1453,12 +1453,14 @@ async function dockInto(cdp, socket, part = null) {
         if (!(await regrab())) return { attempts, hud, dropped: true };
         continue;
       }
-      if (!/incompatible/i.test(hud.socket?.text ?? '') && /compatible/i.test(hud.socket?.text ?? '')) {
+      const isDockable = (text) =>
+        !/incompatible/i.test(text) && /compatible|confirm to dock|seat it square/i.test(text);
+      if (isDockable(hud.socket?.text ?? '')) {
         for (let i = 0; i < 3; i += 1) {
           await clickAt(cdp, 800, 450);
           await sleep(400);
           hud = await evaluate(cdp, 'window.__probe.hud()');
-          if (/incompatible/i.test(hud.socket?.text ?? '') || !/compatible/i.test(hud.socket?.text ?? '')) break;
+          if (!isDockable(hud.socket?.text ?? '')) break;
         }
         return { attempts, hud };
       }
@@ -3436,7 +3438,7 @@ async function main() {
           await clickAt(cdp, 800, 450);
           await sleep(400);
           const hud = await evaluate(cdp, 'window.__probe.hud()');
-          if (!/compatible/i.test(hud.socket?.text ?? '')) return true;
+          if (!/compatible|confirm to dock|seat it square/i.test(hud.socket?.text ?? '')) return true;
         }
         return false;
       };

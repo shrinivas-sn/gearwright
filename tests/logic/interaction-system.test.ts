@@ -219,4 +219,60 @@ describe('InteractionSystem — state hygiene', () => {
     // The floor probe is unchanged: targeting is a pure read of the world.
     expect(physics.castRay(vec3(0, 5, 0), vec3(0, -1, 0), 10)).toBeNull();
   });
+
+  it('upserts targets without dropping installed props, moved volumes, kinds, or enabled flags', () => {
+    const { system } = makeSystem([
+      target('forge', 'prop', [-0.3, 0.5, -2.5], [0.3, 1.1, -1.5], { verb: 'Forge v1' }),
+      target('part', 'loose', [-3.3, 0.5, -4], [-2.7, 1.1, -3.5]),
+      target('socket-a', 'socket', [1.5, 0.5, -2.5], [2.1, 1.1, -1.9]),
+      target('staged-valve', 'prop', [-2.1, 0.5, -2.5], [-1.5, 1.1, -1.9], { verb: 'Open line' })
+    ]);
+
+    // Simulate runtime mutations made by PhaseWorld / ManipulationSystem before forging.
+    system.setKind('part', 'attached', 'Remove');
+    system.moveVolume('part', vec3(-3.3, 0.5, -2.2), vec3(-2.7, 1.1, -1.6));
+    system.setEnabled('socket-a', false);
+
+    // Focus the forge before the prompt update.
+    updateN(system, LOOK_FORWARD, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('forge');
+    expect(system.focus?.verb).toBe('Forge v1');
+
+    // Update forge verb and add a newly unlocked staged prop.
+    system.upsertInteractables([
+      target('forge', 'prop', [-0.3, 0.5, -2.5], [0.3, 1.1, -1.5], { verb: 'Forge v2' }),
+      target('staged-lever', 'prop', [0.7, 0.5, -2.5], [1.3, 1.1, -1.9], { verb: 'Engage' })
+    ]);
+
+    // Focus stays on the forge and picks up the new verb on the next step.
+    expect(system.focus?.id).toBe('forge');
+    system.update(LOOK_FORWARD);
+    expect(system.focus?.verb).toBe('Forge v2');
+
+    // Previously installed staged prop is still queryable.
+    const lookLeft: InteractionCamera = { eye: vec3(-1.8, 0.8, 0), target: vec3(-1.8, 0.8, -5), anchor: vec3(-1.8, 0.8, -0.2) };
+    system.reset();
+    updateN(system, lookLeft, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('staged-valve');
+
+    // Newly upserted staged prop is mirrored to physics and immediately queryable.
+    const lookRight: InteractionCamera = { eye: vec3(1.0, 0.8, 0), target: vec3(1.0, 0.8, -5), anchor: vec3(1.0, 0.8, -0.2) };
+    system.reset();
+    updateN(system, lookRight, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('staged-lever');
+
+    // Moved part volume and mutated attached kind/verb survive the upsert.
+    const lookPart: InteractionCamera = { eye: vec3(-3.0, 0.8, 0), target: vec3(-3.0, 0.8, -5), anchor: vec3(-3.0, 0.8, -0.2) };
+    system.reset();
+    updateN(system, lookPart, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(system.focus?.id).toBe('part');
+    expect(system.focus?.kind).toBe('attached');
+    expect(system.focus?.verb).toBe('Remove');
+
+    // Occupied socket stays disabled.
+    const lookSocket: InteractionCamera = { eye: vec3(1.8, 0.8, 0), target: vec3(1.8, 0.8, -5), anchor: vec3(1.8, 0.8, -0.2) };
+    system.reset();
+    expect(updateN(system, lookSocket, DEFAULT_INTERACTION_TUNING.stableSteps)).toBeNull();
+    expect(system.focus).toBeNull();
+  });
 });

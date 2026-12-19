@@ -1,0 +1,8 @@
+# Industrial blanking plate with corner bolt bosses and center lifting rib
+base = box(0.70, 0.70, 0.08) | bevel(all, 0.015)
+bolt_fl = cyl(r=0.035, h=0.03, segs=12) | move(-0.26, -0.26, 0.045)
+bolt_fr = cyl(r=0.035, h=0.03, segs=12) | move(0.26, -0.26, 0.045)
+bolt_bl = cyl(r=0.035, h=0.03, segs=12) | move(-0.26, 0.26, 0.045)
+bolt_br = cyl(r=0.035, h=0.03, segs=12) | move(0.26, 0.26, 0.045)
+rib = box(0.22, 0.06, 0.04) | move(0, 0, 0.05)
+plate = base | add(bolt_fl) | add(bolt_fr) | add(bolt_bl) | add(bolt_br) | add(rib) | mat("plate_iron", color=(0.52, 0.56, 0.60), metallic=0.80, roughness=0.45)

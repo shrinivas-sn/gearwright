@@ -50,7 +50,7 @@
 const LOG_HEADING = 'Field log';
 
 /** Socket validity vocabulary of the manipulation strip (§33.1). */
-export type HudSocketState = 'none' | 'preview' | 'occupied' | 'invalid' | 'blocked';
+export type HudSocketState = 'none' | 'preview' | 'reward' | 'punish' | 'occupied' | 'invalid' | 'blocked';
 
 /**
  * Scanner affordance vocabulary (M10): locked without the blueprint, then the reveal's
@@ -259,6 +259,8 @@ const MAX_VISIBLE_TOASTS = 4;
 const SOCKET_STATES: ReadonlyArray<HudSocketState> = [
   'none',
   'preview',
+  'reward',
+  'punish',
   'occupied',
   'invalid',
   'blocked'
@@ -268,6 +270,8 @@ const SOCKET_STATES: ReadonlyArray<HudSocketState> = [
 const SOCKET_STATE_ICON: Readonly<Record<HudSocketState, string>> = {
   none: '—',
   preview: '◇',
+  reward: '◆',
+  punish: '!',
   occupied: '▣',
   invalid: '✕',
   blocked: '▨'
@@ -276,6 +280,8 @@ const SOCKET_STATE_ICON: Readonly<Record<HudSocketState, string>> = {
 const SOCKET_STATE_TEXT: Readonly<Record<HudSocketState, string>> = {
   none: 'No socket in range',
   preview: 'Socket compatible — confirm to dock',
+  reward: 'Aligned — confirm to dock',
+  punish: 'Seat it square — rotate to align',
   occupied: 'Socket occupied',
   invalid: 'Socket incompatible with the held part',
   blocked: 'Socket blocked by geometry'

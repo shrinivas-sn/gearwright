@@ -138,8 +138,8 @@ export interface CarryableRenderState {
   readonly blocked: boolean;
   /** Docked in a socket (M4): the socket pose is canonical for it now. */
   readonly attached: boolean;
-  /** Visual shape (PLAN T5.2). Absent = box. */
-  readonly visual?: 'box' | 'gear' | 'pipe' | undefined;
+  /** Visual shape (PLAN T5.2; expanded with Sculta GLB props). Absent = box. */
+  readonly visual?: 'box' | 'gear' | 'pipe' | 'valve' | 'plate' | undefined;
   /** Part of a machine that is running right now (glow). Absent = false. */
   readonly powered?: boolean | undefined;
   /**
@@ -269,6 +269,22 @@ export interface ShotEffectsRenderState {
   readonly impacts: ReadonlyArray<ImpactRenderState>;
 }
 
+export interface RangeTargetRenderState {
+  readonly id: string;
+  readonly baseCenter: { readonly x: number; readonly y: number; readonly z: number };
+  /** 0..1 hit-reaction flash/tilt that decays after a bullet impact. */
+  readonly hitFlash: number;
+}
+
+export interface HazardRenderState {
+  readonly id: string;
+  readonly kind: 'steam-jet' | 'moving-press';
+  readonly phase: 'dormant' | 'warning' | 'active';
+  readonly intensity: number;
+  readonly min: { readonly x: number; readonly y: number; readonly z: number };
+  readonly max: { readonly x: number; readonly y: number; readonly z: number };
+}
+
 export interface RenderPort {
   /** Stable identifier for diagnostics/debug panels (e.g. `three`). */
   readonly kind: string;
@@ -352,6 +368,12 @@ export interface RenderPort {
 
   /** Draw this frame's tracers, muzzle flash and impacts, or clear them (`null`). Optional. */
   setShotEffects?(state: ShotEffectsRenderState | null): void;
+
+  /** Draw active/telegraphed industrial hazards (steam jets, moving presses). Optional. */
+  setHazards?(states: ReadonlyArray<HazardRenderState>): void;
+
+  /** Draw sandbox shooting range targets. Optional. */
+  setRangeTargets?(states: ReadonlyArray<RangeTargetRenderState>): void;
 
   stats(): RenderStats;
 

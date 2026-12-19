@@ -106,6 +106,8 @@ export interface WorldSystems {
    * imports either. Absent = the camera's own line from a chest-height muzzle.
    */
   readonly weaponMount?: ((request: WeaponMountRequest) => WeaponMount) | undefined;
+  /** Optional sandbox range targets (`kind: 'target'`) merged into bullet hit volumes. */
+  readonly rangeTargets?: ReadonlyArray<HitVolume> | undefined;
 }
 
 export interface WorldStepResult {
@@ -159,6 +161,7 @@ export class PhaseWorld {
   /** Stable per-part volumes, mutated in place so a fired step allocates nothing. */
   private readonly partVolumes = new Map<string, PartVolume>();
   private readonly partVolumeList: PartVolume[] = [];
+  private readonly hitVolumeList: HitVolume[] = [];
   /** Fallback mount scratch (used only when no `weaponMount` is composed). */
   private readonly fallbackMuzzle = vec3();
   private readonly fallbackAim = vec3();
@@ -362,6 +365,13 @@ export class PhaseWorld {
     if (!weapons) return null;
 
     const mount = this.systems.weaponMount?.({ camera, player }) ?? this.fallbackWeaponMount(camera, player);
+    const parts = this.loosePartVolumes();
+    const hitVolumes: HitVolume[] = this.hitVolumeList;
+    hitVolumes.length = 0;
+    for (const part of parts) hitVolumes.push(part);
+    if (this.systems.rangeTargets && this.systems.rangeTargets.length > 0) {
+      for (const target of this.systems.rangeTargets) hitVolumes.push(target);
+    }
     const result = weapons.step(dt, {
       firePressed: actions.fire,
       fireHeld: actions.fireHeld,
@@ -377,7 +387,7 @@ export class PhaseWorld {
       walkSpeed: player.walkSpeed,
       muzzle: mount.muzzle,
       aimDirection: mount.aimDirection,
-      hitVolumes: this.loosePartVolumes()
+      hitVolumes
     });
 
     this.pendingRecoil.pitch = result.recoilKick.pitch;
