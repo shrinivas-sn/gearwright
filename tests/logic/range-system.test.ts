@@ -93,4 +93,33 @@ describe('RangeSystem — shooting range hit tracking & flash decay', () => {
     expect(afterReset.states.map((s) => s.hitCount)).toEqual([0, 0]);
     expect(afterReset.states.map((s) => s.hitFlash)).toEqual([0, 0]);
   });
+
+  it('ignores target impacts with unknown or null hitId', () => {
+    const range = new RangeSystem(TEST_TARGETS);
+    const result = range.step(0.016, [
+      makeImpact('target', null),
+      makeImpact('target', 'target/does-not-exist')
+    ]);
+
+    expect(result.hits).toHaveLength(0);
+    expect(result.totalHits).toBe(0);
+    expect(result.states.map((s) => s.hitCount)).toEqual([0, 0]);
+    expect(result.states.map((s) => s.hitFlash)).toEqual([0, 0]);
+  });
+
+  it('does not corrupt or decay hitFlash when dt is zero, negative, NaN, or Infinity', () => {
+    const range = new RangeSystem(TEST_TARGETS);
+    range.step(0.016, [makeImpact('target', 'target/west')]);
+
+    for (const badDt of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const res = range.step(badDt, []);
+      expect(res.states[0]?.hitFlash).toBe(1);
+      expect(res.states[0]?.hitCount).toBe(1);
+      expect(res.totalHits).toBe(1);
+    }
+
+    // Valid dt still decays normally afterwards.
+    const decayed = range.step(0.125, []);
+    expect(decayed.states[0]?.hitFlash).toBeCloseTo(1 - 0.125 * 3.2, 5);
+  });
 });

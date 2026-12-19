@@ -24,18 +24,33 @@ export interface NormalizePropOptions {
 
 const loader = new GLTFLoader();
 
-function extractMergedGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
+export function extractMergedGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
   root.updateMatrixWorld(true);
   const parts: THREE.BufferGeometry[] = [];
   root.traverse((child) => {
     if (!(child instanceof THREE.Mesh) || !(child.geometry instanceof THREE.BufferGeometry)) return;
+    const rawPos = child.geometry.getAttribute('position');
+    if (rawPos === undefined || rawPos.count === 0 || rawPos.itemSize !== 3) return;
+    if (child.geometry.index !== null && child.geometry.index.count === 0) return;
+
     const geom = child.geometry.index !== null ? child.geometry.toNonIndexed() : child.geometry.clone();
+    const pos = geom.getAttribute('position');
+    if (pos === undefined || pos.count === 0 || pos.itemSize !== 3) {
+      geom.dispose();
+      return;
+    }
+
     geom.applyMatrix4(child.matrixWorld);
     // Keep only position + normal so multi-mesh merges never fail on mismatched UV/tangent attrs.
     for (const key of Object.keys(geom.attributes)) {
       if (key !== 'position' && key !== 'normal') geom.deleteAttribute(key);
     }
     if (geom.getAttribute('normal') === undefined) geom.computeVertexNormals();
+    const normal = geom.getAttribute('normal');
+    if (normal === undefined || normal.count !== pos.count || normal.itemSize !== 3) {
+      geom.dispose();
+      return;
+    }
     parts.push(geom);
   });
   if (parts.length === 0) return null;
@@ -52,7 +67,7 @@ export function normalizePropGeometry(
 ): THREE.BufferGeometry {
   geometry.computeBoundingBox();
   const box = geometry.boundingBox;
-  if (box === null) return geometry;
+  if (box === null || box.isEmpty()) return geometry;
 
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();

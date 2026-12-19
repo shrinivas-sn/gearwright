@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { normalizePropGeometry } from '../../src/adapters/gltf-props.ts';
+import { extractMergedGeometry, normalizePropGeometry } from '../../src/adapters/gltf-props.ts';
 
 interface GlbBounds {
   readonly min: readonly [number, number, number];
@@ -239,5 +239,93 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(center.y).toBeCloseTo(-1, 5);
     expect(center.z).toBeCloseTo(3, 5);
     rawBox.dispose();
+  });
+
+  it('extractMergedGeometry returns null for empty or positionless meshes and skips empty siblings', () => {
+    const emptyScene = new THREE.Group();
+    const emptyMesh = new THREE.Mesh(new THREE.BufferGeometry());
+    const zeroPosGeom = new THREE.BufferGeometry();
+    zeroPosGeom.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    const zeroPosMesh = new THREE.Mesh(zeroPosGeom);
+    const emptyIndexedGeom = new THREE.BufferGeometry();
+    emptyIndexedGeom.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    emptyIndexedGeom.setIndex([]);
+    const emptyIndexedMesh = new THREE.Mesh(emptyIndexedGeom);
+    emptyScene.add(emptyMesh, zeroPosMesh, emptyIndexedMesh);
+
+    expect(extractMergedGeometry(emptyScene)).toBeNull();
+
+    // Paired with a valid mesh (even without normals and with extra UVs), invalid siblings are skipped.
+    const validBox = new THREE.BoxGeometry(1, 2, 1);
+    validBox.deleteAttribute('normal');
+    const validMesh = new THREE.Mesh(validBox);
+    validMesh.position.set(2, 0, 0);
+    emptyScene.add(validMesh);
+
+    const merged = extractMergedGeometry(emptyScene);
+    expect(merged).not.toBeNull();
+    expect(merged!.getAttribute('position')).toBeDefined();
+    expect(merged!.getAttribute('normal')).toBeDefined();
+    expect(merged!.getAttribute('uv')).toBeUndefined();
+    merged!.computeBoundingBox();
+    expect(merged!.boundingBox!.min.x).toBeCloseTo(1.5, 5);
+    expect(merged!.boundingBox!.max.x).toBeCloseTo(2.5, 5);
+
+    merged!.dispose();
+    emptyMesh.geometry.dispose();
+    zeroPosGeom.dispose();
+    emptyIndexedGeom.dispose();
+    validBox.dispose();
+  });
+
+  it('extractMergedGeometry merges multiple valid meshes in world space with mismatched attributes stripped', () => {
+    const root = new THREE.Group();
+    const indexedBox = new THREE.BoxGeometry(1, 1, 1); // indexed, has position + normal + uv
+    const meshA = new THREE.Mesh(indexedBox);
+    meshA.position.set(-1, 0, 0);
+
+    const nonIndexedTri = new THREE.BufferGeometry();
+    nonIndexedTri.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3)
+    );
+    const meshB = new THREE.Mesh(nonIndexedTri); // non-indexed, no normal, no uv
+    meshB.position.set(2, 0, 0);
+    root.add(meshA, meshB);
+
+    const merged = extractMergedGeometry(root);
+    expect(merged).not.toBeNull();
+    expect(merged!.index).toBeNull();
+    expect(Object.keys(merged!.attributes).sort()).toEqual(['normal', 'position']);
+    merged!.computeBoundingBox();
+    expect(merged!.boundingBox!.min.x).toBeCloseTo(-1.5, 5);
+    expect(merged!.boundingBox!.max.x).toBeCloseTo(3.0, 5);
+
+    merged!.dispose();
+    indexedBox.dispose();
+    nonIndexedTri.dispose();
+  });
+
+  it('normalizePropGeometry returns empty geometry unchanged without producing NaN/Infinity bounds', () => {
+    const empty = new THREE.BufferGeometry();
+    empty.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    const translateSpy = vi.spyOn(empty, 'translate');
+    const scaleSpy = vi.spyOn(empty, 'scale');
+    const out = normalizePropGeometry(empty, { uniformFit: true });
+    expect(out).toBe(empty);
+    expect(translateSpy).not.toHaveBeenCalled();
+    expect(scaleSpy).not.toHaveBeenCalled();
+    expect(out.boundingBox === null || out.boundingBox.isEmpty()).toBe(true);
+    out.dispose();
+
+    const emptyBase = new THREE.BufferGeometry();
+    const baseTranslateSpy = vi.spyOn(emptyBase, 'translate');
+    const baseScaleSpy = vi.spyOn(emptyBase, 'scale');
+    const outBase = normalizePropGeometry(emptyBase, { baseFitHeight: 1.5 });
+    expect(outBase).toBe(emptyBase);
+    expect(baseTranslateSpy).not.toHaveBeenCalled();
+    expect(baseScaleSpy).not.toHaveBeenCalled();
+    expect(outBase.boundingBox === null || outBase.boundingBox.isEmpty()).toBe(true);
+    outBase.dispose();
   });
 });
