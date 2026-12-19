@@ -596,10 +596,27 @@ export class GltfCharacterBody implements PlayerBody {
     chain.upper.getWorldPosition(this.vShoulder);
     chain.elbow.getWorldPosition(this.vElbow);
     chain.wrist.getWorldPosition(this.vWrist);
-    const upperLength = this.vElbow.distanceTo(this.vShoulder);
-    const foreLength = this.vWrist.distanceTo(this.vElbow);
+    const upperLength = Math.hypot(
+      this.vElbow.x - this.vShoulder.x,
+      this.vElbow.y - this.vShoulder.y,
+      this.vElbow.z - this.vShoulder.z
+    );
+    const foreLength = Math.hypot(
+      this.vWrist.x - this.vElbow.x,
+      this.vWrist.y - this.vElbow.y,
+      this.vWrist.z - this.vElbow.z
+    );
     const reach = upperLength + foreLength;
-    if (!(reach > 0) || !(upperLength > 0) || !(foreLength > 0)) return;
+    if (
+      !Number.isFinite(upperLength) ||
+      !Number.isFinite(foreLength) ||
+      !Number.isFinite(reach) ||
+      !(reach > 0) ||
+      !(upperLength > 0) ||
+      !(foreLength > 0)
+    ) {
+      return;
+    }
 
     // Keep the grip out of the body first, then clamp into what this arm can span (direction
     // preserved). Order matters: the torso is a fixed volume, so pushing a hand out of it and
@@ -643,14 +660,13 @@ export class GltfCharacterBody implements PlayerBody {
       pole
     );
 
-    const cos = Math.min(
-      Math.max(
-        (upperLength * upperLength + distance * distance - foreLength * foreLength) /
-          (2 * upperLength * distance),
-        -1
-      ),
-      1
-    );
+    const maxLen = Math.max(upperLength, foreLength, distance);
+    const u = upperLength / maxLen;
+    const f = foreLength / maxLen;
+    const d = distance / maxLen;
+    const rawCos = (u * u + d * d - f * f) / (2 * u * d);
+    if (!Number.isFinite(rawCos)) return;
+    const cos = Math.min(Math.max(rawCos, -1), 1);
     const bend = Math.acos(cos);
     const desiredUpper = unitInto(
       this.vDir

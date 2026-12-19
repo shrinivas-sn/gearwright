@@ -170,4 +170,16 @@ describe('PuzzleSystem — the §25 state machine', () => {
     finished.puzzle.reset();
     expect(finished.puzzle.state).toBe('Complete');
   });
+
+  it('falls back to DEFAULT_STABLE_STEPS when given non-finite stableSteps', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const { graph, puzzle } = build({ stableSteps: bad });
+      graph.attach('gear-a', 'socket-mesh');
+      let state = puzzle.update(true).state;
+      for (let i = 1; i < DEFAULT_STABLE_STEPS; i += 1) {
+        state = puzzle.update(false).state;
+      }
+      expect(state).toBe('Complete');
+    }
+  });
 });

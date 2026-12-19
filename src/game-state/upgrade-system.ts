@@ -81,11 +81,15 @@ export type UpgradePurchaseResult =
 /** Paid from the inventory; false means at least one kind was short. */
 export type UpgradeCostPaid = (costs: ReadonlyArray<UpgradeCost>) => boolean;
 
-/** clamp(value, min, max) with a finite guard — a poisoned value falls back to the base. */
+/** clamp(value, min, max) keeping even non-finite inputs inside the declared bounds. */
 function clampTo(value: number, min: number | undefined, max: number | undefined): number {
-  if (!Number.isFinite(value)) return 0;
   const floor = min === undefined ? Number.NEGATIVE_INFINITY : min;
   const ceiling = max === undefined ? Number.POSITIVE_INFINITY : max;
+  if (!Number.isFinite(value)) {
+    if (value === Number.POSITIVE_INFINITY && Number.isFinite(ceiling)) return ceiling;
+    if (Number.isFinite(floor)) return floor;
+    return Math.min(Math.max(0, floor), ceiling);
+  }
   return Math.min(Math.max(value, floor), ceiling);
 }
 

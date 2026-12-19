@@ -182,7 +182,10 @@ export function evaluateRequirements(
 ): ValidationResult {
   const results = requirements.map((requirement) => evaluate(requirement, context));
   const satisfied = results.every((result) => result.satisfied);
-  const stableSteps = Math.max(1, context.stableSteps ?? DEFAULT_STABLE_STEPS);
+  const rawStableSteps = context.stableSteps ?? DEFAULT_STABLE_STEPS;
+  const stableSteps = Number.isFinite(rawStableSteps)
+    ? Math.max(1, Math.floor(rawStableSteps))
+    : DEFAULT_STABLE_STEPS;
   const streak = satisfied ? (context.previousStreak ?? 0) + 1 : 0;
 
   return {

@@ -284,8 +284,12 @@ export class SaveCodec {
     if (!migrated.ok) return migrated;
 
     const save = migrated.save;
-    if (!isRecord(save.meta) || typeof save.meta['savedAt'] !== 'number') {
-      return fail('schema', 'meta.savedAt missing');
+    if (
+      !isRecord(save.meta) ||
+      typeof save.meta['savedAt'] !== 'number' ||
+      !Number.isFinite(save.meta['savedAt'])
+    ) {
+      return fail('schema', 'meta.savedAt must be a finite number');
     }
     if (typeof save.meta['playtimeSec'] !== 'number' || !Number.isFinite(save.meta['playtimeSec'])) {
       return fail('schema', 'meta.playtimeSec must be a finite number');
@@ -370,6 +374,15 @@ export class SaveCodec {
       const entry = save.machines[machineId];
       if (!isRecord(entry) || !Array.isArray(entry['edges'])) {
         return fail('schema', `machines[${machineId}].edges must be an array`);
+      }
+      for (const edge of entry['edges']) {
+        if (
+          !isRecord(edge) ||
+          typeof edge['componentId'] !== 'string' ||
+          typeof edge['socketId'] !== 'string'
+        ) {
+          return fail('schema', `machines[${machineId}].edges entries must be {componentId, socketId} strings`);
+        }
       }
     }
     for (const [componentId, entry] of Object.entries(save.components)) {

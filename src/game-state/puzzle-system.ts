@@ -146,7 +146,10 @@ export class PuzzleSystem {
     this.definition = definition;
     this.graph = graph;
     this.content = content;
-    this.stableSteps = Math.max(1, options.stableSteps ?? DEFAULT_STABLE_STEPS);
+    const rawStableSteps = options.stableSteps ?? DEFAULT_STABLE_STEPS;
+    this.stableSteps = Number.isFinite(rawStableSteps)
+      ? Math.max(1, Math.floor(rawStableSteps))
+      : DEFAULT_STABLE_STEPS;
     this.stateValue = options.initialState ?? 'InProgress';
     this.readActions = options.readActions;
   }

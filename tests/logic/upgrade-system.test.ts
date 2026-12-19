@@ -115,6 +115,14 @@ describe('UpgradeSystem — the §28 modifier pipeline', () => {
     // 3 m + 1.0 = 4 m is the ceiling, but a caller asking from further out still clamps.
     expect(upgrades.valueOf('interactRange', 5)).toBe(4);
     expect(upgrades.valueOf('interactRange', 0)).toBe(1);
+    // Non-finite base inputs must stay inside the category bounds, never escape to 0.
+    expect(upgrades.valueOf('interactRange', Number.NaN)).toBe(1);
+    expect(upgrades.valueOf('interactRange', Number.NEGATIVE_INFINITY)).toBe(1);
+    expect(upgrades.valueOf('interactRange', Number.POSITIVE_INFINITY)).toBe(4);
+    expect(upgrades.valueOf('carrySpeedScale', Number.NaN)).toBe(0.1);
+    expect(upgrades.valueOf('carrySpeedScale', Number.POSITIVE_INFINITY)).toBe(1);
+    expect(upgrades.valueOf('rotateSpeedScale', Number.NaN)).toBe(1);
+    expect(upgrades.valueOf('rotateSpeedScale', Number.POSITIVE_INFINITY)).toBe(2);
   });
 });
 

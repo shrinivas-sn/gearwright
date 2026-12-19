@@ -284,6 +284,29 @@ describe('save/load — round-trip + version + malformed data (TEST §11)', () =
     expect(codecInstance.decode(codecInstance.encode(duplicated))).toMatchObject({ ok: false, reason: 'duplicate-id' });
   });
 
+  it('non-finite meta.savedAt and malformed machine edge entries are rejected by decode', () => {
+    const codecInstance = codec();
+    const base = codecInstance.encode(codecInstance.capture(captureInput()));
+    const hugeSavedAt = base.replace('"savedAt":5000', '"savedAt":1e400');
+    expect(codecInstance.decode(hugeSavedAt)).toMatchObject({ ok: false, reason: 'schema' });
+
+    const withNullEdge = JSON.parse(base) as Record<string, unknown>;
+    (withNullEdge['machines'] as Record<string, unknown>)['P1-mesh'] = { edges: [null] };
+    expect(codecInstance.decode(JSON.stringify(withNullEdge))).toMatchObject({ ok: false, reason: 'schema' });
+
+    const withBadEdge = JSON.parse(base) as Record<string, unknown>;
+    (withBadEdge['machines'] as Record<string, unknown>)['P1-mesh'] = {
+      edges: [{ componentId: 123, socketId: 'socket-mesh' }]
+    };
+    expect(codecInstance.decode(JSON.stringify(withBadEdge))).toMatchObject({ ok: false, reason: 'schema' });
+
+    const withMissingSocket = JSON.parse(base) as Record<string, unknown>;
+    (withMissingSocket['machines'] as Record<string, unknown>)['P1-mesh'] = {
+      edges: [{ componentId: 'gear-a' }]
+    };
+    expect(codecInstance.decode(JSON.stringify(withMissingSocket))).toMatchObject({ ok: false, reason: 'schema' });
+  });
+
   it('machine edges referencing removed ids are dropped, the rest survives (EC-SAVE-06)', () => {
     const codecInstance = codec();
     const withGhost = captureInput({

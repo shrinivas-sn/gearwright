@@ -93,4 +93,47 @@ describe('GltfCharacterBody — finite & overflow-safe vector guards', () => {
 
     body.dispose();
   });
+
+  it('handles huge finite and non-finite arm bone lengths in aimArm() without poisoning quaternions', () => {
+    const { body, elbowBone, wristBone, fingerBone } = createMinimalRig();
+    const internal = body as unknown as {
+      aimArm(
+        chain: { upper: THREE.Object3D; elbow: THREE.Object3D; wrist: THREE.Object3D; fingers: THREE.Object3D | null },
+        target: { x: number; y: number; z: number },
+        side: 'left' | 'right',
+        blend: number,
+        dt: number
+      ): void;
+    };
+    const upperBone = new THREE.Bone();
+    upperBone.name = 'mixamorigLeftArm';
+    upperBone.add(elbowBone);
+    elbowBone.position.set(1e200, 0, 0);
+    wristBone.position.set(0, 1e200, 0);
+    upperBone.updateMatrixWorld(true);
+
+    const chain = { upper: upperBone, elbow: elbowBone, wrist: wristBone, fingers: fingerBone };
+    internal.aimArm(chain, { x: 1e200, y: 0.5e200, z: 0 }, 'left', 1, 1 / 60);
+
+    for (const q of [upperBone.quaternion, elbowBone.quaternion]) {
+      expect(Number.isFinite(q.x)).toBe(true);
+      expect(Number.isFinite(q.y)).toBe(true);
+      expect(Number.isFinite(q.z)).toBe(true);
+      expect(Number.isFinite(q.w)).toBe(true);
+    }
+    // Huge finite bones must actually solve (law of cosines stays finite), not bail out.
+    expect(Math.abs(upperBone.quaternion.z) + Math.abs(upperBone.quaternion.y) + Math.abs(upperBone.quaternion.x)).toBeGreaterThan(0);
+
+    // Non-finite bone positions must be rejected cleanly without poisoning the rig.
+    const savedUpper = upperBone.quaternion.clone();
+    const savedElbow = elbowBone.quaternion.clone();
+    elbowBone.position.set(Number.POSITIVE_INFINITY, 0, 0);
+    upperBone.updateMatrixWorld(true);
+    internal.aimArm(chain, { x: 1, y: 0, z: 0 }, 'left', 1, 1 / 60);
+
+    expect(upperBone.quaternion.equals(savedUpper)).toBe(true);
+    expect(elbowBone.quaternion.equals(savedElbow)).toBe(true);
+
+    body.dispose();
+  });
 });
