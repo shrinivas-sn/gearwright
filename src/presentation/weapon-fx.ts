@@ -120,7 +120,32 @@ export class WeaponEffects {
 
   constructor(port: RenderPort, tuning: WeaponEffectsTuning = DEFAULT_WEAPON_EFFECTS_TUNING) {
     this.port = port;
-    this.tuning = { ...DEFAULT_WEAPON_EFFECTS_TUNING, ...tuning };
+    this.tuning = {
+      tracerSeconds:
+        Number.isFinite(tuning.tracerSeconds) && tuning.tracerSeconds > 0
+          ? tuning.tracerSeconds
+          : DEFAULT_WEAPON_EFFECTS_TUNING.tracerSeconds,
+      impactSeconds:
+        Number.isFinite(tuning.impactSeconds) && tuning.impactSeconds > 0
+          ? tuning.impactSeconds
+          : DEFAULT_WEAPON_EFFECTS_TUNING.impactSeconds,
+      flashSeconds:
+        Number.isFinite(tuning.flashSeconds) && tuning.flashSeconds > 0
+          ? tuning.flashSeconds
+          : DEFAULT_WEAPON_EFFECTS_TUNING.flashSeconds,
+      missTracerDistance:
+        Number.isFinite(tuning.missTracerDistance) && tuning.missTracerDistance >= 0
+          ? tuning.missTracerDistance
+          : DEFAULT_WEAPON_EFFECTS_TUNING.missTracerDistance,
+      maxTracers:
+        Number.isFinite(tuning.maxTracers) && tuning.maxTracers >= 1
+          ? Math.floor(tuning.maxTracers)
+          : DEFAULT_WEAPON_EFFECTS_TUNING.maxTracers,
+      maxImpacts:
+        Number.isFinite(tuning.maxImpacts) && tuning.maxImpacts >= 1
+          ? Math.floor(tuning.maxImpacts)
+          : DEFAULT_WEAPON_EFFECTS_TUNING.maxImpacts
+    };
 
     for (let index = 0; index < this.tuning.maxTracers; index += 1) {
       const from = { x: 0, y: 0, z: 0 };
@@ -188,7 +213,8 @@ export class WeaponEffects {
 
     this.weaponView.weaponId = view?.weaponId ?? '';
     this.weaponView.weaponClass = view?.weaponClass ?? '';
-    this.weaponView.adsBlend = view?.adsBlend ?? 0;
+    const rawAds = view?.adsBlend ?? 0;
+    this.weaponView.adsBlend = Number.isFinite(rawAds) ? rawAds : 0;
     this.weaponView.holstered = view === null;
   }
 
@@ -255,6 +281,8 @@ export class WeaponEffects {
   reset(): void {
     for (const tracer of this.tracers) tracer.remaining = 0;
     for (const impact of this.impacts) impact.remaining = 0;
+    this.tracerList.length = 0;
+    this.impactList.length = 0;
     this.flashRemaining = 0;
     // Force the next `present` to hand the port a clear, even if the last frame was already
     // empty (the port may hold a picture this presenter no longer knows about).

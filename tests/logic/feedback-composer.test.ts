@@ -564,3 +564,41 @@ describe('FeedbackComposer — the carried grip (19/10/2026)', () => {
     expect(stateOf(render, 'gear-a').grip).toEqual({ x: -8, y: 1.2, z: 0 });
   });
 });
+
+describe('FeedbackComposer — boundary hardening', () => {
+  it('treats non-finite or negative dt as zero for pulses and machine spin, and sanitises invalid tuning', () => {
+    const render = new RecordingRenderPort();
+    const audio = new RecordingAudioPort();
+    const composer = new FeedbackComposer(
+      render,
+      { pulseSeconds: Number.NaN, spinRate: Number.POSITIVE_INFINITY, retriggerSeconds: -1 },
+      audio
+    );
+    const view = viewOf(makeWorld({ machineState: 'running', spin: 'cw' }));
+
+    composer.update(DT, [{ kind: 'attach-confirmed', componentId: 'gear-a' }], view);
+    composer.present();
+    const initialPulse = render.pulses.at(-1);
+    const initialSpin = stateOf(render, 'gear-a').spinAngle;
+    expect(Number.isFinite(initialPulse?.strength)).toBe(true);
+    expect(initialPulse?.strength).toBeGreaterThan(0);
+    expect(Number.isFinite(initialSpin)).toBe(true);
+    expect(initialSpin).toBeGreaterThan(0);
+
+    // Non-finite and negative deltas must neither poison nor rewind pulse remaining or spinAngle.
+    composer.update(Number.NaN, [], view);
+    composer.update(-5, [], view);
+    composer.present();
+    expect(render.pulses.at(-1)?.strength).toBeCloseTo(initialPulse?.strength ?? 0, 9);
+    expect(stateOf(render, 'gear-a').spinAngle).toBeCloseTo(initialSpin, 9);
+
+    // Non-finite player position must fall back cleanly to the held part's centre.
+    const looseView: FeedbackView = {
+      ...viewOf(makeWorld({ attached: false })),
+      playerPosition: () => ({ x: Number.NaN, y: 0, z: Number.POSITIVE_INFINITY })
+    };
+    composer.update(DT, [], looseView);
+    composer.present();
+    expect(stateOf(render, 'gear-a').grip).toEqual({ x: -6.2, y: 0.07, z: 1.5 });
+  });
+});

@@ -238,4 +238,43 @@ describe('WeaponEffects — shot presentation is pooled, timed and visual only',
     // A tracer must not outlive a burst's afterimage, or the screen fills with streaks.
     expect(DEFAULT_WEAPON_EFFECTS_TUNING.tracerSeconds).toBeLessThanOrEqual(0.25);
   });
+
+  it('sanitises invalid pool/lifetime tuning, non-finite adsBlend, and clears diagnostic counts on reset', () => {
+    const render = new RecordingRenderPort();
+    const effects = new WeaponEffects(render, {
+      tracerSeconds: 0,
+      impactSeconds: Number.NaN,
+      flashSeconds: -1,
+      missTracerDistance: Number.POSITIVE_INFINITY,
+      maxTracers: 0,
+      maxImpacts: Number.NaN
+    });
+    effects.aim({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 0, z: -1 }, false);
+
+    // Must neither throw on empty pool nor emit NaN/Infinity strengths or miss endpoints.
+    effects.step(
+      1 / 30,
+      makeResult({ shots: [makeShot()], impacts: [makeImpact()] }),
+      makeView({ adsBlend: Number.NaN })
+    );
+    effects.present();
+    expect(render.shotEffect?.tracers).toHaveLength(1);
+    expect(Number.isFinite(render.shotEffect?.tracers[0]?.strength)).toBe(true);
+    expect(render.shotEffect?.impacts).toHaveLength(1);
+    expect(Number.isFinite(render.shotEffect?.impacts[0]?.strength)).toBe(true);
+    expect(Number.isFinite(render.shotEffect?.muzzleFlash)).toBe(true);
+    expect(render.weaponView?.adsBlend).toBe(0);
+
+    // Miss tracer endpoint stays finite when missTracerDistance was invalid.
+    effects.step(1 / 30, makeResult({ shots: [makeShot()] }), makeView());
+    effects.present();
+    expect(Number.isFinite(render.shotEffect?.tracers.at(-1)?.to.z)).toBe(true);
+
+    // reset() immediately zeroes drawnTracers and drawnImpacts even before present().
+    expect(effects.drawnTracers).toBeGreaterThan(0);
+    expect(effects.drawnImpacts).toBeGreaterThan(0);
+    effects.reset();
+    expect(effects.drawnTracers).toBe(0);
+    expect(effects.drawnImpacts).toBe(0);
+  });
 });

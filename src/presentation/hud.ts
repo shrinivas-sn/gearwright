@@ -994,8 +994,11 @@ export class Hud {
 
     // One written state line: RELOADING (with the bar's own number), the refusal that just
     // happened, or the ready state. The player never has to guess which one is true.
+    const reloadProgress = Number.isFinite(view.reloadProgress)
+      ? Math.min(Math.max(view.reloadProgress, 0), 1)
+      : 0;
     const stateText = view.reloading
-      ? `RELOADING ${Math.round(view.reloadProgress * 100)}%`
+      ? `RELOADING ${Math.round(reloadProgress * 100)}%`
       : view.notice !== null
         ? view.notice
         : 'READY';
@@ -1004,7 +1007,7 @@ export class Hud {
     setClass(this.weaponState, 'gw-hud-weapon-state--reloading', view.reloading);
 
     // Slot chips: the held one is marked by *weight*, not colour alone.
-    const signature = `${view.activeSlot}:${view.slotNames.length}`;
+    const signature = `${view.activeSlot}:${view.slotNames.join('|')}`;
     if (signature !== this.weaponSlotSignature) {
       this.weaponSlotSignature = signature;
       while (this.weaponSlotRows.length < view.slotNames.length) {
@@ -1029,7 +1032,8 @@ export class Hud {
    * than a charm; the write is change-only like every other value in this file.
    */
   private setReticleSpread(spread: number): void {
-    const gap = Math.round(Math.min(Math.max(spread, 0), 0.12) * RETICLE_PIXELS_PER_RADIAN);
+    const safeSpread = Number.isFinite(spread) ? spread : 0;
+    const gap = Math.round(Math.min(Math.max(safeSpread, 0), 0.12) * RETICLE_PIXELS_PER_RADIAN);
     const value = `${gap}px`;
     if (this.reticle.style.getPropertyValue('--gw-reticle-gap') !== value) {
       this.reticle.style.setProperty('--gw-reticle-gap', value);

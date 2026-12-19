@@ -702,3 +702,59 @@ describe('Hud — overhaul T1.1 bindings', () => {
     expect(root.querySelector('.gw-hud-drop-binding')?.classList.contains('gw-hud-hidden')).toBe(true);
   });
 });
+
+describe('Hud — weapon boundary hardening', () => {
+  it('guards non-finite spread and reloadProgress, and refreshes slot chips when names change at equal length', () => {
+    const { root, hud } = mountHud();
+    hud.render(
+      makeSnapshot({
+        weapon: {
+          name: 'Rivet',
+          classLabel: 'Assault rifle',
+          magazine: 0,
+          magazineSize: 30,
+          reserve: 90,
+          fireModeLabel: 'AUTO',
+          canCycleFireMode: true,
+          activeSlot: 0,
+          slotNames: ['Rivet', 'Sledge', 'Longshot'],
+          reloading: true,
+          reloadProgress: Number.NaN,
+          adsBlend: 0,
+          spread: Number.NaN,
+          canFire: false,
+          notice: null
+        }
+      })
+    );
+    expect(root.querySelector('.gw-hud-reticle')?.getAttribute('style') ?? '').toContain('--gw-reticle-gap: 0px');
+    expect(root.querySelector('.gw-hud-weapon-state')?.textContent).toBe('RELOADING 0%');
+
+    // Out-of-range reloadProgress clamps to [0, 100]%.
+    hud.render(
+      makeSnapshot({
+        weapon: {
+          name: 'Carbine',
+          classLabel: 'Assault rifle',
+          magazine: 10,
+          magazineSize: 30,
+          reserve: 90,
+          fireModeLabel: 'AUTO',
+          canCycleFireMode: true,
+          activeSlot: 0,
+          slotNames: ['Carbine', 'Sledge', 'Longshot'],
+          reloading: true,
+          reloadProgress: 1.5,
+          adsBlend: 0,
+          spread: 0.01,
+          canFire: false,
+          notice: null
+        }
+      })
+    );
+    expect(root.querySelector('.gw-hud-weapon-state')?.textContent).toBe('RELOADING 100%');
+    const chips = [...root.querySelectorAll('.gw-hud-weapon-slots li')];
+    expect(chips.map((chip) => chip.textContent)).toEqual(['1 Carbine', '2 Sledge', '3 Longshot']);
+    root.remove();
+  });
+});

@@ -76,7 +76,18 @@ export class ScannerOverlay {
 
   constructor(render: RenderPort, tuning: ScannerTuning = DEFAULT_SCANNER_TUNING) {
     this.render = render;
-    this.tuning = tuning;
+    const rawDuration = tuning.durationSeconds;
+    const rawCooldown = tuning.cooldownSeconds;
+    this.tuning = {
+      durationSeconds:
+        Number.isFinite(rawDuration) && rawDuration >= 0
+          ? rawDuration
+          : DEFAULT_SCANNER_TUNING.durationSeconds,
+      cooldownSeconds:
+        Number.isFinite(rawCooldown) && rawCooldown >= 0
+          ? rawCooldown
+          : DEFAULT_SCANNER_TUNING.cooldownSeconds
+    };
   }
 
   /** §33.1's scanner indicator: is a reveal up, recharging, or ready? */

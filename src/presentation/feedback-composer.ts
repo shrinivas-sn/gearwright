@@ -196,7 +196,23 @@ export class FeedbackComposer {
     audio: AudioPort | null = null
   ) {
     this.render = render;
-    this.tuning = { ...DEFAULT_FEEDBACK_TUNING, ...tuning };
+    const rawSpin = tuning.spinRate;
+    const rawPulse = tuning.pulseSeconds;
+    const rawRetrigger = tuning.retriggerSeconds;
+    this.tuning = {
+      spinRate:
+        rawSpin !== undefined && Number.isFinite(rawSpin) && rawSpin >= 0
+          ? rawSpin
+          : DEFAULT_FEEDBACK_TUNING.spinRate,
+      pulseSeconds:
+        rawPulse !== undefined && Number.isFinite(rawPulse) && rawPulse > 0
+          ? rawPulse
+          : DEFAULT_FEEDBACK_TUNING.pulseSeconds,
+      retriggerSeconds:
+        rawRetrigger !== undefined && Number.isFinite(rawRetrigger) && rawRetrigger >= 0
+          ? rawRetrigger
+          : DEFAULT_FEEDBACK_TUNING.retriggerSeconds
+    };
     this.audio = audio;
   }
 
@@ -206,13 +222,19 @@ export class FeedbackComposer {
    */
   update(dt: number, intents: ReadonlyArray<FeedbackIntent>, view: FeedbackView): void {
     // A non-finite or negative delta is zero elapsed time, so a bad frame can neither
-    // shorten the pulse nor open the retrigger window early (the scanner's rule too).
-    this.elapsed += Number.isFinite(dt) && dt > 0 ? dt : 0;
+    // shorten the pulse, poison machine spin, nor open the retrigger window early.
+    const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.elapsed += stepDt;
     // The carry grip needs to know which way "toward the player" is; a view without a player
     // position (headless or a body-less composition) simply leaves the grip at each centre.
     const player = view.playerPosition?.() ?? null;
-    this.hasPlayer = player !== null;
-    if (player !== null) {
+    const hasFinitePlayer =
+      player !== null &&
+      Number.isFinite(player.x) &&
+      Number.isFinite(player.y) &&
+      Number.isFinite(player.z);
+    this.hasPlayer = hasFinitePlayer;
+    if (hasFinitePlayer) {
       this.playerScratch.x = player.x;
       this.playerScratch.y = player.y;
       this.playerScratch.z = player.z;
@@ -220,11 +242,11 @@ export class FeedbackComposer {
     for (const intent of intents) this.applyIntent(intent, view);
 
     if (this.pulse !== null) {
-      this.pulse.remaining -= dt;
+      this.pulse.remaining -= stepDt;
       if (this.pulse.remaining <= 0) this.pulse = null;
     }
 
-    this.rebuildStates(dt, view);
+    this.rebuildStates(stepDt, view);
   }
 
   /** Hand the current presentation to the renderer (called from the frame hook). */

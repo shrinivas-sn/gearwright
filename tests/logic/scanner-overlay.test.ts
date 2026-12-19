@@ -142,4 +142,25 @@ describe('ScannerOverlay — §29.3 (duration-limited, cooled down, visual only)
       DEFAULT_SCANNER_TUNING.durationSeconds / 2
     );
   });
+
+  it('sanitises non-finite or negative duration/cooldown tuning to defaults', () => {
+    const render = new RecordingRenderPort();
+    const scanner = new ScannerOverlay(render, {
+      durationSeconds: Number.POSITIVE_INFINITY,
+      cooldownSeconds: Number.NaN
+    });
+
+    expect(scanner.request(makeSpec())).toBe(true);
+    expect(scanner.remainingSeconds).toBe(DEFAULT_SCANNER_TUNING.durationSeconds);
+    scanner.present();
+    expect(render.scannerOverlay?.strength).toBe(1);
+
+    scanner.step(DEFAULT_SCANNER_TUNING.durationSeconds + 0.1);
+    expect(scanner.state).toBe('cooling');
+    expect(scanner.remainingSeconds).toBe(DEFAULT_SCANNER_TUNING.cooldownSeconds);
+
+    scanner.step(DEFAULT_SCANNER_TUNING.cooldownSeconds + 0.1);
+    expect(scanner.state).toBe('idle');
+    expect(scanner.remainingSeconds).toBe(0);
+  });
 });
