@@ -495,4 +495,257 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(key.shadow.needsUpdate).toBe(true);
     expect(webglStub.render).toHaveBeenCalledTimes(1);
   });
+
+  it('disposes previous setLabWorld meshes on rebuild, clears labGroup on dispose(), and no-ops after dispose()', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      worldDisposables: Array<{ dispose(): void }>;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, color: 0x112233 },
+      { kind: 'cylinder-y', min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 }, color: 0x445566 },
+      { kind: 'cylinder-z', min: { x: 4, y: 0, z: 0 }, max: { x: 5, y: 1, z: 2 }, color: 0x445566 }
+    ]);
+
+    expect(internal.labGroup.children.length).toBe(2);
+    expect(internal.labGroup.visible).toBe(true);
+
+    const firstSpies = internal.labGroup.children.flatMap((child) => {
+      const mesh = child as THREE.Mesh;
+      return [vi.spyOn(mesh.geometry, 'dispose'), vi.spyOn(mesh.material as THREE.Material, 'dispose')];
+    });
+    expect(firstSpies.length).toBe(4);
+
+    // Rebuilding must dispose every previous geometry and material before creating the new build.
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: -1, y: 0, z: -1 }, max: { x: 1, y: 2, z: 1 }, color: 0x778899 }
+    ]);
+    for (const spy of firstSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(internal.labGroup.children.length).toBe(1);
+
+    const secondMesh = internal.labGroup.children[0] as THREE.Mesh;
+    const secondGeomSpy = vi.spyOn(secondMesh.geometry, 'dispose');
+    const secondMatSpy = vi.spyOn(secondMesh.material as THREE.Material, 'dispose');
+
+    renderer.dispose();
+    renderer.dispose();
+
+    expect(secondGeomSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatSpy).toHaveBeenCalledTimes(1);
+    expect(internal.labGroup.children.length).toBe(0);
+    expect(internal.labGroup.visible).toBe(false);
+    expect(internal.worldDisposables.length).toBe(0);
+
+    // Calling setLabWorld() after dispose() must allocate nothing and keep labGroup empty/hidden.
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, color: 0xaabbcc }
+    ]);
+    expect(internal.worldDisposables.length).toBe(0);
+    expect(internal.labGroup.children.length).toBe(0);
+    expect(internal.labGroup.visible).toBe(false);
+  });
+
+  it('pools carryables, markers, and scanner overlays, skips non-finite route points, and prevents post-dispose leaks', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      disposables: Array<{ dispose(): void }>;
+      carryableVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      markerVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      scannerVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      scannerRouteGeometry: THREE.BufferGeometry;
+      scannerRoute: THREE.Line;
+      focusMarker: THREE.Mesh;
+      debugRay: THREE.Line;
+      pulseMesh: THREE.Mesh;
+      weaponGroup: THREE.Group;
+      tracerLine: THREE.LineSegments;
+      flashMesh: THREE.Mesh;
+      impactMesh: THREE.InstancedMesh;
+      holding: boolean;
+      weaponDrawn: boolean;
+      hasFocusPoint: boolean;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setCarryables([
+      {
+        id: 'part/a',
+        visual: 'gear',
+        center: { x: 0, y: 1, z: 0 },
+        halfExtents: { x: 0.3, y: 0.1, z: 0.3 },
+        yaw: 0,
+        held: true,
+        attached: false,
+        blocked: false,
+        spinAngle: 0
+      },
+      {
+        id: 'part/b',
+        visual: 'pipe',
+        center: { x: 2, y: 1, z: 0 },
+        halfExtents: { x: 0.4, y: 0.2, z: 0.2 },
+        yaw: 0,
+        held: false,
+        attached: true,
+        blocked: false,
+        spinAngle: 0
+      }
+    ]);
+    renderer.setSnapMarkers([
+      {
+        socketId: 'sock/a',
+        center: { x: 0, y: 1, z: 1 },
+        halfExtents: { x: 0.3, y: 0.3, z: 0.3 },
+        state: 'preview'
+      },
+      {
+        socketId: 'sock/b',
+        center: { x: 2, y: 1, z: 1 },
+        halfExtents: { x: 0.3, y: 0.3, z: 0.3 },
+        state: 'occupied'
+      }
+    ]);
+    renderer.setScannerOverlay({
+      strength: 0.8,
+      targets: [
+        {
+          id: 'scan/named',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 0, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        },
+        {
+          id: 'scan/candidate',
+          kind: 'component',
+          role: 'candidate',
+          center: { x: 1, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: [
+        { x: 0, y: 1, z: 0 },
+        { x: Number.NaN, y: 1, z: 0.5 },
+        { x: 1, y: 1, z: 1 }
+      ]
+    });
+
+    expect(internal.holding).toBe(true);
+    expect(internal.scannerRoute.visible).toBe(true);
+    expect(internal.scannerRouteGeometry.drawRange.count).toBe(2);
+
+    const routePos = internal.scannerRouteGeometry.getAttribute('position') as THREE.BufferAttribute;
+    expect(Number.isFinite(routePos.getX(0))).toBe(true);
+    expect(Number.isFinite(routePos.getX(1))).toBe(true);
+    expect(routePos.getX(1)).toBe(1);
+
+    // Shrink each list: removed IDs stay pooled (hidden).
+    renderer.setCarryables([
+      {
+        id: 'part/b',
+        visual: 'pipe',
+        center: { x: 2, y: 1, z: 0 },
+        halfExtents: { x: 0.4, y: 0.2, z: 0.2 },
+        yaw: 0,
+        held: false,
+        attached: true,
+        blocked: false,
+        spinAngle: 0
+      }
+    ]);
+    renderer.setSnapMarkers([
+      {
+        socketId: 'sock/b',
+        center: { x: 2, y: 1, z: 1 },
+        halfExtents: { x: 0.3, y: 0.3, z: 0.3 },
+        state: 'occupied'
+      }
+    ]);
+    renderer.setScannerOverlay({
+      strength: 0.8,
+      targets: [
+        {
+          id: 'scan/named',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 0, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: []
+    });
+
+    expect(internal.carryableVisuals.get('part/a')?.mesh.visible).toBe(false);
+    expect(internal.carryableVisuals.get('part/b')?.mesh.visible).toBe(true);
+    expect(internal.markerVisuals.get('sock/a')?.mesh.visible).toBe(false);
+    expect(internal.markerVisuals.get('sock/b')?.mesh.visible).toBe(true);
+    expect(internal.scannerVisuals.get('scan/candidate')?.mesh.visible).toBe(false);
+    expect(internal.scannerVisuals.get('scan/named')?.mesh.visible).toBe(true);
+    expect(internal.scannerRoute.visible).toBe(false);
+
+    // Activate persistent helper visuals/flags so dispose() reset is verified.
+    internal.focusMarker.visible = true;
+    internal.debugRay.visible = true;
+    internal.pulseMesh.visible = true;
+    internal.weaponGroup.visible = true;
+    internal.tracerLine.visible = true;
+    internal.flashMesh.visible = true;
+    internal.impactMesh.visible = true;
+    internal.impactMesh.count = 3;
+    internal.holding = true;
+    internal.weaponDrawn = true;
+    internal.hasFocusPoint = true;
+
+    const matSpies = [
+      ...Array.from(internal.carryableVisuals.values(), (v) => vi.spyOn(v.material, 'dispose')),
+      ...Array.from(internal.markerVisuals.values(), (v) => vi.spyOn(v.material, 'dispose')),
+      ...Array.from(internal.scannerVisuals.values(), (v) => vi.spyOn(v.material, 'dispose'))
+    ];
+    expect(matSpies.length).toBe(6);
+
+    renderer.dispose();
+    renderer.dispose();
+
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(internal.carryableVisuals.size).toBe(0);
+    expect(internal.markerVisuals.size).toBe(0);
+    expect(internal.scannerVisuals.size).toBe(0);
+    expect(internal.focusMarker.visible).toBe(false);
+    expect(internal.debugRay.visible).toBe(false);
+    expect(internal.pulseMesh.visible).toBe(false);
+    expect(internal.weaponGroup.visible).toBe(false);
+    expect(internal.tracerLine.visible).toBe(false);
+    expect(internal.flashMesh.visible).toBe(false);
+    expect(internal.impactMesh.visible).toBe(false);
+    expect(internal.impactMesh.count).toBe(0);
+    expect(internal.holding).toBe(false);
+    expect(internal.weaponDrawn).toBe(false);
+    expect(internal.hasFocusPoint).toBe(false);
+
+    // Calling setScannerOverlay() after dispose() must allocate nothing.
+    renderer.setScannerOverlay({
+      strength: 1,
+      targets: [
+        {
+          id: 'scan/leaked',
+          kind: 'component',
+          role: 'named',
+          center: { x: 0, y: 0, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: [
+        { x: 0, y: 0, z: 0 },
+        { x: 1, y: 0, z: 0 }
+      ]
+    });
+    expect(internal.scannerVisuals.size).toBe(0);
+    expect(internal.disposables.length).toBe(0);
+    expect(internal.scannerRoute.visible).toBe(false);
+  });
 });

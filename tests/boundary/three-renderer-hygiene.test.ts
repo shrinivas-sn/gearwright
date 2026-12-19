@@ -124,4 +124,24 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.scene.environment = null');
     expect(body).toContain('this.degraded = false');
   });
+
+  it('guards setLabWorld() and setScannerOverlay() against disposed/missing scenes and clears labGroup on dispose()', () => {
+    const labStart = source.indexOf('setLabWorld(meshes: ReadonlyArray<LabWorldMesh>): void {');
+    const labEnd = source.indexOf('characterFacts(): CharacterFacts {', labStart);
+    expect(labStart).toBeGreaterThan(-1);
+    expect(labEnd).toBeGreaterThan(labStart);
+    expect(source.slice(labStart, labEnd)).toContain('if (this.disposed) return;');
+
+    const scanStart = source.indexOf('setScannerOverlay(state: ScannerOverlayState | null): void {');
+    const scanEnd = source.indexOf('private carryableVisual(', scanStart);
+    expect(scanStart).toBeGreaterThan(-1);
+    expect(scanEnd).toBeGreaterThan(scanStart);
+    expect(source.slice(scanStart, scanEnd)).toContain('if (!this.scene) return;');
+
+    const disposeStart = source.indexOf('dispose(): void {');
+    const disposeEnd = source.indexOf('private applyViewport()', disposeStart);
+    const disposeBody = source.slice(disposeStart, disposeEnd);
+    expect(disposeBody).toContain('this.labGroup.clear()');
+    expect(disposeBody).toContain('this.labGroup.visible = false');
+  });
 });

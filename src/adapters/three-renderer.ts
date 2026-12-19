@@ -643,6 +643,7 @@ export class ThreeRenderer implements RenderPort {
 
   /** Rebuilds the static world: frees the previous build, then one merged mesh per colour. */
   setLabWorld(meshes: ReadonlyArray<LabWorldMesh>): void {
+    if (this.disposed) return;
     // Free the previous build first: this runs on every hub stage and staged press.
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
@@ -1149,6 +1150,7 @@ export class ThreeRenderer implements RenderPort {
    * is presentation, and §29.3 makes it visual-only by construction.
    */
   setScannerOverlay(state: ScannerOverlayState | null): void {
+    if (!this.scene) return;
     const strength = state ? Math.min(Math.max(state.strength, 0), 1) : 0;
     if (state === null || strength <= 0) {
       for (const visual of this.scannerVisuals.values()) visual.mesh.visible = false;
@@ -1184,16 +1186,19 @@ export class ThreeRenderer implements RenderPort {
     // Flow path: one polyline, drawn as far as the route reaches. Fewer than two points
     // is not a path, so nothing is drawn (an endpoint pair is the presenter's fallback).
     const attribute = this.scannerRouteGeometry.getAttribute('position') as THREE.BufferAttribute;
-    const count = Math.min(state.route.length, SCANNER_ROUTE_CAPACITY);
-    for (let index = 0; index < count; index += 1) {
-      const point = state.route[index];
-      if (point === undefined) continue;
-      attribute.setXYZ(index, point.x, point.y, point.z);
+    let written = 0;
+    for (const point of state.route) {
+      if (written >= SCANNER_ROUTE_CAPACITY) break;
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) {
+        continue;
+      }
+      attribute.setXYZ(written, point.x, point.y, point.z);
+      written += 1;
     }
     attribute.needsUpdate = true;
-    this.scannerRouteGeometry.setDrawRange(0, count);
+    this.scannerRouteGeometry.setDrawRange(0, written);
     this.scannerRouteMaterial.opacity = 0.35 + 0.55 * strength;
-    this.scannerRoute.visible = count >= 2;
+    this.scannerRoute.visible = written >= 2;
   }
 
   /** Reuse-or-create the pooled carryable visual for an id. */
@@ -1496,6 +1501,19 @@ export class ThreeRenderer implements RenderPort {
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
+    this.labGroup.clear();
+    this.labGroup.visible = false;
+    this.focusMarker.visible = false;
+    this.debugRay.visible = false;
+    this.pulseMesh.visible = false;
+    this.weaponGroup.visible = false;
+    this.tracerLine.visible = false;
+    this.flashMesh.visible = false;
+    this.impactMesh.visible = false;
+    this.impactMesh.count = 0;
+    this.holding = false;
+    this.weaponDrawn = false;
+    this.hasFocusPoint = false;
     if (this.scene !== null) {
       this.scene.environment = null;
       this.scene.clear();
