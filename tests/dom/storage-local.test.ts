@@ -80,6 +80,56 @@ describe('LocalStorageAdapter — the two-phase write protocol', () => {
     adapter.clear('autosave');
     expect(localStorage.getItem('something-else')).toBe('keep me');
   });
+
+  it('a corrupted pending entry does not discard a valid current save (EC-SAVE-01/04)', () => {
+    const adapter = new LocalStorageAdapter(PREFIX);
+    const current = { payload: '{"good":true}', savedAt: 500 };
+    const corruptPendings: unknown[] = [
+      'not-an-object',
+      null,
+      {},
+      { payload: '{"bad":true}', savedAt: 'nope' },
+      { payload: 123, savedAt: 900 },
+      { payload: '{"bad":true}', savedAt: null },
+      ['not-an-entry']
+    ];
+
+    for (const pending of corruptPendings) {
+      localStorage.setItem(`${PREFIX}:autosave`, JSON.stringify({ current, pending }));
+      expect(adapter.read('autosave')).toEqual(current);
+      expect(adapter.verifyPending('autosave', '{"bad":true}')).toBe(false);
+      const promoted = adapter.promote('autosave');
+      expect(promoted.ok).toBe(false);
+      if (!promoted.ok) expect(promoted.failure.code).toBe('WriteFailed');
+      // Writing a new pending copy preserves the surviving current save.
+      expect(adapter.writePending('autosave', '{"next":true}', 950).ok).toBe(true);
+      expect(adapter.read('autosave')).toEqual(current);
+      expect(adapter.verifyPending('autosave', '{"next":true}')).toBe(true);
+    }
+  });
+
+  it('a corrupted current entry does not block promoting a valid pending save', () => {
+    const adapter = new LocalStorageAdapter(PREFIX);
+    const pending = { payload: '{"recovered":true}', savedAt: 700 };
+    localStorage.setItem(`${PREFIX}:checkpoint`, JSON.stringify({ current: null, pending }));
+
+    expect(adapter.read('checkpoint')).toBeNull();
+    expect(adapter.verifyPending('checkpoint', pending.payload)).toBe(true);
+    expect(adapter.promote('checkpoint').ok).toBe(true);
+    expect(adapter.read('checkpoint')).toEqual(pending);
+  });
+
+  it('malformed envelopes return null and fail promote cleanly', () => {
+    const adapter = new LocalStorageAdapter(PREFIX);
+    const badRaw = ['[]', '"primitive"', '{}', '{"current":null,"pending":123}', '{not-json'];
+    for (const raw of badRaw) {
+      localStorage.setItem(`${PREFIX}:autosave`, raw);
+      expect(adapter.read('autosave')).toBeNull();
+      const promoted = adapter.promote('autosave');
+      expect(promoted.ok).toBe(false);
+      if (!promoted.ok) expect(promoted.failure.code).toBe('WriteFailed');
+    }
+  });
 });
 
 describe('LocalStorageAdapter — hostile backends (EC-SAVE-12)', () => {

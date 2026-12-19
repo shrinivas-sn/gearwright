@@ -936,10 +936,14 @@ export class WebAudioBus implements AudioPort {
   private createVoice(bus: AudioBusId, context: AudioContextLike): BusVoice | null {
     const channel = this.channels.get(bus);
     if (channel === undefined) return null;
+    const createdNodes: AudioNodeLike[] = [];
     try {
       const oscillator = context.createOscillator();
+      createdNodes.push(oscillator);
       const gain = context.createGain();
+      createdNodes.push(gain);
       const panner = context.createPanner();
+      createdNodes.push(panner);
       panner.panningModel = 'equalpower';
       panner.distanceModel = 'inverse';
       panner.refDistance = PANNER_REF_DISTANCE;
@@ -954,6 +958,13 @@ export class WebAudioBus implements AudioPort {
       oscillator.start(context.currentTime);
       return { oscillator, gain, panner, freeAt: 0 };
     } catch {
+      for (const node of createdNodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // Already disconnected or hostile node: keep cleaning up.
+        }
+      }
       return null;
     }
   }

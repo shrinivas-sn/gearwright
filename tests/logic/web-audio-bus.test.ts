@@ -68,6 +68,7 @@ class FakeNode {
   /** Outgoing connections, so the graph's shape can be asserted from the source side. */
   readonly connects: FakeNode[] = [];
   disconnectCalls = 0;
+  disconnectThrows = false;
 
   connect(destination: FakeNode): FakeNode {
     this.connects.push(destination);
@@ -76,6 +77,7 @@ class FakeNode {
 
   disconnect(): void {
     this.disconnectCalls += 1;
+    if (this.disconnectThrows) throw new Error('disconnect failed');
   }
 }
 
@@ -88,9 +90,11 @@ class FakeOscillator extends FakeNode {
   readonly frequency = new FakeParam();
   startCalls = 0;
   stopCalls = 0;
+  startThrows = false;
 
   start(): void {
     this.startCalls += 1;
+    if (this.startThrows) throw new Error('start failed');
   }
 
   stop(): void {
@@ -115,6 +119,9 @@ interface ContextOptions {
   readonly gainThrows?: boolean;
   readonly gainFailAfter?: number;
   readonly closeThrows?: boolean;
+  readonly pannerFailCount?: number;
+  readonly oscStartFailCount?: number;
+  readonly oscDisconnectThrows?: boolean;
 }
 
 class FakeAudioContext {
@@ -135,10 +142,14 @@ class FakeAudioContext {
   readonly panners: FakePanner[] = [];
   resumeCalls = 0;
   closeCalls = 0;
+  private remainingPannerFails: number;
+  private remainingOscStartFails: number;
   private readonly options: ContextOptions;
 
   constructor(options: ContextOptions = {}) {
     this.options = options;
+    this.remainingPannerFails = options.pannerFailCount ?? 0;
+    this.remainingOscStartFails = options.oscStartFailCount ?? 0;
     this.state = options.state ?? 'suspended';
     const positionX = new FakeParam();
     const positionY = new FakeParam();
@@ -164,11 +175,22 @@ class FakeAudioContext {
 
   createOscillator(): FakeOscillator {
     const oscillator = new FakeOscillator();
+    if (this.remainingOscStartFails > 0) {
+      this.remainingOscStartFails -= 1;
+      oscillator.startThrows = true;
+    }
+    if (this.options.oscDisconnectThrows === true) {
+      oscillator.disconnectThrows = true;
+    }
     this.oscillators.push(oscillator);
     return oscillator;
   }
 
   createPanner(): FakePanner {
+    if (this.remainingPannerFails > 0) {
+      this.remainingPannerFails -= 1;
+      throw new Error('no panner for you');
+    }
     const panner = new FakePanner();
     this.panners.push(panner);
     return panner;
@@ -476,6 +498,49 @@ describe('WebAudioBus — unlock and failure (EC-BRN-08)', () => {
     expect(unclosable.gains[0]!.disconnectCalls).toBe(1);
     expect(unclosable.closeCalls).toBe(1);
     expect(fallback.state).toBe('unavailable');
+  });
+
+  it('disconnects partial voice nodes when createVoice fails during creation or start', () => {
+    const pannerFail = new FakeAudioContext({ pannerFailCount: 1 });
+    const pannerBus = busOver(pannerFail);
+    expect(pannerBus.init()).toBe(true);
+
+    expect(() => pannerBus.play({ cue: 'dry-fire', emitter: null })).not.toThrow();
+    expect(pannerFail.oscillators.length).toBe(1);
+    expect(pannerFail.oscillators[0]!.disconnectCalls).toBe(1);
+    // 5 bus gains (untouched) + 1 voice gain (disconnected on rollback).
+    expect(pannerFail.gains.length).toBe(6);
+    expect(pannerFail.gains.slice(0, 5).every((gain) => gain.disconnectCalls === 0)).toBe(true);
+    expect(pannerFail.gains[5]!.disconnectCalls).toBe(1);
+    expect(pannerFail.panners.length).toBe(0);
+
+    // Failed voice is not pooled, so the next play creates and starts a clean voice.
+    pannerBus.play({ cue: 'dry-fire', emitter: null });
+    expect(pannerFail.oscillators.length).toBe(2);
+    expect(pannerFail.oscillators[1]!.startCalls).toBe(1);
+    expect(pannerFail.panners.length).toBe(1);
+    expect(pannerFail.panners[0]!.disconnectCalls).toBe(0);
+
+    // Even if oscillator.start() throws AND oscillator.disconnect() throws, gain and panner
+    // still get disconnected without leaking or throwing out of play().
+    const startFail = new FakeAudioContext({
+      oscStartFailCount: 1,
+      oscDisconnectThrows: true
+    });
+    const startBus = busOver(startFail);
+    expect(startBus.init()).toBe(true);
+
+    expect(() => startBus.play({ cue: 'dry-fire', emitter: null })).not.toThrow();
+    expect(startFail.oscillators.length).toBe(1);
+    expect(startFail.oscillators[0]!.disconnectCalls).toBe(1);
+    expect(startFail.gains.length).toBe(6);
+    expect(startFail.gains[5]!.disconnectCalls).toBe(1);
+    expect(startFail.panners.length).toBe(1);
+    expect(startFail.panners[0]!.disconnectCalls).toBe(1);
+
+    startBus.play({ cue: 'dry-fire', emitter: null });
+    expect(startFail.oscillators.length).toBe(2);
+    expect(startFail.oscillators[1]!.startCalls).toBe(1);
   });
 
   it('is a silent null object when the browser has no Web Audio at all', () => {

@@ -126,18 +126,19 @@ export class LocalStorageAdapter implements StoragePort {
     }
     if (raw === null) return null;
     try {
-      const envelope = JSON.parse(raw) as StoredEnvelope;
-      if (typeof envelope !== 'object' || envelope === null) return null;
-      const current = envelope.current;
-      const pending = envelope.pending;
-      const validCurrent =
-        current === undefined ||
-        (typeof current.payload === 'string' && typeof current.savedAt === 'number');
-      const validPending =
-        pending === undefined ||
-        (typeof pending.payload === 'string' && typeof pending.savedAt === 'number');
-      if (!validCurrent || !validPending) return null;
-      return envelope;
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+      const record = parsed as { current?: unknown; pending?: unknown };
+      // Validate each entry independently so a corrupted `pending` write cannot
+      // discard a valid `current` save (EC-SAVE-01/04), and a corrupted `current`
+      // does not block promoting a valid `pending` write.
+      const current = isStoredEntry(record.current) ? record.current : undefined;
+      const pending = isStoredEntry(record.pending) ? record.pending : undefined;
+      if (current === undefined && pending === undefined) return null;
+      return {
+        ...(current !== undefined ? { current } : {}),
+        ...(pending !== undefined ? { pending } : {})
+      };
     } catch {
       return null;
     }
@@ -163,6 +164,18 @@ export class LocalStorageAdapter implements StoragePort {
   private key(slot: SaveSlotId): string {
     return `${this.keyPrefix}:${slot}`;
   }
+}
+
+function isStoredEntry(
+  value: unknown
+): value is { readonly payload: string; readonly savedAt: number } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as { payload?: unknown; savedAt?: unknown };
+  return (
+    typeof candidate.payload === 'string' &&
+    typeof candidate.savedAt === 'number' &&
+    Number.isFinite(candidate.savedAt)
+  );
 }
 
 function unavailable(): StorageResult {
