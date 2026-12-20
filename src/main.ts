@@ -2016,7 +2016,8 @@ function boot(): void {
     pressCrown: new URL('../assets/models/press_crown.glb', import.meta.url).href,
     pressPillar: new URL('../assets/models/press_pillar.glb', import.meta.url).href,
     forgeStation: new URL('../assets/models/forge_station.glb', import.meta.url).href,
-    cluePlate: new URL('../assets/models/clue_plate.glb', import.meta.url).href
+    cluePlate: new URL('../assets/models/clue_plate.glb', import.meta.url).href,
+    doorSlab: new URL('../assets/models/door_slab.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

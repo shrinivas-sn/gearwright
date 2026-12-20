@@ -381,6 +381,8 @@ export class ThreeRenderer implements RenderPort {
   private forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private cluePlateGeometry: THREE.BufferGeometry | null = null;
   private cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private doorSlabGeometry: THREE.BufferGeometry | null = null;
+  private doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
@@ -670,6 +672,7 @@ export class ThreeRenderer implements RenderPort {
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
     this.cluePlateMeshes = [];
+    this.doorSlabMeshes = [];
     this.labGroup.clear();
 
     // One merged mesh per colour: same look, a fraction of the draw calls.
@@ -679,25 +682,27 @@ export class ThreeRenderer implements RenderPort {
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
       const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
       const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
-      if (mesh.model === 'clue-plate') {
+      if (mesh.model === 'clue-plate' || mesh.model === 'door-slab') {
+        const isDoorSlab = mesh.model === 'door-slab';
         const material = new THREE.MeshStandardMaterial({
           color: mesh.color,
-          roughness: 0.45,
-          metalness: 0.52
+          roughness: isDoorSlab ? 0.58 : 0.45,
+          metalness: isDoorSlab ? 0.42 : 0.52
         });
         this.worldDisposables.push(material);
-        let geometry = this.cluePlateGeometry;
+        let geometry = isDoorSlab ? this.doorSlabGeometry : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
         }
-        const plaque = new THREE.Mesh(geometry, material);
-        plaque.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
-        plaque.scale.set(sizeX, sizeY, sizeZ);
-        plaque.castShadow = true;
-        plaque.receiveShadow = true;
-        this.labGroup.add(plaque);
-        this.cluePlateMeshes.push(plaque);
+        const propMesh = new THREE.Mesh(geometry, material);
+        propMesh.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
+        propMesh.scale.set(sizeX, sizeY, sizeZ);
+        propMesh.castShadow = true;
+        propMesh.receiveShadow = true;
+        this.labGroup.add(propMesh);
+        if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
+        else this.cluePlateMeshes.push(propMesh);
         continue;
       }
       let geometry: THREE.BufferGeometry;
@@ -792,6 +797,7 @@ export class ThreeRenderer implements RenderPort {
     readonly pressPillar?: string;
     readonly forgeStation?: string;
     readonly cluePlate?: string;
+    readonly doorSlab?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -969,6 +975,16 @@ export class ThreeRenderer implements RenderPort {
           this.cluePlateGeometry = g;
           for (const plaque of this.cluePlateMeshes) {
             plaque.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.doorSlab,
+        (g) => {
+          this.doorSlabGeometry = g;
+          for (const slab of this.doorSlabMeshes) {
+            slab.geometry = g;
           }
         },
         { unitFit: true }
@@ -1732,6 +1748,8 @@ export class ThreeRenderer implements RenderPort {
     this.forgeStationMesh = null;
     this.cluePlateGeometry = null;
     this.cluePlateMeshes = [];
+    this.doorSlabGeometry = null;
+    this.doorSlabMeshes = [];
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();

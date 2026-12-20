@@ -309,13 +309,31 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
   it('tags all three hub clue plates with model clue-plate and leaves other hub meshes untagged', () => {
     const system = progression();
     const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
-    const tagged = meshes.filter((mesh) => mesh.model !== undefined);
-    expect(tagged).toHaveLength(CLUE_DEFINITIONS.length);
-    for (const mesh of tagged) {
-      expect(mesh.model).toBe('clue-plate');
-    }
+    const plates = meshes.filter((mesh) => mesh.model === 'clue-plate');
+    expect(plates).toHaveLength(CLUE_DEFINITIONS.length);
     expect(lowPlate(meshes, -2.1)?.model).toBe('clue-plate');
     expect(lowPlate(meshes, 1.1)?.model).toBe('clue-plate');
     expect(column(meshes)?.model).toBeUndefined();
+  });
+
+  it('tags locked branch door slabs with model door-slab and leaves door posts and trunks untagged', () => {
+    const system = progression();
+    const fresh = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    expect(fresh.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(2);
+    expect(slabs(fresh, HUB_DOORS[1]!.x)[0]?.model).toBe('door-slab');
+    expect(slabs(fresh, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
+    for (const door of HUB_DOORS) {
+      for (const post of doorPosts(fresh, door.x)) expect(post.model).toBeUndefined();
+      expect(trunk(fresh, door.x)?.model).toBeUndefined();
+    }
+
+    system.update(['P1', 'P2', 'P3', 'BM-1']);
+    const afterA = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    expect(afterA.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(1);
+    expect(slabs(afterA, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
+
+    system.update(['P1', 'P2', 'P3', 'BM-1', 'B1', 'B2', 'B3', 'BM-2']);
+    const afterB = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    expect(afterB.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(0);
   });
 });

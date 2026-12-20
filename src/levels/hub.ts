@@ -88,6 +88,7 @@ interface Box {
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
   readonly color: number;
+  readonly model?: 'clue-plate' | 'door-slab';
 }
 
 /**
@@ -203,6 +204,7 @@ function platePlacementOf(clueId: string): PlatePlacement {
 function boxMesh(box: Box): LabWorldMesh {
   return {
     kind: 'box',
+    ...(box.model !== undefined ? { model: box.model } : {}),
     min: { x: box.min[0], y: box.min[1], z: box.min[2] },
     max: { x: box.max[0], y: box.max[1], z: box.max[2] },
     color: box.color
@@ -234,7 +236,8 @@ function doorBoxes(door: HubDoor, enterable: boolean): Box[] {
     boxes.push({
       min: [door.x - DOOR_HALF_WIDTH, 0, door.z + 0.15],
       max: [door.x + DOOR_HALF_WIDTH, DOOR_HEIGHT, door.z + 0.35],
-      color: HUB_SEALED
+      color: HUB_SEALED,
+      model: 'door-slab'
     });
   }
   return boxes;

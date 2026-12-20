@@ -1,0 +1,60 @@
+# Sealed Branch Bulkhead Blast Door (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Flat back mounting plate at Y = -0.10 -> glTF +Z = +0.10 (north face inside doorway).
+# Protruding locking beams, bolt lugs, corner gussets, and spoked vault handwheel reach Y = +0.10 -> glTF -Z = -0.10 (faces player).
+
+backplate = box(2.00, 0.08, 3.20) | move(0, -0.06, 0)
+inner_panel = box(1.74, 0.04, 2.94) | move(0, -0.01, 0)
+
+# Outer perimeter bulkhead frame
+rail_top = box(1.98, 0.06, 0.16) | move(0, 0.01, 1.52)
+rail_bot = box(1.98, 0.06, 0.16) | move(0, 0.01, -1.52)
+stile_l = box(0.16, 0.06, 2.96) | move(-0.91, 0.01, 0)
+stile_r = box(0.16, 0.06, 2.96) | move(0.91, 0.01, 0)
+
+# Horizontal locking beams and vertical double-leaf seam straps
+bar_mid = box(1.78, 0.056, 0.20) | move(0, 0.028, 0)
+bar_top = box(1.74, 0.048, 0.13) | move(0, 0.024, 0.90)
+bar_bot = box(1.74, 0.048, 0.13) | move(0, 0.024, -0.90)
+
+seam_t = box(0.10, 0.042, 0.46) | move(0, 0.021, 1.21)
+seam_um = box(0.10, 0.042, 0.56) | move(0, 0.021, 0.55)
+seam_lm = box(0.10, 0.042, 0.56) | move(0, 0.021, -0.55)
+seam_b = box(0.10, 0.042, 0.46) | move(0, 0.021, -1.21)
+
+# Side locking bolt housings tying crossbeams into door stiles
+lug_tl = box(0.20, 0.068, 0.19) | move(-0.88, 0.028, 0.90)
+lug_tr = box(0.20, 0.068, 0.19) | move(0.88, 0.028, 0.90)
+lug_ml = box(0.22, 0.074, 0.26) | move(-0.87, 0.032, 0)
+lug_mr = box(0.22, 0.074, 0.26) | move(0.87, 0.032, 0)
+lug_bl = box(0.20, 0.068, 0.19) | move(-0.88, 0.028, -0.90)
+lug_br = box(0.20, 0.068, 0.19) | move(0.88, 0.028, -0.90)
+
+# Corner gusset plates and hex anchor bolts
+gusset_tl = box(0.18, 0.064, 0.18) | move(-0.81, 0.014, 1.38)
+gusset_tr = box(0.18, 0.064, 0.18) | move(0.81, 0.014, 1.38)
+gusset_bl = box(0.18, 0.064, 0.18) | move(-0.81, 0.014, -1.38)
+gusset_br = box(0.18, 0.064, 0.18) | move(0.81, 0.014, -1.38)
+
+bolt_tl = cyl(r=0.040, h=0.034, segs=6) | rot(90, 0, 0) | move(-0.81, 0.056, 1.38)
+bolt_tr = cyl(r=0.040, h=0.034, segs=6) | rot(90, 0, 0) | move(0.81, 0.056, 1.38)
+bolt_bl = cyl(r=0.040, h=0.034, segs=6) | rot(90, 0, 0) | move(-0.81, 0.056, -1.38)
+bolt_br = cyl(r=0.040, h=0.034, segs=6) | rot(90, 0, 0) | move(0.81, 0.056, -1.38)
+
+# Central recessed vault lock collar
+lock_collar = cyl(r=0.38, h=0.062, segs=24) | rot(90, 0, 0) | move(0, 0.024, 0)
+lock_recess = cyl(r=0.26, h=0.036, segs=24) | rot(90, 0, 0) | move(0, 0.046, 0)
+lock_bezel = lock_collar | cut(lock_recess)
+
+# Spoked bulkhead locking handwheel and hex cap nut (reaches Y = +0.10)
+wheel_outer = cyl(r=0.285, h=0.032, segs=24) | rot(90, 0, 0) | move(0, 0.072, 0)
+wheel_hole = cyl(r=0.215, h=0.050, segs=24) | rot(90, 0, 0) | move(0, 0.072, 0)
+wheel_rim = wheel_outer | cut(wheel_hole)
+
+wheel_stem = cyl(r=0.085, h=0.078, segs=16) | rot(90, 0, 0) | move(0, 0.052, 0)
+spoke_h = box(0.50, 0.024, 0.042) | move(0, 0.072, 0)
+spoke_v = box(0.042, 0.024, 0.50) | move(0, 0.072, 0)
+spoke_d1 = box(0.49, 0.020, 0.032) | rot(0, 45, 0) | move(0, 0.072, 0)
+spoke_d2 = box(0.49, 0.020, 0.032) | rot(0, -45, 0) | move(0, 0.072, 0)
+wheel_cap = cyl(r=0.058, h=0.036, segs=6) | rot(90, 0, 0) | move(0, 0.082, 0)
+
+door_slab = backplate | add(inner_panel) | add(rail_top) | add(rail_bot) | add(stile_l) | add(stile_r) | add(bar_mid) | add(bar_top) | add(bar_bot) | add(seam_t) | add(seam_um) | add(seam_lm) | add(seam_b) | add(lug_tl) | add(lug_tr) | add(lug_ml) | add(lug_mr) | add(lug_bl) | add(lug_br) | add(gusset_tl) | add(gusset_tr) | add(gusset_bl) | add(gusset_br) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(lock_bezel) | add(wheel_stem) | add(wheel_rim) | add(spoke_h) | add(spoke_v) | add(spoke_d1) | add(spoke_d2) | add(wheel_cap) | mat("sealed_bulkhead", color=(0.54, 0.23, 0.18), metallic=0.42, roughness=0.58)

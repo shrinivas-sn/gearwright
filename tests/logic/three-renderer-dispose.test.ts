@@ -1430,6 +1430,89 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model door-slab meshes via upgradePropModels({ doorSlab }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      doorSlabGeometry: THREE.BufferGeometry | null;
+      doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() uses fallback unit box and tracks the mesh.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'door-slab',
+        min: { x: -1, y: 0, z: 19.45 },
+        max: { x: 1, y: 3.2, z: 19.65 },
+        color: 0x8a3b2f
+      },
+      {
+        kind: 'box',
+        min: { x: -1.2, y: 0, z: 19.3 },
+        max: { x: -1, y: 3.2, z: 19.8 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(internal.doorSlabMeshes).toHaveLength(1);
+    const firstSlab = internal.doorSlabMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstSlab.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstSlab.material, 'dispose');
+    expect(firstSlab.material.color.getHex()).toBe(0x8a3b2f);
+    expect(firstSlab.position.x).toBeCloseTo(0, 5);
+    expect(firstSlab.position.y).toBeCloseTo(1.6, 5);
+    expect(firstSlab.position.z).toBeCloseTo(19.55, 5);
+    expect(firstSlab.scale.x).toBeCloseTo(2.0, 5);
+    expect(firstSlab.scale.y).toBeCloseTo(3.2, 5);
+    expect(firstSlab.scale.z).toBeCloseTo(0.2, 5);
+
+    // 2. Lazy upgrade swaps existing door slab in place.
+    const slabGeom = new THREE.BoxGeometry(1, 1, 1);
+    const slabDisposeSpy = vi.spyOn(slabGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(slabGeom);
+    const loaded = await renderer.upgradePropModels({ doorSlab: '/door_slab.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/door_slab.glb', { unitFit: true });
+    expect(internal.doorSlabGeometry).toBe(slabGeom);
+    expect(firstSlab.geometry).toBe(slabGeom);
+
+    // 3. Rebuild world (e.g. Branch B opens, only Branch C remains) -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'door-slab',
+        min: { x: 11, y: 0, z: 19.45 },
+        max: { x: 13, y: 3.2, z: 19.65 },
+        color: 0x8a3b2f
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(slabDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.doorSlabMeshes).toHaveLength(1);
+    const secondSlab = internal.doorSlabMeshes[0]!;
+    expect(secondSlab.geometry).toBe(slabGeom);
+    expect(secondSlab.position.x).toBeCloseTo(12, 5);
+    const secondMatDisposeSpy = vi.spyOn(secondSlab.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const slabGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const slab2DisposeSpy = vi.spyOn(slabGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(slabGeom2);
+    expect(await renderer.upgradePropModels({ doorSlab: '/door_slab_v2.glb' })).toBe(1);
+    expect(secondSlab.geometry).toBe(slabGeom2);
+
+    renderer.dispose();
+    expect(internal.doorSlabGeometry).toBeNull();
+    expect(internal.doorSlabMeshes).toHaveLength(0);
+    expect(slabDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(slab2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

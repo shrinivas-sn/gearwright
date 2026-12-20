@@ -479,4 +479,32 @@ describe('Sculta GLB prop model orientation and normalization', () => {
       Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
     expect(frontSpanX).toBeLessThan(plaque.size[0] * 0.94);
   });
+
+  it('keeps door_slab.glb centered with bulkhead proportions, flat back plate at max.z, and player-facing relief at min.z', () => {
+    const slab = readGlbBounds('door_slab.glb');
+    const centerX = (slab.min[0] + slab.max[0]) / 2;
+    const centerY = (slab.min[1] + slab.max[1]) / 2;
+    const centerZ = (slab.min[2] + slab.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Tall, wide, thin sealed bulkhead matching HUB_DOORS slab (2.00 x 3.20 x 0.20).
+    expect(slab.size[1]).toBeGreaterThan(slab.size[0] * 1.4);
+    expect(slab.size[0]).toBeGreaterThan(slab.size[2] * 6);
+
+    // Flat back bulkhead plate at +Z spanning the full doorway.
+    const backVerts = slab.vertices.filter(([, , z]) => Math.abs(z - slab.max[2]) < 1e-4);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.98);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.98);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-1.58);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(1.58);
+
+    // Protruding front locking wheel/bezel relief faces the player toward -Z.
+    const frontVerts = slab.vertices.filter(([, , z]) => Math.abs(z - slab.min[2]) < 1e-3);
+    expect(frontVerts.length).toBeGreaterThanOrEqual(4);
+    const frontSpanX =
+      Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
+    expect(frontSpanX).toBeLessThan(slab.size[0] * 0.6);
+  });
 });
