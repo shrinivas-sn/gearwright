@@ -1,0 +1,88 @@
+# Great Regulator Monumental Plinth Foundation (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches REGULATOR_BOXES[0]: X = [-3.00, 3.00], Y = [0.00, 1.00], Z = [14.00, 17.00] (size 6.00 x 1.00 x 3.00).
+# Sculta +Y -> glTF -Z (player-facing front at world z = 14.00).
+# All mounted parts stay strictly inside [-3.00, 3.00] x [-1.50, 1.50] x [-0.50, 0.50] so unitFit seats flush:
+#   - Base slab flush at Z = -0.50 (hall floor y = 0.00).
+#   - Top coping deck flush at Z = +0.50 (covers regulator_column.glb [-1.20, 1.20] x [-0.50, 0.50] at y = 1.00).
+#   - Front mounting frieze flush at Y = +1.50 across X [-2.28, 2.28], Z [-0.14, 0.50]
+#     (seats clue/thermal-plate, forge_station.glb, and clue/crucible-plate flush at z = 14.00).
+
+# 1. Core stepped foundation massing
+base_slab = box(6.00, 3.00, 0.16) | move(0, 0, -0.42)
+core_body = box(5.68, 2.68, 0.58) | move(0, 0, -0.05)
+waist_band = box(5.80, 2.80, 0.12) | move(0, 0, 0.30)
+top_deck = box(5.88, 2.88, 0.14) | move(0, 0, 0.43)
+
+# Shallow machined column-seat collar groove on top deck framing regulator_column.glb ([-1.20, 1.20] x [-0.50, 0.50])
+seat_outer = box(2.84, 1.44, 0.06) | move(0, 0, 0.49)
+seat_inner = box(2.52, 1.12, 0.10) | move(0, 0, 0.49)
+seat_groove = seat_outer | cut(seat_inner)
+top_deck_cut = top_deck | cut(seat_groove)
+
+# 2. Corner bolster piers (outer faces at +-1.46 so hex anchor bolts protrude cleanly to +-1.50)
+pier_fl = box(0.68, 0.20, 0.84) | move(-2.66, 1.36, -0.06)
+pier_fr = box(0.68, 0.20, 0.84) | move(2.66, 1.36, -0.06)
+pier_bl = box(0.68, 0.20, 0.84) | move(-2.66, -1.36, -0.06)
+pier_br = box(0.68, 0.20, 0.84) | move(2.66, -1.36, -0.06)
+
+# 3. Flush front instrument mounting frieze (Y = +1.50 across X [-2.28, 2.28], Z [-0.14, 0.50])
+front_frieze = box(4.56, 0.24, 0.64) | move(0, 1.38, 0.18)
+
+# Front lower kick-plate louver ribs recessed cleanly under the instrument frieze (reach Y = +1.44)
+kick_fl1 = box(0.92, 0.12, 0.06) | move(-1.55, 1.38, -0.24)
+kick_fl2 = box(0.92, 0.12, 0.06) | move(-1.55, 1.38, -0.32)
+kick_fc1 = box(1.52, 0.12, 0.06) | move(0, 1.38, -0.24)
+kick_fc2 = box(1.52, 0.12, 0.06) | move(0, 1.38, -0.32)
+kick_fr1 = box(0.92, 0.12, 0.06) | move(1.55, 1.38, -0.24)
+kick_fr2 = box(0.92, 0.12, 0.06) | move(1.55, 1.38, -0.32)
+
+# Front structural buttress brackets between the piers and lower bay (reach Y = +1.49)
+brk_f1 = box(0.14, 0.18, 0.36) | move(-2.22, 1.40, -0.26)
+brk_f2 = box(0.14, 0.18, 0.36) | move(-1.02, 1.40, -0.26)
+brk_f3 = box(0.14, 0.18, 0.36) | move(1.02, 1.40, -0.26)
+brk_f4 = box(0.14, 0.18, 0.36) | move(2.22, 1.40, -0.26)
+
+# 4. Side flank vertical pilasters (outer face +-2.96) and recessed inspection louvers (within X = +-3.00)
+spil_l1 = box(0.16, 0.24, 0.72) | move(-2.88, -0.58, -0.02)
+spil_l2 = box(0.16, 0.24, 0.72) | move(-2.88, 0.58, -0.02)
+spil_r1 = box(0.16, 0.24, 0.72) | move(2.88, -0.58, -0.02)
+spil_r2 = box(0.16, 0.24, 0.72) | move(2.88, 0.58, -0.02)
+
+slouv_l1 = box(0.12, 0.86, 0.07) | move(-2.87, 0, -0.14)
+slouv_l2 = box(0.12, 0.86, 0.07) | move(-2.87, 0, 0.04)
+slouv_l3 = box(0.12, 0.86, 0.07) | move(-2.87, 0, 0.22)
+slouv_r1 = box(0.12, 0.86, 0.07) | move(2.87, 0, -0.14)
+slouv_r2 = box(0.12, 0.86, 0.07) | move(2.87, 0, 0.04)
+slouv_r3 = box(0.12, 0.86, 0.07) | move(2.87, 0, 0.22)
+
+# 5. Rear service spine (outer face -1.46), vertical bus-entry pilasters, and protruding vent louvers (reach -1.50)
+rear_spine = box(1.64, 0.16, 0.74) | move(0, -1.38, -0.01)
+rpil_l = box(0.24, 0.22, 0.74) | move(-1.55, -1.37, -0.01)
+rpil_r = box(0.24, 0.22, 0.74) | move(1.55, -1.37, -0.01)
+
+rlouv_c1 = box(1.24, 0.10, 0.07) | move(0, -1.45, -0.16)
+rlouv_c2 = box(1.24, 0.10, 0.07) | move(0, -1.45, 0.02)
+rlouv_c3 = box(1.24, 0.10, 0.07) | move(0, -1.45, 0.20)
+
+rlouv_l1 = box(0.56, 0.12, 0.07) | move(-1.98, -1.39, -0.12)
+rlouv_l2 = box(0.56, 0.12, 0.07) | move(-1.98, -1.39, 0.08)
+rlouv_r1 = box(0.56, 0.12, 0.07) | move(1.98, -1.39, -0.12)
+rlouv_r2 = box(0.56, 0.12, 0.07) | move(1.98, -1.39, 0.08)
+
+# 6. Exposed hex anchor bolts seated on corner piers & side pilasters (flush inside +-3.00 / +-1.50)
+b_fl_t = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(-2.66, 1.46, 0.24)
+b_fl_b = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(-2.66, 1.46, -0.26)
+b_fr_t = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(2.66, 1.46, 0.24)
+b_fr_b = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(2.66, 1.46, -0.26)
+
+b_bl_t = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(-2.66, -1.46, 0.24)
+b_bl_b = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(-2.66, -1.46, -0.26)
+b_br_t = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(2.66, -1.46, 0.24)
+b_br_b = cyl(r=0.048, h=0.08, segs=6) | rot(90, 0, 0) | move(2.66, -1.46, -0.26)
+
+b_sl_1 = cyl(r=0.044, h=0.06, segs=6) | rot(0, 90, 0) | move(-2.96, -0.58, 0.24)
+b_sl_2 = cyl(r=0.044, h=0.06, segs=6) | rot(0, 90, 0) | move(-2.96, 0.58, 0.24)
+b_sr_1 = cyl(r=0.044, h=0.06, segs=6) | rot(0, 90, 0) | move(2.96, -0.58, 0.24)
+b_sr_2 = cyl(r=0.044, h=0.06, segs=6) | rot(0, 90, 0) | move(2.96, 0.58, 0.24)
+
+regulator_plinth = base_slab | add(core_body) | add(waist_band) | add(top_deck_cut) | add(pier_fl) | add(pier_fr) | add(pier_bl) | add(pier_br) | add(front_frieze) | add(kick_fl1) | add(kick_fl2) | add(kick_fc1) | add(kick_fc2) | add(kick_fr1) | add(kick_fr2) | add(brk_f1) | add(brk_f2) | add(brk_f3) | add(brk_f4) | add(spil_l1) | add(spil_l2) | add(spil_r1) | add(spil_r2) | add(slouv_l1) | add(slouv_l2) | add(slouv_l3) | add(slouv_r1) | add(slouv_r2) | add(slouv_r3) | add(rear_spine) | add(rpil_l) | add(rpil_r) | add(rlouv_c1) | add(rlouv_c2) | add(rlouv_c3) | add(rlouv_l1) | add(rlouv_l2) | add(rlouv_r1) | add(rlouv_r2) | add(b_fl_t) | add(b_fl_b) | add(b_fr_t) | add(b_fr_b) | add(b_bl_t) | add(b_bl_b) | add(b_br_t) | add(b_br_b) | add(b_sl_1) | add(b_sl_2) | add(b_sr_1) | add(b_sr_2) | mat("regulator_plinth", color=(0.29, 0.31, 0.34), metallic=0.35, roughness=0.68)

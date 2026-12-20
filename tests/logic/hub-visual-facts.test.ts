@@ -316,7 +316,7 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(bus(meshes)?.model).toBeUndefined();
   });
 
-  it('tags the Great Regulator column and cap with hero models across stages while the plinth stays untagged', () => {
+  it('tags the Great Regulator plinth, column, and cap with hero models across stages', () => {
     const system = progression();
     const dormant = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(dormant.filter((mesh) => mesh.model === 'regulator-column')).toHaveLength(1);
@@ -324,7 +324,9 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(column(dormant)?.color).toBe(REGULATOR_DORMANT);
     const plinth = dormant.find((mesh) => mesh.min.y === 0 && mesh.max.y === 1);
     const cap = dormant.find((mesh) => mesh.min.y === 5 && mesh.max.y === 5.6);
-    expect(plinth?.model).toBeUndefined();
+    expect(dormant.filter((mesh) => mesh.model === 'regulator-plinth')).toHaveLength(1);
+    expect(plinth?.model).toBe('regulator-plinth');
+    expect(plinth?.color).toBe(STONE);
     expect(dormant.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
     expect(cap?.model).toBe('regulator-cap');
     expect(cap?.color).toBe(STONE);
@@ -334,6 +336,7 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(warmed.filter((mesh) => mesh.model === 'regulator-column')).toHaveLength(1);
     expect(column(warmed)?.model).toBe('regulator-column');
     expect(column(warmed)?.color).toBe(REGULATOR_WARMED);
+    expect(warmed.filter((mesh) => mesh.model === 'regulator-plinth')).toHaveLength(1);
     expect(warmed.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
   });
 

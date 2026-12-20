@@ -2019,7 +2019,8 @@ function boot(): void {
     cluePlate: new URL('../assets/models/clue_plate.glb', import.meta.url).href,
     doorSlab: new URL('../assets/models/door_slab.glb', import.meta.url).href,
     regulatorColumn: new URL('../assets/models/regulator_column.glb', import.meta.url).href,
-    regulatorCap: new URL('../assets/models/regulator_cap.glb', import.meta.url).href
+    regulatorCap: new URL('../assets/models/regulator_cap.glb', import.meta.url).href,
+    regulatorPlinth: new URL('../assets/models/regulator_plinth.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

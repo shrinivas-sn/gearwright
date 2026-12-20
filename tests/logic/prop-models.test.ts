@@ -577,4 +577,48 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.85);
     expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.85);
   });
+
+  it('keeps regulator_plinth.glb centered with foundation proportions, flush floor/column decks, and flush front instrument mounting frieze', () => {
+    const plinth = readGlbBounds('regulator_plinth.glb');
+    const centerX = (plinth.min[0] + plinth.max[0]) / 2;
+    const centerY = (plinth.min[1] + plinth.max[1]) / 2;
+    const centerZ = (plinth.min[2] + plinth.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Monumental Great Regulator plinth matching REGULATOR_BOXES[0] (6.00 x 1.00 x 3.00).
+    expect(plinth.size[0]).toBeGreaterThan(plinth.size[2] * 1.9);
+    expect(plinth.size[2]).toBeGreaterThan(plinth.size[1] * 2.8);
+
+    // Flush floor base slab spanning the full 6 x 3 footprint at min.y (world y = 0).
+    const bottomVerts = plinth.vertices.filter(([, y]) => Math.abs(y - plinth.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-2.95);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(2.95);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-1.45);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(1.45);
+
+    // Flush top deck at max.y (world y = 1.0) covers regulator_column.glb footprint ([-1.2, 1.2] x [-0.5, 0.5]).
+    const topVerts = plinth.vertices.filter(([, y]) => Math.abs(y - plinth.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.2);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.2);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.5);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.5);
+
+    // Flush front (-Z) instrument frieze covers thermal plate ([-2.1,-1.1]), forge console ([-0.95,0.95]),
+    // and crucible plate ([1.1,2.1]) across world y [0.45, 0.95] -> local y [-0.05, 0.45].
+    const frontVerts = plinth.vertices.filter(
+      ([x, y, z]) =>
+        Math.abs(z - plinth.min[2]) < 1e-4 &&
+        Math.abs(x) <= 2.35 &&
+        y >= -0.15 &&
+        y <= 0.51
+    );
+    expect(frontVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...frontVerts.map(([x]) => x))).toBeLessThanOrEqual(-2.1);
+    expect(Math.max(...frontVerts.map(([x]) => x))).toBeGreaterThanOrEqual(2.1);
+    expect(Math.min(...frontVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.05);
+    expect(Math.max(...frontVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.45);
+  });
 });

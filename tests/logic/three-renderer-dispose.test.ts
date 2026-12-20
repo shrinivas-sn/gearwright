@@ -1678,6 +1678,88 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model regulator-plinth meshes via upgradePropModels({ regulatorPlinth }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      regulatorPlinthGeometry: THREE.BufferGeometry | null;
+      regulatorPlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() uses fallback unit box and tracks the mesh.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-plinth',
+        min: { x: -3, y: 0, z: 14 },
+        max: { x: 3, y: 1, z: 17 },
+        color: 0x4a5057
+      },
+      {
+        kind: 'box',
+        min: { x: -6, y: 2.6, z: 16.5 },
+        max: { x: 12, y: 2.9, z: 16.7 },
+        color: 0x3a3f45
+      }
+    ]);
+    expect(internal.regulatorPlinthMeshes).toHaveLength(1);
+    const firstPlinth = internal.regulatorPlinthMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstPlinth.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstPlinth.material, 'dispose');
+    expect(firstPlinth.material.color.getHex()).toBe(0x4a5057);
+    expect(firstPlinth.position.x).toBeCloseTo(0, 5);
+    expect(firstPlinth.position.y).toBeCloseTo(0.5, 5);
+    expect(firstPlinth.position.z).toBeCloseTo(15.5, 5);
+    expect(firstPlinth.scale.x).toBeCloseTo(6.0, 5);
+    expect(firstPlinth.scale.y).toBeCloseTo(1.0, 5);
+    expect(firstPlinth.scale.z).toBeCloseTo(3.0, 5);
+
+    // 2. Lazy upgrade swaps existing plinth in place.
+    const plinthGeom = new THREE.BoxGeometry(1, 1, 1);
+    const plinthDisposeSpy = vi.spyOn(plinthGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plinthGeom);
+    const loaded = await renderer.upgradePropModels({ regulatorPlinth: '/regulator_plinth.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_plinth.glb', { unitFit: true });
+    expect(internal.regulatorPlinthGeometry).toBe(plinthGeom);
+    expect(firstPlinth.geometry).toBe(plinthGeom);
+
+    // 3. Rebuild world -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-plinth',
+        min: { x: -3, y: 0, z: 14 },
+        max: { x: 3, y: 1, z: 17 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plinthDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.regulatorPlinthMeshes).toHaveLength(1);
+    const secondPlinth = internal.regulatorPlinthMeshes[0]!;
+    expect(secondPlinth.geometry).toBe(plinthGeom);
+    const secondMatDisposeSpy = vi.spyOn(secondPlinth.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const plinthGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const plinth2DisposeSpy = vi.spyOn(plinthGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plinthGeom2);
+    expect(await renderer.upgradePropModels({ regulatorPlinth: '/regulator_plinth_v2.glb' })).toBe(1);
+    expect(secondPlinth.geometry).toBe(plinthGeom2);
+
+    renderer.dispose();
+    expect(internal.regulatorPlinthGeometry).toBeNull();
+    expect(internal.regulatorPlinthMeshes).toHaveLength(0);
+    expect(plinthDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plinth2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

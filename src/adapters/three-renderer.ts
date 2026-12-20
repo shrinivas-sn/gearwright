@@ -387,6 +387,8 @@ export class ThreeRenderer implements RenderPort {
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
   private regulatorCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private regulatorPlinthGeometry: THREE.BufferGeometry | null = null;
+  private regulatorPlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
@@ -679,6 +681,7 @@ export class ThreeRenderer implements RenderPort {
     this.doorSlabMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
+    this.regulatorPlinthMeshes = [];
     this.labGroup.clear();
 
     // One merged mesh per colour: same look, a fraction of the draw calls.
@@ -692,15 +695,17 @@ export class ThreeRenderer implements RenderPort {
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
         mesh.model === 'regulator-column' ||
-        mesh.model === 'regulator-cap'
+        mesh.model === 'regulator-cap' ||
+        mesh.model === 'regulator-plinth'
       ) {
         const isDoorSlab = mesh.model === 'door-slab';
         const isColumn = mesh.model === 'regulator-column';
         const isCap = mesh.model === 'regulator-cap';
+        const isPlinth = mesh.model === 'regulator-plinth';
         const material = new THREE.MeshStandardMaterial({
           color: mesh.color,
-          roughness: isDoorSlab ? 0.58 : isColumn ? 0.56 : isCap ? 0.62 : 0.45,
-          metalness: isDoorSlab ? 0.42 : isColumn ? 0.38 : isCap ? 0.35 : 0.52
+          roughness: isDoorSlab ? 0.58 : isColumn ? 0.56 : isCap ? 0.62 : isPlinth ? 0.68 : 0.45,
+          metalness: isDoorSlab ? 0.42 : isColumn ? 0.38 : isCap ? 0.35 : isPlinth ? 0.35 : 0.52
         });
         this.worldDisposables.push(material);
         let geometry = isDoorSlab
@@ -709,7 +714,9 @@ export class ThreeRenderer implements RenderPort {
             ? this.regulatorColumnGeometry
             : isCap
               ? this.regulatorCapGeometry
-              : this.cluePlateGeometry;
+              : isPlinth
+                ? this.regulatorPlinthGeometry
+                : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
@@ -723,6 +730,7 @@ export class ThreeRenderer implements RenderPort {
         if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
         else if (isCap) this.regulatorCapMeshes.push(propMesh);
+        else if (isPlinth) this.regulatorPlinthMeshes.push(propMesh);
         else this.cluePlateMeshes.push(propMesh);
         continue;
       }
@@ -821,6 +829,7 @@ export class ThreeRenderer implements RenderPort {
     readonly doorSlab?: string;
     readonly regulatorColumn?: string;
     readonly regulatorCap?: string;
+    readonly regulatorPlinth?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1028,6 +1037,16 @@ export class ThreeRenderer implements RenderPort {
           this.regulatorCapGeometry = g;
           for (const cap of this.regulatorCapMeshes) {
             cap.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.regulatorPlinth,
+        (g) => {
+          this.regulatorPlinthGeometry = g;
+          for (const plinth of this.regulatorPlinthMeshes) {
+            plinth.geometry = g;
           }
         },
         { unitFit: true }
@@ -1797,6 +1816,8 @@ export class ThreeRenderer implements RenderPort {
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;
     this.regulatorCapMeshes = [];
+    this.regulatorPlinthGeometry = null;
+    this.regulatorPlinthMeshes = [];
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();
