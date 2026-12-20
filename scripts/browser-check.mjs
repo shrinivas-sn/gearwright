@@ -2968,11 +2968,37 @@ async function scenarioSandbox(cdp) {
     report.problems.push('sandbox: range hit did not emit [range] log line');
   }
 
-  // 2. Branch B and C industrial hazards: wait through at most one full cycle for active pushback.
+  // 2. Branch B and C industrial hazards: wait for dormant phase before teleporting so
+  //    startX is never captured mid-knockback, then wait through at most one full cycle.
   const testHazard = async (hazardId, x, y, z, toastRe, maxWaitMs) => {
-    await evaluate(cdp, `window.__probe.teleport(${x}, ${y}, ${z})`);
-    await sleep(150);
-    const startPos = await evaluate(cdp, 'window.__probe.state().pos');
+    const pushDrainMs = 250;
+    await sleep(pushDrainMs);
+    let startPos = null;
+    let settledPhase = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const waitDormantDeadline = Date.now() + maxWaitMs;
+      while (Date.now() < waitDormantDeadline) {
+        const hazards = await evaluate(cdp, 'window.__probe.hazards() ?? []');
+        const entry = hazards.find((h) => h.id === hazardId);
+        if (!entry) break;
+        settledPhase = entry.phase;
+        if (entry.phase === 'dormant') break;
+        await sleep(100);
+      }
+      await evaluate(cdp, `window.__probe.teleport(${x}, ${y}, ${z})`);
+      await sleep(150);
+      const startSample = await evaluate(
+        cdp,
+        `(() => ({
+          pos: window.__probe.state().pos,
+          hazards: window.__probe.hazards() ?? []
+        }))()`
+      );
+      startPos = startSample.pos;
+      const startEntry = startSample.hazards.find((h) => h.id === hazardId);
+      if (startEntry) settledPhase = startEntry.phase;
+      if (startEntry?.phase !== 'active') break;
+    }
     const seenPhases = new Set();
     let pushedPos = startPos;
     let toastSeen = false;
@@ -3002,6 +3028,7 @@ async function scenarioSandbox(cdp) {
     const deltaX = Number((minX - startPos.x).toFixed(3));
     const result = {
       hazardId,
+      settledPhase,
       startX: Number(startPos.x.toFixed(3)),
       minX: Number(minX.toFixed(3)),
       deltaX,
@@ -3009,6 +3036,9 @@ async function scenarioSandbox(cdp) {
       seenPhases: [...seenPhases],
       toastSeen
     };
+    if (settledPhase === 'active') {
+      report.problems.push(`sandbox: ${hazardId} could not settle outside active phase before startX capture`);
+    }
     if (!seenPhases.has('active')) {
       report.problems.push(`sandbox: ${hazardId} never entered active phase (${[...seenPhases].join(', ')})`);
     }

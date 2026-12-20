@@ -54,4 +54,21 @@ describe('forge probe consistency and live sandbox coverage', () => {
     expect(sandboxBody).toContain('hazard/moving-press-c');
     expect(harnessSource).toMatch(/if \(SCENARIO === 'sandbox'\) await scenarioSandbox\(cdp\);/);
   });
+
+  it('waits for dormant phase and avoids mid-active startX capture in scenarioSandbox testHazard', () => {
+    const sandboxStart = harnessSource.indexOf('async function scenarioSandbox(');
+    const nextStart = harnessSource.indexOf('\nasync function scenario', sandboxStart + 1);
+    const sandboxBody =
+      sandboxStart >= 0
+        ? harnessSource.slice(sandboxStart, nextStart >= 0 ? nextStart : harnessSource.length)
+        : '';
+    expect(sandboxBody).toContain("entry.phase === 'dormant'");
+    expect(sandboxBody).toContain("startEntry?.phase !== 'active'");
+    expect(sandboxBody).toContain('settledPhase');
+    expect(sandboxBody).toMatch(/minPushDrainMs|pushDrainMs|250/);
+    const dormantIdx = sandboxBody.indexOf("entry.phase === 'dormant'");
+    const teleportIdx = sandboxBody.indexOf('window.__probe.teleport(${x}, ${y}, ${z})');
+    expect(dormantIdx).toBeGreaterThan(-1);
+    expect(teleportIdx).toBeGreaterThan(dormantIdx);
+  });
 });
