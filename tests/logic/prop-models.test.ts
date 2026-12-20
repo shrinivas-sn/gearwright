@@ -798,4 +798,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.42);
     expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.42);
   });
+
+  it('keeps crucible_vessel.glb centered, upright with exact CRUCIBLE_VESSEL_DEF proportions, flush bolted base, trunnions at +-0.55, and centered top cap', () => {
+    const vessel = readGlbBounds('crucible_vessel.glb');
+    const centerX = (vessel.min[0] + vessel.max[0]) / 2;
+    const centerY = (vessel.min[1] + vessel.max[1]) / 2;
+    const centerZ = (vessel.min[2] + vessel.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Upright smelting crucible vessel matching CRUCIBLE_VESSEL_DEF.halfExtents (1.10 x 1.40 x 1.10).
+    expect(vessel.size[0]).toBeCloseTo(1.1, 2);
+    expect(vessel.size[1]).toBeCloseTo(1.4, 2);
+    expect(vessel.size[2]).toBeCloseTo(1.1, 2);
+
+    // Flush bolted anchor base sits at min.y and spans exact +-0.55 on X and Z.
+    const bottomVerts = vessel.vertices.filter(([, y]) => Math.abs(y - vessel.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(12);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.54);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.54);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.54);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.54);
+
+    // Twin horizontal trunnion axle bosses reach exact +-0.55 on X.
+    const negXVerts = vessel.vertices.filter(([x, y]) => Math.abs(x - vessel.min[0]) < 1e-4 && y > -0.3 && y < 0.35);
+    const posXVerts = vessel.vertices.filter(([x, y]) => Math.abs(x - vessel.max[0]) < 1e-4 && y > -0.3 && y < 0.35);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+
+    // Centered top charging cap/rim reaches exact max.y.
+    const topVerts = vessel.vertices.filter(([, y]) => Math.abs(y - vessel.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(8);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

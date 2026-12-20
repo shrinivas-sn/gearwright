@@ -46,6 +46,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.valveManifoldMeshes = []');
     expect(body).toContain('this.driveShaftGeometry = null');
     expect(body).toContain('this.driveShaftMeshes = []');
+    expect(body).toContain('this.crucibleVesselGeometry = null');
+    expect(body).toContain('this.crucibleVesselMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {

@@ -53,6 +53,7 @@ export interface LabWorldMesh {
     | 'pressure-outlet'
     | 'valve-manifold'
     | 'drive-shaft'
+    | 'crucible-vessel'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

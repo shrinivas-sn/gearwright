@@ -671,4 +671,15 @@ describe('shipped level — PLAN T4.4', () => {
       expect(mesh.max.z - mesh.min.z).toBeCloseTo(1.0, 5);
     }
   });
+
+  it('tags both shipped crucible vessel meshes in Branch C with model crucible-vessel and exact CRUCIBLE_VESSEL_DEF bounds', () => {
+    const vesselMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'crucible-vessel');
+    expect(vesselMeshes).toHaveLength(2);
+    for (const mesh of vesselMeshes) {
+      expect(mesh.max.x - mesh.min.x).toBeCloseTo(1.1, 5);
+      expect(mesh.max.y - mesh.min.y).toBeCloseTo(1.4, 5);
+      expect(mesh.max.z - mesh.min.z).toBeCloseTo(1.1, 5);
+      expect(mesh.min.y).toBeCloseTo(0.3, 5);
+    }
+  });
 });

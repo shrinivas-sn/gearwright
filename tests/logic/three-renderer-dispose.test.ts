@@ -2303,6 +2303,94 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model crucible-vessel meshes via upgradePropModels({ crucibleVessel }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      crucibleVesselGeometry: THREE.BufferGeometry | null;
+      crucibleVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit meshes for C2 and CM-3 vessels.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-y',
+        model: 'crucible-vessel',
+        min: { x: 12.45, y: 0.3, z: 27.05 },
+        max: { x: 13.55, y: 1.7, z: 28.15 },
+        color: 0xa8b0b8
+      },
+      {
+        kind: 'cylinder-y',
+        model: 'crucible-vessel',
+        min: { x: 15.85, y: 0.3, z: 31.45 },
+        max: { x: 16.95, y: 1.7, z: 32.55 },
+        color: 0xa8b0b8
+      }
+    ]);
+    expect(internal.crucibleVesselMeshes).toHaveLength(2);
+    const vesselC2 = internal.crucibleVesselMeshes[0]!;
+    const vesselCm3 = internal.crucibleVesselMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(vesselC2.geometry, 'dispose');
+    const matC2DisposeSpy = vi.spyOn(vesselC2.material, 'dispose');
+    const matCm3DisposeSpy = vi.spyOn(vesselCm3.material, 'dispose');
+
+    expect(vesselC2.position.x).toBeCloseTo(13.0, 5);
+    expect(vesselC2.position.y).toBeCloseTo(1.0, 5);
+    expect(vesselC2.position.z).toBeCloseTo(27.6, 5);
+    expect(vesselC2.scale.x).toBeCloseTo(1.1, 5);
+    expect(vesselC2.scale.y).toBeCloseTo(1.4, 5);
+    expect(vesselC2.scale.z).toBeCloseTo(1.1, 5);
+    expect(vesselC2.material.color.getHex()).toBe(0xa8b0b8);
+    expect(vesselCm3.material.color.getHex()).toBe(0xa8b0b8);
+
+    // 2. Lazy upgrade swaps both existing vessel meshes in place.
+    const vesselGeom = new THREE.BoxGeometry(1, 1, 1);
+    const vesselDisposeSpy = vi.spyOn(vesselGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(vesselGeom);
+    const loaded = await renderer.upgradePropModels({ crucibleVessel: '/crucible_vessel.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/crucible_vessel.glb', { unitFit: true });
+    expect(internal.crucibleVesselGeometry).toBe(vesselGeom);
+    expect(vesselC2.geometry).toBe(vesselGeom);
+    expect(vesselCm3.geometry).toBe(vesselGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-y',
+        model: 'crucible-vessel',
+        min: { x: 15.85, y: 0.3, z: 31.45 },
+        max: { x: 16.95, y: 1.7, z: 32.55 },
+        color: 0x9aa2aa
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matC2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matCm3DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(vesselDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.crucibleVesselMeshes).toHaveLength(1);
+    const rebuiltVessel = internal.crucibleVesselMeshes[0]!;
+    expect(rebuiltVessel.geometry).toBe(vesselGeom);
+    expect(rebuiltVessel.material.color.getHex()).toBe(0x9aa2aa);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltVessel.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const vesselGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const vessel2DisposeSpy = vi.spyOn(vesselGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(vesselGeom2);
+    expect(await renderer.upgradePropModels({ crucibleVessel: '/crucible_vessel_v2.glb' })).toBe(1);
+    expect(rebuiltVessel.geometry).toBe(vesselGeom2);
+
+    renderer.dispose();
+    expect(internal.crucibleVesselGeometry).toBeNull();
+    expect(internal.crucibleVesselMeshes).toHaveLength(0);
+    expect(vesselDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(vessel2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

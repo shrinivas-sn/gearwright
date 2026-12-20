@@ -1,0 +1,67 @@
+# Industrial Foundry Smelting Crucible Vessel (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches CRUCIBLE_VESSEL_DEF.halfExtents (0.55 x 0.70 x 0.55 -> size 1.10 x 1.40 x 1.10) for 1:1 { unitFit: true }.
+#   - Base skirt and 4 radial anchor lugs flush at Z = -0.70, spanning exact +-0.55 on X and Y.
+#   - Twin horizontal trunnion axle bosses hit exact +-0.55 on X (matching C2/CM-3 drive train line).
+#   - Centered top charging hatch rim flush at Z = +0.70 with recessed furnace aperture bore.
+
+# 1. Stepped octagonal base pedestal ring & 4 radial anchor lugs (bottom flush at Z = -0.70)
+base_ring = cyl(r=0.47, h=0.08, segs=16) | move(0, 0, -0.66)
+lug_nx = box(0.14, 0.18, 0.08) | move(-0.48, 0, -0.66)
+lug_px = box(0.14, 0.18, 0.08) | move(0.48, 0, -0.66)
+lug_ny = box(0.18, 0.14, 0.08) | move(0, -0.48, -0.66)
+lug_py = box(0.18, 0.14, 0.08) | move(0, 0.48, -0.66)
+lug_bolts = cyl(r=0.030, h=0.044, segs=6) | radial(4, r=0.49, axis=z) | move(0, 0, -0.602)
+base_collar = cyl(r=0.42, h=0.07, segs=24) | move(0, 0, -0.595)
+
+# 2. Lower flared refractory kettle bowl
+lower_bowl = cone(r0=0.36, r1=0.445, h=0.36, segs=24) | move(0, 0, -0.39)
+
+# 3. Heavy cast-iron waist shell & twin riveted reinforcing girth bands
+drum = cyl(r=0.445, h=0.56, segs=24) | move(0, 0, 0.05)
+band_lo = cyl(r=0.478, h=0.078, segs=24) | move(0, 0, -0.14)
+band_hi = cyl(r=0.478, h=0.078, segs=24) | move(0, 0, 0.18)
+rivets_lo = cyl(r=0.019, h=0.044, segs=6) | rot(0, 90, 0) | radial(12, r=0.478, axis=z) | move(0, 0, -0.14)
+rivets_hi = cyl(r=0.019, h=0.044, segs=6) | rot(0, 90, 0) | radial(12, r=0.478, axis=z) | move(0, 0, 0.18)
+
+# 4. Four diagonal structural buttress ribs (cardinal faces clear for trunnions, spout & slag door)
+ribs = box(0.095, 0.056, 0.88) | radial(4, r=0.425, axis=z) | rot(0, 0, 45) | move(0, 0, -0.18)
+
+# 5. Twin horizontal trunnion axle bosses (+-X, exact +-0.55) with bolted bearing collars & bores
+trun_core = cyl(r=0.125, h=1.10, segs=20) | rot(0, 90, 0) | move(0, 0, 0.02)
+trun_collar_nx = cyl(r=0.165, h=0.055, segs=20) | rot(0, 90, 0) | move(-0.465, 0, 0.02)
+trun_collar_px = cyl(r=0.165, h=0.055, segs=20) | rot(0, 90, 0) | move(0.465, 0, 0.02)
+trun_bolts_nx = cyl(r=0.017, h=0.05, segs=6) | rot(0, 90, 0) | radial(6, r=0.138, axis=x) | move(-0.485, 0, 0.02)
+trun_bolts_px = cyl(r=0.017, h=0.05, segs=6) | rot(0, 90, 0) | radial(6, r=0.138, axis=x) | move(0.485, 0, 0.02)
+trun_bore_nx = cyl(r=0.062, h=0.06, segs=16) | rot(0, 90, 0) | move(-0.54, 0, 0.02)
+trun_bore_px = cyl(r=0.062, h=0.06, segs=16) | rot(0, 90, 0) | move(0.54, 0, 0.02)
+
+# 6. Front (-Y) refractory pouring spout with recessed trough channel
+spout_body = box(0.24, 0.14, 0.22) | move(0, -0.455, 0.10)
+spout_lip = box(0.20, 0.09, 0.09) | move(0, -0.495, 0.19)
+spout_cheek_l = box(0.036, 0.12, 0.17) | move(-0.102, -0.475, 0.15)
+spout_cheek_r = box(0.036, 0.12, 0.17) | move(0.102, -0.475, 0.15)
+spout_channel = box(0.13, 0.10, 0.12) | move(0, -0.52, 0.19)
+
+# 7. Rear (+Y) bolted slag-tap / inspection door with crossbar latch
+slag_frame = box(0.28, 0.09, 0.26) | move(0, 0.44, -0.02)
+slag_door = box(0.21, 0.045, 0.19) | move(0, 0.488, -0.02)
+slag_bar = box(0.30, 0.032, 0.036) | move(0, 0.512, -0.02)
+slag_bolt_l = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(-0.125, 0.518, -0.02)
+slag_bolt_r = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(0.125, 0.518, -0.02)
+
+# 8. Bolted upper lip flange & stepped conical refractory crown dome
+lip_flange = cyl(r=0.505, h=0.075, segs=24) | move(0, 0, 0.33)
+lip_bolts = cyl(r=0.020, h=0.045, segs=6) | radial(12, r=0.478, axis=z) | move(0, 0, 0.38)
+dome_lower = cone(r0=0.46, r1=0.34, h=0.14, segs=24) | move(0, 0, 0.435)
+dome_collar = cyl(r=0.36, h=0.05, segs=24) | move(0, 0, 0.515)
+
+# 9. Centered top charging hatch turret, twin lifting ears & recessed bore (exact top Z = +0.70)
+turret_neck = cyl(r=0.23, h=0.09, segs=16) | move(0, 0, 0.58)
+turret_flange = cyl(r=0.285, h=0.045, segs=16) | move(0, 0, 0.64)
+turret_bolts = cyl(r=0.017, h=0.036, segs=6) | radial(8, r=0.252, axis=z) | move(0, 0, 0.67)
+turret_cap = cyl(r=0.20, h=0.048, segs=12) | move(0, 0, 0.676)
+charge_bore = cyl(r=0.115, h=0.06, segs=16) | move(0, 0, 0.69)
+ear_l = box(0.055, 0.10, 0.11) | move(-0.30, 0, 0.56)
+ear_r = box(0.055, 0.10, 0.11) | move(0.30, 0, 0.56)
+
+crucible_vessel = base_ring | add(lug_nx) | add(lug_px) | add(lug_ny) | add(lug_py) | add(lug_bolts) | add(base_collar) | add(lower_bowl) | add(drum) | add(band_lo) | add(band_hi) | add(rivets_lo) | add(rivets_hi) | add(ribs) | add(trun_core) | add(trun_collar_nx) | add(trun_collar_px) | add(trun_bolts_nx) | add(trun_bolts_px) | add(spout_body) | add(spout_lip) | add(spout_cheek_l) | add(spout_cheek_r) | add(slag_frame) | add(slag_door) | add(slag_bar) | add(slag_bolt_l) | add(slag_bolt_r) | add(lip_flange) | add(lip_bolts) | add(dome_lower) | add(dome_collar) | add(turret_neck) | add(turret_flange) | add(turret_bolts) | add(turret_cap) | add(ear_l) | add(ear_r) | cut(trun_bore_nx) | cut(trun_bore_px) | cut(spout_channel) | cut(charge_bore) | mat("crucible_vessel", color=(0.66, 0.69, 0.72), metallic=0.58, roughness=0.44)
