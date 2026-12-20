@@ -40,6 +40,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.powerTrunkMeshes = []');
     expect(body).toContain('this.boilerVesselGeometry = null');
     expect(body).toContain('this.boilerVesselMeshes = []');
+    expect(body).toContain('this.pressureOutletGeometry = null');
+    expect(body).toContain('this.pressureOutletMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {

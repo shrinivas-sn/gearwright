@@ -708,4 +708,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps pressure_outlet.glb centered, upright with exact OUTLET_DEF proportions, flush bolted base, and top bleed cap', () => {
+    const outlet = readGlbBounds('pressure_outlet.glb');
+    const centerX = (outlet.min[0] + outlet.max[0]) / 2;
+    const centerY = (outlet.min[1] + outlet.max[1]) / 2;
+    const centerZ = (outlet.min[2] + outlet.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Upright flanged pressure gauge/outlet turret matching OUTLET_DEF.halfExtents (0.56 x 0.60 x 0.56).
+    expect(outlet.size[0]).toBeCloseTo(outlet.size[2], 3);
+    expect(outlet.size[1]).toBeGreaterThan(outlet.size[0] * 1.02);
+    expect(outlet.size[1]).toBeLessThan(outlet.size[0] * 1.15);
+
+    // Flush bolted mounting base flange at min.y (seats directly on y = 0.5 / 0.6 outlet posts).
+    const bottomVerts = outlet.vertices.filter(([, y]) => Math.abs(y - outlet.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.27);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.27);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.27);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.27);
+
+    // Centered top bleed/relief valve cap reaches max.y cleanly.
+    const topVerts = outlet.vertices.filter(([, y]) => Math.abs(y - outlet.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

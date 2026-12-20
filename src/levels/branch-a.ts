@@ -530,8 +530,8 @@ export const P3_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(P3_BOXES),
     componentMesh(p3AnchorPose('anchor/p3-boiler'), BOILER_DEF.halfExtents, P3_BOILER_COLOR, 'boiler-vessel'),
-    componentMesh(p3AnchorPose('anchor/p3-out-main'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR),
-    componentMesh(p3AnchorPose('anchor/p3-out-aux'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR),
+    componentMesh(p3AnchorPose('anchor/p3-out-main'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR, 'pressure-outlet'),
+    componentMesh(p3AnchorPose('anchor/p3-out-aux'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR, 'pressure-outlet'),
     componentMesh(p3AnchorPose('anchor/p3-manifold'), MANIFOLD_DEF.halfExtents, P3_IRON_COLOR)
   ]
 };
@@ -662,7 +662,7 @@ export const BM1_WORLD: PlacedWorld = {
     ...structureMeshes(BM1_BOXES),
     componentMesh(bm1AnchorPose('anchor/bm1-crank'), SHAFT_DEF.halfExtents, BM1_SHAFT_COLOR),
     componentMesh(bm1AnchorPose('anchor/bm1-dynamo'), BM1_DYNAMO_DEF.halfExtents, BM1_DYNAMO_COLOR),
-    componentMesh(bm1AnchorPose('anchor/bm1-gauge'), OUTLET_DEF.halfExtents, BM1_GAUGE_COLOR),
+    componentMesh(bm1AnchorPose('anchor/bm1-gauge'), OUTLET_DEF.halfExtents, BM1_GAUGE_COLOR, 'pressure-outlet'),
     componentMesh(bm1AnchorPose('anchor/bm1-boiler'), BOILER_DEF.halfExtents, BM1_BOILER_COLOR, 'boiler-vessel')
     // The staged props are deliberately *absent* here: their appearance is a function
     // of the action history (ADR-018), so the composition composes `bm1PropMeshes`

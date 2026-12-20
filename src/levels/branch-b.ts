@@ -217,7 +217,7 @@ export const B1_WORLD: PlacedWorld = {
     ...structureMeshes(B1_BOXES),
     componentMesh(b1AnchorPose('anchor/b1-boiler'), BOILER_DEF.halfExtents, THERMAL_BOILER, 'boiler-vessel'),
     componentMesh(b1AnchorPose('anchor/b1-header'), MANIFOLD_DEF.halfExtents, THERMAL_IRON),
-    componentMesh(b1AnchorPose('anchor/b1-outlet'), OUTLET_DEF.halfExtents, THERMAL_OUTLET)
+    componentMesh(b1AnchorPose('anchor/b1-outlet'), OUTLET_DEF.halfExtents, THERMAL_OUTLET, 'pressure-outlet')
   ]
 };
 
@@ -323,7 +323,7 @@ export const BM2_WORLD: PlacedWorld = {
     ...structureMeshes(BM2_BOXES),
     componentMesh(bm2AnchorPose('anchor/bm2-crank'), SHAFT_DEF.halfExtents, BM2_SHAFT_COLOR),
     componentMesh(bm2AnchorPose('anchor/bm2-flywheel'), DRIVEN_SHAFT_DEF.halfExtents, BM2_FLYWHEEL_COLOR),
-    componentMesh(bm2AnchorPose('anchor/bm2-condenser'), OUTLET_DEF.halfExtents, BM2_CONDENSER_COLOR),
+    componentMesh(bm2AnchorPose('anchor/bm2-condenser'), OUTLET_DEF.halfExtents, BM2_CONDENSER_COLOR, 'pressure-outlet'),
     componentMesh(bm2AnchorPose('anchor/bm2-boiler'), BOILER_DEF.halfExtents, BM2_BOILER_COLOR, 'boiler-vessel')
     // The staged props are deliberately absent: their appearance is a function of the
     // action history (ADR-018), composed by `bm2PropMeshes` — the same split BM-1 uses.
@@ -474,7 +474,7 @@ export const B2_WORLD: PlacedWorld = {
     componentMesh(b2AnchorPose('anchor/b2-crank'), SHAFT_DEF.halfExtents, 0xb8c2cc),
     componentMesh(b2AnchorPose('anchor/b2-governor'), GOVERNOR_DEF.halfExtents, B2_GOVERNOR_COLOR),
     componentMesh(b2AnchorPose('anchor/b2-boiler'), BOILER_DEF.halfExtents, THERMAL_BOILER, 'boiler-vessel'),
-    componentMesh(b2AnchorPose('anchor/b2-gauge'), OUTLET_DEF.halfExtents, THERMAL_OUTLET)
+    componentMesh(b2AnchorPose('anchor/b2-gauge'), OUTLET_DEF.halfExtents, THERMAL_OUTLET, 'pressure-outlet')
   ]
 };
 
@@ -566,8 +566,8 @@ export const B3_WORLD: PlacedWorld = {
     ...structureMeshes(B3_BOXES),
     componentMesh(b3AnchorPose('anchor/b3-boiler'), BOILER_DEF.halfExtents, B3_BOILER_COLOR, 'boiler-vessel'),
     componentMesh(b3AnchorPose('anchor/b3-header'), MANIFOLD_DEF.halfExtents, B3_MANIFOLD_COLOR),
-    componentMesh(b3AnchorPose('anchor/b3-out-heat'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR),
-    componentMesh(b3AnchorPose('anchor/b3-out-drain'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR)
+    componentMesh(b3AnchorPose('anchor/b3-out-heat'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR, 'pressure-outlet'),
+    componentMesh(b3AnchorPose('anchor/b3-out-drain'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR, 'pressure-outlet')
   ]
 };
 

@@ -2039,6 +2039,94 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model pressure-outlet meshes via upgradePropModels({ pressureOutlet }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      pressureOutletGeometry: THREE.BufferGeometry | null;
+      pressureOutletMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit meshes for Branch A/B box and Branch C cylinder-y outlet colours.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'pressure-outlet',
+        min: { x: -2.68, y: 0.5, z: -14.28 },
+        max: { x: -2.12, y: 1.1, z: -13.72 },
+        color: 0x5fb8a6
+      },
+      {
+        kind: 'cylinder-y',
+        model: 'pressure-outlet',
+        min: { x: 14.62, y: 0.6, z: 23.22 },
+        max: { x: 15.18, y: 1.2, z: 23.78 },
+        color: 0xd2763f
+      }
+    ]);
+    expect(internal.pressureOutletMeshes).toHaveLength(2);
+    const outletA = internal.pressureOutletMeshes[0]!;
+    const outletC = internal.pressureOutletMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(outletA.geometry, 'dispose');
+    const matADisposeSpy = vi.spyOn(outletA.material, 'dispose');
+    const matCDisposeSpy = vi.spyOn(outletC.material, 'dispose');
+
+    expect(outletA.position.x).toBeCloseTo(-2.4, 5);
+    expect(outletA.position.y).toBeCloseTo(0.8, 5);
+    expect(outletA.position.z).toBeCloseTo(-14.0, 5);
+    expect(outletA.scale.x).toBeCloseTo(0.56, 5);
+    expect(outletA.scale.y).toBeCloseTo(0.6, 5);
+    expect(outletA.scale.z).toBeCloseTo(0.56, 5);
+    expect(outletA.material.color.getHex()).toBe(0x5fb8a6);
+    expect(outletC.material.color.getHex()).toBe(0xd2763f);
+
+    // 2. Lazy upgrade swaps both existing outlet meshes in place.
+    const outletGeom = new THREE.BoxGeometry(1, 1, 1);
+    const outletDisposeSpy = vi.spyOn(outletGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(outletGeom);
+    const loaded = await renderer.upgradePropModels({ pressureOutlet: '/pressure_outlet.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/pressure_outlet.glb', { unitFit: true });
+    expect(internal.pressureOutletGeometry).toBe(outletGeom);
+    expect(outletA.geometry).toBe(outletGeom);
+    expect(outletC.geometry).toBe(outletGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-y',
+        model: 'pressure-outlet',
+        min: { x: 19.72, y: 0.6, z: 31.72 },
+        max: { x: 20.28, y: 1.2, z: 32.28 },
+        color: 0xd2a04f
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matADisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(outletDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.pressureOutletMeshes).toHaveLength(1);
+    const rebuiltOutlet = internal.pressureOutletMeshes[0]!;
+    expect(rebuiltOutlet.geometry).toBe(outletGeom);
+    expect(rebuiltOutlet.material.color.getHex()).toBe(0xd2a04f);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltOutlet.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const outletGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const outlet2DisposeSpy = vi.spyOn(outletGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(outletGeom2);
+    expect(await renderer.upgradePropModels({ pressureOutlet: '/pressure_outlet_v2.glb' })).toBe(1);
+    expect(rebuiltOutlet.geometry).toBe(outletGeom2);
+
+    renderer.dispose();
+    expect(internal.pressureOutletGeometry).toBeNull();
+    expect(internal.pressureOutletMeshes).toHaveLength(0);
+    expect(outletDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(outlet2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

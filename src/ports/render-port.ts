@@ -50,6 +50,7 @@ export interface LabWorldMesh {
   /** Optional hero prop geometry to substitute for a box mesh (presentation only). */
   readonly model?:
     | 'boiler-vessel'
+    | 'pressure-outlet'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

@@ -1,0 +1,63 @@
+# Industrial Flanged Pressure Outlet & Gauge Turret (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches OUTLET_DEF.halfExtents (0.28 x 0.30 x 0.28 -> size 0.56 x 0.60 x 0.56) for 1:1 { unitFit: true }.
+#   - Square bolted mounting base & 4 radial lugs flush at Z = -0.30 (world y = 0.5 / 0.6 post top).
+#   - Outer lugs & side port bolts hit exact +-0.28 on X and Y; top bleed valve cap hits exact Z = +0.30.
+#   - Main recessed pressure dial bezel sits at +Y -> glTF -Z (faces player approaching from south).
+
+# 1. Bolted square mounting base plate, 4 radial anchor lugs (bottom flush at Z = -0.30) & 8 hex bolts
+base_plate = box(0.46, 0.46, 0.052) | move(0, 0, -0.274)
+lug_nx = box(0.09, 0.14, 0.052) | move(-0.235, 0, -0.274)
+lug_px = box(0.09, 0.14, 0.052) | move(0.235, 0, -0.274)
+lug_ny = box(0.14, 0.09, 0.052) | move(0, -0.235, -0.274)
+lug_py = box(0.14, 0.09, 0.052) | move(0, 0.235, -0.274)
+lug_bolts = cyl(r=0.020, h=0.032, segs=6) | radial(4, r=0.236, axis=z) | move(0, 0, -0.240)
+corner_bolts = cyl(r=0.017, h=0.030, segs=6) | radial(4, r=0.258, axis=z) | rot(0, 0, 45) | move(0, 0, -0.240)
+base_collar = cyl(r=0.222, h=0.044, segs=24) | move(0, 0, -0.230)
+base_taper = cone(r0=0.214, r1=0.172, h=0.056, segs=24) | move(0, 0, -0.184)
+
+# 2. Main vertical pressure manifold drum shell
+drum = cyl(r=0.168, h=0.295, segs=24) | move(0, 0, -0.018)
+
+# 3. Twin riveted steel waist reinforcement bands
+band_lo = cyl(r=0.192, h=0.042, segs=24) | move(0, 0, -0.115)
+band_hi = cyl(r=0.192, h=0.042, segs=24) | move(0, 0, 0.095)
+rivets_lo = cyl(r=0.013, h=0.030, segs=6) | rot(0, 90, 0) | radial(8, r=0.192, axis=z) | move(0, 0, -0.115)
+rivets_hi = cyl(r=0.013, h=0.030, segs=6) | rot(0, 90, 0) | radial(8, r=0.192, axis=z) | move(0, 0, 0.095)
+
+# 4. Four diagonal stiffening ribs (leaving cardinal faces clear for ports, dial & inspection plate)
+ribs = box(0.054, 0.032, 0.275) | radial(4, r=0.170, axis=z) | rot(0, 0, 45) | move(0, 0, -0.018)
+
+# 5. Side flanged inlet/outlet manifold ports (+-X, bolt faces reach exact +-0.28)
+port_stem = cyl(r=0.062, h=0.52, segs=16) | rot(0, 90, 0) | move(0, 0, -0.012)
+port_flange_nx = cyl(r=0.098, h=0.032, segs=16) | rot(0, 90, 0) | move(-0.258, 0, -0.012)
+port_flange_px = cyl(r=0.098, h=0.032, segs=16) | rot(0, 90, 0) | move(0.258, 0, -0.012)
+port_bolts_nx = cyl(r=0.013, h=0.044, segs=6) | rot(0, 90, 0) | radial(6, r=0.076, axis=x) | move(-0.258, 0, -0.012)
+port_bolts_px = cyl(r=0.013, h=0.044, segs=6) | rot(0, 90, 0) | radial(6, r=0.076, axis=x) | move(0.258, 0, -0.012)
+
+# 6. Front (+Y -> glTF -Z) recessed pressure calibration dial bezel with spindle hub & needle
+dial_neck = cyl(r=0.104, h=0.095, segs=20) | rot(90, 0, 0) | move(0, 0.168, 0.002)
+dial_bezel = cyl(r=0.132, h=0.054, segs=24) | rot(90, 0, 0) | move(0, 0.220, 0.002)
+dial_recess = cyl(r=0.096, h=0.042, segs=24) | rot(90, 0, 0) | move(0, 0.238, 0.002)
+dial_hub = cyl(r=0.026, h=0.046, segs=12) | rot(90, 0, 0) | move(0, 0.229, 0.002)
+dial_needle = box(0.015, 0.024, 0.072) | rot(0, 34, 0) | move(0.018, 0.231, 0.028)
+dial_bolts = cyl(r=0.009, h=0.018, segs=6) | rot(90, 0, 0) | radial(8, r=0.114, axis=y) | move(0, 0.244, 0.002)
+
+# 7. Rear (-Y -> glTF +Z) bolted inspection cover plate
+rear_frame = box(0.165, 0.056, 0.165) | move(0, -0.172, -0.012)
+rear_cover = box(0.125, 0.034, 0.125) | move(0, -0.205, -0.012)
+rear_bolt_tl = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.046, -0.222, 0.034)
+rear_bolt_tr = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(0.046, -0.222, 0.034)
+rear_bolt_bl = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.046, -0.222, -0.058)
+rear_bolt_br = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(0.046, -0.222, -0.058)
+
+# 8. Upper stepped pressure dome shoulder
+top_collar = cyl(r=0.194, h=0.040, segs=24) | move(0, 0, 0.145)
+top_dome = cone(r0=0.184, r1=0.118, h=0.058, segs=24) | move(0, 0, 0.190)
+
+# 9. Top bleed / relief valve turret & cap (exact top Z = +0.30)
+bleed_hex = cyl(r=0.098, h=0.032, segs=6) | move(0, 0, 0.232)
+bleed_neck = cyl(r=0.062, h=0.048, segs=16) | move(0, 0, 0.262)
+bleed_vent = cyl(r=0.028, h=0.098, segs=12) | rot(0, 90, 0) | move(0.072, 0, 0.262)
+bleed_cap = cyl(r=0.088, h=0.030, segs=8) | move(0, 0, 0.285)
+
+pressure_outlet = base_plate | add(lug_nx) | add(lug_px) | add(lug_ny) | add(lug_py) | add(lug_bolts) | add(corner_bolts) | add(base_collar) | add(base_taper) | add(drum) | add(band_lo) | add(band_hi) | add(rivets_lo) | add(rivets_hi) | add(ribs) | add(port_stem) | add(port_flange_nx) | add(port_flange_px) | add(port_bolts_nx) | add(port_bolts_px) | add(dial_neck) | add(dial_bezel) | cut(dial_recess) | add(dial_hub) | add(dial_needle) | add(dial_bolts) | add(rear_frame) | add(rear_cover) | add(rear_bolt_tl) | add(rear_bolt_tr) | add(rear_bolt_bl) | add(rear_bolt_br) | add(top_collar) | add(top_dome) | add(bleed_hex) | add(bleed_neck) | add(bleed_vent) | add(bleed_cap) | mat("pressure_outlet", color=(0.37, 0.72, 0.65), metallic=0.45, roughness=0.48)

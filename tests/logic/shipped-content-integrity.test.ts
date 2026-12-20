@@ -639,4 +639,15 @@ describe('shipped level — PLAN T4.4', () => {
       expect(mesh.min.y).toBeCloseTo(0.5, 5);
     }
   });
+
+  it('tags all 13 shipped outlet meshes across Branches A, B, and C with model pressure-outlet and exact OUTLET_DEF bounds', () => {
+    const outletMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'pressure-outlet');
+    expect(outletMeshes).toHaveLength(13);
+    for (const mesh of outletMeshes) {
+      expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.56, 5);
+      expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.6, 5);
+      expect(mesh.max.z - mesh.min.z).toBeCloseTo(0.56, 5);
+      expect(Math.abs(mesh.min.y - 0.5) < 1e-5 || Math.abs(mesh.min.y - 0.6) < 1e-5).toBe(true);
+    }
+  });
 });
