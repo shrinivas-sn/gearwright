@@ -395,4 +395,32 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...bottomXs)).toBeLessThanOrEqual(-0.48);
     expect(Math.max(...bottomXs)).toBeGreaterThanOrEqual(0.48);
   });
+
+  it('keeps press_pillar.glb centered with tall column proportions and flush top/bottom mounting flanges', () => {
+    const pillar = readGlbBounds('press_pillar.glb');
+    const centerX = (pillar.min[0] + pillar.max[0]) / 2;
+    const centerY = (pillar.min[1] + pillar.max[1]) / 2;
+    const centerZ = (pillar.min[2] + pillar.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Tall slender gantry guide column matching BoxGeometry(0.11, 1, 0.14).
+    expect(pillar.size[1]).toBeGreaterThan(pillar.size[2] * 6);
+    expect(pillar.size[2]).toBeGreaterThan(pillar.size[0] * 1.1);
+
+    // Flush bottom and top mounting flanges spanning the full column footprint so they seat
+    // cleanly on hazard_base.glb and meet press_crown.glb without gaps.
+    const bottomVerts = pillar.vertices.filter(([, y]) => Math.abs(y - pillar.min[1]) < 1e-4);
+    const topVerts = pillar.vertices.filter(([, y]) => Math.abs(y - pillar.max[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.05);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.05);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.065);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.065);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.05);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.05);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.065);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.065);
+  });
 });

@@ -382,6 +382,7 @@ export class ThreeRenderer implements RenderPort {
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
   private pressCrownGeometry: THREE.BufferGeometry | null = null;
+  private pressPillarGeometry: THREE.BufferGeometry | null = null;
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -402,6 +403,8 @@ export class ThreeRenderer implements RenderPort {
       readonly head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       readonly plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
       readonly pressFrame: THREE.Group;
+      readonly pillarL: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      readonly pillarR: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       readonly crown: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     }
   >();
@@ -761,6 +764,7 @@ export class ThreeRenderer implements RenderPort {
     readonly pressHead?: string;
     readonly hazardBase?: string;
     readonly pressCrown?: string;
+    readonly pressPillar?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -889,6 +893,19 @@ export class ThreeRenderer implements RenderPort {
             visual.crown.geometry = g;
             visual.crown.scale.set(1.06, MOVING_PRESS_GEOMETRY.crownHeightRatio, 0.34);
             visual.crown.position.set(0, 1, 0);
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.pressPillar,
+        (g) => {
+          this.pressPillarGeometry = g;
+          for (const visual of this.hazardVisuals.values()) {
+            visual.pillarL.geometry = g;
+            visual.pillarL.scale.set(0.11, 1, 0.14);
+            visual.pillarR.geometry = g;
+            visual.pillarR.scale.set(0.11, 1, 0.14);
           }
         },
         { unitFit: true }
@@ -1108,9 +1125,21 @@ export class ThreeRenderer implements RenderPort {
         // Gantry frame for moving-press hazards: two vertical guide pillars and a top crown beam
         // so the drop press reads as industrial machinery instead of a floating block.
         const pressFrame = new THREE.Group();
-        const pillarL = new THREE.Mesh(shared.pillarGeom, shared.frameMat);
+        const pillarL = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(
+          this.pressPillarGeometry ?? shared.pillarGeom,
+          shared.frameMat
+        );
+        if (this.pressPillarGeometry !== null) {
+          pillarL.scale.set(0.11, 1, 0.14);
+        }
         pillarL.position.set(-0.46, 0.5, 0);
-        const pillarR = new THREE.Mesh(shared.pillarGeom, shared.frameMat);
+        const pillarR = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(
+          this.pressPillarGeometry ?? shared.pillarGeom,
+          shared.frameMat
+        );
+        if (this.pressPillarGeometry !== null) {
+          pillarR.scale.set(0.11, 1, 0.14);
+        }
         pillarR.position.set(0.46, 0.5, 0);
         const crown = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(
           this.pressCrownGeometry ?? shared.crownGeom,
@@ -1125,7 +1154,7 @@ export class ThreeRenderer implements RenderPort {
         group.add(base, head, plume, pressFrame);
         this.disposables.push(headMat, plumeMat);
         this.scene.add(group);
-        visual = { group, base, head, plume, pressFrame, crown };
+        visual = { group, base, head, plume, pressFrame, pillarL, pillarR, crown };
         this.hazardVisuals.set(state.id, visual);
       }
       if (!visual || shared === null) continue;
@@ -1180,6 +1209,14 @@ export class ThreeRenderer implements RenderPort {
           visual.crown.geometry = this.pressCrownGeometry;
           visual.crown.scale.set(1.06, MOVING_PRESS_GEOMETRY.crownHeightRatio, 0.34);
           visual.crown.position.set(0, 1, 0);
+        }
+        if (this.pressPillarGeometry !== null && visual.pillarL.geometry !== this.pressPillarGeometry) {
+          visual.pillarL.geometry = this.pressPillarGeometry;
+          visual.pillarL.scale.set(0.11, 1, 0.14);
+        }
+        if (this.pressPillarGeometry !== null && visual.pillarR.geometry !== this.pressPillarGeometry) {
+          visual.pillarR.geometry = this.pressPillarGeometry;
+          visual.pillarR.scale.set(0.11, 1, 0.14);
         }
         visual.head.visible = true;
         if (this.pressHeadGeometry !== null) {
@@ -1626,6 +1663,7 @@ export class ThreeRenderer implements RenderPort {
     this.pressHeadGeometry = null;
     this.hazardBaseGeometry = null;
     this.pressCrownGeometry = null;
+    this.pressPillarGeometry = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();

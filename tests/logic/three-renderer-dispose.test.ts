@@ -1212,6 +1212,95 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(crownDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades moving-press gantry guide pillars via upgradePropModels({ pressPillar }) while keeping inner faces at ±0.405', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardVisuals: Map<
+        string,
+        {
+          group: THREE.Group;
+          base: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+          pressFrame: THREE.Group;
+          pillarL: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          pillarR: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          crown: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 1
+      },
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'dormant',
+        intensity: 0
+      }
+    ]);
+
+    const steamVisual = internal.hazardVisuals.get('hazard/steam')!;
+    const pressVisual = internal.hazardVisuals.get('hazard/press')!;
+    const pillarGeom = new THREE.BoxGeometry(1, 1, 1);
+    const pillarDisposeSpy = vi.spyOn(pillarGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(pillarGeom);
+
+    const loaded = await renderer.upgradePropModels({ pressPillar: '/press_pillar.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/press_pillar.glb', { unitFit: true });
+    expect(steamVisual.pressFrame.visible).toBe(false);
+    for (const [pillar, expectedX] of [
+      [pressVisual.pillarL, -0.46],
+      [pressVisual.pillarR, 0.46]
+    ] as const) {
+      expect(pillar.geometry).toBe(pillarGeom);
+      expect(pillar.position.x).toBeCloseTo(expectedX, 6);
+      expect(pillar.position.y).toBeCloseTo(0.5, 6);
+      expect(pillar.scale.x).toBeCloseTo(0.11, 6);
+      expect(pillar.scale.y).toBeCloseTo(1, 6);
+      expect(pillar.scale.z).toBeCloseTo(0.14, 6);
+    }
+    // Inner faces must stay at ±0.405 so press_head guide shoes (±0.39) clear both pillars.
+    expect(pressVisual.pillarL.position.x + pressVisual.pillarL.scale.x / 2).toBeCloseTo(-0.405, 6);
+    expect(pressVisual.pillarR.position.x - pressVisual.pillarR.scale.x / 2).toBeCloseTo(0.405, 6);
+
+    // Newly created moving-press hazard after upgrade must also receive the upgraded pillars.
+    renderer.setHazards([
+      {
+        id: 'hazard/press-new',
+        kind: 'moving-press',
+        min: { x: 10, y: 0, z: 0 },
+        max: { x: 11.4, y: 2.6, z: 1.4 },
+        phase: 'warning',
+        intensity: 0.5
+      }
+    ]);
+    const newPressVisual = internal.hazardVisuals.get('hazard/press-new')!;
+    expect(newPressVisual.pillarL.geometry).toBe(pillarGeom);
+    expect(newPressVisual.pillarR.geometry).toBe(pillarGeom);
+    expect(newPressVisual.pillarL.scale.x).toBeCloseTo(0.11, 6);
+    expect(newPressVisual.pillarL.scale.y).toBeCloseTo(1, 6);
+    expect(newPressVisual.pillarL.scale.z).toBeCloseTo(0.14, 6);
+    expect(newPressVisual.pillarR.scale.x).toBeCloseTo(0.11, 6);
+    expect(newPressVisual.pillarR.scale.y).toBeCloseTo(1, 6);
+    expect(newPressVisual.pillarR.scale.z).toBeCloseTo(0.14, 6);
+
+    renderer.dispose();
+    expect(pillarDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
