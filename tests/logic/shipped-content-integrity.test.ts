@@ -692,4 +692,14 @@ describe('shipped level — PLAN T4.4', () => {
     expect(dynamo.max.z - dynamo.min.z).toBeCloseTo(1.0, 5);
     expect(dynamo.min.y).toBeCloseTo(0.35, 5);
   });
+
+  it('tags the shipped B2 governor mesh in Branch B with model governor and exact GOVERNOR_DEF bounds', () => {
+    const governorMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'governor');
+    expect(governorMeshes).toHaveLength(1);
+    const governor = governorMeshes[0]!;
+    expect(governor.max.x - governor.min.x).toBeCloseTo(1.0, 5);
+    expect(governor.max.y - governor.min.y).toBeCloseTo(1.2, 5);
+    expect(governor.max.z - governor.min.z).toBeCloseTo(1.0, 5);
+    expect(governor.min.y).toBeCloseTo(0.4, 5);
+  });
 });

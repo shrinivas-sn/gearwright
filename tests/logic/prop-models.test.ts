@@ -870,4 +870,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps governor.glb centered with exact GOVERNOR_DEF proportions, flush bolted base, dual X flanges at +-0.50, and centered top finial', () => {
+    const governor = readGlbBounds('governor.glb');
+    const centerX = (governor.min[0] + governor.max[0]) / 2;
+    const centerY = (governor.min[1] + governor.max[1]) / 2;
+    const centerZ = (governor.min[2] + governor.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Vertical centrifugal steam governor matching GOVERNOR_DEF.halfExtents (1.00 x 1.20 x 1.00).
+    expect(governor.size[0]).toBeCloseTo(1.0, 2);
+    expect(governor.size[1]).toBeCloseTo(1.2, 2);
+    expect(governor.size[2]).toBeCloseTo(1.0, 2);
+
+    // Flush bolted octagonal base & anchor lugs sit at min.y spanning exact +-0.50 in X and Z.
+    const bottomVerts = governor.vertices.filter(([, y]) => Math.abs(y - governor.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(16);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.48);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.48);
+
+    // West drive-in flange (-X) and east linkage flange (+X) reach exact +-0.50 at mid-height.
+    const negXVerts = governor.vertices.filter(([x, y]) => Math.abs(x - governor.min[0]) < 1e-4 && y > -0.35 && y < 0.25);
+    const posXVerts = governor.vertices.filter(([x, y]) => Math.abs(x - governor.max[0]) < 1e-4 && y > -0.35 && y < 0.25);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+
+    // Centered top governor adjustment cap/finial sits flush at max.y.
+    const topVerts = governor.vertices.filter(([, y]) => Math.abs(y - governor.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(8);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

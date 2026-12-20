@@ -2467,6 +2467,82 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model governor meshes via upgradePropModels({ governor }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      governorGeometry: THREE.BufferGeometry | null;
+      governorMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit box for B2 governor.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'governor',
+        min: { x: 5.1, y: 0.4, z: 22.5 },
+        max: { x: 6.1, y: 1.6, z: 23.5 },
+        color: 0xb08a4a
+      }
+    ]);
+    expect(internal.governorMeshes).toHaveLength(1);
+    const governorMesh = internal.governorMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(governorMesh.geometry, 'dispose');
+    const matDisposeSpy = vi.spyOn(governorMesh.material, 'dispose');
+
+    expect(governorMesh.position.x).toBeCloseTo(5.6, 5);
+    expect(governorMesh.position.y).toBeCloseTo(1.0, 5);
+    expect(governorMesh.position.z).toBeCloseTo(23.0, 5);
+    expect(governorMesh.scale.x).toBeCloseTo(1.0, 5);
+    expect(governorMesh.scale.y).toBeCloseTo(1.2, 5);
+    expect(governorMesh.scale.z).toBeCloseTo(1.0, 5);
+    expect(governorMesh.material.color.getHex()).toBe(0xb08a4a);
+
+    // 2. Lazy upgrade swaps existing governor in place.
+    const governorGeom = new THREE.BoxGeometry(1, 1, 1);
+    const governorDisposeSpy = vi.spyOn(governorGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(governorGeom);
+    const loaded = await renderer.upgradePropModels({ governor: '/governor.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/governor.glb', { unitFit: true });
+    expect(internal.governorGeometry).toBe(governorGeom);
+    expect(governorMesh.geometry).toBe(governorGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + material.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'governor',
+        min: { x: 5.1, y: 0.4, z: 22.5 },
+        max: { x: 6.1, y: 1.6, z: 23.5 },
+        color: 0xc29c5c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(governorDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.governorMeshes).toHaveLength(1);
+    const rebuiltGovernor = internal.governorMeshes[0]!;
+    expect(rebuiltGovernor.geometry).toBe(governorGeom);
+    expect(rebuiltGovernor.material.color.getHex()).toBe(0xc29c5c);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltGovernor.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const governorGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const governor2DisposeSpy = vi.spyOn(governorGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(governorGeom2);
+    expect(await renderer.upgradePropModels({ governor: '/governor_v2.glb' })).toBe(1);
+    expect(rebuiltGovernor.geometry).toBe(governorGeom2);
+
+    renderer.dispose();
+    expect(internal.governorGeometry).toBeNull();
+    expect(internal.governorMeshes).toHaveLength(0);
+    expect(governorDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(governor2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

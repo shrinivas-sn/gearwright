@@ -1,0 +1,73 @@
+# Industrial Centrifugal Steam Governor (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches GOVERNOR_DEF.halfExtents (0.50 x 0.60 x 0.50 -> size 1.00 x 1.20 x 1.00) for 1:1 { unitFit: true }.
+#   - Base pedestal & 4 radial anchor lugs flush at Z = -0.60, spanning exact +-0.50 in X and Y.
+#   - West (-X) drive-in flange and East (+X) linkage flange reach exact +-0.50.
+#   - Classic Watt centrifugal flyballs, bowed linkage arms, protective torus guard hoop & centered top finial cap flush at Z = +0.60.
+
+# 1. Stepped octagonal base pedestal & 4 radial anchor lugs (bottom flush at Z = -0.60)
+base_plate = cyl(r=0.44, h=0.08, segs=16) | move(0, 0, -0.56)
+lug_nx = box(0.14, 0.20, 0.08) | move(-0.43, 0, -0.56)
+lug_px = box(0.14, 0.20, 0.08) | move(0.43, 0, -0.56)
+lug_ny = box(0.20, 0.14, 0.08) | move(0, -0.43, -0.56)
+lug_py = box(0.20, 0.14, 0.08) | move(0, 0.43, -0.56)
+lug_bolts = cyl(r=0.026, h=0.044, segs=6) | radial(4, r=0.445, axis=z) | move(0, 0, -0.505)
+base_skirt = cone(r0=0.41, r1=0.33, h=0.14, segs=24) | move(0, 0, -0.46)
+
+# 2. Lower cast gearbox drum with twin riveted bands & diagonal buttress ribs
+gear_drum = cyl(r=0.33, h=0.34, segs=24) | move(0, 0, -0.23)
+drum_band_lo = cyl(r=0.365, h=0.055, segs=24) | move(0, 0, -0.33)
+drum_band_hi = cyl(r=0.365, h=0.055, segs=24) | move(0, 0, -0.10)
+drum_rivets_lo = cyl(r=0.017, h=0.04, segs=6) | rot(0, 90, 0) | radial(12, r=0.362, axis=z) | move(0, 0, -0.33)
+drum_rivets_hi = cyl(r=0.017, h=0.04, segs=6) | rot(0, 90, 0) | radial(12, r=0.362, axis=z) | move(0, 0, -0.10)
+drum_ribs = box(0.07, 0.05, 0.34) | radial(4, r=0.335, axis=z) | rot(0, 0, 45) | move(0, 0, -0.23)
+
+# 3. West (-X) drive-in coupling flange & East (+X) linkage flange (exact +-0.50)
+side_neck_w = cyl(r=0.115, h=0.18, segs=20) | rot(0, 90, 0) | move(-0.37, 0, -0.18)
+side_flange_w = cyl(r=0.16, h=0.048, segs=20) | rot(0, 90, 0) | move(-0.476, 0, -0.18)
+side_bolts_w = cyl(r=0.015, h=0.036, segs=6) | rot(0, 90, 0) | radial(6, r=0.132, axis=x) | move(-0.468, 0, -0.18)
+side_bore_w = cyl(r=0.06, h=0.06, segs=16) | rot(0, 90, 0) | move(-0.49, 0, -0.18)
+
+side_neck_e = cyl(r=0.115, h=0.18, segs=20) | rot(0, 90, 0) | move(0.37, 0, -0.18)
+side_flange_e = cyl(r=0.16, h=0.048, segs=20) | rot(0, 90, 0) | move(0.476, 0, -0.18)
+side_bolts_e = cyl(r=0.015, h=0.036, segs=6) | rot(0, 90, 0) | radial(6, r=0.132, axis=x) | move(0.468, 0, -0.18)
+side_bore_e = cyl(r=0.06, h=0.06, segs=16) | rot(0, 90, 0) | move(0.49, 0, -0.18)
+
+# 4. Front (+Y player-facing) calibration dial bezel & rear (-Y) riveted inspection hatch
+dial_boss = cyl(r=0.135, h=0.10, segs=20) | rot(90, 0, 0) | move(0, 0.335, -0.18)
+dial_recess = cyl(r=0.098, h=0.04, segs=20) | rot(90, 0, 0) | move(0, 0.382, -0.18)
+dial_hub = cyl(r=0.022, h=0.035, segs=10) | rot(90, 0, 0) | move(0, 0.365, -0.18)
+dial_needle = box(0.014, 0.024, 0.082) | rot(0, 32, 0) | move(0.018, 0.368, -0.155)
+dial_bolts = cyl(r=0.013, h=0.03, segs=6) | rot(90, 0, 0) | radial(6, r=0.116, axis=y) | move(0, 0.376, -0.18)
+
+rear_frame = box(0.26, 0.09, 0.22) | move(0, -0.325, -0.20)
+rear_door = box(0.19, 0.04, 0.15) | move(0, -0.37, -0.20)
+rear_bar = box(0.23, 0.028, 0.028) | move(0, -0.386, -0.20)
+
+# 5. Conical waist collar, central vertical spindle & sliding brass sleeve
+waist_cap = cone(r0=0.33, r1=0.19, h=0.10, segs=24) | move(0, 0, -0.02)
+waist_collar = cyl(r=0.21, h=0.06, segs=20) | move(0, 0, 0.04)
+spindle = cyl(r=0.062, h=0.52, segs=16) | move(0, 0, 0.26)
+slide_sleeve = cyl(r=0.105, h=0.11, segs=16) | move(0, 0, 0.12)
+sleeve_flange = cyl(r=0.135, h=0.032, segs=16) | move(0, 0, 0.12)
+
+# 6. Classic Watt centrifugal flyballs & upper/lower linkage arms (+-X)
+arm_up_w = box(0.036, 0.048, 0.27) | rot(0, 38, 0) | move(-0.162, 0, 0.325)
+arm_up_e = box(0.036, 0.048, 0.27) | rot(0, -38, 0) | move(0.162, 0, 0.325)
+arm_lo_w = box(0.028, 0.038, 0.19) | rot(0, -56, 0) | move(-0.17, 0, 0.17)
+arm_lo_e = box(0.028, 0.038, 0.19) | rot(0, 56, 0) | move(0.17, 0, 0.17)
+ball_w = sphere(r=0.108, segs=20, rings=12) | move(-0.245, 0, 0.22)
+ball_e = sphere(r=0.108, segs=20, rings=12) | move(0.245, 0, 0.22)
+
+# 7. Protective torus guard hoop & twin angled support stanchions (+-Y, leaving +-X flyballs open)
+guard_hoop = torus(R=0.37, r=0.022, segs=28, rings=10) | move(0, 0, 0.22)
+hoop_strut_f = box(0.056, 0.048, 0.36) | rot(-22, 0, 0) | move(0, 0.30, 0.06)
+hoop_strut_b = box(0.056, 0.048, 0.36) | rot(22, 0, 0) | move(0, -0.30, 0.06)
+
+# 8. Centered top crown pivot hub, hex adjustment nut & finial cap (exact top Z = +0.60)
+crown_hub = cyl(r=0.13, h=0.09, segs=20) | move(0, 0, 0.435)
+crown_ring = cyl(r=0.155, h=0.036, segs=20) | move(0, 0, 0.475)
+crown_nut = cyl(r=0.095, h=0.052, segs=6) | move(0, 0, 0.515)
+crown_neck = cyl(r=0.058, h=0.04, segs=16) | move(0, 0, 0.55)
+crown_finial = cyl(r=0.082, h=0.045, segs=16) | move(0, 0, 0.5775)
+
+governor = base_plate | add(lug_nx) | add(lug_px) | add(lug_ny) | add(lug_py) | add(lug_bolts) | add(base_skirt) | add(gear_drum) | add(drum_band_lo) | add(drum_band_hi) | add(drum_rivets_lo) | add(drum_rivets_hi) | add(drum_ribs) | add(side_neck_w) | add(side_flange_w) | add(side_bolts_w) | add(side_neck_e) | add(side_flange_e) | add(side_bolts_e) | add(dial_boss) | add(rear_frame) | add(rear_door) | add(rear_bar) | add(waist_cap) | add(waist_collar) | add(spindle) | add(slide_sleeve) | add(sleeve_flange) | add(arm_up_w) | add(arm_up_e) | add(arm_lo_w) | add(arm_lo_e) | add(ball_w) | add(ball_e) | add(guard_hoop) | add(hoop_strut_f) | add(hoop_strut_b) | add(crown_hub) | add(crown_ring) | add(crown_nut) | add(crown_neck) | add(crown_finial) | cut(side_bore_w) | cut(side_bore_e) | cut(dial_recess) | add(dial_hub) | add(dial_needle) | add(dial_bolts) | mat("governor", color=(0.69, 0.54, 0.29), metallic=0.58, roughness=0.44)

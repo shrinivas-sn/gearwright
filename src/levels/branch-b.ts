@@ -472,7 +472,7 @@ export const B2_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(B2_BOXES),
     componentMesh(b2AnchorPose('anchor/b2-crank'), SHAFT_DEF.halfExtents, 0xb8c2cc, 'drive-shaft'),
-    componentMesh(b2AnchorPose('anchor/b2-governor'), GOVERNOR_DEF.halfExtents, B2_GOVERNOR_COLOR),
+    componentMesh(b2AnchorPose('anchor/b2-governor'), GOVERNOR_DEF.halfExtents, B2_GOVERNOR_COLOR, 'governor'),
     componentMesh(b2AnchorPose('anchor/b2-boiler'), BOILER_DEF.halfExtents, THERMAL_BOILER, 'boiler-vessel'),
     componentMesh(b2AnchorPose('anchor/b2-gauge'), OUTLET_DEF.halfExtents, THERMAL_OUTLET, 'pressure-outlet')
   ]

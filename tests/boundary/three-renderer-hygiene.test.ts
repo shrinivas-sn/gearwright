@@ -50,6 +50,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.crucibleVesselMeshes = []');
     expect(body).toContain('this.bm1DynamoGeometry = null');
     expect(body).toContain('this.bm1DynamoMeshes = []');
+    expect(body).toContain('this.governorGeometry = null');
+    expect(body).toContain('this.governorMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {
