@@ -7,7 +7,7 @@
  * ever corrupting progression or softlocking a puzzle.
  */
 
-import { vec3, vec3Normalize, type Vec3 } from '../core/vec3.ts';
+import { vec3, vec3IsFinite, vec3Normalize, type Vec3 } from '../core/vec3.ts';
 import type { CapsuleSpec } from '../ports/physics-port.ts';
 import { DEFAULT_PLAYER_TUNING } from './player-controller.ts';
 
@@ -69,6 +69,17 @@ function overlapsCapsule(
   max: Vec3,
   capsule: Pick<CapsuleSpec, 'radius' | 'height'>
 ): boolean {
+  if (
+    !vec3IsFinite(pos) ||
+    !vec3IsFinite(min) ||
+    !vec3IsFinite(max) ||
+    !Number.isFinite(capsule.radius) ||
+    capsule.radius < 0 ||
+    !Number.isFinite(capsule.height) ||
+    capsule.height < 0
+  ) {
+    return false;
+  }
   if (pos.y + capsule.height < min.y || pos.y > max.y) return false;
   const closestX = Math.min(Math.max(pos.x, min.x), max.x);
   const closestZ = Math.min(Math.max(pos.z, min.z), max.z);
@@ -105,21 +116,39 @@ export class HazardSystem {
     let winningDist = Number.POSITIVE_INFINITY;
 
     for (const def of this.definitions) {
+      if (!Number.isFinite(def.cycleSeconds)) {
+        states.push({
+          id: def.id,
+          kind: def.kind,
+          label: def.label,
+          phase: 'dormant',
+          intensity: 0,
+          min: def.min,
+          max: def.max
+        });
+        continue;
+      }
+
       const cycle = Math.max(def.cycleSeconds, 0.5);
-      const activeDur = Math.min(Math.max(def.activeSeconds, 0.1), cycle * 0.8);
-      const warnDur = Math.min(Math.max(def.warningSeconds, 0.1), cycle - activeDur);
+      const rawActive = Number.isFinite(def.activeSeconds) ? def.activeSeconds : 0.1;
+      const rawWarn = Number.isFinite(def.warningSeconds) ? def.warningSeconds : 0.1;
+      const activeDur = Math.min(Math.max(rawActive, 0.1), cycle * 0.8);
+      const warnDur = Math.min(Math.max(rawWarn, 0.1), cycle - activeDur);
       const dormantDur = Math.max(0, cycle - activeDur - warnDur);
-      const t = ((this.elapsed + (def.phaseOffset ?? 0)) % cycle + cycle) % cycle;
+      const phaseOffset = Number.isFinite(def.phaseOffset) ? (def.phaseOffset ?? 0) : 0;
+      const t = (((this.elapsed + phaseOffset) % cycle) + cycle) % cycle;
 
       let phase: HazardPhase = 'dormant';
       let intensity = 0;
-      if (t >= dormantDur + warnDur) {
-        phase = 'active';
-        const p = (t - dormantDur - warnDur) / activeDur;
-        intensity = 0.65 + 0.35 * Math.sin(p * Math.PI);
-      } else if (t >= dormantDur) {
-        phase = 'warning';
-        intensity = ((t - dormantDur) / warnDur) * 0.5;
+      if (Number.isFinite(t)) {
+        if (t >= dormantDur + warnDur) {
+          phase = 'active';
+          const p = (t - dormantDur - warnDur) / activeDur;
+          intensity = 0.65 + 0.35 * Math.sin(p * Math.PI);
+        } else if (t >= dormantDur) {
+          phase = 'warning';
+          intensity = ((t - dormantDur) / warnDur) * 0.5;
+        }
       }
 
       states.push({
@@ -151,11 +180,16 @@ export class HazardSystem {
       this.cooldowns.set(winningDef.id, HIT_COOLDOWN_SECONDS);
       this.globalCooldown = GLOBAL_HIT_COOLDOWN_SECONDS;
       const dir = vec3Normalize(vec3(), winningDef.pushDirection);
+      const pushSpeed =
+        Number.isFinite(winningDef.pushSpeed) && winningDef.pushSpeed > 0
+          ? winningDef.pushSpeed
+          : 0;
       hit = {
         hazardId: winningDef.id,
         kind: winningDef.kind,
         label: winningDef.label,
-        pushVelocity: vec3(dir.x * winningDef.pushSpeed, 0, dir.z * winningDef.pushSpeed)
+        pushVelocity:
+          pushSpeed > 0 ? vec3(dir.x * pushSpeed, 0, dir.z * pushSpeed) : vec3(0, 0, 0)
       };
     }
 

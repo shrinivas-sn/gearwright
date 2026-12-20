@@ -230,4 +230,67 @@ describe('HazardSystem — steam jet & moving press cycles', () => {
     expect(invalidRadiusSystem.step(0.05, { x: 5, y: 0, z: 5 }, { radius: -1, height: 1.8 }).hit).toBeNull();
     expect(invalidRadiusSystem.step(0.05, { x: 5, y: 0, z: 5 }, { radius: Number.NaN, height: 1.8 }).hit).toBeNull();
   });
+
+  it('sanitises non-finite cycle timings, pushSpeed, and capsule/bound inputs', () => {
+    // Non-finite cycleSeconds stays safely dormant with intensity 0 and never hits.
+    for (const badCycle of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const sys = new HazardSystem([{ ...STEAM_JET, cycleSeconds: badCycle }]);
+      const res = sys.step(3.2, { x: 5, y: 0, z: 5 });
+      expect(res.states[0]?.phase).toBe('dormant');
+      expect(res.states[0]?.intensity).toBe(0);
+      expect(res.hit).toBeNull();
+    }
+
+    // Non-finite activeSeconds, warningSeconds, and phaseOffset stay finite and progress cleanly.
+    const badTimingsSys = new HazardSystem([
+      {
+        ...STEAM_JET,
+        id: 'hazard/bad-timings',
+        cycleSeconds: 4,
+        warningSeconds: Number.NaN,
+        activeSeconds: Number.NaN,
+        phaseOffset: Number.POSITIVE_INFINITY
+      }
+    ]);
+    const tDormant = badTimingsSys.step(1.0, { x: 0, y: 0, z: 0 });
+    expect(tDormant.states[0]?.phase).toBe('dormant');
+    expect(Number.isFinite(tDormant.states[0]?.intensity)).toBe(true);
+    const tActive = badTimingsSys.step(2.95, { x: 5, y: 0, z: 5 }); // elapsed = 3.95 -> active [3.9, 4.0)
+    expect(tActive.states[0]?.phase).toBe('active');
+    expect(Number.isFinite(tActive.states[0]?.intensity)).toBe(true);
+    expect(tActive.hit?.hazardId).toBe('hazard/bad-timings');
+
+    // Non-finite or negative pushSpeed yields finite zero pushVelocity.
+    for (const badSpeed of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -5]) {
+      const sys = new HazardSystem([{ ...STEAM_JET, pushSpeed: badSpeed }]);
+      sys.step(3.2, { x: 0, y: 0, z: 0 });
+      const res = sys.step(0.05, { x: 5, y: 0, z: 5 });
+      expect(res.hit).not.toBeNull();
+      expect(res.hit?.pushVelocity).toEqual({ x: 0, y: 0, z: 0 });
+    }
+
+    // NaN / Infinity / negative capsule height, non-finite radius, or non-finite pos/bounds never hit.
+    const badHeightSys = new HazardSystem([STEAM_JET]);
+    badHeightSys.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(
+      badHeightSys.step(0.05, { x: 5, y: 0, z: 5 }, { radius: 0.35, height: Number.NaN }).hit
+    ).toBeNull();
+    expect(
+      badHeightSys.step(0.05, { x: 5, y: 0, z: 5 }, { radius: 0.35, height: -1 }).hit
+    ).toBeNull();
+    expect(
+      badHeightSys.step(0.05, { x: 5, y: 0, z: 5 }, { radius: 0.35, height: Number.POSITIVE_INFINITY }).hit
+    ).toBeNull();
+    expect(
+      badHeightSys.step(0.05, { x: 5, y: 0, z: 5 }, { radius: Number.POSITIVE_INFINITY, height: 1.8 }).hit
+    ).toBeNull();
+    expect(
+      badHeightSys.step(0.05, { x: 5, y: Number.NaN, z: 5 }).hit
+    ).toBeNull();
+    const badBoundsSys = new HazardSystem([
+      { ...STEAM_JET, min: { x: Number.NaN, y: 0, z: 4 } }
+    ]);
+    badBoundsSys.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(badBoundsSys.step(0.05, { x: 5, y: 0, z: 5 }).hit).toBeNull();
+  });
 });
