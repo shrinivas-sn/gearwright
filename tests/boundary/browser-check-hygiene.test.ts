@@ -104,3 +104,47 @@ describe('browser-check harness hygiene — boot & hold checks', () => {
     expect(holdBody).toContain('yawDelta');
   });
 });
+
+describe('browser-check harness hygiene — press, crucible, bm1 & b2audit checks', () => {
+  const pressBody = sliceBetween("if (SCENARIO === 'press') {", '\n  drainConsole(cdp);');
+  const crucibleBody = sliceBetween('async function scenarioCrucible(', '\n/**');
+  const bm1Body = sliceBetween('async function scenarioBm1(', '\n/**');
+  const playBm1Body = sliceBetween('async function playBm1Sequence(', '\n/**');
+  const b2AuditBody = sliceBetween('async function scenarioB2Audit(', '\nasync function main(');
+
+  it('reuses outer grab/dock helpers, cleans up focus timer, and reports failures in press', () => {
+    expect(pressBody.length).toBeGreaterThan(0);
+    expect(pressBody).not.toContain('const grabPart = async');
+    expect(pressBody).not.toContain('const dockInto = async');
+    expect(pressBody).toContain('finally {');
+    expect(pressBody).toContain('clearInterval(window.__focusTimer)');
+    expect(pressBody).toContain('press: BM-1 assembly missing part or socket');
+    expect(pressBody).toContain('press: bm1/prime-feed was not focusable');
+    expect(pressBody).toContain('report.problems.push(');
+  });
+
+  it('verifies grab.held for C1 valves and dockPair retries/failures in scenarioCrucible', () => {
+    expect(crucibleBody.length).toBeGreaterThan(0);
+    expect(crucibleBody).toContain("grabA.held !== 'valve-c1-1'");
+    expect(crucibleBody).toContain("grabB.held !== 'valve-c1-2'");
+    expect(crucibleBody).toContain('grab.held === partId && dock.dropped !== true');
+    expect(crucibleBody).toContain('failed to grab');
+    expect(crucibleBody).toContain('was soft-detached mid-carry');
+  });
+
+  it('guards missing BM-1 fixtures in playBm1Sequence and asserts assembly and press focus in scenarioBm1', () => {
+    expect(playBm1Body.length).toBeGreaterThan(0);
+    expect(playBm1Body).toContain('assembled');
+    expect(playBm1Body).toMatch(/gear\s*===\s*undefined\s*\|\|\s*valve\s*===\s*undefined/);
+    expect(bm1Body.length).toBeGreaterThan(0);
+    expect(bm1Body).toContain('bm1.assembled !== true');
+    expect(bm1Body).toContain('NOT FOCUSABLE');
+    expect(bm1Body).toContain('report.problems.push(');
+  });
+
+  it('guards missing valve/socket and null pose in scenarioB2Audit', () => {
+    expect(b2AuditBody.length).toBeGreaterThan(0);
+    expect(b2AuditBody).toMatch(/valve\s*===\s*undefined\s*\|\|\s*socket\s*===\s*undefined/);
+    expect(b2AuditBody).toContain('pose === null || pose === undefined');
+  });
+});

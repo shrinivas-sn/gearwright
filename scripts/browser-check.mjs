@@ -1612,14 +1612,22 @@ async function pressStagedProps(cdp, props, zFrom, zTo) {
 }
 
 async function playBm1Sequence(cdp, level) {
-  const steps = { assembly: [] };
-  const gear = level.bm1Parts.find((entry) => entry.id === 'gear-bm1');
-  const valve = level.bm1Parts.find((entry) => entry.id === 'valve-bm1');
-  const drive = level.bm1Sockets.find((entry) => entry.id === 'socket-bm1-drive');
-  const line = level.bm1Sockets.find((entry) => entry.id === 'socket-bm1-line');
+  const steps = { assembly: [], assembled: false };
+  const gear = (level.bm1Parts ?? []).find((entry) => entry.id === 'gear-bm1');
+  const valve = (level.bm1Parts ?? []).find((entry) => entry.id === 'valve-bm1');
+  const drive = (level.bm1Sockets ?? []).find((entry) => entry.id === 'socket-bm1-drive');
+  const line = (level.bm1Sockets ?? []).find((entry) => entry.id === 'socket-bm1-line');
+
+  if (gear === undefined || valve === undefined || drive === undefined || line === undefined) {
+    steps.missing = true;
+    steps.presses = [];
+    steps.finalHud = null;
+    return steps;
+  }
 
   // Assembly with the same bounded retry as the branch pairs: a lost hold mid-hop is a
   // harness artefact (EC-MAN-07), not a game failure — re-grab and try again.
+  let assembled = false;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const before = report.logs.length;
     const grabGear = await grabPart(cdp, gear);
@@ -1630,8 +1638,12 @@ async function playBm1Sequence(cdp, level) {
     drainConsole(cdp);
     const fresh = report.logs.slice(before).join('\n');
     steps.assembly.push({ attempt, grabGear, dockGear, grabValve, dockValve });
-    if (/BM-1 structure complete/.test(fresh)) break;
+    if (/BM-1 structure complete/.test(fresh)) {
+      assembled = true;
+      break;
+    }
   }
+  steps.assembled = assembled;
   steps['after assembly'] = await evaluate(cdp, 'window.__probe.hud()');
 
   // Priming: the three lines in any order (the props' ids *are* the staged action
@@ -1825,7 +1837,9 @@ async function scenarioCrucible(cdp) {
     warnings: first?.warnings ?? [],
     state: first?.state ?? null
   };
-  if (dockA.dropped === true) {
+  if (grabA.held !== 'valve-c1-1') {
+    report.problems.push(`crucible: failed to grab valve-c1-1 (held=${String(grabA.held)})`);
+  } else if (dockA.dropped === true) {
     report.problems.push('crucible: the first valve was soft-detached mid-carry');
   } else if ((first?.outputs ?? []).length === 0) {
     report.problems.push('crucible: one valve did not power the tuyere');
@@ -1847,7 +1861,9 @@ async function scenarioCrucible(cdp) {
     warnings: second?.warnings ?? [],
     state: second?.state ?? null
   };
-  if (dockB.dropped === true) {
+  if (grabB.held !== 'valve-c1-2') {
+    report.problems.push(`crucible: failed to grab valve-c1-2 (held=${String(grabB.held)})`);
+  } else if (dockB.dropped === true) {
     report.problems.push('crucible: the second valve was soft-detached mid-carry');
   } else if (!(second?.warnings ?? []).includes('overpressure')) {
     report.problems.push('crucible: two open feeds did not trip the tuyere ceiling');
@@ -1891,6 +1907,8 @@ async function scenarioCrucible(cdp) {
   // 4. C2 "Quench" — the combining beat, live. A plain gear preserves the crank's clockwise
   //    sense and ONE quench feed is enough; the second feed is the same ceiling C1 just taught.
   //    The puzzle is gated on a fresh save, so this proves the machine, not the reward.
+  const pairFailed = (pair, expectedPartId) =>
+    pair?.found === false || pair?.held !== expectedPartId || pair?.dropped === true;
   const dockPair = async (label, partId, socketId, parts, sockets) => {
     const part = (parts ?? []).find((entry) => entry.id === partId);
     const socket = (sockets ?? []).find((entry) => entry.id === socketId);
@@ -1913,7 +1931,14 @@ async function scenarioCrucible(cdp) {
         dropped: dock.dropped === true,
         socket: dock.hud?.socket?.text ?? null
       };
-      if (dock.dropped !== true) break;
+      if (grab.held === partId && dock.dropped !== true) break;
+    }
+    if (attemptReport.held !== partId) {
+      report.problems.push(
+        `crucible: ${label} failed to grab ${partId} (held=${String(attemptReport.held)})`
+      );
+    } else if (attemptReport.dropped === true) {
+      report.problems.push(`crucible: ${label} was soft-detached mid-carry`);
     }
     return attemptReport;
   };
@@ -1939,7 +1964,7 @@ async function scenarioCrucible(cdp) {
   };
   const c2Rotation = outputOf(c2First, 'rotation');
   const c2Pressure = outputOf(c2First, 'pressure');
-  if (c2Pairs.some((pair) => pair?.found === false)) {
+  if (pairFailed(c2Pairs[0], 'idler-c2') || pairFailed(c2Pairs[1], 'valve-c2-1')) {
     // already reported
   } else if (
     (c2First?.state ?? null) !== 'running' ||
@@ -1964,7 +1989,7 @@ async function scenarioCrucible(cdp) {
     pressure: outputOf(c2Over, 'pressure'),
     warnings: c2Over?.warnings ?? []
   };
-  if (c2Second?.found === false) {
+  if (pairFailed(c2Second, 'valve-c2-2')) {
     // already reported
   } else if (!(c2Over?.warnings ?? []).includes('overpressure')) {
     report.problems.push('crucible: C2 did not trip its ceiling on two quench feeds');
@@ -1986,7 +2011,7 @@ async function scenarioCrucible(cdp) {
     cross: c3Pairs,
     first: { state: c3Cross?.state ?? null, outputs: c3Outputs, warnings: c3Cross?.warnings ?? [] }
   };
-  if (c3Pairs.some((pair) => pair?.found === false)) {
+  if (pairFailed(c3Pairs[0], 'valve-c3-1')) {
     // already reported
   } else if ((c3Cross?.state ?? null) !== 'running') {
     report.problems.push(`crucible: the cross-run alone did not run C3 (state ${c3Cross?.state ?? '?'})`);
@@ -2009,7 +2034,7 @@ async function scenarioCrucible(cdp) {
     outputs: c3Over?.outputs ?? [],
     warnings: c3Over?.warnings ?? []
   };
-  if (c3Stacked?.found === false) {
+  if (pairFailed(c3Stacked, 'valve-c3-2')) {
     // already reported
   } else if (!(c3Over?.warnings ?? []).includes('overpressure')) {
     report.problems.push('crucible: stacking route A on the cross-run did not trip C3\'s ceiling');
@@ -2048,7 +2073,7 @@ async function scenarioCrucible(cdp) {
     primed: /\[staged\] CM-3 primed — engage to activate/.test(cm3Logs),
     presses: cm3Presses
   };
-  if (cm3Pairs.some((pair) => pair?.found === false)) {
+  if (pairFailed(cm3Pairs[0], 'gear-cm3') || pairFailed(cm3Pairs[1], 'valve-cm3')) {
     // already reported
   } else if ((cm3Built?.outputs ?? []).length !== 2) {
     report.problems.push(
@@ -2788,8 +2813,25 @@ async function scenarioGuns(cdp) {
 async function scenarioBm1(cdp) {
   const level = await evaluate(cdp, 'window.__probe.level()');
   report.data.bm1Start = await evaluate(cdp, 'window.__probe.hud()');
-  report.data.bm1 = await playBm1Sequence(cdp, level);
+  const bm1 = await playBm1Sequence(cdp, level);
+  report.data.bm1 = bm1;
   report.data.bm1Logs = report.logs.slice(-40);
+  if (bm1.missing === true) {
+    report.problems.push('bm1: BM-1 parts or sockets missing from level probe');
+    return;
+  }
+  if (bm1.assembled !== true) {
+    report.problems.push('bm1: BM-1 structure did not complete after assembly');
+  }
+  const presses = bm1.presses ?? [];
+  if (bm1.assembled === true && presses.length === 0) {
+    report.problems.push('bm1: no staged prop presses were attempted');
+  }
+  for (const press of presses) {
+    if (press.focus === 'NOT FOCUSABLE') {
+      report.problems.push(`bm1: ${press.id} was not focusable`);
+    }
+  }
 }
 
 /**
@@ -3491,9 +3533,19 @@ async function scenarioBranch(cdp) {
 /** TEMPORARY diagnostic — see the B2 steam port's dock attempts with the live part pose. */
 async function scenarioB2Audit(cdp) {
   const level = await evaluate(cdp, 'window.__probe.level()');
-  const valve = level.b2Parts.find((entry) => entry.id === 'valve-b2');
-  const socket = level.b2Sockets.find((entry) => entry.id === 'socket-b2-steam');
+  const valve = (level.b2Parts ?? []).find((entry) => entry.id === 'valve-b2');
+  const socket = (level.b2Sockets ?? []).find((entry) => entry.id === 'socket-b2-steam');
+  if (valve === undefined || socket === undefined) {
+    report.data.b2audit = { valveFound: valve !== undefined, socketFound: socket !== undefined, rows: [] };
+    report.problems.push('b2audit: valve-b2 or socket-b2-steam missing from level probe');
+    return;
+  }
   const grab = await grabPart(cdp, valve);
+  if (grab.held !== 'valve-b2') {
+    report.data.b2audit = { grab, socket, rows: [] };
+    report.problems.push(`b2audit: failed to grab valve-b2 (held=${String(grab.held)})`);
+    return;
+  }
   const rows = [];
   for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
     for (const back of [1.5, 1.2, 1.9, 2.3]) {
@@ -3513,19 +3565,31 @@ async function scenarioB2Audit(cdp) {
           return {
             player: dev.player.snapshot().position,
             heldId: dev.manipulation.heldId,
-            part: { x: pose.center.x, y: pose.center.y, z: pose.center.z },
+            part: pose === null || pose === undefined ? null : { x: pose.center.x, y: pose.center.y, z: pose.center.z },
             previewSocketId: dev.manipulation.previewSocketId,
             socketText: window.__probe.hud().socket?.text ?? null
           };
         })()`
       );
-      const dist = Math.hypot(
-        sample.part.x - socket.center.x,
-        sample.part.y - socket.center.y,
-        sample.part.z - socket.center.z
-      );
-      rows.push({ dir: `${dx},${dz}`, back, px, pz, dist: Number(dist.toFixed(3)), ...sample });
-      log(`  b2audit dir ${dx},${dz} back ${back}: ${sample.socketText} | part ${sample.part.x.toFixed(2)},${sample.part.y.toFixed(2)},${sample.part.z.toFixed(2)} | d=${dist.toFixed(2)}`);
+      const dist = sample.part === null
+        ? null
+        : Math.hypot(
+            sample.part.x - socket.center.x,
+            sample.part.y - socket.center.y,
+            sample.part.z - socket.center.z
+          );
+      rows.push({
+        dir: `${dx},${dz}`,
+        back,
+        px,
+        pz,
+        dist: dist === null ? null : Number(dist.toFixed(3)),
+        ...sample
+      });
+      const partLabel = sample.part === null
+        ? 'no pose'
+        : `${sample.part.x.toFixed(2)},${sample.part.y.toFixed(2)},${sample.part.z.toFixed(2)}`;
+      log(`  b2audit dir ${dx},${dz} back ${back}: ${sample.socketText} | part ${partLabel} | d=${dist === null ? 'n/a' : dist.toFixed(2)}`);
       if (sample.heldId === null) break;
     }
   }
@@ -3905,51 +3969,45 @@ async function main() {
     // KeyE press AND a trusted click on one priming prop.
     const assemble = async () => {
       const level = await evaluate(cdp, 'window.__probe.level()');
-      const grabPart = async (part) => {
-        const found = await focusTarget(cdp, part.id, boxOf(part));
-        if (found === null) return false;
-        await tapKey(cdp, 'KeyE');
-        await sleep(600);
-        const hud = await evaluate(cdp, 'window.__probe.hud()');
-        return /carrying|held/i.test(hud.held?.text ?? '') || (hud.held?.text ?? '') === part.id;
-      };
-      const dockInto = async (socket) => {
-        const back = 1.5;
-        const px = socket.center.x;
-        const pz = socket.center.z + back;
-        const yaw = Math.atan2(-(socket.center.x - px), -(socket.center.z - pz));
-        await evaluate(
-          cdp,
-          `(async () => {
-            await window.__probe.hopTo(${px}, ${pz}, ${yaw});
-            await window.__probe.pitchHome();
-            await window.__probe.pitchTo(0.0);
-            await window.__probe.aimYaw(${yaw});
-            const dev = window.__gearwrightDev;
-            window.__probe.hopTrace.push({ hop: 'aim', held: dev.manipulation.heldId ?? null });
-            return true;
-          })()`
-        );
-        await sleep(500);
-        for (let i = 0; i < 3; i += 1) {
-          await clickAt(cdp, 800, 450);
-          await sleep(400);
-          const hud = await evaluate(cdp, 'window.__probe.hud()');
-          if (!/compatible|confirm to dock|seat it square/i.test(hud.socket?.text ?? '')) return true;
-        }
+      const gear = (level.bm1Parts ?? []).find((entry) => entry.id === 'gear-bm1');
+      const valve = (level.bm1Parts ?? []).find((entry) => entry.id === 'valve-bm1');
+      const drive = (level.bm1Sockets ?? []).find((entry) => entry.id === 'socket-bm1-drive');
+      const line = (level.bm1Sockets ?? []).find((entry) => entry.id === 'socket-bm1-line');
+      if (gear === undefined || valve === undefined || drive === undefined || line === undefined) {
+        report.data.pressSetup = { missing: true };
+        report.problems.push('press: BM-1 assembly missing part or socket');
         return false;
-      };
-      const gear = level.bm1Parts.find((entry) => entry.id === 'gear-bm1');
-      const valve = level.bm1Parts.find((entry) => entry.id === 'valve-bm1');
-      const drive = level.bm1Sockets.find((entry) => entry.id === 'socket-bm1-drive');
-      const line = level.bm1Sockets.find((entry) => entry.id === 'socket-bm1-line');
-      report.data.pressSetup = {
-        grabGear: await grabPart(gear),
-        dockGear: await dockInto(drive),
-        grabValve: await grabPart(valve),
-        dockValve: await dockInto(line)
-      };
+      }
+      const before = report.logs.length;
+      const grabGear = await grabPart(cdp, gear);
+      const dockGear = grabGear.held === 'gear-bm1' ? await dockInto(cdp, drive, gear) : { dropped: true, hud: null };
+      const grabValve = await grabPart(cdp, valve);
+      const dockValve = grabValve.held === 'valve-bm1' ? await dockInto(cdp, line, valve) : { dropped: true, hud: null };
+      await sleep(900);
       drainConsole(cdp);
+      const fresh = report.logs.slice(before).join('\n');
+      const assembled = /BM-1 structure complete/.test(fresh);
+      report.data.pressSetup = {
+        grabGear: grabGear.held === 'gear-bm1',
+        dockGear: dockGear.dropped !== true,
+        grabValve: grabValve.held === 'valve-bm1',
+        dockValve: dockValve.dropped !== true,
+        assembled
+      };
+      if (grabGear.held !== 'gear-bm1') {
+        report.problems.push(`press: failed to grab gear-bm1 (held=${String(grabGear.held)})`);
+      } else if (dockGear.dropped === true) {
+        report.problems.push('press: gear-bm1 was soft-detached mid-carry');
+      }
+      if (grabValve.held !== 'valve-bm1') {
+        report.problems.push(`press: failed to grab valve-bm1 (held=${String(grabValve.held)})`);
+      } else if (dockValve.dropped === true) {
+        report.problems.push('press: valve-bm1 was soft-detached mid-carry');
+      }
+      if (!assembled) {
+        report.problems.push('press: BM-1 structure did not complete before press observation');
+      }
+      return assembled;
     };
     await assemble();
 
@@ -3958,12 +4016,16 @@ async function main() {
       const found = await focusTarget(cdp, feed.id, feed.box, 3.4);
       if (found === null) {
         report.data[label] = { focus: 'NOT FOCUSABLE' };
+        report.problems.push(`press: bm1/prime-feed was not focusable (${label})`);
         return;
       }
       await sleep(600);
       await evaluate(cdp, 'window.__focusLog = []; window.__focusTimer = setInterval(() => { const f = window.__gearwrightDev.interaction.focus; window.__focusLog.push(f ? f.id : null); }, 10)');
-      await act();
-      await evaluate(cdp, 'clearInterval(window.__focusTimer)');
+      try {
+        await act();
+      } finally {
+        await evaluate(cdp, 'clearInterval(window.__focusTimer)').catch(() => {});
+      }
       const timeline = await evaluate(cdp, 'window.__focusLog');
       const held = timeline.filter((entry) => entry === feed.id).length;
       report.data[label] = {
@@ -3973,6 +4035,9 @@ async function main() {
         nullSamples: timeline.filter((entry) => entry === null).length,
         otherSamples: timeline.filter((entry) => entry !== null && entry !== feed.id).length
       };
+      if (timeline.length === 0 || held === 0) {
+        report.problems.push(`press: ${feed.id} lost focus throughout ${label}`);
+      }
       drainConsole(cdp);
     };
 
