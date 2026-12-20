@@ -125,7 +125,9 @@ export interface MachineChanged {
 const QUANTUM = 1e-3;
 
 export function quantise(value: number): number {
-  return Number.isFinite(value) ? Math.round(value / QUANTUM) * QUANTUM : 0;
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.round(value / QUANTUM) * QUANTUM;
+  return rounded === 0 ? 0 : rounded;
 }
 
 /** Namespaced node id, so a component and a socket can share a name safely. */
@@ -176,13 +178,21 @@ interface ContentIndex {
 
 function buildIndex(content: MachineContent): ContentIndex {
   const sockets = new Map<string, SocketInstance>();
-  for (const socket of content.sockets) sockets.set(socket.id, socket);
+  for (const socket of content.sockets) {
+    if (!sockets.has(socket.id)) sockets.set(socket.id, socket);
+  }
   const socketDefinitions = new Map<string, SocketDefinition>();
-  for (const definition of content.socketDefinitions) socketDefinitions.set(definition.id, definition);
+  for (const definition of content.socketDefinitions) {
+    if (!socketDefinitions.has(definition.id)) socketDefinitions.set(definition.id, definition);
+  }
+  const machinesById = new Map<string, MachineDefinition>();
+  for (const machine of content.machines) {
+    if (!machinesById.has(machine.id)) machinesById.set(machine.id, machine);
+  }
   return {
     sockets,
     socketDefinitions,
-    machines: [...content.machines].sort((a, b) => compareId(a.id, b.id))
+    machines: [...machinesById.values()].sort((a, b) => compareId(a.id, b.id))
   };
 }
 

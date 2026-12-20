@@ -122,4 +122,33 @@ describe('RangeSystem — shooting range hit tracking & flash decay', () => {
     const decayed = range.step(0.125, []);
     expect(decayed.states[0]?.hitFlash).toBeCloseTo(1 - 0.125 * 3.2, 5);
   });
+
+  it('deduplicates duplicate target ids keeping the first definition', () => {
+    const duplicateTargets: ReadonlyArray<RangeTargetDefinition> = [
+      TEST_TARGETS[0]!,
+      {
+        ...TEST_TARGETS[0]!,
+        label: 'Shadowed Duplicate Target'
+      },
+      TEST_TARGETS[1]!
+    ];
+
+    const range = new RangeSystem(duplicateTargets);
+    const hitStep = range.step(0.016, [makeImpact('target', 'target/west')]);
+
+    expect(hitStep.states).toHaveLength(2);
+    expect(hitStep.states.map((s) => s.id)).toEqual(['target/west', 'target/east']);
+    expect(hitStep.states[0]).toMatchObject({
+      id: 'target/west',
+      label: 'Range Target 1',
+      hitCount: 1,
+      hitFlash: 1
+    });
+    expect(hitStep.hits[0]).toMatchObject({
+      targetId: 'target/west',
+      label: 'Range Target 1',
+      hitCount: 1,
+      totalHits: 1
+    });
+  });
 });

@@ -46,11 +46,13 @@ export class RangeSystem {
   private totalHits = 0;
 
   constructor(definitions: ReadonlyArray<RangeTargetDefinition>) {
-    this.entries = definitions.map((def) => {
+    this.entries = [];
+    for (const def of definitions) {
+      if (this.byId.has(def.id)) continue;
       const entry: MutableTargetEntry = { def, hitFlash: 0, hitCount: 0 };
       this.byId.set(def.id, entry);
-      return entry;
-    });
+      this.entries.push(entry);
+    }
   }
 
   step(dt: number, impacts: ReadonlyArray<WeaponImpact>): RangeStepResult {

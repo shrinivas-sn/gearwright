@@ -4,7 +4,7 @@ import { CRATE_DEF, SHAFT_DEF } from '../../src/data/components.ts';
 import { MACHINE_DEFINITIONS } from '../../src/data/machines.ts';
 import { SOCKET_DEFINITIONS } from '../../src/data/sockets.ts';
 import { ComponentRegistry, type MachineContent } from '../../src/game-state/component-registry.ts';
-import { MachineGraph } from '../../src/game-state/machine-graph.ts';
+import { MachineGraph, quantise } from '../../src/game-state/machine-graph.ts';
 import { LAB_SOCKETS } from '../../src/levels/lab-world.ts';
 import { P1_MESH_MACHINE } from '../../src/data/machines.ts';
 import { MESH_SOCKET_DEF } from '../../src/data/sockets.ts';
@@ -420,5 +420,54 @@ describe('MachineGraph — a shared bridge transmits once (17/12/2026)', () => {
         edge.to === 'component:valve-c3-3'
     );
     expect(inflows).toHaveLength(1);
+  });
+});
+
+describe('MachineGraph — duplicate content ids & quantise sign', () => {
+  it('normalises -0 and non-finite values to +0 in quantise()', () => {
+    expect(Object.is(quantise(-0.0001), 0)).toBe(true);
+    expect(Object.is(quantise(-0), 0)).toBe(true);
+    expect(Object.is(quantise(Number.NaN), 0)).toBe(true);
+    expect(Object.is(quantise(Number.POSITIVE_INFINITY), 0)).toBe(true);
+    expect(Object.is(quantise(Number.NEGATIVE_INFINITY), 0)).toBe(true);
+    expect(quantise(1.2344)).toBe(1.234);
+  });
+
+  it('keeps the first entry when sockets, socketDefinitions, or machines duplicate an id', () => {
+    const content = p1Content();
+    const firstSocket = content.sockets[0]!;
+    const firstSocketDef = content.socketDefinitions[0]!;
+    const firstMachine = content.machines[0]!;
+
+    const graph = new MachineGraph();
+    graph.configure({
+      registry: content.registry,
+      sockets: [
+        firstSocket,
+        { ...firstSocket, defId: 'def/shadowed-socket' },
+        ...content.sockets.slice(1)
+      ],
+      socketDefinitions: [
+        firstSocketDef,
+        { ...firstSocketDef, machineId: 'shadowed-machine' },
+        ...content.socketDefinitions.slice(1)
+      ],
+      machines: [
+        firstMachine,
+        { ...firstMachine, outputs: [], maxOutput: 999 },
+        ...content.machines.slice(1)
+      ]
+    });
+    graph.reset([
+      { componentId: 'shaft-a', socketId: 'socket-shaft-a' },
+      { componentId: 'shaft-b', socketId: 'socket-shaft-b' },
+      { componentId: 'gear-a', socketId: 'socket-mesh' }
+    ]);
+
+    const changed = graph.recomputeIfDirty();
+    expect(graph.derived.machines.filter((m) => m.machineId === firstMachine.id)).toHaveLength(1);
+    expect(changed?.machines.filter((m) => m.machineId === firstMachine.id)).toHaveLength(1);
+    expect(graph.machineState(firstMachine.id)?.outputs.length).toBeGreaterThan(0);
+    expect(graph.machineState('shadowed-machine')).toBeNull();
   });
 });
