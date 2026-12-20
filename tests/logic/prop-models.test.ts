@@ -350,4 +350,28 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(heightToWidth).toBeGreaterThan(0.25);
     expect(heightToWidth).toBeLessThan(0.55);
   });
+
+  it('keeps hazard_base.glb seated at min.y = 0, symmetric in XZ, with a flush central anvil deck', () => {
+    const base = readGlbBounds('hazard_base.glb');
+    const centerX = (base.min[0] + base.max[0]) / 2;
+    const centerZ = (base.min[2] + base.max[2]) / 2;
+    expect(base.min[1]).toBeCloseTo(0, 3);
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    expect(base.size[0]).toBeCloseTo(base.size[2], 3);
+    const heightToWidth = base.size[1] / base.size[0];
+    expect(heightToWidth).toBeGreaterThan(0.06);
+    expect(heightToWidth).toBeLessThan(0.12);
+
+    // Central mounting pad where steam_nozzle and press_head seat must form a flat top plane
+    // reaching max.y across the entire mounting footprint.
+    const topVerts = base.vertices.filter(([, y]) => Math.abs(y - base.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect(Math.min(...topXs)).toBeLessThanOrEqual(-0.35);
+    expect(Math.max(...topXs)).toBeGreaterThanOrEqual(0.35);
+    expect(Math.min(...topZs)).toBeLessThanOrEqual(-0.35);
+    expect(Math.max(...topZs)).toBeGreaterThanOrEqual(0.35);
+  });
 });

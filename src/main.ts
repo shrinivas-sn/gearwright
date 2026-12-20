@@ -2009,7 +2009,8 @@ function boot(): void {
     regulator: new URL('../assets/models/regulator_core.glb', import.meta.url).href,
     target: new URL('../assets/models/target.glb', import.meta.url).href,
     steamNozzle: new URL('../assets/models/steam_nozzle.glb', import.meta.url).href,
-    pressHead: new URL('../assets/models/press_head.glb', import.meta.url).href
+    pressHead: new URL('../assets/models/press_head.glb', import.meta.url).href,
+    hazardBase: new URL('../assets/models/hazard_base.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

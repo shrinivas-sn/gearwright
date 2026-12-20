@@ -380,6 +380,7 @@ export class ThreeRenderer implements RenderPort {
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
+  private hazardBaseGeometry: THREE.BufferGeometry | null = null;
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -396,6 +397,7 @@ export class ThreeRenderer implements RenderPort {
     string,
     {
       readonly group: THREE.Group;
+      readonly base: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       readonly head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       readonly plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
       readonly pressFrame: THREE.Group;
@@ -755,6 +757,7 @@ export class ThreeRenderer implements RenderPort {
     readonly target?: string;
     readonly steamNozzle?: string;
     readonly pressHead?: string;
+    readonly hazardBase?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -859,6 +862,18 @@ export class ThreeRenderer implements RenderPort {
               visual.head.geometry = g;
               visual.head.scale.set(0.78, headH, 0.7225);
             }
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.hazardBase,
+        (g) => {
+          this.hazardBaseGeometry = g;
+          for (const visual of this.hazardVisuals.values()) {
+            visual.base.geometry = g;
+            visual.base.scale.set(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
+            visual.base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
           }
         },
         { unitFit: true }
@@ -1058,7 +1073,13 @@ export class ThreeRenderer implements RenderPort {
       let visual = this.hazardVisuals.get(state.id);
       if (!visual && shared !== null) {
         const group = new THREE.Group();
-        const base = new THREE.Mesh(shared.baseGeom, shared.baseMat);
+        const base = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(
+          this.hazardBaseGeometry ?? shared.baseGeom,
+          shared.baseMat
+        );
+        if (this.hazardBaseGeometry !== null) {
+          base.scale.set(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
+        }
         base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
         const headMat = new THREE.MeshStandardMaterial({ color: 0x8a4836, roughness: 0.45, metalness: 0.65 });
         const head = new THREE.Mesh(shared.headGeom, headMat);
@@ -1083,7 +1104,7 @@ export class ThreeRenderer implements RenderPort {
         group.add(base, head, plume, pressFrame);
         this.disposables.push(headMat, plumeMat);
         this.scene.add(group);
-        visual = { group, head, plume, pressFrame };
+        visual = { group, base, head, plume, pressFrame };
         this.hazardVisuals.set(state.id, visual);
       }
       if (!visual || shared === null) continue;
@@ -1097,6 +1118,11 @@ export class ThreeRenderer implements RenderPort {
       visual.group.position.set(cx, state.min.y, cz);
       visual.group.scale.set(sx, 1, sz);
       visual.group.visible = true;
+      if (this.hazardBaseGeometry !== null && visual.base.geometry !== this.hazardBaseGeometry) {
+        visual.base.geometry = this.hazardBaseGeometry;
+        visual.base.scale.set(1, MOVING_PRESS_GEOMETRY.baseHeight, 1);
+        visual.base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
+      }
 
       if (state.kind === 'steam-jet') {
         visual.pressFrame.visible = false;
@@ -1572,6 +1598,7 @@ export class ThreeRenderer implements RenderPort {
     this.hazardShared = null;
     this.steamNozzleGeometry = null;
     this.pressHeadGeometry = null;
+    this.hazardBaseGeometry = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();

@@ -1065,6 +1065,78 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
   });
 
+  it('upgrades both steam-jet and moving-press base plates via upgradePropModels({ hazardBase }) with flush 0..0.08 seating', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardVisuals: Map<
+        string,
+        {
+          group: THREE.Group;
+          base: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+          pressFrame: THREE.Group;
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 1
+      },
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'active',
+        intensity: 1
+      }
+    ]);
+
+    const steamVisual = internal.hazardVisuals.get('hazard/steam')!;
+    const pressVisual = internal.hazardVisuals.get('hazard/press')!;
+    const baseGeom = new THREE.BoxGeometry(1, 1, 1);
+    const baseDisposeSpy = vi.spyOn(baseGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(baseGeom);
+
+    const loaded = await renderer.upgradePropModels({ hazardBase: '/hazard_base.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/hazard_base.glb', { unitFit: true });
+    expect(steamVisual.base.geometry).toBe(baseGeom);
+    expect(pressVisual.base.geometry).toBe(baseGeom);
+    expect(steamVisual.base.scale.y).toBeCloseTo(0.08, 6);
+    expect(steamVisual.base.position.y).toBeCloseTo(0.04, 6);
+    expect(pressVisual.base.scale.y).toBeCloseTo(0.08, 6);
+    expect(pressVisual.base.position.y).toBeCloseTo(0.04, 6);
+
+    // Newly created hazard after upgrade must also receive the upgraded base plate.
+    renderer.setHazards([
+      {
+        id: 'hazard/press-new',
+        kind: 'moving-press',
+        min: { x: 10, y: 0, z: 0 },
+        max: { x: 11.4, y: 2.6, z: 1.4 },
+        phase: 'dormant',
+        intensity: 0
+      }
+    ]);
+    const newPressVisual = internal.hazardVisuals.get('hazard/press-new')!;
+    expect(newPressVisual.base.geometry).toBe(baseGeom);
+    expect(newPressVisual.base.scale.y).toBeCloseTo(0.08, 6);
+    expect(newPressVisual.base.position.y).toBeCloseTo(0.04, 6);
+
+    renderer.dispose();
+    expect(baseDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
