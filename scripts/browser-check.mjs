@@ -1253,6 +1253,9 @@ async function scenarioBoot(cdp) {
   const stats = await evaluate(cdp, 'window.__probe.stats()');
   const bootStatus = await evaluate(cdp, 'document.getElementById("boot-status") === null');
   report.data.boot = { state, hud, bootStatus, overlay: stats.overlay };
+  if (bootStatus !== true) {
+    report.problems.push('boot: #boot-status element remained in the DOM after boot');
+  }
   drainConsole(cdp);
 
   // Weapon HUD layout (19/10/2026). The weapons pass shipped this markup with no CSS at all,
@@ -1366,6 +1369,18 @@ async function scenarioBoot(cdp) {
   const after = await evaluate(cdp, 'window.__probe.state()');
   const overlay = await evaluate(cdp, 'window.__probe.stats()');
   report.data.soak = { after, overlay };
+  if (
+    !after?.pos ||
+    !Number.isFinite(after.pos.x) ||
+    !Number.isFinite(after.pos.y) ||
+    !Number.isFinite(after.pos.z) ||
+    !Number.isFinite(after.yaw) ||
+    !Number.isFinite(after.facingYaw)
+  ) {
+    report.problems.push(
+      `boot: soak produced non-finite player state (${JSON.stringify({ pos: after?.pos ?? null, yaw: after?.yaw ?? null, facingYaw: after?.facingYaw ?? null })})`
+    );
+  }
   drainConsole(cdp);
 
   // Pause / resume lifecycle (Escape with an empty hand pauses) + the PLAN T1.2 overlay.
@@ -1388,6 +1403,24 @@ async function scenarioBoot(cdp) {
     resumedState: resumed.lifecycle,
     resumedFrames: resumed.loop?.frames
   };
+  if (paused.lifecycle !== 'paused') {
+    report.problems.push(`boot: Escape did not pause (lifecycle=${String(paused.lifecycle)})`);
+  }
+  if (overlayShown !== true) {
+    report.problems.push('boot: pause overlay (.gw-pause) did not appear');
+  }
+  if (resumedByClick.lifecycle !== 'running') {
+    report.problems.push(`boot: click did not resume from pause (lifecycle=${String(resumedByClick.lifecycle)})`);
+  }
+  if (resumed.lifecycle !== 'running') {
+    report.problems.push(`boot: second Escape did not resume (lifecycle=${String(resumed.lifecycle)})`);
+  }
+  const pausedFrames = Number.isFinite(paused.loop?.frames) ? paused.loop.frames : 0;
+  if (!(Number.isFinite(resumed.loop?.frames) && resumed.loop.frames > pausedFrames)) {
+    report.problems.push(
+      `boot: loop frames did not advance after resume (paused=${String(paused.loop?.frames)}, resumed=${String(resumed.loop?.frames)})`
+    );
+  }
   drainConsole(cdp);
 }
 
@@ -3765,74 +3798,94 @@ async function main() {
     report.data.holdBody = await waitForPlayerBody(cdp);
     const level = await evaluate(cdp, 'window.__probe.level()');
     const gear = level.p1Parts.find((entry) => entry.id === 'gear-a');
-    const found = await focusTarget(cdp, 'gear-a', boxOf(gear));
-    report.data.hold = { focused: found !== null };
-    if (found !== null) {
-      await keyDown(cdp, 'KeyE');
-      await sleep(160);
-      await keyUp(cdp, 'KeyE');
-      await sleep(400);
-      report.data.hold.after = await evaluate(
-        cdp,
-        '({ state: window.__gearwrightDev.manipulation.state, held: window.__gearwrightDev.manipulation.heldId, yaw: window.__gearwrightDev.manipulation.currentPose.yaw })'
-      );
-      // Hands toward the held part. Since the 19/10 carry pass the hold distance is derived from
-      // the part's own size (near face at the hands) and the body is handed that *face*, not the
-      // part's centre, so this gate now checks contact as well as shape: each hand must be
-      // extended along the chest → part line (dot > 0.9), out from the body (> 0.4 m), and within
-      // a hand's width of the point it grips. Body-agnostic on purpose: the imported humanoid
-      // solves its own two-bone IK onto the same target, so one assertion covers both
-      // (`grip.body` records which one was measured).
-      await sleep(700);
-      const grip = await evaluate(cdp, 'window.__probe.character()');
-      report.data.hold.grip = grip;
-      if (grip === null) {
-        report.problems.push('hold: the render port exposes no player body (characterFacts absent)');
-      } else if (report.data.hold.after?.held !== 'gear-a') {
-        report.problems.push(`hold: expected gear-a held, got ${report.data.hold.after?.held ?? 'nothing'}`);
-      } else if (grip.holding !== true || grip.hold === null || grip.hold === undefined) {
-        report.problems.push('hold: the body reports no grip target while gear-a is held');
-      } else if (grip.handL === undefined || grip.handR === undefined) {
-        report.problems.push('hold: the body reports no hand positions');
+    if (gear === undefined || gear === null) {
+      report.data.hold = { focused: false, foundPart: false };
+      report.problems.push('hold: gear-a not found in level.p1Parts');
+    } else {
+      const found = await focusTarget(cdp, 'gear-a', boxOf(gear));
+      report.data.hold = { focused: found !== null };
+      if (found === null) {
+        report.problems.push('hold: gear-a was not focusable');
       } else {
-        // Alignment and extension, both yaw-independent: each hand must lie along the chest →
-        // grip direction (dot > 0.9) and stand out from the body (> 0.4 m, not hanging at the
-        // sides). `surface` adds the proximity the carry could not deliver before the 19/10 pass.
-        const chest = { x: grip.x, y: grip.y + 1.45, z: grip.z };
-        const toPart = { x: grip.hold.x - chest.x, y: grip.hold.y - chest.y, z: grip.hold.z - chest.z };
-        const partLen = Math.hypot(toPart.x, toPart.y, toPart.z);
-        const check = (hand) => {
-          const toHand = { x: hand.x - chest.x, y: hand.y - chest.y, z: hand.z - chest.z };
-          const handLen = Math.hypot(toHand.x, toHand.y, toHand.z);
-          const dot =
-            partLen > 1e-6 && handLen > 1e-6
-              ? (toHand.x * toPart.x + toHand.y * toPart.y + toHand.z * toPart.z) / (handLen * partLen)
-              : -1;
-          return { handLen, dot };
-        };
-        const left = check(grip.handL);
-        const right = check(grip.handR);
-        // How far each hand sits from the grip point the body was handed. `splitGrip` puts the
-        // hands 0.17 m either side of it, so a hand that is touching the part measures ~0.17 m;
-        // anything over 0.25 m means the arm could not close on the part it is carrying.
-        const surface = (hand) =>
-          Math.hypot(hand.x - grip.hold.x, hand.y - grip.hold.y, hand.z - grip.hold.z);
-        const onSurface = { left: Number(surface(grip.handL).toFixed(3)), right: Number(surface(grip.handR).toFixed(3)) };
-        report.data.hold.reach = {
-          body: grip.body ?? 'unknown',
-          left: { dot: Number(left.dot.toFixed(3)), length: Number(left.handLen.toFixed(3)) },
-          right: { dot: Number(right.dot.toFixed(3)), length: Number(right.handLen.toFixed(3)) },
-          surface: onSurface
-        };
-        if (!(left.dot > 0.9 && right.dot > 0.9 && left.handLen > 0.4 && right.handLen > 0.4)) {
-          report.problems.push(
-            `hold: hands (${grip.body ?? 'unknown'} body) not extended toward the held part (left dot ${left.dot.toFixed(2)} @ ${left.handLen.toFixed(2)} m, right dot ${right.dot.toFixed(2)} @ ${right.handLen.toFixed(2)} m)`
-          );
+        await keyDown(cdp, 'KeyE');
+        await sleep(160);
+        await keyUp(cdp, 'KeyE');
+        await sleep(400);
+        report.data.hold.after = await evaluate(
+          cdp,
+          '({ state: window.__gearwrightDev.manipulation.state, held: window.__gearwrightDev.manipulation.heldId, yaw: window.__gearwrightDev.manipulation.currentPose.yaw, preGrabYaw: window.__gearwrightDev.manipulation.preGrab.yaw })'
+        );
+        const afterHold = report.data.hold.after;
+        if (afterHold?.held === 'gear-a') {
+          const yawDelta =
+            Number.isFinite(afterHold.yaw) && Number.isFinite(afterHold.preGrabYaw)
+              ? Math.atan2(Math.sin(afterHold.yaw - afterHold.preGrabYaw), Math.cos(afterHold.yaw - afterHold.preGrabYaw))
+              : Number.NaN;
+          report.data.hold.yawDelta = yawDelta;
+          if (!Number.isFinite(yawDelta) || Math.abs(yawDelta) >= 1e-4) {
+            report.problems.push(
+              `hold: short E press rotated gear-a (preGrabYaw=${String(afterHold.preGrabYaw)}, yaw=${String(afterHold.yaw)}, delta=${String(yawDelta)})`
+            );
+          }
         }
-        if (!(onSurface.left <= 0.25 && onSurface.right <= 0.25)) {
-          report.problems.push(
-            `hold: hands (${grip.body ?? 'unknown'} body) are not on the carried part (left ${onSurface.left} m, right ${onSurface.right} m from its grip point)`
-          );
+        // Hands toward the held part. Since the 19/10 carry pass the hold distance is derived from
+        // the part's own size (near face at the hands) and the body is handed that *face*, not the
+        // part's centre, so this gate now checks contact as well as shape: each hand must be
+        // extended along the chest → part line (dot > 0.9), out from the body (> 0.4 m), and within
+        // a hand's width of the point it grips. Body-agnostic on purpose: the imported humanoid
+        // solves its own two-bone IK onto the same target, so one assertion covers both
+        // (`grip.body` records which one was measured).
+        await sleep(700);
+        const grip = await evaluate(cdp, 'window.__probe.character()');
+        report.data.hold.grip = grip;
+        if (grip === null) {
+          report.problems.push('hold: the render port exposes no player body (characterFacts absent)');
+        } else if (report.data.hold.after?.held !== 'gear-a') {
+          report.problems.push(`hold: expected gear-a held, got ${report.data.hold.after?.held ?? 'nothing'}`);
+        } else if (grip.holding !== true || grip.hold === null || grip.hold === undefined) {
+          report.problems.push('hold: the body reports no grip target while gear-a is held');
+        } else if (grip.handL === undefined || grip.handR === undefined) {
+          report.problems.push('hold: the body reports no hand positions');
+        } else {
+          // Alignment and extension, both yaw-independent: each hand must lie along the chest →
+          // grip direction (dot > 0.9) and stand out from the body (> 0.4 m, not hanging at the
+          // sides). `surface` adds the proximity the carry could not deliver before the 19/10 pass.
+          const chest = { x: grip.x, y: grip.y + 1.45, z: grip.z };
+          const toPart = { x: grip.hold.x - chest.x, y: grip.hold.y - chest.y, z: grip.hold.z - chest.z };
+          const partLen = Math.hypot(toPart.x, toPart.y, toPart.z);
+          const check = (hand) => {
+            const toHand = { x: hand.x - chest.x, y: hand.y - chest.y, z: hand.z - chest.z };
+            const handLen = Math.hypot(toHand.x, toHand.y, toHand.z);
+            const dot =
+              partLen > 1e-6 && handLen > 1e-6
+                ? (toHand.x * toPart.x + toHand.y * toPart.y + toHand.z * toPart.z) / (handLen * partLen)
+                : -1;
+            return { handLen, dot };
+          };
+          const left = check(grip.handL);
+          const right = check(grip.handR);
+          // How far each hand sits from the grip point the body was handed. `splitGrip` puts the
+          // hands 0.17 m either side of it, so a hand that is touching the part measures ~0.17 m;
+          // anything over 0.25 m means the arm could not close on the part it is carrying.
+          const surface = (hand) =>
+            Math.hypot(hand.x - grip.hold.x, hand.y - grip.hold.y, hand.z - grip.hold.z);
+          const onSurface = { left: Number(surface(grip.handL).toFixed(3)), right: Number(surface(grip.handR).toFixed(3)) };
+          report.data.hold.reach = {
+            body: grip.body ?? 'unknown',
+            left: { dot: Number(left.dot.toFixed(3)), length: Number(left.handLen.toFixed(3)) },
+            right: { dot: Number(right.dot.toFixed(3)), length: Number(right.handLen.toFixed(3)) },
+            surface: onSurface
+          };
+          if (!(left.dot > 0.9 && right.dot > 0.9 && left.handLen > 0.4 && right.handLen > 0.4)) {
+            report.problems.push(
+              `hold: hands (${grip.body ?? 'unknown'} body) not extended toward the held part (left dot ${left.dot.toFixed(2)} @ ${left.handLen.toFixed(2)} m, right dot ${right.dot.toFixed(2)} @ ${right.handLen.toFixed(2)} m)`
+            );
+          }
+          if (!(onSurface.left <= 0.25 && onSurface.right <= 0.25)) {
+            report.problems.push(
+              `hold: hands (${grip.body ?? 'unknown'} body) are not on the carried part (left ${onSurface.left} m, right ${onSurface.right} m from its grip point)`
+            );
+          }
         }
       }
     }

@@ -75,3 +75,32 @@ describe('browser-check harness hygiene — dock, focus & decoy checks', () => {
     expect(decoyBody).toContain("plate.held !== 'plate-c2'");
   });
 });
+
+describe('browser-check harness hygiene — boot & hold checks', () => {
+  const bootBody = sliceBetween('async function scenarioBoot(', '\n/**');
+  const holdBody = sliceBetween("if (SCENARIO === 'hold') {", "if (SCENARIO === 'dock')");
+
+  it('asserts bootStatus, soak finiteness, and pause/resume lifecycle in scenarioBoot', () => {
+    expect(bootBody.length).toBeGreaterThan(0);
+    expect(bootBody).toMatch(/if\s*\(\s*bootStatus\s*!==\s*true\s*\)/);
+    expect(bootBody).toContain('Number.isFinite(after.pos.x)');
+    expect(bootBody).toContain('Number.isFinite(after.pos.y)');
+    expect(bootBody).toContain('Number.isFinite(after.pos.z)');
+    expect(bootBody).toContain("paused.lifecycle !== 'paused'");
+    expect(bootBody).toContain('overlayShown !== true');
+    expect(bootBody).toContain("resumedByClick.lifecycle !== 'running'");
+    expect(bootBody).toContain("resumed.lifecycle !== 'running'");
+    expect(bootBody).toContain('resumed.loop?.frames');
+    expect(bootBody).toContain('boot: Escape did not pause');
+    expect(bootBody).toContain('boot: pause overlay (.gw-pause) did not appear');
+  });
+
+  it('reports missing or unfocusable gear-a and checks preGrabYaw against yaw in hold', () => {
+    expect(holdBody.length).toBeGreaterThan(0);
+    expect(holdBody).toMatch(/if\s*\(\s*gear\s*===\s*undefined\s*\|\|\s*gear\s*===\s*null\s*\)/);
+    expect(holdBody).toContain("hold: gear-a not found");
+    expect(holdBody).toContain("hold: gear-a was not focusable");
+    expect(holdBody).toContain('manipulation.preGrab.yaw');
+    expect(holdBody).toContain('yawDelta');
+  });
+});
