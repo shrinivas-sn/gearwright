@@ -1511,6 +1511,7 @@ async function grabPart(cdp, part) {
  * in the step before `SnapPreview` (§14's order), so the confirm retries.
  */
 async function dockInto(cdp, socket, part = null) {
+  const HAZARD_STANDOFF_MARGIN = 0.35;
   const attempts = [];
   /** One recovery attempt: re-grab the part the caller named, wherever it now lies. */
   const regrab = async () => {
@@ -1519,6 +1520,9 @@ async function dockInto(cdp, socket, part = null) {
     attempts.push(`re-grab ${part.id}: ${again.focus}${again.held === undefined ? '' : ` (held ${again.held})`}`);
     return again.held === part.id;
   };
+  const hazards = (await evaluate(cdp, 'window.__probe.hazards() ?? []').catch(() => [])) ?? [];
+  const clearCandidates = [];
+  const hazardCandidates = [];
   for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
     const length = Math.hypot(dx, dz);
     // The standoffs are a *coverage* list, not a tuning knob. 1.2 and 1.5 first (they are the
@@ -1530,48 +1534,82 @@ async function dockInto(cdp, socket, part = null) {
       const px = socket.center.x + (dx / length) * back;
       const pz = socket.center.z + (dz / length) * back;
       const yaw = Math.atan2(-(socket.center.x - px), -(socket.center.z - pz));
-      // hopTo returns false when the teleport landed inside geometry (it rolls the player
-      // back). All that is left to do with that vantage is skip it.
-      const hopped = await evaluate(
-        cdp,
-        `(async () => {
-          const ok = await window.__probe.hopTo(${px}, ${pz}, ${yaw});
-          await window.__probe.pitchHome();
-          await window.__probe.pitchTo(0.0);
-          await window.__probe.aimYaw(${yaw});
-          const dev = window.__gearwrightDev;
-          window.__probe.hopTrace.push({ hop: 'aim', held: dev.manipulation.heldId ?? null });
-          return ok;
-        })()`
-      );
-      await sleep(500);
-      let hud = await evaluate(cdp, 'window.__probe.hud()');
-      // The hop trace is what turns "hold lost" into a diagnosis: it shows the step the
-      // part was left behind on, the gap at that moment, and where the player stood.
-      const trace = await evaluate(cdp, 'window.__probe.hopTrace ?? []').catch(() => []);
-      attempts.push(
-        `dir ${dx},${dz} back ${back}: ${hud.socket?.text ?? '?'}${hopped === false ? ' | route blocked (rolled back)' : ''}${trace.length > 0 ? ` | trace ${JSON.stringify(trace)}` : ''}`
-      );
-      // A hold can be soft-detached mid-hop (EC-MAN-07: >2.6 m from the player) — the
-      // teleport-driven hopping is faster than a player, so the part can be left behind
-      // and dropped. Recover it if the caller named it, then try the next vantage; the
-      // run only gives up once the part cannot be picked up again at all.
-      if (/empty-handed/i.test(hud.held?.text ?? '')) {
-        attempts.push('hold lost');
-        if (!(await regrab())) return { attempts, hud, dropped: true };
-        continue;
+      const hazardIds = Array.isArray(hazards)
+        ? hazards
+            .filter(
+              (h) =>
+                h &&
+                h.min &&
+                h.max &&
+                px >= h.min.x - HAZARD_STANDOFF_MARGIN &&
+                px <= h.max.x + HAZARD_STANDOFF_MARGIN &&
+                pz >= h.min.z - HAZARD_STANDOFF_MARGIN &&
+                pz <= h.max.z + HAZARD_STANDOFF_MARGIN
+            )
+            .map((h) => h.id)
+        : [];
+      const candidate = { dx, dz, back, px, pz, yaw, hazardIds };
+      if (hazardIds.length > 0) hazardCandidates.push(candidate);
+      else clearCandidates.push(candidate);
+    }
+  }
+  // Prefer standoffs outside every hazard's XZ footprint (+ capsule margin) so an active
+  // steam vent or press cannot knock the player off the socket mid-confirm. Fall back to
+  // overlapping standoffs only after waiting for their hazard(s) to enter `dormant`.
+  for (const { dx, dz, back, px, pz, yaw, hazardIds } of [...clearCandidates, ...hazardCandidates]) {
+    if (hazardIds.length > 0) {
+      const waitDeadline = Date.now() + 6000;
+      while (Date.now() < waitDeadline) {
+        const live = (await evaluate(cdp, 'window.__probe.hazards() ?? []').catch(() => [])) ?? [];
+        const allDormant = hazardIds.every((id) => {
+          const entry = Array.isArray(live) ? live.find((h) => h && h.id === id) : undefined;
+          return !entry || entry.phase === 'dormant';
+        });
+        if (allDormant) break;
+        await sleep(100);
       }
-      const isDockable = (text) =>
-        !/incompatible/i.test(text) && /compatible|confirm to dock|seat it square/i.test(text);
-      if (isDockable(hud.socket?.text ?? '')) {
-        for (let i = 0; i < 3; i += 1) {
-          await clickAt(cdp, 800, 450);
-          await sleep(400);
-          hud = await evaluate(cdp, 'window.__probe.hud()');
-          if (!isDockable(hud.socket?.text ?? '')) break;
-        }
-        return { attempts, hud };
+    }
+    // hopTo returns false when the teleport landed inside geometry (it rolls the player
+    // back). All that is left to do with that vantage is skip it.
+    const hopped = await evaluate(
+      cdp,
+      `(async () => {
+        const ok = await window.__probe.hopTo(${px}, ${pz}, ${yaw});
+        await window.__probe.pitchHome();
+        await window.__probe.pitchTo(0.0);
+        await window.__probe.aimYaw(${yaw});
+        const dev = window.__gearwrightDev;
+        window.__probe.hopTrace.push({ hop: 'aim', held: dev.manipulation.heldId ?? null });
+        return ok;
+      })()`
+    );
+    await sleep(500);
+    let hud = await evaluate(cdp, 'window.__probe.hud()');
+    // The hop trace is what turns "hold lost" into a diagnosis: it shows the step the
+    // part was left behind on, the gap at that moment, and where the player stood.
+    const trace = await evaluate(cdp, 'window.__probe.hopTrace ?? []').catch(() => []);
+    attempts.push(
+      `dir ${dx},${dz} back ${back}: ${hud.socket?.text ?? '?'}${hopped === false ? ' | route blocked (rolled back)' : ''}${hazardIds.length > 0 ? ` | hazard-fallback ${hazardIds.join(',')}` : ''}${trace.length > 0 ? ` | trace ${JSON.stringify(trace)}` : ''}`
+    );
+    // A hold can be soft-detached mid-hop (EC-MAN-07: >2.6 m from the player) — the
+    // teleport-driven hopping is faster than a player, so the part can be left behind
+    // and dropped. Recover it if the caller named it, then try the next vantage; the
+    // run only gives up once the part cannot be picked up again at all.
+    if (/empty-handed/i.test(hud.held?.text ?? '')) {
+      attempts.push('hold lost');
+      if (!(await regrab())) return { attempts, hud, dropped: true };
+      continue;
+    }
+    const isDockable = (text) =>
+      !/incompatible/i.test(text) && /compatible|confirm to dock|seat it square/i.test(text);
+    if (isDockable(hud.socket?.text ?? '')) {
+      for (let i = 0; i < 3; i += 1) {
+        await clickAt(cdp, 800, 450);
+        await sleep(400);
+        hud = await evaluate(cdp, 'window.__probe.hud()');
+        if (!isDockable(hud.socket?.text ?? '')) break;
       }
+      return { attempts, hud };
     }
   }
   return { attempts, hud: await evaluate(cdp, 'window.__probe.hud()') };

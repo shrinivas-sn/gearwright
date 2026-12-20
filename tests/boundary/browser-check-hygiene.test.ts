@@ -203,4 +203,14 @@ describe('browser-check harness hygiene — guns, forge, sandbox, bm2 & branch c
     expect(forgeBody.length).toBeGreaterThan(0);
     expect(forgeBody).toMatch(/if\s*\(\s*refusedBefore\s*===\s*null\s*\|\|\s*refusedAfter\s*===\s*null\s*\)/);
   });
+
+  it('prefers hazard-clear standoffs and waits for dormant on fallback in dockInto', () => {
+    const dockIntoBody = sliceBetween('async function dockInto(', '\n/**');
+    expect(dockIntoBody.length).toBeGreaterThan(0);
+    expect(dockIntoBody).toContain('window.__probe.hazards()');
+    expect(dockIntoBody).toContain('clearCandidates');
+    expect(dockIntoBody).toContain('hazardCandidates');
+    expect(dockIntoBody).toContain("entry.phase === 'dormant'");
+    expect(dockIntoBody).toMatch(/HAZARD_STANDOFF_MARGIN\s*=\s*0\.35/);
+  });
 });
