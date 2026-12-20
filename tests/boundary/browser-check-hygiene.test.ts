@@ -148,3 +148,59 @@ describe('browser-check harness hygiene — press, crucible, bm1 & b2audit check
     expect(b2AuditBody).toContain('pose === null || pose === undefined');
   });
 });
+
+describe('browser-check harness hygiene — guns, forge, sandbox, bm2 & branch checks', () => {
+  const playBm2Body = sliceBetween('async function playBm2Sequence(', '\n/**');
+  const branchBody = sliceBetween('async function scenarioBranch(', '\n/**');
+  const gunsBody = sliceBetween('async function scenarioGuns(', '\nasync function scenarioBm1(');
+  const sandboxBody = sliceBetween('async function scenarioSandbox(', '\n/**');
+  const forgeBody = sliceBetween('async function scenarioForge(', '\n/**');
+
+  it('guards missing BM-2 fixtures and tracks assembled in playBm2Sequence', () => {
+    expect(playBm2Body.length).toBeGreaterThan(0);
+    expect(playBm2Body).toContain('assembled');
+    expect(playBm2Body).toMatch(/gear\s*===\s*undefined\s*\|\|\s*valve\s*===\s*undefined/);
+    expect(playBm2Body).toMatch(/drive\s*===\s*undefined\s*\|\|\s*steam\s*===\s*undefined/);
+    expect(playBm2Body).toContain('steps.missing = true');
+  });
+
+  it('verifies grab.held, fixture guards, and all Branch A/B/BM-1/BM-2/clue/reload outcomes in scenarioBranch', () => {
+    expect(branchBody.length).toBeGreaterThan(0);
+    expect(branchBody).toMatch(/part\s*===\s*undefined\s*\|\|\s*socket\s*===\s*undefined/);
+    expect(branchBody).toContain('grab.held === partId && dock.dropped !== true');
+    expect(branchBody).toContain("branch: gear-a not found in level.p1Parts");
+    expect(branchBody).toContain("branch: gear-a was not focusable for hint ladder check");
+    expect(branchBody).toMatch(/if\s*\(\s*plate\s*===\s*undefined\s*\)/);
+    expect(branchBody).toContain('for (const pair of report.data.branchPairs)');
+    expect(branchBody).toContain('report.data.branchBm1');
+    expect(branchBody).toContain('report.data.branchBurst.bm1Reward');
+    expect(branchBody).toContain('report.data.branchBm2');
+    expect(branchBody).toContain('report.data.branchBurst2.bm2Reward');
+    expect(branchBody).toContain('report.data.branchClue.regulator');
+    expect(branchBody).toContain('report.data.branchClue.thermal');
+    expect(branchBody).toContain('report.data.branchCClue');
+    expect(branchBody).toContain('report.data.branchReload.loaded');
+    expect(branchBody).toContain('report.data.branchReload.cluesRestored');
+    expect(branchBody).toContain('report.data.branchReload.stagedRestored');
+    expect(branchBody).toContain('report.data.branchReload.hubStage');
+  });
+
+  it('guards null fov reads, missing grab-split part, reload completion, and switch count in scenarioGuns', () => {
+    expect(gunsBody.length).toBeGreaterThan(0);
+    expect(gunsBody).toContain('row.reloadingAfter !== false');
+    expect(gunsBody).toContain('swapSeen !== true');
+    expect(gunsBody).toMatch(/fovHip\s*===\s*null\s*\|\|\s*fovAim\s*===\s*null\s*\|\|\s*fovSettled\s*===\s*null/);
+    expect(gunsBody).toContain('guns: no P1 part found for the grab-split check');
+  });
+
+  it('guards null player pose in scenarioSandbox testHazard', () => {
+    expect(sandboxBody.length).toBeGreaterThan(0);
+    expect(sandboxBody).toMatch(/if\s*\(\s*!startPos\s*\)/);
+    expect(sandboxBody).toMatch(/if\s*\(\s*!sample\.pos\s*\)/);
+  });
+
+  it('fails if upgrade probe is unavailable during the unaffordable press check in scenarioForge', () => {
+    expect(forgeBody.length).toBeGreaterThan(0);
+    expect(forgeBody).toMatch(/if\s*\(\s*refusedBefore\s*===\s*null\s*\|\|\s*refusedAfter\s*===\s*null\s*\)/);
+  });
+});

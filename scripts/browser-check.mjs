@@ -1671,14 +1671,22 @@ async function playBm1Sequence(cdp, level) {
  * the acceptance criterion — B2 alone leaves it InProgress by design.
  */
 async function playBm2Sequence(cdp, level) {
-  const steps = { assembly: [] };
-  const gear = level.bm2Parts.find((entry) => entry.id === 'gear-bm2');
-  const valve = level.bm2Parts.find((entry) => entry.id === 'valve-bm2');
-  const drive = level.bm2Sockets.find((entry) => entry.id === 'socket-bm2-drive');
-  const steam = level.bm2Sockets.find((entry) => entry.id === 'socket-bm2-steam');
+  const steps = { assembly: [], assembled: false };
+  const gear = (level.bm2Parts ?? []).find((entry) => entry.id === 'gear-bm2');
+  const valve = (level.bm2Parts ?? []).find((entry) => entry.id === 'valve-bm2');
+  const drive = (level.bm2Sockets ?? []).find((entry) => entry.id === 'socket-bm2-drive');
+  const steam = (level.bm2Sockets ?? []).find((entry) => entry.id === 'socket-bm2-steam');
+
+  if (gear === undefined || valve === undefined || drive === undefined || steam === undefined) {
+    steps.missing = true;
+    steps.presses = [];
+    steps.finalHud = null;
+    return steps;
+  }
 
   // Same bounded retry as BM-1's assembly: a hold lost mid-hop is an EC-MAN-07 harness
   // artefact (the probe teleports faster than a player), not a game failure.
+  let assembled = false;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const before = report.logs.length;
     const grabGear = await grabPart(cdp, gear);
@@ -1689,8 +1697,12 @@ async function playBm2Sequence(cdp, level) {
     drainConsole(cdp);
     const fresh = report.logs.slice(before).join('\n');
     steps.assembly.push({ attempt, grabGear, dockGear, grabValve, dockValve });
-    if (/BM-2 structure complete/.test(fresh)) break;
+    if (/BM-2 structure complete/.test(fresh)) {
+      assembled = true;
+      break;
+    }
   }
+  steps.assembled = assembled;
   steps['after assembly'] = await evaluate(cdp, 'window.__probe.hud()');
 
   // The capstone's priming lines are live only now ("assembly before priming", the same
@@ -2570,6 +2582,9 @@ async function scenarioGuns(cdp) {
     if (row.reloadRefilled !== true) {
       report.problems.push(`guns: slot ${slot + 1} (${row.name}) did not refill on reload`);
     }
+    if (row.reloadingAfter !== false) {
+      report.problems.push(`guns: slot ${slot + 1} (${row.name}) was still reloading after reload wait`);
+    }
     drainConsole(cdp);
   }
 
@@ -2594,6 +2609,9 @@ async function scenarioGuns(cdp) {
   if (duringReload.view.reloading !== true || afterSwitch.view.reloading !== false) {
     report.problems.push('guns: a switch did not cancel the reload in flight');
   }
+  if (report.data.guns.switchCancelsReload.swapSeen !== true) {
+    report.problems.push('guns: switch counter did not increment during reload-cancel check');
+  }
 
   // --- ADS: the camera's own lens closes, and the walk really slows --------------------
   await tapKey(cdp, 'Digit1');
@@ -2611,21 +2629,26 @@ async function scenarioGuns(cdp) {
   // headless renderer runs at ~25 fps, so the wait has to cover *frames*, not just time.
   await pause(1200);
   const fovSettled = await evaluate(cdp, 'window.__probe.fov()');
-  report.data.guns.ads = {
-    blendAiming: Number(adsView.view.adsBlend.toFixed(3)),
-    fovHip: Number(fovHip.toFixed(3)),
-    fovAiming: Number(fovAim.toFixed(3)),
-    fovRestored: Number(fovSettled.toFixed(3)),
-    fovRestoredImmediately: Number(fovBack.toFixed(3)),
-    moveScaleAiming: Number(adsView.view.moveScale.toFixed(3)),
-    walkSpeedWhileAiming: adsState.walkSpeed ?? null
-  };
-  if (report.data.guns.ads.blendAiming <= 0.5) {
-    report.problems.push('guns: aiming down sights did not blend in');
-  }
-  if (!(fovAim < fovHip)) report.problems.push('guns: ADS did not close the camera lens');
-  if (Math.abs(fovSettled - fovHip) > 0.05) {
-    report.problems.push('guns: the lens did not come back after releasing aim');
+  if (fovHip === null || fovAim === null || fovSettled === null) {
+    report.data.guns.ads = { fovHip, fovAim, fovSettled, blendAiming: adsView?.view?.adsBlend ?? null };
+    report.problems.push('guns: camera FOV probe returned null during ADS check');
+  } else {
+    report.data.guns.ads = {
+      blendAiming: Number(adsView.view.adsBlend.toFixed(3)),
+      fovHip: Number(fovHip.toFixed(3)),
+      fovAiming: Number(fovAim.toFixed(3)),
+      fovRestored: Number(fovSettled.toFixed(3)),
+      fovRestoredImmediately: fovBack === null ? null : Number(fovBack.toFixed(3)),
+      moveScaleAiming: Number(adsView.view.moveScale.toFixed(3)),
+      walkSpeedWhileAiming: adsState.walkSpeed ?? null
+    };
+    if (report.data.guns.ads.blendAiming <= 0.5) {
+      report.problems.push('guns: aiming down sights did not blend in');
+    }
+    if (!(fovAim < fovHip)) report.problems.push('guns: ADS did not close the camera lens');
+    if (Math.abs(fovSettled - fovHip) > 0.05) {
+      report.problems.push('guns: the lens did not come back after releasing aim');
+    }
   }
 
   // --- crouch is a real stance the weapon reads, and it really slows the walk ----------
@@ -2727,8 +2750,11 @@ async function scenarioGuns(cdp) {
 
   // --- the action split: the left button fires, KeyE still grabs (Plan issue #2) --------
   const level = await evaluate(cdp, 'window.__probe.level()');
-  const part = level.p1[0] ?? null;
-  if (part !== null) {
+  const part = level?.p1?.[0] ?? null;
+  if (part === null) {
+    report.data.guns.grabSplit = { part: null, focus: 'MISSING' };
+    report.problems.push('guns: no P1 part found for the grab-split check');
+  } else {
     const live = await evaluate(cdp, `window.__probe.partBox('${part.id}')`).catch(() => null);
     const found = await focusTarget(cdp, part.id, live ?? boxOf(part));
     if (found === null) {
@@ -2967,7 +2993,9 @@ async function scenarioForge(cdp) {
     after: refusedAfter?.levels ?? null,
     materials: await materials()
   };
-  if (JSON.stringify(refusedBefore?.levels ?? {}) !== JSON.stringify(refusedAfter?.levels ?? {})) {
+  if (refusedBefore === null || refusedAfter === null) {
+    report.problems.push('forge: upgrade probe unavailable during unaffordable press check');
+  } else if (JSON.stringify(refusedBefore.levels ?? {}) !== JSON.stringify(refusedAfter.levels ?? {})) {
     report.problems.push('forge: an unaffordable press still changed the levels');
   }
 
@@ -3166,6 +3194,10 @@ async function scenarioSandbox(cdp) {
       if (startEntry) settledPhase = startEntry.phase;
       if (startEntry?.phase !== 'active') break;
     }
+    if (!startPos) {
+      report.problems.push(`sandbox: ${hazardId} player pose unavailable before settle`);
+      return { hazardId, settledPhase, startX: null, minX: null, deltaX: null, seenPhases: [], toastSeen: false };
+    }
     const seenPhases = new Set();
     let pushedPos = startPos;
     let toastSeen = false;
@@ -3175,11 +3207,15 @@ async function scenarioSandbox(cdp) {
       const sample = await evaluate(
         cdp,
         `(() => ({
-          pos: window.__probe.state().pos,
+          pos: window.__probe.state()?.pos ?? null,
           hazards: window.__probe.hazards() ?? [],
           toasts: window.__probe.hud()?.toasts ?? []
         }))()`
       );
+      if (!sample.pos) {
+        await sleep(120);
+        continue;
+      }
       const entry = sample.hazards.find((h) => h.id === hazardId);
       if (entry) seenPhases.add(entry.phase);
       if (sample.pos.x < minX) {
@@ -3249,8 +3285,21 @@ async function scenarioBranch(cdp) {
   };
 
   const playPair = async (label, puzzleId, partId, socketId, parts, sockets) => {
-    const part = parts.find((entry) => entry.id === partId);
-    const socket = sockets.find((entry) => entry.id === socketId);
+    const part = (parts ?? []).find((entry) => entry.id === partId);
+    const socket = (sockets ?? []).find((entry) => entry.id === socketId);
+    if (part === undefined || socket === undefined) {
+      log(`[pair] ${label}: MISSING part or socket (${partId} / ${socketId})`);
+      return {
+        label,
+        grab: null,
+        log: [],
+        socketAfter: null,
+        completed: false,
+        saved: false,
+        missing: true,
+        progress: await evaluate(cdp, 'window.__probe.progress()')
+      };
+    }
     const tries = [];
     log(`[pair] ${label}`);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -3268,14 +3317,14 @@ async function scenarioBranch(cdp) {
       const completed = puzzleId !== null && new RegExp(`\\[reward\\] ${puzzleId}:`).test(fresh);
       const rolledBack = (dock.attempts ?? []).filter((entry) => /rolled back/.test(entry)).length;
       // The pairs before a branch's reward run have no puzzle of their own (`null`): for those,
-      // the run's own criterion is "the part stayed in hand", not "a reward fired".
-      const settled = completed || (puzzleId === null && dock.dropped !== true);
+      // the run's own criterion is "this part was grabbed and stayed in hand", not "a reward fired".
+      const settled = completed || (puzzleId === null && grab.held === partId && dock.dropped !== true);
       log(
-        `  attempt ${attempt}: ${completed ? 'completed' : settled ? 'docked' : 'NOT completed'} | socket ${dock.hud?.socket?.text ?? '?'}${dock.dropped === true ? ' | hold lost' : ''}${rolledBack > 0 ? ` | ${rolledBack} hop(s) rolled back` : ''}`
+        `  attempt ${attempt}: ${completed ? 'completed' : settled ? 'docked' : 'NOT completed'} | socket ${dock.hud?.socket?.text ?? '?'}${grab.held !== partId ? ` | grab missed (${grab.held ?? 'none'})` : ''}${dock.dropped === true ? ' | hold lost' : ''}${rolledBack > 0 ? ` | ${rolledBack} hop(s) rolled back` : ''}`
       );
       if (!settled) for (const entry of dock.attempts) log(`      ${entry}`);
       tries.push({ attempt, held: grab.held, dropped: dock.dropped === true, attempts: dock.attempts });
-      if (completed || (puzzleId === null && dock.dropped !== true)) {
+      if (settled) {
         return {
           label,
           grab,
@@ -3301,15 +3350,22 @@ async function scenarioBranch(cdp) {
   // Bug 20's other half: a *steady* focus must still feed the hint ladder. The gear names
   // P1 through `required`; before the fix `engagement.puzzleId` was null on every
   // steady-focus step, so four KeyH edges left the HUD line at L0.
-  const gearA = level.p1Parts.find((entry) => entry.id === 'gear-a');
-  const hintFocus = await focusTarget(cdp, 'gear-a', boxOf(gearA));
-  const hintLevels = { focus: hintFocus === null ? 'NOT FOCUSABLE' : hintFocus.focus.id, before: null, after: [] };
-  if (hintFocus !== null) {
-    hintLevels.before = (await evaluate(cdp, 'window.__probe.hud()')).hintLevel?.text ?? null;
-    for (let i = 0; i < 4; i += 1) {
-      await tapKey(cdp, 'KeyH');
-      await sleep(450);
-      hintLevels.after.push((await evaluate(cdp, 'window.__probe.hud()')).hintLevel?.text ?? null);
+  const gearA = (level.p1Parts ?? []).find((entry) => entry.id === 'gear-a');
+  const hintLevels = { focus: 'MISSING', before: null, after: [] };
+  if (gearA === undefined) {
+    report.problems.push('branch: gear-a not found in level.p1Parts');
+  } else {
+    const hintFocus = await focusTarget(cdp, 'gear-a', boxOf(gearA));
+    hintLevels.focus = hintFocus === null ? 'NOT FOCUSABLE' : hintFocus.focus.id;
+    if (hintFocus === null) {
+      report.problems.push('branch: gear-a was not focusable for hint ladder check');
+    } else {
+      hintLevels.before = (await evaluate(cdp, 'window.__probe.hud()')).hintLevel?.text ?? null;
+      for (let i = 0; i < 4; i += 1) {
+        await tapKey(cdp, 'KeyH');
+        await sleep(450);
+        hintLevels.after.push((await evaluate(cdp, 'window.__probe.hud()')).hintLevel?.text ?? null);
+      }
     }
   }
   report.data.branchHints = hintLevels;
@@ -3397,7 +3453,10 @@ async function scenarioBranch(cdp) {
   // its capstone has run — which is itself the proof that completing B woke the second
   // plate (a dormant plate is not focusable at all, §18).
   const readPlate = async (clueId) => {
-    const plate = level.hubTargets.find((entry) => entry.id === clueId);
+    const plate = (level.hubTargets ?? []).find((entry) => entry.id === clueId);
+    if (plate === undefined) {
+      return { focused: 'MISSING', discovered: false };
+    }
     const before = report.logs.length;
     const focus = await focusTarget(cdp, clueId, boxOf(plate));
     await sleep(700);
@@ -3506,6 +3565,53 @@ async function scenarioBranch(cdp) {
     hubStage: /\[progression\] hub stage -> stage\/crucible-restored \(Crucible Restored\)/.test(cLogs),
     plateAwake: /\[clue\] plate awake: clue\/crucible-plate/.test(cLogs)
   };
+  for (const pair of report.data.branchPairs) {
+    if (pair.completed !== true) report.problems.push(`branch: ${pair.label} did not complete`);
+  }
+  if (report.data.branchBm1.missing) {
+    report.problems.push('branch: BM-1 assembly missing part or socket');
+  } else if (report.data.branchBm1.assembled !== true) {
+    report.problems.push('branch: BM-1 structure did not complete assembly');
+  }
+  for (const press of report.data.branchBm1.presses ?? []) {
+    if (press.focus === 'NOT FOCUSABLE') {
+      report.problems.push(`branch: BM-1's ${press.id} was not focusable`);
+    }
+  }
+  if (!report.data.branchBurst.bm1Reward) report.problems.push('branch: BM-1 did not apply its reward');
+  if (!report.data.branchBurst.branchComplete) report.problems.push('branch: Branch A did not complete');
+  if (!report.data.branchBurst.hubStage) report.problems.push('branch: completing Branch A did not reach stage/pressure-online');
+  if (!report.data.branchBurst.plateAwake) report.problems.push('branch: completing Branch A did not wake clue/regulator-plate');
+  if (!report.data.branchBurst.autosave) report.problems.push('branch: completing Branch A did not autosave');
+  if (report.data.branchBm2.missing) {
+    report.problems.push('branch: BM-2 assembly missing part or socket');
+  } else if (report.data.branchBm2.assembled !== true) {
+    report.problems.push('branch: BM-2 structure did not complete assembly');
+  }
+  for (const press of report.data.branchBm2.presses ?? []) {
+    if (press.focus === 'NOT FOCUSABLE') {
+      report.problems.push(`branch: BM-2's ${press.id} was not focusable`);
+    }
+  }
+  if (!report.data.branchBurst2.bm2Reward) report.problems.push('branch: BM-2 did not apply its reward');
+  if (!report.data.branchBurst2.branchComplete) report.problems.push('branch: Branch B did not complete');
+  if (!report.data.branchBurst2.hubStage) report.problems.push('branch: completing Branch B did not reach stage/regulator-awake');
+  if (!report.data.branchBurst2.plateAwake) report.problems.push('branch: completing Branch B did not wake clue/thermal-plate');
+  if (!report.data.branchBurst2.autosave) report.problems.push('branch: completing Branch B did not autosave');
+  if (report.data.branchClue.regulator.focused === 'MISSING' || report.data.branchClue.regulator.focused === 'NOT FOCUSABLE') {
+    report.problems.push(`branch: clue/regulator-plate was ${report.data.branchClue.regulator.focused}`);
+  } else if (!report.data.branchClue.regulator.discovered) {
+    report.problems.push('branch: clue/regulator-plate was not discovered');
+  }
+  if (report.data.branchClue.thermal.focused === 'MISSING' || report.data.branchClue.thermal.focused === 'NOT FOCUSABLE') {
+    report.problems.push(`branch: clue/thermal-plate was ${report.data.branchClue.thermal.focused}`);
+  } else if (!report.data.branchClue.thermal.discovered) {
+    report.problems.push('branch: clue/thermal-plate was not discovered');
+  }
+  if (!report.data.branchReload.loaded) report.problems.push('branch: reload did not load autosave');
+  if (!report.data.branchReload.cluesRestored) report.problems.push('branch: reload did not restore discovered clues');
+  if (!report.data.branchReload.stagedRestored) report.problems.push('branch: reload did not restore 8 staged actions');
+  if (!report.data.branchReload.hubStage) report.problems.push('branch: reload did not restore hub stage 2 (Regulator Awake)');
   if (!report.data.branchCBurst.branchComplete) {
     report.problems.push('branch: Branch C did not complete after C1 → C2 → C3 → CM-3');
   }
@@ -3524,6 +3630,11 @@ async function scenarioBranch(cdp) {
     }
   }
   report.data.branchCClue = await readPlate('clue/crucible-plate');
+  if (report.data.branchCClue.focused === 'MISSING' || report.data.branchCClue.focused === 'NOT FOCUSABLE') {
+    report.problems.push(`branch: clue/crucible-plate was ${report.data.branchCClue.focused}`);
+  } else if (!report.data.branchCClue.discovered) {
+    report.problems.push('branch: clue/crucible-plate was not discovered');
+  }
   report.data.branchC = {
     hud: await evaluate(cdp, 'window.__probe.hud()'),
     progress: await evaluate(cdp, 'window.__probe.progress()')
