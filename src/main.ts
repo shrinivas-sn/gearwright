@@ -2029,7 +2029,8 @@ function boot(): void {
     driveShaft: new URL('../assets/models/drive_shaft.glb', import.meta.url).href,
     crucibleVessel: new URL('../assets/models/crucible_vessel.glb', import.meta.url).href,
     bm1Dynamo: new URL('../assets/models/bm1_dynamo.glb', import.meta.url).href,
-    governor: new URL('../assets/models/governor.glb', import.meta.url).href
+    governor: new URL('../assets/models/governor.glb', import.meta.url).href,
+    machinePlinth: new URL('../assets/models/machine_plinth.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

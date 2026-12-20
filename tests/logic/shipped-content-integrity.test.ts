@@ -702,4 +702,31 @@ describe('shipped level — PLAN T4.4', () => {
     expect(governor.max.z - governor.min.z).toBeCloseTo(1.0, 5);
     expect(governor.min.y).toBeCloseTo(0.4, 5);
   });
+
+  it('tags all 33 compact machine plinths, posts, and pedestals across Branches A, B, and C with model machine-plinth while leaving wide control panels untagged', () => {
+    const plinthMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'machine-plinth');
+    expect(plinthMeshes).toHaveLength(33);
+    for (const mesh of plinthMeshes) {
+      const sizeX = mesh.max.x - mesh.min.x;
+      const sizeY = mesh.max.y - mesh.min.y;
+      const sizeZ = mesh.max.z - mesh.min.z;
+      expect(mesh.min.y).toBeCloseTo(0, 5);
+      expect(sizeY).toBeGreaterThanOrEqual(0.49);
+      expect(sizeY).toBeLessThanOrEqual(0.85);
+      const ratio = Math.max(sizeX, sizeZ) / Math.min(sizeX, sizeZ);
+      expect(ratio).toBeLessThanOrEqual(1.7);
+    }
+
+    // Wide control panels (width >= 5 m, depth <= 0.5 m, bench height <= 1.2 m) must remain untagged so they are never stretched.
+    const controlPanels = SHIPPED_WORLD.meshes.filter(
+      (mesh) =>
+        mesh.max.x - mesh.min.x >= 5 &&
+        mesh.max.z - mesh.min.z <= 0.5 &&
+        mesh.max.y - mesh.min.y <= 1.2
+    );
+    expect(controlPanels).toHaveLength(3);
+    for (const panel of controlPanels) {
+      expect(panel.model).toBeUndefined();
+    }
+  });
 });

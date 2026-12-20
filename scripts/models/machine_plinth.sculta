@@ -1,0 +1,76 @@
+# Industrial Cast-Iron Machine Plinth / Pedestal (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Reusable stepped bolted pedestal unit-fit onto all 33 compact machine plinths, outlet posts,
+# and crank pedestals across Branches A, B, and C (min.y = 0.00, top flush at box max.y).
+# Strictly X/Y symmetric inside [-0.50, 0.50] x [-0.50, 0.50] x [-0.25, 0.25]:
+#   - Base slab flush at Z = -0.25 (floor y = 0.00) spanning exact +-0.50 x +-0.50.
+#   - Top coping deck flush at Z = +0.25 with shallow machined collar groove (never protrudes above +0.25).
+#   - Side louver panels, corner bolster piers, buttress ribs, and exposed hex anchor bolts stay inside +-0.50.
+
+# 1. Stepped foundation massing (Z = -0.25..+0.25)
+base_slab = box(1.00, 1.00, 0.07) | move(0, 0, -0.215)
+base_step = box(0.92, 0.92, 0.035) | move(0, 0, -0.1625)
+core_body = box(0.82, 0.82, 0.30) | move(0, 0, 0.00)
+waist_band = box(0.87, 0.87, 0.045) | move(0, 0, -0.015)
+top_neck = box(0.91, 0.91, 0.045) | move(0, 0, 0.1675)
+top_deck_raw = box(0.98, 0.98, 0.06) | move(0, 0, 0.22)
+
+# Shallow machined mounting-seat groove on top coping deck (flush outer rim + central pad at Z = +0.25)
+seat_outer = box(0.84, 0.84, 0.04) | move(0, 0, 0.25)
+seat_inner = box(0.74, 0.74, 0.08) | move(0, 0, 0.25)
+seat_groove = seat_outer | cut(seat_inner)
+top_deck = top_deck_raw | cut(seat_groove)
+
+# 2. Corner bolster piers (outer faces at +-0.475, flush between base_slab and top_deck)
+pier_fl = box(0.17, 0.17, 0.37) | move(-0.39, 0.39, 0.005)
+pier_fr = box(0.17, 0.17, 0.37) | move(0.39, 0.39, 0.005)
+pier_bl = box(0.17, 0.17, 0.37) | move(-0.39, -0.39, 0.005)
+pier_br = box(0.17, 0.17, 0.37) | move(0.39, -0.39, 0.005)
+
+# 3. Vertical stiffening buttress ribs flanking each face's recessed inspection bay
+rib_nx_1 = box(0.06, 0.045, 0.32) | move(-0.43, -0.17, 0.01)
+rib_nx_2 = box(0.06, 0.045, 0.32) | move(-0.43, 0.17, 0.01)
+rib_px_1 = box(0.06, 0.045, 0.32) | move(0.43, -0.17, 0.01)
+rib_px_2 = box(0.06, 0.045, 0.32) | move(0.43, 0.17, 0.01)
+rib_ny_1 = box(0.045, 0.06, 0.32) | move(-0.17, -0.43, 0.01)
+rib_ny_2 = box(0.045, 0.06, 0.32) | move(0.17, -0.43, 0.01)
+rib_py_1 = box(0.045, 0.06, 0.32) | move(-0.17, 0.43, 0.01)
+rib_py_2 = box(0.045, 0.06, 0.32) | move(0.17, 0.43, 0.01)
+
+# 4. Recessed horizontal louver vents inside all four cardinal bays (reach +-0.455)
+louv_nx_1 = box(0.06, 0.28, 0.032) | move(-0.42, 0, -0.075)
+louv_nx_2 = box(0.06, 0.28, 0.032) | move(-0.42, 0, 0.055)
+louv_px_1 = box(0.06, 0.28, 0.032) | move(0.42, 0, -0.075)
+louv_px_2 = box(0.06, 0.28, 0.032) | move(0.42, 0, 0.055)
+louv_ny_1 = box(0.28, 0.06, 0.032) | move(0, -0.42, -0.075)
+louv_ny_2 = box(0.28, 0.06, 0.032) | move(0, -0.42, 0.055)
+louv_py_1 = box(0.28, 0.06, 0.032) | move(0, 0.42, -0.075)
+louv_py_2 = box(0.28, 0.06, 0.032) | move(0, 0.42, 0.055)
+
+# 5. Diagonal lower gusset brackets on the stepped base rim (reach +-0.495)
+gus_nx = box(0.06, 0.055, 0.11) | move(-0.46, 0, -0.14)
+gus_px = box(0.06, 0.055, 0.11) | move(0.46, 0, -0.14)
+gus_ny = box(0.055, 0.06, 0.11) | move(0, -0.46, -0.14)
+gus_py = box(0.055, 0.06, 0.11) | move(0, 0.46, -0.14)
+
+# 6. Exposed hex anchor bolts on base flange ledge and corner pier flanks (strictly inside +-0.50)
+fb_nx_1 = cyl(r=0.022, h=0.028, segs=6) | move(-0.468, -0.17, -0.17)
+fb_nx_2 = cyl(r=0.022, h=0.028, segs=6) | move(-0.468, 0.17, -0.17)
+fb_px_1 = cyl(r=0.022, h=0.028, segs=6) | move(0.468, -0.17, -0.17)
+fb_px_2 = cyl(r=0.022, h=0.028, segs=6) | move(0.468, 0.17, -0.17)
+fb_ny_1 = cyl(r=0.022, h=0.028, segs=6) | move(-0.17, -0.468, -0.17)
+fb_ny_2 = cyl(r=0.022, h=0.028, segs=6) | move(0.17, -0.468, -0.17)
+fb_py_1 = cyl(r=0.022, h=0.028, segs=6) | move(-0.17, 0.468, -0.17)
+fb_py_2 = cyl(r=0.022, h=0.028, segs=6) | move(0.17, 0.468, -0.17)
+
+# Corner pier tie-bolts (Y faces reach +-0.495, X faces reach +-0.495)
+pb_fl_y = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(-0.39, 0.475, 0.085)
+pb_fr_y = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(0.39, 0.475, 0.085)
+pb_bl_y = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(-0.39, -0.475, 0.085)
+pb_br_y = cyl(r=0.020, h=0.036, segs=6) | rot(90, 0, 0) | move(0.39, -0.475, 0.085)
+
+pb_fl_x = cyl(r=0.020, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.475, 0.39, -0.065)
+pb_fr_x = cyl(r=0.020, h=0.036, segs=6) | rot(0, 90, 0) | move(0.475, 0.39, -0.065)
+pb_bl_x = cyl(r=0.020, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.475, -0.39, -0.065)
+pb_br_x = cyl(r=0.020, h=0.036, segs=6) | rot(0, 90, 0) | move(0.475, -0.39, -0.065)
+
+machine_plinth = base_slab | add(base_step) | add(core_body) | add(waist_band) | add(top_neck) | add(top_deck) | add(pier_fl) | add(pier_fr) | add(pier_bl) | add(pier_br) | add(rib_nx_1) | add(rib_nx_2) | add(rib_px_1) | add(rib_px_2) | add(rib_ny_1) | add(rib_ny_2) | add(rib_py_1) | add(rib_py_2) | add(louv_nx_1) | add(louv_nx_2) | add(louv_px_1) | add(louv_px_2) | add(louv_ny_1) | add(louv_ny_2) | add(louv_py_1) | add(louv_py_2) | add(gus_nx) | add(gus_px) | add(gus_ny) | add(gus_py) | add(fb_nx_1) | add(fb_nx_2) | add(fb_px_1) | add(fb_px_2) | add(fb_ny_1) | add(fb_ny_2) | add(fb_py_1) | add(fb_py_2) | add(pb_fl_y) | add(pb_fr_y) | add(pb_bl_y) | add(pb_br_y) | add(pb_fl_x) | add(pb_fr_x) | add(pb_bl_x) | add(pb_br_x) | mat("machine_plinth", color=(0.38, 0.42, 0.46), metallic=0.42, roughness=0.58)

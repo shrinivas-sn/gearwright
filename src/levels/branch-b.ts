@@ -95,6 +95,7 @@ interface StructureBox {
   readonly max: readonly [number, number, number];
   readonly color: number;
   readonly solid: boolean;
+  readonly model?: LabWorldMesh['model'];
 }
 
 function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[] {
@@ -107,12 +108,15 @@ function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[
 }
 
 function structureMeshes(boxes: ReadonlyArray<StructureBox>): LabWorldMesh[] {
-  return boxes.map((box) => ({
-    kind: 'box' as const,
-    min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-    max: { x: box.max[0], y: box.max[1], z: box.max[2] },
-    color: box.color
-  }));
+  return boxes.map((box) => {
+    const base: LabWorldMesh = {
+      kind: 'box',
+      min: { x: box.min[0], y: box.min[1], z: box.min[2] },
+      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+      color: box.color
+    };
+    return box.model === undefined ? base : { ...base, model: box.model };
+  });
 }
 
 function interactablesOf(bindings: ReadonlyArray<CarryableBinding>): Interactable[] {
@@ -206,8 +210,8 @@ export const B1_SOCKETS: ReadonlyArray<SocketInstance> = [
 
 /** Boiler plinth and outlet stand (solid); the header sits flush on the floor. */
 const B1_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [-3.6, 0, 27.4], max: [-2.4, 0.5, 28.6], color: THERMAL_IRON, solid: true },
-  { min: [2.4, 0, 27.4], max: [3.6, 0.6, 28.6], color: THERMAL_IRON, solid: true }
+  { min: [-3.6, 0, 27.4], max: [-2.4, 0.5, 28.6], color: THERMAL_IRON, solid: true, model: 'machine-plinth' },
+  { min: [2.4, 0, 27.4], max: [3.6, 0.6, 28.6], color: THERMAL_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const B1_WORLD: PlacedWorld = {
@@ -305,13 +309,13 @@ const BM2_PROP_DORMANT = 0x2f3439;
 
 const BM2_BOXES: ReadonlyArray<StructureBox> = [
   // Flywheel plinth (solid), flush with the driven shaft underside (y = 0.84).
-  { min: [-1.0, 0, 31.3], max: [1.0, 0.84, 32.5], color: BM2_IRON_COLOR, solid: true },
+  { min: [-1.0, 0, 31.3], max: [1.0, 0.84, 32.5], color: BM2_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
-  { min: [-3.8, 0, 31.4], max: [-3.0, 0.84, 32.4], color: BM2_IRON_COLOR, solid: true },
+  { min: [-3.8, 0, 31.4], max: [-3.0, 0.84, 32.4], color: BM2_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Condenser post (solid), clear of the steam port's volume.
-  { min: [2.6, 0, 31.5], max: [3.4, 0.6, 32.3], color: BM2_IRON_COLOR, solid: true },
+  { min: [2.6, 0, 31.5], max: [3.4, 0.6, 32.3], color: BM2_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Boiler plinth (solid).
-  { min: [5.0, 0, 31.1], max: [6.2, 0.5, 32.3], color: BM2_IRON_COLOR, solid: true },
+  { min: [5.0, 0, 31.1], max: [6.2, 0.5, 32.3], color: BM2_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm
   // gap, so §18 never discards a prop as embedded in its own panel.
   { min: [-2.6, 0, 30.4], max: [2.6, 0.95, 30.8], color: BM2_PANEL_COLOR, solid: true }
@@ -458,13 +462,13 @@ const B2_GOVERNOR_COLOR = 0xb08a4a;
 
 const B2_BOXES: ReadonlyArray<StructureBox> = [
   // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
-  { min: [2.9, 0, 22.6], max: [3.5, 0.84, 23.4], color: THERMAL_IRON, solid: true },
+  { min: [2.9, 0, 22.6], max: [3.5, 0.84, 23.4], color: THERMAL_IRON, solid: true, model: 'machine-plinth' },
   // Governor plinth (solid) — also the governor's physical presence.
-  { min: [5.1, 0, 22.5], max: [6.1, 0.5, 23.5], color: THERMAL_IRON, solid: true },
+  { min: [5.1, 0, 22.5], max: [6.1, 0.5, 23.5], color: THERMAL_IRON, solid: true, model: 'machine-plinth' },
   // Gauge post (solid), flush with the outlet underside (y = 0.6) and clear of the steam port.
-  { min: [5.3, 0, 24.4], max: [5.9, 0.6, 25.0], color: THERMAL_IRON, solid: true },
+  { min: [5.3, 0, 24.4], max: [5.9, 0.6, 25.0], color: THERMAL_IRON, solid: true, model: 'machine-plinth' },
   // Boiler plinth (solid).
-  { min: [6.5, 0, 24.2], max: [7.5, 0.5, 25.2], color: THERMAL_IRON, solid: true }
+  { min: [6.5, 0, 24.2], max: [7.5, 0.5, 25.2], color: THERMAL_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const B2_WORLD: PlacedWorld = {
@@ -555,9 +559,9 @@ const B3_MANIFOLD_COLOR = 0x7d8894;
 
 /** Boiler plinth and the two consumer posts (solid); the header sits flush on the floor. */
 const B3_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [-6.9, 0, 22.0], max: [-5.7, 0.5, 23.2], color: B3_IRON_COLOR, solid: true },
-  { min: [-2.9, 0, 21.1], max: [-2.3, 0.5, 21.7], color: B3_IRON_COLOR, solid: true },
-  { min: [-2.9, 0, 24.5], max: [-2.3, 0.5, 25.1], color: B3_IRON_COLOR, solid: true }
+  { min: [-6.9, 0, 22.0], max: [-5.7, 0.5, 23.2], color: B3_IRON_COLOR, solid: true, model: 'machine-plinth' },
+  { min: [-2.9, 0, 21.1], max: [-2.3, 0.5, 21.7], color: B3_IRON_COLOR, solid: true, model: 'machine-plinth' },
+  { min: [-2.9, 0, 24.5], max: [-2.3, 0.5, 25.1], color: B3_IRON_COLOR, solid: true, model: 'machine-plinth' }
 ];
 
 export const B3_WORLD: PlacedWorld = {

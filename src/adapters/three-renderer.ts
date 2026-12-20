@@ -401,6 +401,8 @@ export class ThreeRenderer implements RenderPort {
   private bm1DynamoMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private governorGeometry: THREE.BufferGeometry | null = null;
   private governorMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private machinePlinthGeometry: THREE.BufferGeometry | null = null;
+  private machinePlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -706,6 +708,7 @@ export class ThreeRenderer implements RenderPort {
     this.crucibleVesselMeshes = [];
     this.bm1DynamoMeshes = [];
     this.governorMeshes = [];
+    this.machinePlinthMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -763,6 +766,7 @@ export class ThreeRenderer implements RenderPort {
         mesh.model === 'crucible-vessel' ||
         mesh.model === 'bm1-dynamo' ||
         mesh.model === 'governor' ||
+        mesh.model === 'machine-plinth' ||
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
         mesh.model === 'door-post' ||
@@ -777,6 +781,7 @@ export class ThreeRenderer implements RenderPort {
         const isCrucibleVessel = mesh.model === 'crucible-vessel';
         const isBm1Dynamo = mesh.model === 'bm1-dynamo';
         const isGovernor = mesh.model === 'governor';
+        const isMachinePlinth = mesh.model === 'machine-plinth';
         const isDoorSlab = mesh.model === 'door-slab';
         const isDoorPost = mesh.model === 'door-post';
         const isColumn = mesh.model === 'regulator-column';
@@ -798,17 +803,19 @@ export class ThreeRenderer implements RenderPort {
                       ? 0.44
                       : isGovernor
                         ? 0.44
-                        : isDoorSlab
+                        : isMachinePlinth
                           ? 0.58
-                          : isDoorPost
+                          : isDoorSlab
                             ? 0.58
-                            : isColumn
-                              ? 0.56
-                              : isCap
-                                ? 0.62
-                                : isPlinth
-                                  ? 0.68
-                                  : 0.45,
+                            : isDoorPost
+                              ? 0.58
+                              : isColumn
+                                ? 0.56
+                                : isCap
+                                  ? 0.62
+                                  : isPlinth
+                                    ? 0.68
+                                    : 0.45,
           metalness: isBoiler
             ? 0.45
             : isOutlet
@@ -823,17 +830,19 @@ export class ThreeRenderer implements RenderPort {
                       ? 0.58
                       : isGovernor
                         ? 0.58
-                        : isDoorSlab
+                        : isMachinePlinth
                           ? 0.42
-                          : isDoorPost
-                            ? 0.38
-                            : isColumn
+                          : isDoorSlab
+                            ? 0.42
+                            : isDoorPost
                               ? 0.38
-                              : isCap
-                                ? 0.35
-                                : isPlinth
+                              : isColumn
+                                ? 0.38
+                                : isCap
                                   ? 0.35
-                                  : 0.52
+                                  : isPlinth
+                                    ? 0.35
+                                    : 0.52
         });
         this.worldDisposables.push(material);
         let geometry = isBoiler
@@ -850,17 +859,19 @@ export class ThreeRenderer implements RenderPort {
                     ? this.bm1DynamoGeometry
                     : isGovernor
                       ? this.governorGeometry
-                      : isDoorSlab
-                        ? this.doorSlabGeometry
-                        : isDoorPost
-                          ? this.doorPostGeometry
-                          : isColumn
-                            ? this.regulatorColumnGeometry
-                            : isCap
-                              ? this.regulatorCapGeometry
-                              : isPlinth
-                                ? this.regulatorPlinthGeometry
-                                : this.cluePlateGeometry;
+                      : isMachinePlinth
+                        ? this.machinePlinthGeometry
+                        : isDoorSlab
+                          ? this.doorSlabGeometry
+                          : isDoorPost
+                            ? this.doorPostGeometry
+                            : isColumn
+                              ? this.regulatorColumnGeometry
+                              : isCap
+                                ? this.regulatorCapGeometry
+                                : isPlinth
+                                  ? this.regulatorPlinthGeometry
+                                  : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
@@ -878,6 +889,7 @@ export class ThreeRenderer implements RenderPort {
         else if (isCrucibleVessel) this.crucibleVesselMeshes.push(propMesh);
         else if (isBm1Dynamo) this.bm1DynamoMeshes.push(propMesh);
         else if (isGovernor) this.governorMeshes.push(propMesh);
+        else if (isMachinePlinth) this.machinePlinthMeshes.push(propMesh);
         else if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
         else if (isDoorPost) this.doorPostMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
@@ -991,6 +1003,7 @@ export class ThreeRenderer implements RenderPort {
     readonly crucibleVessel?: string;
     readonly bm1Dynamo?: string;
     readonly governor?: string;
+    readonly machinePlinth?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1298,6 +1311,16 @@ export class ThreeRenderer implements RenderPort {
           this.governorGeometry = g;
           for (const governor of this.governorMeshes) {
             governor.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.machinePlinth,
+        (g) => {
+          this.machinePlinthGeometry = g;
+          for (const plinth of this.machinePlinthMeshes) {
+            plinth.geometry = g;
           }
         },
         { unitFit: true }
@@ -2081,6 +2104,8 @@ export class ThreeRenderer implements RenderPort {
     this.bm1DynamoMeshes = [];
     this.governorGeometry = null;
     this.governorMeshes = [];
+    this.machinePlinthGeometry = null;
+    this.machinePlinthMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

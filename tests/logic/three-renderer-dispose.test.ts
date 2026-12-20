@@ -2543,6 +2543,92 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model machine-plinth meshes via upgradePropModels({ machinePlinth }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      machinePlinthGeometry: THREE.BufferGeometry | null;
+      machinePlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit boxes for plinth and crank pedestal.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'machine-plinth',
+        min: { x: -0.6, y: 0, z: -15.2 },
+        max: { x: 0.6, y: 0.5, z: -14.0 },
+        color: 0x6f7b86
+      },
+      {
+        kind: 'box',
+        model: 'machine-plinth',
+        min: { x: 2.9, y: 0, z: 22.6 },
+        max: { x: 3.5, y: 0.84, z: 23.4 },
+        color: 0x7d8894
+      }
+    ]);
+    expect(internal.machinePlinthMeshes).toHaveLength(2);
+    const firstPlinth = internal.machinePlinthMeshes[0]!;
+    const secondPlinth = internal.machinePlinthMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(firstPlinth.geometry, 'dispose');
+    const matDisposeSpy = vi.spyOn(firstPlinth.material, 'dispose');
+
+    expect(firstPlinth.position.x).toBeCloseTo(0, 5);
+    expect(firstPlinth.position.y).toBeCloseTo(0.25, 5);
+    expect(firstPlinth.position.z).toBeCloseTo(-14.6, 5);
+    expect(firstPlinth.scale.x).toBeCloseTo(1.2, 5);
+    expect(firstPlinth.scale.y).toBeCloseTo(0.5, 5);
+    expect(firstPlinth.scale.z).toBeCloseTo(1.2, 5);
+    expect(firstPlinth.material.color.getHex()).toBe(0x6f7b86);
+    expect(secondPlinth.material.color.getHex()).toBe(0x7d8894);
+
+    // 2. Lazy upgrade swaps existing plinth meshes in place.
+    const plinthGeom = new THREE.BoxGeometry(1, 1, 1);
+    const plinthDisposeSpy = vi.spyOn(plinthGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plinthGeom);
+    const loaded = await renderer.upgradePropModels({ machinePlinth: '/machine_plinth.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/machine_plinth.glb', { unitFit: true });
+    expect(internal.machinePlinthGeometry).toBe(plinthGeom);
+    expect(firstPlinth.geometry).toBe(plinthGeom);
+    expect(secondPlinth.geometry).toBe(plinthGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + material.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'machine-plinth',
+        min: { x: 9.5, y: 0, z: 23.0 },
+        max: { x: 10.5, y: 0.5, z: 24.0 },
+        color: 0x4b423c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plinthDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.machinePlinthMeshes).toHaveLength(1);
+    const rebuiltPlinth = internal.machinePlinthMeshes[0]!;
+    expect(rebuiltPlinth.geometry).toBe(plinthGeom);
+    expect(rebuiltPlinth.material.color.getHex()).toBe(0x4b423c);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltPlinth.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const plinthGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const plinth2DisposeSpy = vi.spyOn(plinthGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plinthGeom2);
+    expect(await renderer.upgradePropModels({ machinePlinth: '/machine_plinth_v2.glb' })).toBe(1);
+    expect(rebuiltPlinth.geometry).toBe(plinthGeom2);
+
+    renderer.dispose();
+    expect(internal.machinePlinthGeometry).toBeNull();
+    expect(internal.machinePlinthMeshes).toHaveLength(0);
+    expect(plinthDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plinth2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

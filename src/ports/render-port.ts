@@ -56,6 +56,7 @@ export interface LabWorldMesh {
     | 'crucible-vessel'
     | 'bm1-dynamo'
     | 'governor'
+    | 'machine-plinth'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

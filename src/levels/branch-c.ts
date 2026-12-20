@@ -97,6 +97,7 @@ interface StructureBox {
   readonly max: readonly [number, number, number];
   readonly color: number;
   readonly solid: boolean;
+  readonly model?: LabWorldMesh['model'];
 }
 
 function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[] {
@@ -109,12 +110,15 @@ function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[
 }
 
 function structureMeshes(boxes: ReadonlyArray<StructureBox>): LabWorldMesh[] {
-  return boxes.map((box) => ({
-    kind: 'box' as const,
-    min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-    max: { x: box.max[0], y: box.max[1], z: box.max[2] },
-    color: box.color
-  }));
+  return boxes.map((box) => {
+    const base: LabWorldMesh = {
+      kind: 'box',
+      min: { x: box.min[0], y: box.min[1], z: box.min[2] },
+      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+      color: box.color
+    };
+    return box.model === undefined ? base : { ...base, model: box.model };
+  });
 }
 
 function interactablesOf(bindings: ReadonlyArray<CarryableBinding>): Interactable[] {
@@ -214,8 +218,8 @@ export const C1_SOCKETS: ReadonlyArray<SocketInstance> = [
 
 /** Boiler plinth and tuyere post (solid); west edge of tuyere post clears C3's cast-outlet post (x <= 14.5). */
 const C1_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [9.5, 0, 23.0], max: [10.5, 0.5, 24.0], color: CRUCIBLE_IRON, solid: true },
-  { min: [14.55, 0, 23.0], max: [15.4, 0.6, 24.0], color: CRUCIBLE_IRON, solid: true }
+  { min: [9.5, 0, 23.0], max: [10.5, 0.5, 24.0], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [14.55, 0, 23.0], max: [15.4, 0.6, 24.0], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const C1_WORLD: PlacedWorld = {
@@ -294,9 +298,9 @@ const C3_QUENCH_COLOR = 0x5fb8a6;
 
 /** Boiler plinth and the two consumer posts (solid, flush with outlet underside at y = 0.6); the header sits flush on the floor. */
 const C3_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [19.3, 0, 24.3], max: [20.3, 0.5, 25.3], color: CRUCIBLE_IRON, solid: true },
-  { min: [13.9, 0, 22.9], max: [14.5, 0.6, 23.5], color: CRUCIBLE_IRON, solid: true },
-  { min: [13.9, 0, 26.1], max: [14.5, 0.6, 26.7], color: CRUCIBLE_IRON, solid: true }
+  { min: [19.3, 0, 24.3], max: [20.3, 0.5, 25.3], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [13.9, 0, 22.9], max: [14.5, 0.6, 23.5], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [13.9, 0, 26.1], max: [14.5, 0.6, 26.7], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const C3_WORLD: PlacedWorld = {
@@ -383,13 +387,13 @@ const C2_VESSEL_COLOR = 0xa8b0b8;
 
 const C2_BOXES: ReadonlyArray<StructureBox> = [
   // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
-  { min: [9.9, 0, 27.2], max: [10.5, 0.84, 28.0], color: CRUCIBLE_IRON, solid: true },
+  { min: [9.9, 0, 27.2], max: [10.5, 0.84, 28.0], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Vessel plinth (solid) — also the vessel's physical presence.
-  { min: [12.4, 0, 27.0], max: [13.6, 0.5, 28.2], color: CRUCIBLE_IRON, solid: true },
+  { min: [12.4, 0, 27.0], max: [13.6, 0.5, 28.2], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Gauge post (solid), flush with the outlet underside (y = 0.6).
-  { min: [14.7, 0, 25.5], max: [15.3, 0.6, 26.1], color: CRUCIBLE_IRON, solid: true },
+  { min: [14.7, 0, 25.5], max: [15.3, 0.6, 26.1], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Furnace plinth (solid).
-  { min: [14.5, 0, 28.5], max: [15.5, 0.5, 29.5], color: CRUCIBLE_IRON, solid: true }
+  { min: [14.5, 0, 28.5], max: [15.5, 0.5, 29.5], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const C2_WORLD: PlacedWorld = {
@@ -490,13 +494,13 @@ const CM3_PROP_DORMANT = 0x2f3439;
 
 const CM3_BOXES: ReadonlyArray<StructureBox> = [
   // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
-  { min: [13.3, 0, 31.6], max: [13.9, 0.84, 32.4], color: CRUCIBLE_IRON, solid: true },
+  { min: [13.3, 0, 31.6], max: [13.9, 0.84, 32.4], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Vessel plinth (solid) — also the vessel's physical presence.
-  { min: [15.9, 0, 31.4], max: [16.9, 0.5, 32.6], color: CRUCIBLE_IRON, solid: true },
+  { min: [15.9, 0, 31.4], max: [16.9, 0.5, 32.6], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Outlet post (solid), clear of the feed port's volume.
-  { min: [19.6, 0, 31.6], max: [20.4, 0.6, 32.4], color: CRUCIBLE_IRON, solid: true },
+  { min: [19.6, 0, 31.6], max: [20.4, 0.6, 32.4], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Furnace plinth (solid).
-  { min: [21.5, 0, 31.5], max: [22.5, 0.5, 32.5], color: CRUCIBLE_IRON, solid: true },
+  { min: [21.5, 0, 31.5], max: [22.5, 0.5, 32.5], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm gap, so
   // §18 never discards a prop as embedded in its own panel.
   { min: [12.4, 0, 30.4], max: [19.2, 0.95, 30.8], color: CM3_PANEL_COLOR, solid: true }

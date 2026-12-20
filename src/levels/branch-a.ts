@@ -299,6 +299,7 @@ interface StructureBox {
   readonly max: readonly [number, number, number];
   readonly color: number;
   readonly solid: boolean;
+  readonly model?: LabWorldMesh['model'];
 }
 
 function structureColliders(boxes: ReadonlyArray<StructureBox>) {
@@ -311,12 +312,15 @@ function structureColliders(boxes: ReadonlyArray<StructureBox>) {
 }
 
 function structureMeshes(boxes: ReadonlyArray<StructureBox>): LabWorldMesh[] {
-  return boxes.map((box) => ({
-    kind: 'box' as const,
-    min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-    max: { x: box.max[0], y: box.max[1], z: box.max[2] },
-    color: box.color
-  }));
+  return boxes.map((box) => {
+    const base: LabWorldMesh = {
+      kind: 'box',
+      min: { x: box.min[0], y: box.min[1], z: box.min[2] },
+      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+      color: box.color
+    };
+    return box.model === undefined ? base : { ...base, model: box.model };
+  });
 }
 
 /** Carryables become interaction targets with their box derived from anchor + definition. */
@@ -520,10 +524,10 @@ const P3_OUTLET_COLOR = 0x5fb8a6;
 
 const P3_BOXES: ReadonlyArray<StructureBox> = [
   // Boiler plinth (solid); the boiler itself sits on top of it.
-  { min: [-0.6, 0, -15.2], max: [0.6, 0.5, -14.0], color: P3_IRON_COLOR, solid: true },
+  { min: [-0.6, 0, -15.2], max: [0.6, 0.5, -14.0], color: P3_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Outlet supports (solid), one under each outlet.
-  { min: [-2.7, 0, -14.3], max: [-2.1, 0.5, -13.7], color: P3_IRON_COLOR, solid: true },
-  { min: [2.1, 0, -14.3], max: [2.7, 0.5, -13.7], color: P3_IRON_COLOR, solid: true }
+  { min: [-2.7, 0, -14.3], max: [-2.1, 0.5, -13.7], color: P3_IRON_COLOR, solid: true, model: 'machine-plinth' },
+  { min: [2.1, 0, -14.3], max: [2.7, 0.5, -13.7], color: P3_IRON_COLOR, solid: true, model: 'machine-plinth' }
 ];
 
 export const P3_WORLD: PlacedWorld = {
@@ -644,13 +648,13 @@ const BM1_PROP_DORMANT = 0x2f3439;
 
 const BM1_BOXES: ReadonlyArray<StructureBox> = [
   // Dynamo plinth (solid) — also the dynamo's physical presence.
-  { min: [-1.0, 0, -18.7], max: [1.0, 0.5, -17.5], color: BM1_IRON_COLOR, solid: true },
+  { min: [-1.0, 0, -18.7], max: [1.0, 0.5, -17.5], color: BM1_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Crank pedestal (solid), flush with the shaft underside (y = 0.84) and clear of the drive socket.
-  { min: [-3.8, 0, -18.6], max: [-3.0, 0.84, -17.6], color: BM1_IRON_COLOR, solid: true },
+  { min: [-3.8, 0, -18.6], max: [-3.0, 0.84, -17.6], color: BM1_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Gauge post (solid), clear of the line port's volume.
-  { min: [2.6, 0, -18.5], max: [3.4, 0.6, -17.7], color: BM1_IRON_COLOR, solid: true },
+  { min: [2.6, 0, -18.5], max: [3.4, 0.6, -17.7], color: BM1_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Boiler plinth (solid).
-  { min: [5.0, 0, -18.9], max: [6.2, 0.5, -17.7], color: BM1_IRON_COLOR, solid: true },
+  { min: [5.0, 0, -18.9], max: [6.2, 0.5, -17.7], color: BM1_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm
   // gap: §18 discards any interactable whose box overlaps a collider, and a prop
   // embedded in its own panel is exactly Bug 14's mistake in another costume.

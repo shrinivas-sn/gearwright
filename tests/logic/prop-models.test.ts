@@ -906,4 +906,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps machine_plinth.glb centered, X/Z-symmetric, and flush on floor and top coping deck', () => {
+    const plinth = readGlbBounds('machine_plinth.glb');
+    const centerX = (plinth.min[0] + plinth.max[0]) / 2;
+    const centerY = (plinth.min[1] + plinth.max[1]) / 2;
+    const centerZ = (plinth.min[2] + plinth.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Reusable compact pedestal proportions: 1.00 x 0.50 x 1.00.
+    expect(plinth.size[0]).toBeCloseTo(1.0, 2);
+    expect(plinth.size[1]).toBeCloseTo(0.5, 2);
+    expect(plinth.size[2]).toBeCloseTo(1.0, 2);
+
+    // Flush full-footprint base slab at min.y (world y = 0.00).
+    const bottomVerts = plinth.vertices.filter(([, y]) => Math.abs(y - plinth.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.498);
+
+    // Flush top coping deck at max.y covering every mounted machine base without protrusions.
+    const topVerts = plinth.vertices.filter(([, y]) => Math.abs(y - plinth.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.485);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.485);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.485);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.485);
+  });
 });
