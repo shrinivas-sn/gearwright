@@ -1393,18 +1393,28 @@ async function scenarioBoot(cdp) {
 
 async function scenarioFocus(cdp) {
   const level = await evaluate(cdp, 'window.__probe.level()');
+  const partEntries = (list) => (list ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry), isPart: true }));
+  const socketEntries = (list) => (list ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry), isPart: false }));
   const targets = [
-    ...level.bm1Parts.map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...level.bm1Sockets.map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b1Parts ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b1Sockets ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b2Parts ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b2Sockets ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b3Parts ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.b3Sockets ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.bm2Parts ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...(level.bm2Sockets ?? []).map((entry) => ({ id: entry.id, box: boxOf(entry) })),
-    ...level.p1.map((entry) => ({ id: entry.id, box: boxOf(entry) }))
+    ...partEntries(level.bm1Parts),
+    ...socketEntries(level.bm1Sockets),
+    ...partEntries(level.b1Parts),
+    ...socketEntries(level.b1Sockets),
+    ...partEntries(level.b2Parts),
+    ...socketEntries(level.b2Sockets),
+    ...partEntries(level.b3Parts),
+    ...socketEntries(level.b3Sockets),
+    ...partEntries(level.bm2Parts),
+    ...socketEntries(level.bm2Sockets),
+    ...partEntries(level.c1Parts),
+    ...socketEntries(level.c1Sockets),
+    ...partEntries(level.c2Parts),
+    ...socketEntries(level.c2Sockets),
+    ...partEntries(level.c3Parts),
+    ...socketEntries(level.c3Sockets),
+    ...partEntries(level.cm3Parts),
+    ...socketEntries(level.cm3Sockets),
+    ...partEntries(level.p1)
   ];
 
   const results = {};
@@ -1415,14 +1425,21 @@ async function scenarioFocus(cdp) {
     const oracle = await evaluate(cdp, `window.__probe.oracle(['${target.id}'])`);
     const probe = oracle.targets[target.id];
     const aims = probe?.aims ?? [];
-    const found = await focusTarget(cdp, target.id, target.box);
     let outcome;
-    if (found === null) {
-      outcome = `NOT FOCUSABLE (oracle found ${aims.length} aim(s)${probe === undefined ? ', target not in the interaction set' : ''})`;
+    if (!target.isPart && probe === undefined) {
+      outcome = 'NOT IN INTERACTION SET (empty socket; skipped live sweep)';
     } else {
-      const hud = await evaluate(cdp, 'window.__probe.hud()');
-      outcome = `focused from (${found.from.x.toFixed(1)}, ${found.from.z.toFixed(1)}) — verb ${found.focus.verb}, reach ${found.focus.distance.toFixed(2)} m, ${probe?.boxBlocked ? 'BOX-BLOCKED' : 'box clear'}`;
-      objective[target.id] = `${hud.objectiveTitle?.text} / ${hud.objectiveState?.text} / ${hud.objectiveFailure?.text}`;
+      const found = await focusTarget(cdp, target.id, target.box);
+      if (found === null) {
+        outcome = `NOT FOCUSABLE (oracle found ${aims.length} aim(s)${probe === undefined ? ', target not in the interaction set' : ''})`;
+        if (target.isPart) {
+          report.problems.push(`focus: ${target.id} was not focusable`);
+        }
+      } else {
+        const hud = await evaluate(cdp, 'window.__probe.hud()');
+        outcome = `focused from (${found.from.x.toFixed(1)}, ${found.from.z.toFixed(1)}) — verb ${found.focus.verb}, reach ${found.focus.distance.toFixed(2)} m, ${probe?.boxBlocked ? 'BOX-BLOCKED' : 'box clear'}`;
+        objective[target.id] = `${hud.objectiveTitle?.text} / ${hud.objectiveState?.text} / ${hud.objectiveFailure?.text}`;
+      }
     }
     results[target.id] = outcome;
     log(`  focus ${target.id}: ${outcome}`);
@@ -1666,13 +1683,26 @@ async function scenarioDock(cdp) {
   await sleep(900);
   drainConsole(cdp);
   const planning = await evaluate(cdp, 'window.__probe.colliderNote()').catch(() => null);
+  const hudAfter = await evaluate(cdp, 'window.__probe.hud()');
+  const attemptedDock = (dock.attempts ?? []).some((attempt) =>
+    !/incompatible/i.test(attempt) && /compatible|confirm to dock|seat it square/i.test(attempt)
+  );
+  const incompatible = /incompatible/i.test(dock.hud?.socket?.text ?? '');
+  const docked =
+    grab.held === 'valve-b2' &&
+    dock.dropped !== true &&
+    !incompatible &&
+    attemptedDock &&
+    /empty-handed/i.test(hudAfter?.held?.text ?? '');
   report.data.dock = {
     grab,
     dropped: dock.dropped === true,
+    attemptedDock,
+    docked,
     attempts: dock.attempts,
     socketAfter: dock.hud?.socket?.text ?? null,
     routePlanning: planning ?? 'available',
-    hud: await evaluate(cdp, 'window.__probe.hud()'),
+    hud: hudAfter,
     progress: await evaluate(cdp, 'window.__probe.progress()')
   };
   // A carry check *teleports* the player, and the game's own physics resolves where that
@@ -1680,19 +1710,31 @@ async function scenarioDock(cdp) {
   // into a machine post and get pushed through the floor (`player.y = -2.65` in the trace).
   // That is a limitation of the check, and saying so is the honest answer: a verdict that
   // depends on where a straight line happens to land is not a verdict about the game.
-  const rolledBack = (dock.attempts ?? []).some((attempt) => /rolled back/.test(attempt));
-  if (dock.dropped === true) {
+  const rolledBackHops = (dock.attempts ?? []).filter((attempt) => /rolled back/.test(attempt)).length;
+  const rolledBack = rolledBackHops > 0;
+  if (grab.held !== 'valve-b2') {
+    report.problems.push(`dock: failed to grab valve-b2 (focus ${grab.focus}, held ${grab.held ?? 'null'})`);
+  } else if (dock.dropped === true) {
     report.problems.push('dock: the held part was soft-detached mid-carry');
-  } else if (/incompatible/i.test(dock.hud?.socket?.text ?? '')) {
+  } else if (incompatible) {
     if (planning !== null && rolledBack) {
       report.data.dock.inconclusive =
         'a hop was rolled back and route planning is unavailable here, so the check could not stand where it needs to';
     } else {
       report.problems.push(`dock: the socket refused the part (${dock.hud?.socket?.text})`);
     }
+  } else if (!docked) {
+    if (planning !== null && rolledBack) {
+      report.data.dock.inconclusive =
+        'a hop was rolled back and route planning is unavailable here, so the check could not stand where it needs to';
+    } else {
+      report.problems.push(
+        `dock: valve-b2 did not seat in socket-b2-steam (attemptedDock=${attemptedDock}, heldAfter=${hudAfter?.held?.text ?? 'null'})`
+      );
+    }
   }
-  if ((dock.attempts ?? []).some((attempt) => /rolled back/.test(attempt))) {
-    report.data.dock.rolledBackHops = (dock.attempts ?? []).filter((a) => /rolled back/.test(a)).length;
+  if (rolledBack) {
+    report.data.dock.rolledBackHops = rolledBackHops;
   }
 }
 
@@ -2177,6 +2219,10 @@ async function scenarioDecoy(cdp) {
   report.data.decoy.plate = plate;
   if (plate.found === false) {
     // already reported
+  } else if (plate.held !== 'plate-c2') {
+    report.problems.push(
+      `decoy: failed to grab plate-c2 (focus ${plate.grab}, held ${plate.held ?? 'null'})`
+    );
   } else if (plate.dropped === true) {
     report.problems.push('decoy: the blanking plate was soft-detached mid-carry');
   } else if ((plate.machine.outputs ?? []).find((output) => output.kind === 'rotation') !== undefined) {

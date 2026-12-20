@@ -37,3 +37,41 @@ describe('browser-check harness hygiene — arms & title checks', () => {
     expect(titleBody).toContain('report.problems.push(');
   });
 });
+
+describe('browser-check harness hygiene — dock, focus & decoy checks', () => {
+  const dockBody = sliceBetween('async function scenarioDock(', '\n/**');
+  const focusBody = sliceBetween('async function scenarioFocus(', '\n/**');
+  const decoyBody = sliceBetween('async function scenarioDecoy(', '\n/**');
+
+  it('asserts grab and actual dock completion in scenarioDock', () => {
+    expect(dockBody.length).toBeGreaterThan(0);
+    expect(dockBody).toContain("grab.held !== 'valve-b2'");
+    expect(dockBody).toContain('attemptedDock');
+    expect(dockBody).toContain('docked');
+    expect(dockBody).toMatch(/if\s*\(\s*!docked\s*\)/);
+    expect(dockBody).toMatch(/dock:.*did not seat|dock:.*failed to grab/);
+  });
+
+  it('includes Branch C targets, skips non-interactable socket sweeps, and reports unfocusable parts in scenarioFocus', () => {
+    expect(focusBody.length).toBeGreaterThan(0);
+    for (const key of [
+      'c1Parts',
+      'c1Sockets',
+      'c2Parts',
+      'c2Sockets',
+      'c3Parts',
+      'c3Sockets',
+      'cm3Parts',
+      'cm3Sockets'
+    ]) {
+      expect(focusBody).toContain(`level.${key}`);
+    }
+    expect(focusBody).toContain('!target.isPart && probe === undefined');
+    expect(focusBody).toContain('report.problems.push(');
+  });
+
+  it('verifies plate-c2 was actually grabbed before accepting C2 blanking plate refusal in scenarioDecoy', () => {
+    expect(decoyBody.length).toBeGreaterThan(0);
+    expect(decoyBody).toContain("plate.held !== 'plate-c2'");
+  });
+});
