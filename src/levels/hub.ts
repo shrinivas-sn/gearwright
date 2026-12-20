@@ -88,7 +88,7 @@ interface Box {
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
   readonly color: number;
-  readonly model?: 'clue-plate' | 'door-slab' | 'regulator-column';
+  readonly model?: 'clue-plate' | 'door-slab' | 'regulator-column' | 'regulator-cap';
 }
 
 /**
@@ -112,7 +112,7 @@ const REGULATOR_BOXES: ReadonlyArray<Box> = [
   // Column (solid): the thing that lights up as branches come online.
   { min: [-1.2, 1, COLUMN_FRONT_Z], max: [1.2, 5, 16], color: HUB_REGULATOR, model: 'regulator-column' },
   // Cap.
-  { min: [-2, 5, 14.6], max: [2, 5.6, 16.4], color: HUB_STONE }
+  { min: [-2, 5, 14.6], max: [2, 5.6, 16.4], color: HUB_STONE, model: 'regulator-cap' }
 ];
 
 /** The plinth and column block movement; the cap is above head height. */

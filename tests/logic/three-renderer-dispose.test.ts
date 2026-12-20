@@ -1596,6 +1596,88 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model regulator-cap meshes via upgradePropModels({ regulatorCap }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      regulatorCapGeometry: THREE.BufferGeometry | null;
+      regulatorCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() uses fallback unit box and tracks the mesh.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-cap',
+        min: { x: -2, y: 5, z: 14.6 },
+        max: { x: 2, y: 5.6, z: 16.4 },
+        color: 0x4a5057
+      },
+      {
+        kind: 'box',
+        min: { x: -3, y: 0, z: 14 },
+        max: { x: 3, y: 1, z: 17 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(internal.regulatorCapMeshes).toHaveLength(1);
+    const firstCap = internal.regulatorCapMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstCap.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstCap.material, 'dispose');
+    expect(firstCap.material.color.getHex()).toBe(0x4a5057);
+    expect(firstCap.position.x).toBeCloseTo(0, 5);
+    expect(firstCap.position.y).toBeCloseTo(5.3, 5);
+    expect(firstCap.position.z).toBeCloseTo(15.5, 5);
+    expect(firstCap.scale.x).toBeCloseTo(4.0, 5);
+    expect(firstCap.scale.y).toBeCloseTo(0.6, 5);
+    expect(firstCap.scale.z).toBeCloseTo(1.8, 5);
+
+    // 2. Lazy upgrade swaps existing cap in place.
+    const capGeom = new THREE.BoxGeometry(1, 1, 1);
+    const capDisposeSpy = vi.spyOn(capGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(capGeom);
+    const loaded = await renderer.upgradePropModels({ regulatorCap: '/regulator_cap.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_cap.glb', { unitFit: true });
+    expect(internal.regulatorCapGeometry).toBe(capGeom);
+    expect(firstCap.geometry).toBe(capGeom);
+
+    // 3. Rebuild world -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-cap',
+        min: { x: -2, y: 5, z: 14.6 },
+        max: { x: 2, y: 5.6, z: 16.4 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(capDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.regulatorCapMeshes).toHaveLength(1);
+    const secondCap = internal.regulatorCapMeshes[0]!;
+    expect(secondCap.geometry).toBe(capGeom);
+    const secondMatDisposeSpy = vi.spyOn(secondCap.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const capGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const cap2DisposeSpy = vi.spyOn(capGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(capGeom2);
+    expect(await renderer.upgradePropModels({ regulatorCap: '/regulator_cap_v2.glb' })).toBe(1);
+    expect(secondCap.geometry).toBe(capGeom2);
+
+    renderer.dispose();
+    expect(internal.regulatorCapGeometry).toBeNull();
+    expect(internal.regulatorCapMeshes).toHaveLength(0);
+    expect(capDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(cap2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

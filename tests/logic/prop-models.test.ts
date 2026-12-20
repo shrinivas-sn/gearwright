@@ -548,4 +548,33 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...platePadVerts.map(([, y]) => y))).toBeLessThanOrEqual(-1.0);
     expect(Math.max(...platePadVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(-0.45);
   });
+
+  it('keeps regulator_cap.glb centered with monumental cornice proportions, flush column soffit, and top core pedestal ring', () => {
+    const cap = readGlbBounds('regulator_cap.glb');
+    const centerX = (cap.min[0] + cap.max[0]) / 2;
+    const centerY = (cap.min[1] + cap.max[1]) / 2;
+    const centerZ = (cap.min[2] + cap.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Wide entablature crown matching REGULATOR_BOXES[2] (4.00 x 0.60 x 1.80).
+    expect(cap.size[0]).toBeGreaterThan(cap.size[2] * 2.1);
+    expect(cap.size[2]).toBeGreaterThan(cap.size[1] * 2.8);
+
+    // Flush bottom soffit seats solidly onto the Regulator column crown ([-1.2, 1.2] x [-0.5, 0.5] at min.y).
+    const bottomVerts = cap.vertices.filter(([, y]) => Math.abs(y - cap.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.18);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.18);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.48);
+
+    // Flush top cornice deck/pedestal ring at max.y frames the spinning core above.
+    const topVerts = cap.vertices.filter(([, y]) => Math.abs(y - cap.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.95);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.95);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.85);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.85);
+  });
 });

@@ -48,7 +48,7 @@ export interface LabWorldMesh {
    */
   readonly kind: 'box' | 'cylinder-z' | 'cylinder-y';
   /** Optional hero prop geometry to substitute for a box mesh (presentation only). */
-  readonly model?: 'clue-plate' | 'door-slab' | 'regulator-column';
+  readonly model?: 'clue-plate' | 'door-slab' | 'regulator-column' | 'regulator-cap';
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;

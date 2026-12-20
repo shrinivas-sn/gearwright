@@ -30,6 +30,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.doorSlabMeshes = []');
     expect(body).toContain('this.regulatorColumnGeometry = null');
     expect(body).toContain('this.regulatorColumnMeshes = []');
+    expect(body).toContain('this.regulatorCapGeometry = null');
+    expect(body).toContain('this.regulatorCapMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {
