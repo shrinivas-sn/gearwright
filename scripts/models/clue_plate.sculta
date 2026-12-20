@@ -1,0 +1,37 @@
+# Great Regulator Clue Plaque (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Flat back mounting plate at Y = -0.035 -> glTF +Z = +0.035 (flush against Regulator plinth/column colliders).
+# Protruding frame rails, hex corner bolts, Regulator medallion emblem, and sculpted inscription bars at Y = +0.035 -> glTF -Z = -0.035 (faces player).
+
+backplate = box(1.00, 0.026, 0.45) | move(0, -0.022, 0)
+tablet = box(0.88, 0.018, 0.35) | move(0, -0.002, 0)
+
+rail_top = box(0.96, 0.030, 0.044) | move(0, 0.004, 0.193)
+rail_bot = box(0.96, 0.030, 0.044) | move(0, 0.004, -0.193)
+stile_l = box(0.046, 0.030, 0.35) | move(-0.457, 0.004, 0)
+stile_r = box(0.046, 0.030, 0.35) | move(0.457, 0.004, 0)
+
+gusset_tl = box(0.08, 0.028, 0.08) | move(-0.43, 0.007, 0.16)
+gusset_tr = box(0.08, 0.028, 0.08) | move(0.43, 0.007, 0.16)
+gusset_bl = box(0.08, 0.028, 0.08) | move(-0.43, 0.007, -0.16)
+gusset_br = box(0.08, 0.028, 0.08) | move(0.43, 0.007, -0.16)
+
+bolt_tl = cyl(r=0.018, h=0.020, segs=6) | rot(90, 0, 0) | move(-0.43, 0.025, 0.16)
+bolt_tr = cyl(r=0.018, h=0.020, segs=6) | rot(90, 0, 0) | move(0.43, 0.025, 0.16)
+bolt_bl = cyl(r=0.018, h=0.020, segs=6) | rot(90, 0, 0) | move(-0.43, 0.025, -0.16)
+bolt_br = cyl(r=0.018, h=0.020, segs=6) | rot(90, 0, 0) | move(0.43, 0.025, -0.16)
+
+# Left emblem: Regulator medallion ring with hub and cross spokes
+med_ring = cyl(r=0.115, h=0.026, segs=24) | rot(90, 0, 0) | move(-0.255, 0.012, 0)
+med_hole = cyl(r=0.072, h=0.024, segs=24) | rot(90, 0, 0) | move(-0.255, 0.018, 0)
+med_hub = cyl(r=0.030, h=0.028, segs=12) | rot(90, 0, 0) | move(-0.255, 0.014, 0)
+med_spoke_h = box(0.180, 0.016, 0.020) | move(-0.255, 0.010, 0)
+med_spoke_v = box(0.020, 0.016, 0.180) | move(-0.255, 0.010, 0)
+
+# Divider rule and sculpted foundry inscription bars
+divider = box(0.018, 0.020, 0.25) | move(-0.085, 0.010, 0)
+line_1 = box(0.37, 0.018, 0.028) | move(0.15, 0.011, 0.085)
+line_2 = box(0.41, 0.014, 0.018) | move(0.17, 0.009, 0.028)
+line_3 = box(0.36, 0.014, 0.018) | move(0.145, 0.009, -0.028)
+line_4 = box(0.27, 0.014, 0.018) | move(0.10, 0.009, -0.085)
+
+clue_plate = backplate | add(tablet) | add(rail_top) | add(rail_bot) | add(stile_l) | add(stile_r) | add(gusset_tl) | add(gusset_tr) | add(gusset_bl) | add(gusset_br) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(med_ring) | cut(med_hole) | add(med_hub) | add(med_spoke_h) | add(med_spoke_v) | add(divider) | add(line_1) | add(line_2) | add(line_3) | add(line_4) | mat("clue_plaque", color=(0.70, 0.56, 0.30), metallic=0.52, roughness=0.45)

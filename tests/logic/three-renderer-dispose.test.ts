@@ -1347,6 +1347,89 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model clue-plate meshes via upgradePropModels({ cluePlate }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      cluePlateGeometry: THREE.BufferGeometry | null;
+      cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Build world before clue_plate.glb loads (fallback box geometry).
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'clue-plate',
+        min: { x: -2.1, y: 0.45, z: 13.93 },
+        max: { x: -1.1, y: 0.9, z: 14.0 },
+        color: 0xb08a4a
+      },
+      {
+        kind: 'box',
+        min: { x: -3, y: 0, z: 14 },
+        max: { x: 3, y: 1, z: 17 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(internal.cluePlateMeshes).toHaveLength(1);
+    const firstPlaque = internal.cluePlateMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstPlaque.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstPlaque.material, 'dispose');
+    expect(firstPlaque.material.color.getHex()).toBe(0xb08a4a);
+    expect(firstPlaque.position.x).toBeCloseTo(-1.6, 6);
+    expect(firstPlaque.position.y).toBeCloseTo(0.675, 6);
+    expect(firstPlaque.position.z).toBeCloseTo(13.965, 6);
+    expect(firstPlaque.scale.x).toBeCloseTo(1.0, 6);
+    expect(firstPlaque.scale.y).toBeCloseTo(0.45, 6);
+    expect(firstPlaque.scale.z).toBeCloseTo(0.07, 6);
+
+    // 2. Load clue_plate.glb -> upgrades live plaque in place.
+    const plaqueGeom = new THREE.BoxGeometry(1, 1, 1);
+    const plaqueDisposeSpy = vi.spyOn(plaqueGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plaqueGeom);
+    const loaded = await renderer.upgradePropModels({ cluePlate: '/clue_plate.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/clue_plate.glb', { unitFit: true });
+    expect(internal.cluePlateGeometry).toBe(plaqueGeom);
+    expect(firstPlaque.geometry).toBe(plaqueGeom);
+
+    // 3. Rebuild world (e.g. clue becomes read/teal) -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'clue-plate',
+        min: { x: -2.1, y: 0.45, z: 13.93 },
+        max: { x: -1.1, y: 0.9, z: 14.0 },
+        color: 0x5fb8a6
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plaqueDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.cluePlateMeshes).toHaveLength(1);
+    const secondPlaque = internal.cluePlateMeshes[0]!;
+    expect(secondPlaque.geometry).toBe(plaqueGeom);
+    expect(secondPlaque.material.color.getHex()).toBe(0x5fb8a6);
+    const secondMatDisposeSpy = vi.spyOn(secondPlaque.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const plaqueGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const plaque2DisposeSpy = vi.spyOn(plaqueGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plaqueGeom2);
+    expect(await renderer.upgradePropModels({ cluePlate: '/clue_plate_v2.glb' })).toBe(1);
+    expect(secondPlaque.geometry).toBe(plaqueGeom2);
+
+    renderer.dispose();
+    expect(internal.cluePlateGeometry).toBeNull();
+    expect(internal.cluePlateMeshes).toHaveLength(0);
+    expect(plaqueDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plaque2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

@@ -407,13 +407,14 @@ export function hubMeshes(
   for (const clue of CLUE_DEFINITIONS) {
     const awake = cluePlateActive(branchState, clue.id);
     const placement = platePlacementOf(clue.id).box;
-    meshes.push(
-      boxMesh({
+    meshes.push({
+      ...boxMesh({
         min: placement.min,
         max: placement.max,
         color: !awake ? HUB_PLATE_DORMANT : hasClue(clue.id) ? HUB_PLATE_READ : HUB_PLATE_AWAKE
-      })
-    );
+      }),
+      model: 'clue-plate'
+    });
   }
 
   return meshes;

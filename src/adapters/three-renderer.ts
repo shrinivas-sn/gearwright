@@ -379,6 +379,8 @@ export class ThreeRenderer implements RenderPort {
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private cluePlateGeometry: THREE.BufferGeometry | null = null;
+  private cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
@@ -667,6 +669,7 @@ export class ThreeRenderer implements RenderPort {
     // Free the previous build first: this runs on every hub stage and staged press.
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
+    this.cluePlateMeshes = [];
     this.labGroup.clear();
 
     // One merged mesh per colour: same look, a fraction of the draw calls.
@@ -676,6 +679,27 @@ export class ThreeRenderer implements RenderPort {
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
       const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
       const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+      if (mesh.model === 'clue-plate') {
+        const material = new THREE.MeshStandardMaterial({
+          color: mesh.color,
+          roughness: 0.45,
+          metalness: 0.52
+        });
+        this.worldDisposables.push(material);
+        let geometry = this.cluePlateGeometry;
+        if (geometry === null) {
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          this.worldDisposables.push(geometry);
+        }
+        const plaque = new THREE.Mesh(geometry, material);
+        plaque.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
+        plaque.scale.set(sizeX, sizeY, sizeZ);
+        plaque.castShadow = true;
+        plaque.receiveShadow = true;
+        this.labGroup.add(plaque);
+        this.cluePlateMeshes.push(plaque);
+        continue;
+      }
       let geometry: THREE.BufferGeometry;
       if (mesh.kind === 'cylinder-z') {
         const radius = Math.min(sizeX, sizeY) / 2;
@@ -767,6 +791,7 @@ export class ThreeRenderer implements RenderPort {
     readonly pressCrown?: string;
     readonly pressPillar?: string;
     readonly forgeStation?: string;
+    readonly cluePlate?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -935,6 +960,16 @@ export class ThreeRenderer implements RenderPort {
           mesh.receiveShadow = true;
           this.scene.add(mesh);
           this.forgeStationMesh = mesh;
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.cluePlate,
+        (g) => {
+          this.cluePlateGeometry = g;
+          for (const plaque of this.cluePlateMeshes) {
+            plaque.geometry = g;
+          }
         },
         { unitFit: true }
       )
@@ -1695,6 +1730,8 @@ export class ThreeRenderer implements RenderPort {
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.forgeStationMesh = null;
+    this.cluePlateGeometry = null;
+    this.cluePlateMeshes = [];
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();

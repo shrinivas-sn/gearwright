@@ -47,6 +47,8 @@ export interface LabWorldMesh {
    * 'cylinder-y': a vertical round body filling the box (tanks, vessels, outlets: 17/12/2026).
    */
   readonly kind: 'box' | 'cylinder-z' | 'cylinder-y';
+  /** Optional hero prop geometry to substitute for a box mesh (presentation only). */
+  readonly model?: 'clue-plate';
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;

@@ -305,4 +305,17 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     system.update(['B1', 'B2', 'B3', 'BM-2']);
     expect(keyOf(1)).not.toBe(afterClue);
   });
+
+  it('tags all three hub clue plates with model clue-plate and leaves other hub meshes untagged', () => {
+    const system = progression();
+    const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    const tagged = meshes.filter((mesh) => mesh.model !== undefined);
+    expect(tagged).toHaveLength(CLUE_DEFINITIONS.length);
+    for (const mesh of tagged) {
+      expect(mesh.model).toBe('clue-plate');
+    }
+    expect(lowPlate(meshes, -2.1)?.model).toBe('clue-plate');
+    expect(lowPlate(meshes, 1.1)?.model).toBe('clue-plate');
+    expect(column(meshes)?.model).toBeUndefined();
+  });
 });

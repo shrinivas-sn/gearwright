@@ -451,4 +451,32 @@ describe('Sculta GLB prop model orientation and normalization', () => {
       Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
     expect(frontSpanX).toBeLessThan(forge.size[0] * 0.95);
   });
+
+  it('keeps clue_plate.glb centered with plaque proportions, flush back plate at max.z, and player-facing relief at min.z', () => {
+    const plaque = readGlbBounds('clue_plate.glb');
+    const centerX = (plaque.min[0] + plaque.max[0]) / 2;
+    const centerY = (plaque.min[1] + plaque.max[1]) / 2;
+    const centerZ = (plaque.min[2] + plaque.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Wide shallow wall-mounted plaque matching hub clue plates (1.00-1.20 x 0.45-0.55 x 0.07).
+    expect(plaque.size[0]).toBeGreaterThan(plaque.size[1] * 1.8);
+    expect(plaque.size[1]).toBeGreaterThan(plaque.size[2] * 4);
+
+    // Flat mounting back plate at +Z (flush against the Regulator plinth/column colliders).
+    const backVerts = plaque.vertices.filter(([, , z]) => Math.abs(z - plaque.max[2]) < 1e-4);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.48);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.21);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.21);
+
+    // Protruding front relief (frame bolts, medallion, inscription bars) faces the player toward -Z.
+    const frontVerts = plaque.vertices.filter(([, , z]) => Math.abs(z - plaque.min[2]) < 1e-3);
+    expect(frontVerts.length).toBeGreaterThanOrEqual(4);
+    const frontSpanX =
+      Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
+    expect(frontSpanX).toBeLessThan(plaque.size[0] * 0.94);
+  });
 });

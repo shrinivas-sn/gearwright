@@ -24,6 +24,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.targetVisuals.clear()');
     expect(body).toContain('this.regulatorCoreMesh = null');
     expect(body).toContain('this.forgeStationMesh = null');
+    expect(body).toContain('this.cluePlateGeometry = null');
+    expect(body).toContain('this.cluePlateMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {
