@@ -532,7 +532,7 @@ export const P3_WORLD: PlacedWorld = {
     componentMesh(p3AnchorPose('anchor/p3-boiler'), BOILER_DEF.halfExtents, P3_BOILER_COLOR, 'boiler-vessel'),
     componentMesh(p3AnchorPose('anchor/p3-out-main'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR, 'pressure-outlet'),
     componentMesh(p3AnchorPose('anchor/p3-out-aux'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR, 'pressure-outlet'),
-    componentMesh(p3AnchorPose('anchor/p3-manifold'), MANIFOLD_DEF.halfExtents, P3_IRON_COLOR)
+    componentMesh(p3AnchorPose('anchor/p3-manifold'), MANIFOLD_DEF.halfExtents, P3_IRON_COLOR, 'valve-manifold')
   ]
 };
 

@@ -2127,6 +2127,94 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model valve-manifold meshes via upgradePropModels({ valveManifold }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      valveManifoldGeometry: THREE.BufferGeometry | null;
+      valveManifoldMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit meshes for Branch A/B iron and Branch C manifold colours.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'valve-manifold',
+        min: { x: -1.6, y: 0, z: -13.4 },
+        max: { x: 1.6, y: 0.6, z: -12.6 },
+        color: 0x6f7b86
+      },
+      {
+        kind: 'box',
+        model: 'valve-manifold',
+        min: { x: 10.7, y: 0, z: 23.1 },
+        max: { x: 13.9, y: 0.6, z: 23.9 },
+        color: 0x4b423c
+      }
+    ]);
+    expect(internal.valveManifoldMeshes).toHaveLength(2);
+    const manifoldA = internal.valveManifoldMeshes[0]!;
+    const manifoldC = internal.valveManifoldMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(manifoldA.geometry, 'dispose');
+    const matADisposeSpy = vi.spyOn(manifoldA.material, 'dispose');
+    const matCDisposeSpy = vi.spyOn(manifoldC.material, 'dispose');
+
+    expect(manifoldA.position.x).toBeCloseTo(0, 5);
+    expect(manifoldA.position.y).toBeCloseTo(0.3, 5);
+    expect(manifoldA.position.z).toBeCloseTo(-13, 5);
+    expect(manifoldA.scale.x).toBeCloseTo(3.2, 5);
+    expect(manifoldA.scale.y).toBeCloseTo(0.6, 5);
+    expect(manifoldA.scale.z).toBeCloseTo(0.8, 5);
+    expect(manifoldA.material.color.getHex()).toBe(0x6f7b86);
+    expect(manifoldC.material.color.getHex()).toBe(0x4b423c);
+
+    // 2. Lazy upgrade swaps both existing manifold meshes in place.
+    const manifoldGeom = new THREE.BoxGeometry(1, 1, 1);
+    const manifoldDisposeSpy = vi.spyOn(manifoldGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(manifoldGeom);
+    const loaded = await renderer.upgradePropModels({ valveManifold: '/valve_manifold.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/valve_manifold.glb', { unitFit: true });
+    expect(internal.valveManifoldGeometry).toBe(manifoldGeom);
+    expect(manifoldA.geometry).toBe(manifoldGeom);
+    expect(manifoldC.geometry).toBe(manifoldGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'valve-manifold',
+        min: { x: -5.6, y: 0, z: 22.8 },
+        max: { x: -2.4, y: 0.6, z: 23.6 },
+        color: 0x7d8894
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matADisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(manifoldDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.valveManifoldMeshes).toHaveLength(1);
+    const rebuiltManifold = internal.valveManifoldMeshes[0]!;
+    expect(rebuiltManifold.geometry).toBe(manifoldGeom);
+    expect(rebuiltManifold.material.color.getHex()).toBe(0x7d8894);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltManifold.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const manifoldGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const manifold2DisposeSpy = vi.spyOn(manifoldGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(manifoldGeom2);
+    expect(await renderer.upgradePropModels({ valveManifold: '/valve_manifold_v2.glb' })).toBe(1);
+    expect(rebuiltManifold.geometry).toBe(manifoldGeom2);
+
+    renderer.dispose();
+    expect(internal.valveManifoldGeometry).toBeNull();
+    expect(internal.valveManifoldMeshes).toHaveLength(0);
+    expect(manifoldDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(manifold2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

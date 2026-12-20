@@ -51,6 +51,7 @@ export interface LabWorldMesh {
   readonly model?:
     | 'boiler-vessel'
     | 'pressure-outlet'
+    | 'valve-manifold'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

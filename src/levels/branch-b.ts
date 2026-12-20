@@ -216,7 +216,7 @@ export const B1_WORLD: PlacedWorld = {
     ...structureMeshes(ROOM_BOXES),
     ...structureMeshes(B1_BOXES),
     componentMesh(b1AnchorPose('anchor/b1-boiler'), BOILER_DEF.halfExtents, THERMAL_BOILER, 'boiler-vessel'),
-    componentMesh(b1AnchorPose('anchor/b1-header'), MANIFOLD_DEF.halfExtents, THERMAL_IRON),
+    componentMesh(b1AnchorPose('anchor/b1-header'), MANIFOLD_DEF.halfExtents, THERMAL_IRON, 'valve-manifold'),
     componentMesh(b1AnchorPose('anchor/b1-outlet'), OUTLET_DEF.halfExtents, THERMAL_OUTLET, 'pressure-outlet')
   ]
 };
@@ -565,7 +565,7 @@ export const B3_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(B3_BOXES),
     componentMesh(b3AnchorPose('anchor/b3-boiler'), BOILER_DEF.halfExtents, B3_BOILER_COLOR, 'boiler-vessel'),
-    componentMesh(b3AnchorPose('anchor/b3-header'), MANIFOLD_DEF.halfExtents, B3_MANIFOLD_COLOR),
+    componentMesh(b3AnchorPose('anchor/b3-header'), MANIFOLD_DEF.halfExtents, B3_MANIFOLD_COLOR, 'valve-manifold'),
     componentMesh(b3AnchorPose('anchor/b3-out-heat'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR, 'pressure-outlet'),
     componentMesh(b3AnchorPose('anchor/b3-out-drain'), OUTLET_DEF.halfExtents, B3_OUTLET_COLOR, 'pressure-outlet')
   ]

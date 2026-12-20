@@ -2024,7 +2024,8 @@ function boot(): void {
     regulatorCap: new URL('../assets/models/regulator_cap.glb', import.meta.url).href,
     regulatorPlinth: new URL('../assets/models/regulator_plinth.glb', import.meta.url).href,
     boilerVessel: new URL('../assets/models/boiler_vessel.glb', import.meta.url).href,
-    pressureOutlet: new URL('../assets/models/pressure_outlet.glb', import.meta.url).href
+    pressureOutlet: new URL('../assets/models/pressure_outlet.glb', import.meta.url).href,
+    valveManifold: new URL('../assets/models/valve_manifold.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

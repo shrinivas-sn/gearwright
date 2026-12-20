@@ -224,7 +224,7 @@ export const C1_WORLD: PlacedWorld = {
     ...structureMeshes(ROOM_BOXES),
     ...structureMeshes(C1_BOXES),
     componentMesh(c1AnchorPose('anchor/c1-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y', 'boiler-vessel'),
-    componentMesh(c1AnchorPose('anchor/c1-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON),
+    componentMesh(c1AnchorPose('anchor/c1-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON, 'box', 'valve-manifold'),
     componentMesh(c1AnchorPose('anchor/c1-tuyere'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE, 'cylinder-y', 'pressure-outlet')
   ]
 };
@@ -304,7 +304,7 @@ export const C3_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(C3_BOXES),
     componentMesh(c3AnchorPose('anchor/c3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y', 'boiler-vessel'),
-    componentMesh(c3AnchorPose('anchor/c3-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON),
+    componentMesh(c3AnchorPose('anchor/c3-header'), MANIFOLD_DEF.halfExtents, CRUCIBLE_IRON, 'box', 'valve-manifold'),
     componentMesh(c3AnchorPose('anchor/c3-out-cast'), OUTLET_DEF.halfExtents, C3_CAST_COLOR, 'cylinder-y', 'pressure-outlet'),
     componentMesh(c3AnchorPose('anchor/c3-out-quench'), OUTLET_DEF.halfExtents, C3_QUENCH_COLOR, 'cylinder-y', 'pressure-outlet')
   ]

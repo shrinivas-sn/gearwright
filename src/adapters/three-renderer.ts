@@ -391,6 +391,8 @@ export class ThreeRenderer implements RenderPort {
   private boilerVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private pressureOutletGeometry: THREE.BufferGeometry | null = null;
   private pressureOutletMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private valveManifoldGeometry: THREE.BufferGeometry | null = null;
+  private valveManifoldMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -691,6 +693,7 @@ export class ThreeRenderer implements RenderPort {
     this.powerTrunkMeshes = [];
     this.boilerVesselMeshes = [];
     this.pressureOutletMeshes = [];
+    this.valveManifoldMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -743,6 +746,7 @@ export class ThreeRenderer implements RenderPort {
       if (
         mesh.model === 'boiler-vessel' ||
         mesh.model === 'pressure-outlet' ||
+        mesh.model === 'valve-manifold' ||
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
         mesh.model === 'door-post' ||
@@ -752,6 +756,7 @@ export class ThreeRenderer implements RenderPort {
       ) {
         const isBoiler = mesh.model === 'boiler-vessel';
         const isOutlet = mesh.model === 'pressure-outlet';
+        const isManifold = mesh.model === 'valve-manifold';
         const isDoorSlab = mesh.model === 'door-slab';
         const isDoorPost = mesh.model === 'door-post';
         const isColumn = mesh.model === 'regulator-column';
@@ -763,49 +768,55 @@ export class ThreeRenderer implements RenderPort {
             ? 0.52
             : isOutlet
               ? 0.48
-              : isDoorSlab
-                ? 0.58
-                : isDoorPost
+              : isManifold
+                ? 0.52
+                : isDoorSlab
                   ? 0.58
-                  : isColumn
-                    ? 0.56
-                    : isCap
-                      ? 0.62
-                      : isPlinth
-                        ? 0.68
-                        : 0.45,
+                  : isDoorPost
+                    ? 0.58
+                    : isColumn
+                      ? 0.56
+                      : isCap
+                        ? 0.62
+                        : isPlinth
+                          ? 0.68
+                          : 0.45,
           metalness: isBoiler
             ? 0.45
             : isOutlet
               ? 0.45
-              : isDoorSlab
-                ? 0.42
-                : isDoorPost
-                  ? 0.38
-                  : isColumn
+              : isManifold
+                ? 0.52
+                : isDoorSlab
+                  ? 0.42
+                  : isDoorPost
                     ? 0.38
-                    : isCap
-                      ? 0.35
-                      : isPlinth
+                    : isColumn
+                      ? 0.38
+                      : isCap
                         ? 0.35
-                        : 0.52
+                        : isPlinth
+                          ? 0.35
+                          : 0.52
         });
         this.worldDisposables.push(material);
         let geometry = isBoiler
           ? this.boilerVesselGeometry
           : isOutlet
             ? this.pressureOutletGeometry
-            : isDoorSlab
-              ? this.doorSlabGeometry
-              : isDoorPost
-                ? this.doorPostGeometry
-                : isColumn
-                  ? this.regulatorColumnGeometry
-                  : isCap
-                    ? this.regulatorCapGeometry
-                    : isPlinth
-                      ? this.regulatorPlinthGeometry
-                      : this.cluePlateGeometry;
+            : isManifold
+              ? this.valveManifoldGeometry
+              : isDoorSlab
+                ? this.doorSlabGeometry
+                : isDoorPost
+                  ? this.doorPostGeometry
+                  : isColumn
+                    ? this.regulatorColumnGeometry
+                    : isCap
+                      ? this.regulatorCapGeometry
+                      : isPlinth
+                        ? this.regulatorPlinthGeometry
+                        : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
@@ -818,6 +829,7 @@ export class ThreeRenderer implements RenderPort {
         this.labGroup.add(propMesh);
         if (isBoiler) this.boilerVesselMeshes.push(propMesh);
         else if (isOutlet) this.pressureOutletMeshes.push(propMesh);
+        else if (isManifold) this.valveManifoldMeshes.push(propMesh);
         else if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
         else if (isDoorPost) this.doorPostMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
@@ -926,6 +938,7 @@ export class ThreeRenderer implements RenderPort {
     readonly regulatorPlinth?: string;
     readonly boilerVessel?: string;
     readonly pressureOutlet?: string;
+    readonly valveManifold?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1183,6 +1196,16 @@ export class ThreeRenderer implements RenderPort {
           this.pressureOutletGeometry = g;
           for (const outlet of this.pressureOutletMeshes) {
             outlet.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.valveManifold,
+        (g) => {
+          this.valveManifoldGeometry = g;
+          for (const manifold of this.valveManifoldMeshes) {
+            manifold.geometry = g;
           }
         },
         { unitFit: true }
@@ -1956,6 +1979,8 @@ export class ThreeRenderer implements RenderPort {
     this.boilerVesselMeshes = [];
     this.pressureOutletGeometry = null;
     this.pressureOutletMeshes = [];
+    this.valveManifoldGeometry = null;
+    this.valveManifoldMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

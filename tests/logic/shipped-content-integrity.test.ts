@@ -650,4 +650,15 @@ describe('shipped level — PLAN T4.4', () => {
       expect(Math.abs(mesh.min.y - 0.5) < 1e-5 || Math.abs(mesh.min.y - 0.6) < 1e-5).toBe(true);
     }
   });
+
+  it('tags all 5 shipped manifold meshes across Branches A, B, and C with model valve-manifold and exact MANIFOLD_DEF bounds', () => {
+    const manifoldMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'valve-manifold');
+    expect(manifoldMeshes).toHaveLength(5);
+    for (const mesh of manifoldMeshes) {
+      expect(mesh.max.x - mesh.min.x).toBeCloseTo(3.2, 5);
+      expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.6, 5);
+      expect(mesh.max.z - mesh.min.z).toBeCloseTo(0.8, 5);
+      expect(mesh.min.y).toBeCloseTo(0, 5);
+    }
+  });
 });

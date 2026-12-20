@@ -738,4 +738,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps valve_manifold.glb centered with exact MANIFOLD_DEF proportions, flush bolted base feet, and 5 flush top port flanges', () => {
+    const manifold = readGlbBounds('valve_manifold.glb');
+    const centerX = (manifold.min[0] + manifold.max[0]) / 2;
+    const centerY = (manifold.min[1] + manifold.max[1]) / 2;
+    const centerZ = (manifold.min[2] + manifold.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Horizontal industrial manifold header matching MANIFOLD_DEF.halfExtents (3.20 x 0.60 x 0.80).
+    expect(manifold.size[0]).toBeCloseTo(3.2, 2);
+    expect(manifold.size[1]).toBeCloseTo(0.6, 2);
+    expect(manifold.size[2]).toBeCloseTo(0.8, 2);
+
+    // Flush bolted mounting feet reach exact min.y and full front/rear depth (+-0.40).
+    const bottomVerts = manifold.vertices.filter(([, y]) => Math.abs(y - manifold.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(16);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.48);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.48);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.39);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.39);
+
+    // Top valve-port mounting flanges reach max.y cleanly at all 5 socket stations (-1.2, -0.6, 0, 0.6, 1.2).
+    const topVerts = manifold.vertices.filter(([, y]) => Math.abs(y - manifold.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(20);
+    for (const stationX of [-1.2, -0.6, 0, 0.6, 1.2]) {
+      const stationTop = topVerts.filter(([x]) => Math.abs(x - stationX) <= 0.14);
+      expect(stationTop.length).toBeGreaterThanOrEqual(4);
+    }
+  });
 });

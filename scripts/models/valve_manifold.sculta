@@ -1,0 +1,102 @@
+# Industrial Cast-Iron Valve Manifold Header (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches MANIFOLD_DEF.halfExtents (1.60 x 0.30 x 0.40 -> size 3.20 x 0.60 x 0.80) for 1:1 { unitFit: true }.
+#   - Floor base slab & 4 bolted transverse feet flush at Z = -0.30 (world y = 0), depth Y = +-0.40.
+#   - End-cap blanking flange bosses hit exact X = +-1.60.
+#   - 5 machined bolted valve-port riser flanges flush at Z = +0.30 at X = -1.2, -0.6, 0, +0.6, +1.2
+#     so both 2-port (B1/C1: +-0.6) and 3-port (P3/B3/C3: -1.2, 0, +1.2) sockets seat on real port bosses.
+
+# 1. Floor base slab & 4 transverse bolted mounting feet (bottom flush at Z = -0.30, depth Y = +-0.40)
+base_slab = box(3.12, 0.64, 0.056) | move(0, 0, -0.272)
+foot_0 = box(0.24, 0.80, 0.056) | move(-1.40, 0, -0.272)
+foot_1 = box(0.24, 0.80, 0.056) | move(-0.48, 0, -0.272)
+foot_2 = box(0.24, 0.80, 0.056) | move(0.48, 0, -0.272)
+foot_3 = box(0.24, 0.80, 0.056) | move(1.40, 0, -0.272)
+
+fbolt_0p = cyl(r=0.022, h=0.032, segs=6) | move(-1.40, 0.348, -0.236)
+fbolt_0n = cyl(r=0.022, h=0.032, segs=6) | move(-1.40, -0.348, -0.236)
+fbolt_1p = cyl(r=0.022, h=0.032, segs=6) | move(-0.48, 0.348, -0.236)
+fbolt_1n = cyl(r=0.022, h=0.032, segs=6) | move(-0.48, -0.348, -0.236)
+fbolt_2p = cyl(r=0.022, h=0.032, segs=6) | move(0.48, 0.348, -0.236)
+fbolt_2n = cyl(r=0.022, h=0.032, segs=6) | move(0.48, -0.348, -0.236)
+fbolt_3p = cyl(r=0.022, h=0.032, segs=6) | move(1.40, 0.348, -0.236)
+fbolt_3n = cyl(r=0.022, h=0.032, segs=6) | move(1.40, -0.348, -0.236)
+
+# 2. Five structural saddle cradle bulkheads & stepped side gussets
+saddle_0 = box(0.14, 0.44, 0.25) | move(-1.40, 0, -0.145)
+saddle_1 = box(0.14, 0.44, 0.25) | move(-0.70, 0, -0.145)
+saddle_2 = box(0.14, 0.44, 0.25) | move(0.0, 0, -0.145)
+saddle_3 = box(0.14, 0.44, 0.25) | move(0.70, 0, -0.145)
+saddle_4 = box(0.14, 0.44, 0.25) | move(1.40, 0, -0.145)
+
+gusset_0 = box(0.08, 0.62, 0.11) | move(-1.40, 0, -0.200)
+gusset_1 = box(0.08, 0.62, 0.11) | move(-0.70, 0, -0.200)
+gusset_2 = box(0.08, 0.62, 0.11) | move(0.0, 0, -0.200)
+gusset_3 = box(0.08, 0.62, 0.11) | move(0.70, 0, -0.200)
+gusset_4 = box(0.08, 0.62, 0.11) | move(1.40, 0, -0.200)
+
+# 3. Main horizontal manifold pressure drum along X
+drum = cyl(r=0.188, h=2.98, segs=24) | rot(0, 90, 0) | move(0, 0, -0.020)
+
+# 4. Bolted end-cap blanking flanges & bosses (exact X = +-1.60)
+end_flange_nx = cyl(r=0.238, h=0.048, segs=24) | rot(0, 90, 0) | move(-1.505, 0, -0.020)
+end_flange_px = cyl(r=0.238, h=0.048, segs=24) | rot(0, 90, 0) | move(1.505, 0, -0.020)
+end_cap_nx = cyl(r=0.175, h=0.046, segs=24) | rot(0, 90, 0) | move(-1.548, 0, -0.020)
+end_cap_px = cyl(r=0.175, h=0.046, segs=24) | rot(0, 90, 0) | move(1.548, 0, -0.020)
+end_boss_nx = cyl(r=0.095, h=0.040, segs=12) | rot(0, 90, 0) | move(-1.580, 0, -0.020)
+end_boss_px = cyl(r=0.095, h=0.040, segs=12) | rot(0, 90, 0) | move(1.580, 0, -0.020)
+end_bolts_nx = cyl(r=0.017, h=0.044, segs=6) | rot(0, 90, 0) | radial(8, r=0.205, axis=x) | move(-1.528, 0, -0.020)
+end_bolts_px = cyl(r=0.017, h=0.044, segs=6) | rot(0, 90, 0) | radial(8, r=0.205, axis=x) | move(1.528, 0, -0.020)
+
+# 5. Four circumferential stiffening collar bands between valve ports
+ring_0 = cyl(r=0.208, h=0.046, segs=24) | rot(0, 90, 0) | move(-0.90, 0, -0.020)
+ring_1 = cyl(r=0.208, h=0.046, segs=24) | rot(0, 90, 0) | move(-0.30, 0, -0.020)
+ring_2 = cyl(r=0.208, h=0.046, segs=24) | rot(0, 90, 0) | move(0.30, 0, -0.020)
+ring_3 = cyl(r=0.208, h=0.046, segs=24) | rot(0, 90, 0) | move(0.90, 0, -0.020)
+
+# 6. Twin horizontal front/rear steel tie-rods & clamp brackets
+tierod_p = cyl(r=0.022, h=3.06, segs=10) | rot(0, 90, 0) | move(0, 0.245, -0.085)
+tierod_n = cyl(r=0.022, h=3.06, segs=10) | rot(0, 90, 0) | move(0, -0.245, -0.085)
+tierod_clamp_0 = box(0.10, 0.56, 0.068) | move(-1.40, 0, -0.085)
+tierod_clamp_2 = box(0.10, 0.56, 0.068) | move(0.0, 0, -0.085)
+tierod_clamp_4 = box(0.10, 0.56, 0.068) | move(1.40, 0, -0.085)
+tierod_nut_p0 = cyl(r=0.032, h=0.032, segs=6) | rot(0, 90, 0) | move(-1.535, 0.245, -0.085)
+tierod_nut_p1 = cyl(r=0.032, h=0.032, segs=6) | rot(0, 90, 0) | move(1.535, 0.245, -0.085)
+tierod_nut_n0 = cyl(r=0.032, h=0.032, segs=6) | rot(0, 90, 0) | move(-1.535, -0.245, -0.085)
+tierod_nut_n1 = cyl(r=0.032, h=0.032, segs=6) | rot(0, 90, 0) | move(1.535, -0.245, -0.085)
+
+# 7. Front (+Y) and rear (-Y) central inspection plates & flanking pressure-tap bosses
+cleanout_plate = box(0.28, 0.44, 0.14) | move(0, 0, 0.015)
+cleanout_bolt_lp = cyl(r=0.014, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.095, 0.224, 0.015)
+cleanout_bolt_rp = cyl(r=0.014, h=0.024, segs=6) | rot(90, 0, 0) | move(0.095, 0.224, 0.015)
+cleanout_bolt_ln = cyl(r=0.014, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.095, -0.224, 0.015)
+cleanout_bolt_rn = cyl(r=0.014, h=0.024, segs=6) | rot(90, 0, 0) | move(0.095, -0.224, 0.015)
+tap_l = cyl(r=0.046, h=0.45, segs=12) | rot(90, 0, 0) | move(-0.60, 0, 0.020)
+tap_r = cyl(r=0.046, h=0.45, segs=12) | rot(90, 0, 0) | move(0.60, 0, 0.020)
+
+# 8. Five machined bolted valve-port riser flanges (flush top at Z = +0.300)
+#    Stations at X = -1.2, -0.6, 0.0, +0.6, +1.2 match all 2-port and 3-port socket layouts.
+neck_0 = cyl(r=0.098, h=0.145, segs=16) | move(-1.20, 0, 0.195)
+neck_1 = cyl(r=0.098, h=0.145, segs=16) | move(-0.60, 0, 0.195)
+neck_2 = cyl(r=0.098, h=0.145, segs=16) | move(0.00, 0, 0.195)
+neck_3 = cyl(r=0.098, h=0.145, segs=16) | move(0.60, 0, 0.195)
+neck_4 = cyl(r=0.098, h=0.145, segs=16) | move(1.20, 0, 0.195)
+
+flange_0 = box(0.290, 0.290, 0.044) | move(-1.20, 0, 0.278)
+flange_1 = box(0.290, 0.290, 0.044) | move(-0.60, 0, 0.278)
+flange_2 = box(0.290, 0.290, 0.044) | move(0.00, 0, 0.278)
+flange_3 = box(0.290, 0.290, 0.044) | move(0.60, 0, 0.278)
+flange_4 = box(0.290, 0.290, 0.044) | move(1.20, 0, 0.278)
+
+bore_0 = cyl(r=0.068, h=0.036, segs=16) | move(-1.20, 0, 0.292)
+bore_1 = cyl(r=0.068, h=0.036, segs=16) | move(-0.60, 0, 0.292)
+bore_2 = cyl(r=0.068, h=0.036, segs=16) | move(0.00, 0, 0.292)
+bore_3 = cyl(r=0.068, h=0.036, segs=16) | move(0.60, 0, 0.292)
+bore_4 = cyl(r=0.068, h=0.036, segs=16) | move(1.20, 0, 0.292)
+
+pbolts_0 = cyl(r=0.015, h=0.022, segs=6) | radial(4, r=0.128, axis=z) | rot(0, 0, 45) | move(-1.20, 0, 0.289)
+pbolts_1 = cyl(r=0.015, h=0.022, segs=6) | radial(4, r=0.128, axis=z) | rot(0, 0, 45) | move(-0.60, 0, 0.289)
+pbolts_2 = cyl(r=0.015, h=0.022, segs=6) | radial(4, r=0.128, axis=z) | rot(0, 0, 45) | move(0.00, 0, 0.289)
+pbolts_3 = cyl(r=0.015, h=0.022, segs=6) | radial(4, r=0.128, axis=z) | rot(0, 0, 45) | move(0.60, 0, 0.289)
+pbolts_4 = cyl(r=0.015, h=0.022, segs=6) | radial(4, r=0.128, axis=z) | rot(0, 0, 45) | move(1.20, 0, 0.289)
+
+valve_manifold = base_slab | add(foot_0) | add(foot_1) | add(foot_2) | add(foot_3) | add(fbolt_0p) | add(fbolt_0n) | add(fbolt_1p) | add(fbolt_1n) | add(fbolt_2p) | add(fbolt_2n) | add(fbolt_3p) | add(fbolt_3n) | add(saddle_0) | add(saddle_1) | add(saddle_2) | add(saddle_3) | add(saddle_4) | add(gusset_0) | add(gusset_1) | add(gusset_2) | add(gusset_3) | add(gusset_4) | add(drum) | add(end_flange_nx) | add(end_flange_px) | add(end_cap_nx) | add(end_cap_px) | add(end_boss_nx) | add(end_boss_px) | add(end_bolts_nx) | add(end_bolts_px) | add(ring_0) | add(ring_1) | add(ring_2) | add(ring_3) | add(tierod_p) | add(tierod_n) | add(tierod_clamp_0) | add(tierod_clamp_2) | add(tierod_clamp_4) | add(tierod_nut_p0) | add(tierod_nut_p1) | add(tierod_nut_n0) | add(tierod_nut_n1) | add(cleanout_plate) | add(cleanout_bolt_lp) | add(cleanout_bolt_rp) | add(cleanout_bolt_ln) | add(cleanout_bolt_rn) | add(tap_l) | add(tap_r) | add(neck_0) | add(neck_1) | add(neck_2) | add(neck_3) | add(neck_4) | add(flange_0) | add(flange_1) | add(flange_2) | add(flange_3) | add(flange_4) | cut(bore_0) | cut(bore_1) | cut(bore_2) | cut(bore_3) | cut(bore_4) | add(pbolts_0) | add(pbolts_1) | add(pbolts_2) | add(pbolts_3) | add(pbolts_4) | mat("valve_manifold", color=(0.44, 0.48, 0.53), metallic=0.52, roughness=0.52)
