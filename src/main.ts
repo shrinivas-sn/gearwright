@@ -57,7 +57,7 @@ import { CLUE_DEFINITIONS, clueDefinitionOf } from './data/clues.ts';
 import { HUB_STAGE_DEFINITIONS } from './data/hub-stages.ts';
 import type { Pose } from './game-state/component-model.ts';
 import type { LabWorldMesh, ScannerOverlayTargetState } from './ports/render-port.ts';
-import { FORGE_INTERACTABLE_ID, HUB_DOORS, cluePlateActive, forgeInteractable, forgeMeshes, hubColliders, hubInteractables, hubMeshes } from './levels/hub.ts';
+import { FORGE_INTERACTABLE_ID, HUB_DOORS, cluePlateActive, forgeInteractable, forgeMeshes, hubColliders, hubInteractables, hubMeshes, hubVisualKey } from './levels/hub.ts';
 import { FeedbackComposer, type FeedbackView } from './presentation/feedback-composer.ts';
 import { COMPONENT_DEFINITIONS, acceptedFootprint } from './data/components.ts';
 import { isStagedAction } from './data/actions.ts';
@@ -1441,16 +1441,18 @@ function boot(): void {
     ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId)))
   ];
   /**
-   * The world is rebuilt when either of its two inputs moves: the hub stage (§26) or
-   * the staged action log (ADR-018). One composite key keeps the per-frame comparison
-   * free and `setLabWorld` idempotent (§35.3).
+   * The world is rebuilt when any of its inputs moves: the hub stage (§26), the staged
+   * action log (ADR-018), door states, or discovered clues. One composite key keeps the
+   * per-frame comparison free and `setLabWorld` idempotent (§35.3).
    */
   let renderedVisualKey = '';
   const refreshHubVisuals = (): void => {
-    // Door state is part of the key: a branch that *opens* during play changes what the
-    // hall blocks (the slab is a collider), not just what it draws.
-    const doors = HUB_DOORS.map((door) => `${door.branchId}:${branchStateOf(door.branchId)}`).join(',');
-    const key = `${progression.hubStageIndex}:${actions.version}:${doors}`;
+    const key = hubVisualKey(
+      branchStateOf,
+      progression.hubStageIndex,
+      actions.version,
+      (clueId) => progression.hasClue(clueId)
+    );
     if (renderedVisualKey === key) return;
     renderedVisualKey = key;
     renderPort.setLabWorld(worldMeshes());

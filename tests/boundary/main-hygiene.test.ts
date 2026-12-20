@@ -77,4 +77,12 @@ describe('composition root hygiene — src/main.ts', () => {
     expect(source).toContain('hudRendered.puzzleOfFocus(focusedNow)');
     expect(source).toContain('resolveFocusedPuzzle(');
   });
+
+  it('includes clue discovery state in refreshHubVisuals() via hubVisualKey()', () => {
+    const refreshBlock = source.match(/const refreshHubVisuals = \(\): void => \{([\s\S]*?)\n  \};/);
+    expect(refreshBlock).not.toBeNull();
+    const body = refreshBlock?.[1] ?? '';
+    expect(body).toContain('hubVisualKey(');
+    expect(body).toContain('progression.hasClue(clueId)');
+  });
 });

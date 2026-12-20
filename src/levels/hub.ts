@@ -336,15 +336,36 @@ export function hubInteractables(
   });
 }
 
+function clampStageIndex(stageIndex: number): number {
+  const maxStage = REGULATOR_BY_STAGE.length - 1;
+  return Number.isNaN(stageIndex)
+    ? 0
+    : Math.max(0, Math.min(Math.floor(stageIndex), maxStage));
+}
+
+/**
+ * Deterministic cache key covering every input `hubMeshes` (and the staged rigs) read:
+ * hub stage, staged action version, door branch states, and per-clue awake/read states.
+ */
+export function hubVisualKey(
+  branchState: (branchId: string) => BranchState,
+  stageIndex: number,
+  actionsVersion: number,
+  hasClue: (clueId: string) => boolean
+): string {
+  const doors = HUB_DOORS.map((door) => `${door.branchId}:${branchState(door.branchId)}`).join(',');
+  const clues = CLUE_DEFINITIONS.map(
+    (clue) => `${clue.id}:${cluePlateActive(branchState, clue.id) ? 1 : 0}:${hasClue(clue.id) ? 1 : 0}`
+  ).join(',');
+  return `${clampStageIndex(stageIndex)}:${actionsVersion}:${doors}:${clues}`;
+}
+
 export function hubMeshes(
   branchState: (branchId: string) => BranchState,
   stageIndex: number,
   hasClue: (clueId: string) => boolean
 ): ReadonlyArray<LabWorldMesh> {
-  const maxStage = REGULATOR_BY_STAGE.length - 1;
-  const safeStage = Number.isNaN(stageIndex)
-    ? 0
-    : Math.max(0, Math.min(Math.floor(stageIndex), maxStage));
+  const safeStage = clampStageIndex(stageIndex);
   const regulatorColor = REGULATOR_BY_STAGE[safeStage] ?? HUB_REGULATOR;
   const meshes: LabWorldMesh[] = [
     ...REGULATOR_BOXES.map((box, index) =>

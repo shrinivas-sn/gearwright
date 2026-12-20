@@ -4,7 +4,7 @@ import { BRANCH_A_ID, BRANCH_B_ID, BRANCH_C_ID, BRANCH_DEFINITIONS } from '../..
 import { CLUE_DEFINITIONS, CLUE_REGULATOR_PLATE } from '../../src/data/clues.ts';
 import { HUB_STAGE_DEFINITIONS } from '../../src/data/hub-stages.ts';
 import { ProgressionSystem } from '../../src/game-state/progression-system.ts';
-import { HUB_DOORS, hubMeshes } from '../../src/levels/hub.ts';
+import { HUB_DOORS, hubMeshes, hubVisualKey } from '../../src/levels/hub.ts';
 import type { LabWorldMesh } from '../../src/ports/render-port.ts';
 
 /**
@@ -285,5 +285,24 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(colColor(1.9)).toBe(REGULATOR_WARMED);
     expect(colColor(Number.POSITIVE_INFINITY)).toBe(REGULATOR_RESTORED);
     expect(colColor(Number.NEGATIVE_INFINITY)).toBe(REGULATOR_DORMANT);
+  });
+
+  it('hubVisualKey changes when a clue is discovered even if stage, actions, and doors do not move', () => {
+    const system = progression();
+    system.update(['P1', 'P2', 'P3', 'BM-1']);
+    const read = stateReader(system);
+    const keyOf = (actionsVersion = 0) =>
+      hubVisualKey(read, system.hubStageIndex, actionsVersion, (id) => system.hasClue(id));
+
+    const beforeClue = keyOf();
+    expect(keyOf()).toBe(beforeClue);
+
+    expect(system.discoverClue(CLUE_REGULATOR_PLATE)).toBe(true);
+    const afterClue = keyOf();
+    expect(afterClue).not.toBe(beforeClue);
+
+    expect(keyOf(1)).not.toBe(afterClue);
+    system.update(['B1', 'B2', 'B3', 'BM-2']);
+    expect(keyOf(1)).not.toBe(afterClue);
   });
 });
