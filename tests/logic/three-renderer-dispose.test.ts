@@ -921,4 +921,78 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     renderer.dispose();
   });
+
+  it('upgrades steam-jet hazard heads via upgradePropModels({ steamNozzle }) without altering moving-press heads and guards non-finite hazard state', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardVisuals: Map<
+        string,
+        {
+          group: THREE.Group;
+          head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+          pressFrame: THREE.Group;
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: Number.NaN
+      },
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'dormant',
+        intensity: 0
+      },
+      {
+        id: 'hazard/nan',
+        kind: 'steam-jet',
+        min: { x: Number.NaN, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 1
+      }
+    ]);
+
+    expect(internal.hazardVisuals.has('hazard/nan')).toBe(false);
+    const steamVisual = internal.hazardVisuals.get('hazard/steam')!;
+    const pressVisual = internal.hazardVisuals.get('hazard/press')!;
+    expect(Number.isFinite(steamVisual.plume.material.opacity)).toBe(true);
+    expect(steamVisual.plume.material.opacity).toBeCloseTo(0.15, 6);
+
+    const originalPressGeom = pressVisual.head.geometry;
+    const nozzleGeom = new THREE.CylinderGeometry(0.25, 0.4, 0.5, 16);
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(nozzleGeom);
+
+    const loaded = await renderer.upgradePropModels({ steamNozzle: '/steam_nozzle.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/steam_nozzle.glb', { baseFitHeight: 1 });
+    expect(steamVisual.head.geometry).toBe(nozzleGeom);
+    expect(pressVisual.head.geometry).toBe(originalPressGeom);
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 5
+      }
+    ]);
+    expect(steamVisual.plume.material.opacity).toBeCloseTo(0.6, 6);
+
+    renderer.dispose();
+  });
 });

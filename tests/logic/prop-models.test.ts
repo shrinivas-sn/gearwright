@@ -328,4 +328,13 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(outBase.boundingBox === null || outBase.boundingBox.isEmpty()).toBe(true);
     outBase.dispose();
   });
+
+  it('keeps steam_nozzle.glb upright (min.y = 0) and axisymmetric in XZ', () => {
+    const nozzle = readGlbBounds('steam_nozzle.glb');
+    expect(nozzle.min[1]).toBeCloseTo(0, 3);
+    expect(nozzle.size[0]).toBeCloseTo(nozzle.size[2], 3);
+    const ratio = nozzle.size[1] / nozzle.size[0];
+    expect(ratio).toBeGreaterThan(0.45);
+    expect(ratio).toBeLessThan(0.85);
+  });
 });

@@ -378,6 +378,7 @@ export class ThreeRenderer implements RenderPort {
   private valveGeometry: THREE.BufferGeometry;
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -750,6 +751,7 @@ export class ThreeRenderer implements RenderPort {
     readonly rifle?: string;
     readonly regulator?: string;
     readonly target?: string;
+    readonly steamNozzle?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -831,6 +833,18 @@ export class ThreeRenderer implements RenderPort {
           }
         },
         { baseFitHeight: 1.59 }
+      ),
+      trySwap(
+        urls.steamNozzle,
+        (g) => {
+          this.steamNozzleGeometry = g;
+          for (const visual of this.hazardVisuals.values()) {
+            if (!visual.pressFrame.visible) {
+              visual.head.geometry = g;
+            }
+          }
+        },
+        { baseFitHeight: 1 }
       )
     ]);
     return loaded;
@@ -1018,11 +1032,12 @@ export class ThreeRenderer implements RenderPort {
   setHazards(states: ReadonlyArray<HazardRenderState>): void {
     if (!this.scene) return;
     const seen = new Set<string>();
+    const shared = states.length > 0 ? this.ensureHazardShared() : null;
     for (const state of states) {
+      if (!isFinitePoint(state.min) || !isFinitePoint(state.max)) continue;
       seen.add(state.id);
       let visual = this.hazardVisuals.get(state.id);
-      if (!visual) {
-        const shared = this.ensureHazardShared();
+      if (!visual && shared !== null) {
         const group = new THREE.Group();
         const base = new THREE.Mesh(shared.baseGeom, shared.baseMat);
         base.position.y = MOVING_PRESS_GEOMETRY.baseHeight / 2;
@@ -1052,12 +1067,14 @@ export class ThreeRenderer implements RenderPort {
         visual = { group, head, plume, pressFrame };
         this.hazardVisuals.set(state.id, visual);
       }
+      if (!visual || shared === null) continue;
 
       const cx = (state.min.x + state.max.x) / 2;
       const cz = (state.min.z + state.max.z) / 2;
       const sx = Math.max(0.2, state.max.x - state.min.x);
       const sy = Math.max(0.2, state.max.y - state.min.y);
       const sz = Math.max(0.2, state.max.z - state.min.z);
+      const intensity = clamp01Finite(state.intensity);
       visual.group.position.set(cx, state.min.y, cz);
       visual.group.scale.set(sx, 1, sz);
       visual.group.visible = true;
@@ -1065,26 +1082,41 @@ export class ThreeRenderer implements RenderPort {
       if (state.kind === 'steam-jet') {
         visual.pressFrame.visible = false;
         visual.head.visible = true;
-        visual.head.scale.set(0.55, 0.25, 0.55);
-        visual.head.position.set(0, 0.1, 0);
+        if (this.steamNozzleGeometry !== null) {
+          if (visual.head.geometry !== this.steamNozzleGeometry) {
+            visual.head.geometry = this.steamNozzleGeometry;
+          }
+          visual.head.scale.set(0.45, 0.42, 0.45);
+          visual.head.position.set(0, MOVING_PRESS_GEOMETRY.baseHeight, 0);
+        } else {
+          if (visual.head.geometry !== shared.headGeom) {
+            visual.head.geometry = shared.headGeom;
+          }
+          visual.head.scale.set(0.55, 0.25, 0.55);
+          visual.head.position.set(0, 0.1, 0);
+        }
         visual.head.material.emissive.setHex(
           state.phase === 'active' ? 0x88ccee : state.phase === 'warning' ? 0xc47a20 : 0x111418
         );
         visual.head.material.emissiveIntensity = state.phase === 'dormant' ? 0.15 : 0.85;
         visual.plume.visible = state.phase !== 'dormant';
         const plumeH = sy * (state.phase === 'active' ? 0.95 : 0.32);
+        const plumeBaseY = this.steamNozzleGeometry !== null ? 0.4 : 0.08;
         visual.plume.scale.set(1, plumeH, 1);
-        visual.plume.position.set(0, plumeH / 2 + 0.08, 0);
+        visual.plume.position.set(0, plumeH / 2 + plumeBaseY, 0);
         visual.plume.material.color.setHex(state.phase === 'active' ? 0xe4f6ff : 0xf4a840);
-        visual.plume.material.opacity = state.phase === 'active' ? 0.45 * state.intensity + 0.15 : 0.28;
+        visual.plume.material.opacity = state.phase === 'active' ? 0.45 * intensity + 0.15 : 0.28;
       } else {
         visual.plume.visible = false;
         visual.pressFrame.visible = true;
         visual.pressFrame.scale.set(1, sy, 1);
         visual.head.visible = true;
+        if (visual.head.geometry !== shared.headGeom) {
+          visual.head.geometry = shared.headGeom;
+        }
         visual.head.scale.set(0.85, MOVING_PRESS_GEOMETRY.headScaleY, 0.85);
         // Raised in dormant, trembling in warning, seated flush on the base plate in active.
-        const travelY = computeMovingPressHeadY(sy, state.phase, state.intensity);
+        const travelY = computeMovingPressHeadY(sy, state.phase, intensity);
         visual.head.position.set(0, travelY, 0);
         visual.head.material.emissive.setHex(
           state.phase === 'active' ? 0xd24830 : state.phase === 'warning' ? 0xd48a20 : 0x111418
@@ -1509,6 +1541,7 @@ export class ThreeRenderer implements RenderPort {
     this.markerVisuals.clear();
     this.hazardVisuals.clear();
     this.hazardShared = null;
+    this.steamNozzleGeometry = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();

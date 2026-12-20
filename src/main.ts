@@ -2007,7 +2007,8 @@ function boot(): void {
     crate: new URL('../assets/models/crate.glb', import.meta.url).href,
     rifle: new URL('../assets/models/rifle.glb', import.meta.url).href,
     regulator: new URL('../assets/models/regulator_core.glb', import.meta.url).href,
-    target: new URL('../assets/models/target.glb', import.meta.url).href
+    target: new URL('../assets/models/target.glb', import.meta.url).href,
+    steamNozzle: new URL('../assets/models/steam_nozzle.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {
