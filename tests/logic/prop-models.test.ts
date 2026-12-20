@@ -337,4 +337,17 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(ratio).toBeGreaterThan(0.45);
     expect(ratio).toBeLessThan(0.85);
   });
+
+  it('keeps press_head.glb symmetric in XZ with heavy slab proportions for moving-press rams', () => {
+    const press = readGlbBounds('press_head.glb');
+    const centerX = (press.min[0] + press.max[0]) / 2;
+    const centerZ = (press.min[2] + press.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Side guide shoes make X slightly wider than Z so it engages the gantry pillars cleanly.
+    expect(press.size[0]).toBeGreaterThanOrEqual(press.size[2]);
+    const heightToWidth = press.size[1] / press.size[0];
+    expect(heightToWidth).toBeGreaterThan(0.25);
+    expect(heightToWidth).toBeLessThan(0.55);
+  });
 });

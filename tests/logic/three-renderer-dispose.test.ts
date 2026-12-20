@@ -995,4 +995,73 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     renderer.dispose();
   });
+
+  it('upgrades moving-press hazard heads via upgradePropModels({ pressHead }) without altering steam-jet heads and keeps base contact flush', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardVisuals: Map<
+        string,
+        {
+          group: THREE.Group;
+          head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+          pressFrame: THREE.Group;
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 1
+      },
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'active',
+        intensity: 1
+      }
+    ]);
+
+    const steamVisual = internal.hazardVisuals.get('hazard/steam')!;
+    const pressVisual = internal.hazardVisuals.get('hazard/press')!;
+    const originalSteamGeom = steamVisual.head.geometry;
+    const pressGeom = new THREE.BoxGeometry(1, 1, 1);
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(pressGeom);
+
+    const loaded = await renderer.upgradePropModels({ pressHead: '/press_head.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/press_head.glb', { unitFit: true });
+    expect(pressVisual.head.geometry).toBe(pressGeom);
+    expect(steamVisual.head.geometry).toBe(originalSteamGeom);
+
+    // Bottom of unit-fitted press head must sit flush on MOVING_PRESS_GEOMETRY.baseHeight (0.08)
+    // and sides must clear the gantry pillar inner faces (+/-0.405).
+    expect(pressVisual.head.position.y - pressVisual.head.scale.y / 2).toBeCloseTo(0.08, 6);
+    expect(pressVisual.head.scale.x / 2).toBeLessThan(0.405);
+
+    renderer.setHazards([
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'active',
+        intensity: 1
+      }
+    ]);
+    expect(pressVisual.head.geometry).toBe(pressGeom);
+    expect(pressVisual.head.position.y - pressVisual.head.scale.y / 2).toBeCloseTo(0.08, 6);
+    expect(pressVisual.head.scale.x / 2).toBeLessThan(0.405);
+
+    renderer.dispose();
+  });
 });

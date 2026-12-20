@@ -379,6 +379,7 @@ export class ThreeRenderer implements RenderPort {
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
+  private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -752,6 +753,7 @@ export class ThreeRenderer implements RenderPort {
     readonly regulator?: string;
     readonly target?: string;
     readonly steamNozzle?: string;
+    readonly pressHead?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -845,6 +847,20 @@ export class ThreeRenderer implements RenderPort {
           }
         },
         { baseFitHeight: 1 }
+      ),
+      trySwap(
+        urls.pressHead,
+        (g) => {
+          this.pressHeadGeometry = g;
+          const headH = MOVING_PRESS_GEOMETRY.headBaseHeight * MOVING_PRESS_GEOMETRY.headScaleY;
+          for (const visual of this.hazardVisuals.values()) {
+            if (visual.pressFrame.visible) {
+              visual.head.geometry = g;
+              visual.head.scale.set(0.78, headH, 0.7225);
+            }
+          }
+        },
+        { unitFit: true }
       )
     ]);
     return loaded;
@@ -1111,10 +1127,18 @@ export class ThreeRenderer implements RenderPort {
         visual.pressFrame.visible = true;
         visual.pressFrame.scale.set(1, sy, 1);
         visual.head.visible = true;
-        if (visual.head.geometry !== shared.headGeom) {
-          visual.head.geometry = shared.headGeom;
+        if (this.pressHeadGeometry !== null) {
+          if (visual.head.geometry !== this.pressHeadGeometry) {
+            visual.head.geometry = this.pressHeadGeometry;
+          }
+          const headH = MOVING_PRESS_GEOMETRY.headBaseHeight * MOVING_PRESS_GEOMETRY.headScaleY;
+          visual.head.scale.set(0.78, headH, 0.7225);
+        } else {
+          if (visual.head.geometry !== shared.headGeom) {
+            visual.head.geometry = shared.headGeom;
+          }
+          visual.head.scale.set(0.85, MOVING_PRESS_GEOMETRY.headScaleY, 0.85);
         }
-        visual.head.scale.set(0.85, MOVING_PRESS_GEOMETRY.headScaleY, 0.85);
         // Raised in dormant, trembling in warning, seated flush on the base plate in active.
         const travelY = computeMovingPressHeadY(sy, state.phase, intensity);
         visual.head.position.set(0, travelY, 0);
@@ -1542,6 +1566,7 @@ export class ThreeRenderer implements RenderPort {
     this.hazardVisuals.clear();
     this.hazardShared = null;
     this.steamNozzleGeometry = null;
+    this.pressHeadGeometry = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.scannerVisuals.clear();
