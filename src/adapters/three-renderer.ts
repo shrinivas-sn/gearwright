@@ -385,6 +385,8 @@ export class ThreeRenderer implements RenderPort {
   private doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private doorPostGeometry: THREE.BufferGeometry | null = null;
   private doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private powerTrunkGeometry: THREE.BufferGeometry | null = null;
+  private powerTrunkMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -682,6 +684,7 @@ export class ThreeRenderer implements RenderPort {
     this.cluePlateMeshes = [];
     this.doorSlabMeshes = [];
     this.doorPostMeshes = [];
+    this.powerTrunkMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -694,6 +697,43 @@ export class ThreeRenderer implements RenderPort {
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
       const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
       const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+      if (mesh.model === 'power-trunk') {
+        const alongX = sizeX > sizeZ;
+        const span = alongX ? sizeX : sizeZ;
+        const crossX = alongX ? sizeZ : sizeX;
+        const count = Math.max(1, Math.ceil(span / 2.1));
+        const segLen = span / count;
+        const material = new THREE.MeshStandardMaterial({
+          color: mesh.color,
+          roughness: 0.42,
+          metalness: 0.55
+        });
+        this.worldDisposables.push(material);
+        let geometry = this.powerTrunkGeometry;
+        if (geometry === null) {
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          this.worldDisposables.push(geometry);
+        }
+        const centerX = mesh.min.x + sizeX / 2;
+        const centerY = mesh.min.y + sizeY / 2;
+        const centerZ = mesh.min.z + sizeZ / 2;
+        for (let i = 0; i < count; i += 1) {
+          const offset = (i + 0.5) * segLen;
+          const segMesh = new THREE.Mesh(geometry, material);
+          if (alongX) {
+            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
+            segMesh.rotation.y = Math.PI / 2;
+          } else {
+            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
+          }
+          segMesh.scale.set(crossX, sizeY, segLen);
+          segMesh.castShadow = true;
+          segMesh.receiveShadow = true;
+          this.labGroup.add(segMesh);
+          this.powerTrunkMeshes.push(segMesh);
+        }
+        continue;
+      }
       if (
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
@@ -856,6 +896,7 @@ export class ThreeRenderer implements RenderPort {
     readonly cluePlate?: string;
     readonly doorSlab?: string;
     readonly doorPost?: string;
+    readonly powerTrunk?: string;
     readonly regulatorColumn?: string;
     readonly regulatorCap?: string;
     readonly regulatorPlinth?: string;
@@ -1086,6 +1127,16 @@ export class ThreeRenderer implements RenderPort {
           this.doorPostGeometry = g;
           for (const post of this.doorPostMeshes) {
             post.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.powerTrunk,
+        (g) => {
+          this.powerTrunkGeometry = g;
+          for (const seg of this.powerTrunkMeshes) {
+            seg.geometry = g;
           }
         },
         { unitFit: true }
@@ -1853,6 +1904,8 @@ export class ThreeRenderer implements RenderPort {
     this.doorSlabMeshes = [];
     this.doorPostGeometry = null;
     this.doorPostMeshes = [];
+    this.powerTrunkGeometry = null;
+    this.powerTrunkMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

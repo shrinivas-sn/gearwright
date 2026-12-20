@@ -1851,6 +1851,106 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('tiles model power-trunk meshes along Z and rotated X via upgradePropModels({ powerTrunk }) and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      powerTrunkGeometry: THREE.BufferGeometry | null;
+      powerTrunkMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() tiles Branch B Z-trunk (2.8m -> 2 segs) and shared X-bus (18.3m -> 9 segs).
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'power-trunk',
+        min: { x: -0.15, y: 2.6, z: 16.5 },
+        max: { x: 0.15, y: 2.9, z: 19.3 },
+        color: 0x3a3f45
+      },
+      {
+        kind: 'box',
+        model: 'power-trunk',
+        min: { x: -6.15, y: 2.6, z: 16.5 },
+        max: { x: 12.15, y: 2.9, z: 16.7 },
+        color: 0x3a3f45
+      }
+    ]);
+    expect(internal.powerTrunkMeshes).toHaveLength(11);
+    const zSeg0 = internal.powerTrunkMeshes[0]!;
+    const zSeg1 = internal.powerTrunkMeshes[1]!;
+    const xSeg0 = internal.powerTrunkMeshes[2]!;
+    const xSeg8 = internal.powerTrunkMeshes[10]!;
+    const fallbackDisposeSpy = vi.spyOn(zSeg0.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(zSeg0.material, 'dispose');
+    const busMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+
+    expect(zSeg0.rotation.y).toBeCloseTo(0, 5);
+    expect(zSeg0.scale.x).toBeCloseTo(0.3, 5);
+    expect(zSeg0.scale.y).toBeCloseTo(0.3, 5);
+    expect(zSeg0.scale.z).toBeCloseTo(1.4, 5);
+    expect(zSeg0.position.z).toBeCloseTo(17.2, 5);
+    expect(zSeg1.position.z).toBeCloseTo(18.6, 5);
+    expect(zSeg0.material.color.getHex()).toBe(0x3a3f45);
+
+    expect(xSeg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(xSeg0.scale.x).toBeCloseTo(0.2, 5);
+    expect(xSeg0.scale.y).toBeCloseTo(0.3, 5);
+    expect(xSeg0.scale.z).toBeCloseTo(18.3 / 9, 5);
+    expect(xSeg0.position.x).toBeCloseTo(-6.15 + 18.3 / 18, 5);
+    expect(xSeg8.position.x).toBeCloseTo(12.15 - 18.3 / 18, 5);
+
+    // 2. Lazy upgrade swaps all 11 existing segments in place.
+    const trunkGeom = new THREE.BoxGeometry(1, 1, 1);
+    const trunkDisposeSpy = vi.spyOn(trunkGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(trunkGeom);
+    const loaded = await renderer.upgradePropModels({ powerTrunk: '/power_trunk.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/power_trunk.glb', { unitFit: true });
+    expect(internal.powerTrunkGeometry).toBe(trunkGeom);
+    for (const seg of internal.powerTrunkMeshes) {
+      expect(seg.geometry).toBe(trunkGeom);
+    }
+
+    // 3. Rebuild world with energized gold Branch A trunk (8.2m -> 4 segs).
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'power-trunk',
+        min: { x: -6.15, y: 2.6, z: 8.5 },
+        max: { x: -5.85, y: 2.9, z: 16.7 },
+        color: 0xd2b04f
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(busMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(trunkDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.powerTrunkMeshes).toHaveLength(4);
+    const goldSeg = internal.powerTrunkMeshes[0]!;
+    expect(goldSeg.geometry).toBe(trunkGeom);
+    expect(goldSeg.material.color.getHex()).toBe(0xd2b04f);
+    expect(goldSeg.scale.z).toBeCloseTo(2.05, 5);
+    const secondMatDisposeSpy = vi.spyOn(goldSeg.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const trunkGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const trunk2DisposeSpy = vi.spyOn(trunkGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(trunkGeom2);
+    expect(await renderer.upgradePropModels({ powerTrunk: '/power_trunk_v2.glb' })).toBe(1);
+    expect(goldSeg.geometry).toBe(trunkGeom2);
+
+    renderer.dispose();
+    expect(internal.powerTrunkGeometry).toBeNull();
+    expect(internal.powerTrunkMeshes).toHaveLength(0);
+    expect(trunkDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(trunk2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

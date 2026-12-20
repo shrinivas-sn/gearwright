@@ -1,0 +1,55 @@
+# Crucible Hall Modular Overhead Power Trunk & Shared Bus Conduit (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches hub.ts power trunks (0.30 x 0.30 x span) and shared bus (span x 0.30 x 0.20) when tiled along major axis.
+# X-, Y-, and Z-symmetric so both Z-aligned branch trunks and rotated X-aligned shared bus segments join seamlessly.
+#   - Sculta Y -> glTF -Z: flush end-coupling flanges at Y = +-1.00 span exact full X/Z = +-0.15.
+#   - Extreme outer faces hit exact [-0.15, 0.15] x [-1.00, 1.00] x [-0.15, 0.15] for 1:1 { unitFit: true } tiling.
+
+# 1. Flush end-coupling flanges and stepped shoulder collars (overlapping core for clean manifold CSG union)
+flange_b = box(0.30, 0.10, 0.30) | move(0, -0.95, 0)
+flange_f = box(0.30, 0.10, 0.30) | move(0, 0.95, 0)
+shoulder_b = box(0.264, 0.08, 0.264) | move(0, -0.87, 0)
+shoulder_f = box(0.264, 0.08, 0.264) | move(0, 0.87, 0)
+
+# 2. Central industrial bus-duct core trunk
+duct_core = box(0.21, 1.84, 0.21) | move(0, 0, 0)
+
+# 3. Full-length upper and lower twin conductor rails (strong linear rhythm from player eye height)
+rail_tl = box(0.052, 1.86, 0.044) | move(-0.068, 0, 0.114)
+rail_tr = box(0.052, 1.86, 0.044) | move(0.068, 0, 0.114)
+rail_bl = box(0.052, 1.86, 0.044) | move(-0.068, 0, -0.114)
+rail_br = box(0.052, 1.86, 0.044) | move(0.068, 0, -0.114)
+
+# Twin side stabilizer spines framing recessed cable bays
+spine_lu = box(0.044, 1.86, 0.048) | move(-0.114, 0, 0.062)
+spine_ll = box(0.044, 1.86, 0.048) | move(-0.114, 0, -0.062)
+spine_ru = box(0.044, 1.86, 0.048) | move(0.114, 0, 0.062)
+spine_rl = box(0.044, 1.86, 0.048) | move(0.114, 0, -0.062)
+
+# 4. Central junction collar band and quarter-span stiffening rings
+collar_mid = box(0.284, 0.14, 0.284) | move(0, 0, 0)
+ring_b = box(0.268, 0.08, 0.268) | move(0, -0.45, 0)
+ring_f = box(0.268, 0.08, 0.268) | move(0, 0.45, 0)
+
+# 5. Underside and top recessed louver fins breaking up long flat bays (read sharply looking up from hall floor)
+fin_b1 = box(0.18, 0.04, 0.252) | move(0, -0.68, 0)
+fin_b2 = box(0.18, 0.04, 0.252) | move(0, -0.225, 0)
+fin_f1 = box(0.18, 0.04, 0.252) | move(0, 0.225, 0)
+fin_f2 = box(0.18, 0.04, 0.252) | move(0, 0.68, 0)
+
+# 6. Exposed hex coupling bolts seated on shoulder collars and central junction band (strictly within +-0.15)
+bolt_bl_l = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.132, -0.87, -0.068)
+bolt_bl_u = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.132, -0.87, 0.068)
+bolt_br_l = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(0.132, -0.87, -0.068)
+bolt_br_u = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(0.132, -0.87, 0.068)
+
+bolt_fl_l = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.132, 0.87, -0.068)
+bolt_fl_u = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.132, 0.87, 0.068)
+bolt_fr_l = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(0.132, 0.87, -0.068)
+bolt_fr_u = cyl(r=0.022, h=0.036, segs=6) | rot(0, 90, 0) | move(0.132, 0.87, 0.068)
+
+bolt_ml = cyl(r=0.028, h=0.036, segs=6) | rot(0, 90, 0) | move(-0.132, 0, 0)
+bolt_mr = cyl(r=0.028, h=0.036, segs=6) | rot(0, 90, 0) | move(0.132, 0, 0)
+bolt_mt = cyl(r=0.028, h=0.036, segs=6) | move(0, 0, 0.132)
+bolt_mb = cyl(r=0.028, h=0.036, segs=6) | move(0, 0, -0.132)
+
+power_trunk = flange_b | add(flange_f) | add(shoulder_b) | add(shoulder_f) | add(duct_core) | add(rail_tl) | add(rail_tr) | add(rail_bl) | add(rail_br) | add(spine_lu) | add(spine_ll) | add(spine_ru) | add(spine_rl) | add(collar_mid) | add(ring_b) | add(ring_f) | add(fin_b1) | add(fin_b2) | add(fin_f1) | add(fin_f2) | add(bolt_bl_l) | add(bolt_bl_u) | add(bolt_br_l) | add(bolt_br_u) | add(bolt_fl_l) | add(bolt_fl_u) | add(bolt_fr_l) | add(bolt_fr_u) | add(bolt_ml) | add(bolt_mr) | add(bolt_mt) | add(bolt_mb) | mat("power_trunk", color=(0.23, 0.25, 0.27), metallic=0.55, roughness=0.42)

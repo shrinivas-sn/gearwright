@@ -306,14 +306,13 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(keyOf(1)).not.toBe(afterClue);
   });
 
-  it('tags all three hub clue plates with model clue-plate and leaves other hub meshes untagged', () => {
+  it('tags all three hub clue plates with model clue-plate', () => {
     const system = progression();
     const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     const plates = meshes.filter((mesh) => mesh.model === 'clue-plate');
     expect(plates).toHaveLength(CLUE_DEFINITIONS.length);
     expect(lowPlate(meshes, -2.1)?.model).toBe('clue-plate');
     expect(lowPlate(meshes, 1.1)?.model).toBe('clue-plate');
-    expect(bus(meshes)?.model).toBeUndefined();
   });
 
   it('tags the Great Regulator plinth, column, and cap with hero models across stages', () => {
@@ -340,28 +339,36 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(warmed.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
   });
 
-  it('tags locked branch door slabs with model door-slab, all door posts with model door-post, and leaves trunks untagged', () => {
+  it('tags locked branch door slabs with model door-slab, all door posts with model door-post, and all trunks plus shared bus with power-trunk', () => {
     const system = progression();
     const fresh = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(fresh.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(2);
     expect(fresh.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
+    expect(fresh.filter((mesh) => mesh.model === 'power-trunk')).toHaveLength(4);
     expect(slabs(fresh, HUB_DOORS[1]!.x)[0]?.model).toBe('door-slab');
     expect(slabs(fresh, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
+    expect(bus(fresh)?.model).toBe('power-trunk');
+    expect(bus(fresh)?.color).toBe(TRUNK_OFF);
     for (const door of HUB_DOORS) {
       for (const post of doorPosts(fresh, door.x)) expect(post.model).toBe('door-post');
-      expect(trunk(fresh, door.x)?.model).toBeUndefined();
+      expect(trunk(fresh, door.x)?.model).toBe('power-trunk');
+      expect(trunk(fresh, door.x)?.color).toBe(TRUNK_OFF);
     }
 
     system.update(['P1', 'P2', 'P3', 'BM-1']);
     const afterA = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(afterA.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(1);
     expect(afterA.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
+    expect(afterA.filter((mesh) => mesh.model === 'power-trunk')).toHaveLength(4);
     expect(slabs(afterA, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
+    expect(trunk(afterA, HUB_DOORS[0]!.x)?.color).toBe(TRUNK_GOLD);
+    expect(bus(afterA)?.color).toBe(TRUNK_GOLD);
 
     system.update(['P1', 'P2', 'P3', 'BM-1', 'B1', 'B2', 'B3', 'BM-2']);
     const afterB = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(afterB.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(0);
     expect(afterB.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
+    expect(afterB.filter((mesh) => mesh.model === 'power-trunk')).toHaveLength(4);
     for (const post of doorPosts(afterB, HUB_DOORS[2]!.x)) {
       expect(post.model).toBe('door-post');
       expect(post.color).toBe(OPEN_TEAL);

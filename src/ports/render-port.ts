@@ -52,6 +52,7 @@ export interface LabWorldMesh {
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'
+    | 'power-trunk'
     | 'regulator-column'
     | 'regulator-cap'
     | 'regulator-plinth';

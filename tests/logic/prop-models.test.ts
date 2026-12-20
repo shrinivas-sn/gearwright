@@ -650,4 +650,32 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.248);
     expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.248);
   });
+
+  it('keeps power_trunk.glb centered, Z-elongated, and flush at both end-coupling flanges for seamless tiling', () => {
+    const trunk = readGlbBounds('power_trunk.glb');
+    const centerX = (trunk.min[0] + trunk.max[0]) / 2;
+    const centerY = (trunk.min[1] + trunk.max[1]) / 2;
+    const centerZ = (trunk.min[2] + trunk.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Modular overhead conduit segment matching 0.30 x 0.30 x 2.00 proportions along Z.
+    expect(trunk.size[2]).toBeGreaterThan(trunk.size[0] * 6);
+    expect(trunk.size[0]).toBeCloseTo(trunk.size[1], 3);
+
+    // Flush end-coupling flanges at min.z and max.z spanning full X/Y footprint so tiled runs join cleanly.
+    const backVerts = trunk.vertices.filter(([, , z]) => Math.abs(z - trunk.min[2]) < 1e-4);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.148);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.148);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.148);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.148);
+
+    const frontVerts = trunk.vertices.filter(([, , z]) => Math.abs(z - trunk.max[2]) < 1e-4);
+    expect(frontVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...frontVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.148);
+    expect(Math.max(...frontVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.148);
+    expect(Math.min(...frontVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.148);
+    expect(Math.max(...frontVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.148);
+  });
 });

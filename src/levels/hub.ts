@@ -92,6 +92,7 @@ interface Box {
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'
+    | 'power-trunk'
     | 'regulator-column'
     | 'regulator-cap'
     | 'regulator-plinth';
@@ -394,7 +395,8 @@ export function hubMeshes(
       boxMesh({
         min: [door.x - TRUNK_HALF_WIDTH, 2.6, southOfRegulator ? door.z + 0.5 : BUS_Z_MIN],
         max: [door.x + TRUNK_HALF_WIDTH, 2.9, southOfRegulator ? BUS_Z_MAX : door.z],
-        color: branchState(door.branchId) === 'Complete' ? HUB_TRUNK_ON : HUB_TRUNK_OFF
+        color: branchState(door.branchId) === 'Complete' ? HUB_TRUNK_ON : HUB_TRUNK_OFF,
+        model: 'power-trunk'
       })
     );
   }
@@ -408,7 +410,8 @@ export function hubMeshes(
       boxMesh({
         min: [busMinX, 2.6, BUS_Z_MIN],
         max: [busMaxX, 2.9, BUS_Z_MAX],
-        color: safeStage >= 1 ? HUB_TRUNK_ON : HUB_TRUNK_OFF
+        color: safeStage >= 1 ? HUB_TRUNK_ON : HUB_TRUNK_OFF,
+        model: 'power-trunk'
       })
     );
   }
