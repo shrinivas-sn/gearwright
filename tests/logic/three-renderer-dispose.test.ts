@@ -1137,6 +1137,81 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(baseDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades moving-press gantry crowns via upgradePropModels({ pressCrown }) while keeping crown bottom clearance at 0.94', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      hazardVisuals: Map<
+        string,
+        {
+          group: THREE.Group;
+          base: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          head: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+          plume: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+          pressFrame: THREE.Group;
+          crown: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setHazards([
+      {
+        id: 'hazard/steam',
+        kind: 'steam-jet',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 1.4, y: 2.2, z: 1.2 },
+        phase: 'active',
+        intensity: 1
+      },
+      {
+        id: 'hazard/press',
+        kind: 'moving-press',
+        min: { x: 5, y: 0, z: 0 },
+        max: { x: 6.4, y: 2.6, z: 1.4 },
+        phase: 'dormant',
+        intensity: 0
+      }
+    ]);
+
+    const steamVisual = internal.hazardVisuals.get('hazard/steam')!;
+    const pressVisual = internal.hazardVisuals.get('hazard/press')!;
+    const crownGeom = new THREE.BoxGeometry(1, 1, 1);
+    const crownDisposeSpy = vi.spyOn(crownGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(crownGeom);
+
+    const loaded = await renderer.upgradePropModels({ pressCrown: '/press_crown.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/press_crown.glb', { unitFit: true });
+    expect(pressVisual.crown.geometry).toBe(crownGeom);
+    expect(steamVisual.pressFrame.visible).toBe(false);
+    expect(pressVisual.crown.scale.x).toBeCloseTo(1.06, 6);
+    expect(pressVisual.crown.scale.y).toBeCloseTo(0.12, 6);
+    expect(pressVisual.crown.scale.z).toBeCloseTo(0.34, 6);
+    expect(pressVisual.crown.position.y - pressVisual.crown.scale.y / 2).toBeCloseTo(0.94, 6);
+
+    // Newly created moving-press hazard after upgrade must also receive the upgraded crown.
+    renderer.setHazards([
+      {
+        id: 'hazard/press-new',
+        kind: 'moving-press',
+        min: { x: 10, y: 0, z: 0 },
+        max: { x: 11.4, y: 2.6, z: 1.4 },
+        phase: 'warning',
+        intensity: 0.5
+      }
+    ]);
+    const newPressVisual = internal.hazardVisuals.get('hazard/press-new')!;
+    expect(newPressVisual.crown.geometry).toBe(crownGeom);
+    expect(newPressVisual.crown.scale.x).toBeCloseTo(1.06, 6);
+    expect(newPressVisual.crown.scale.y).toBeCloseTo(0.12, 6);
+    expect(newPressVisual.crown.scale.z).toBeCloseTo(0.34, 6);
+    expect(newPressVisual.crown.position.y - newPressVisual.crown.scale.y / 2).toBeCloseTo(0.94, 6);
+
+    renderer.dispose();
+    expect(crownDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

@@ -374,4 +374,25 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...topZs)).toBeLessThanOrEqual(-0.35);
     expect(Math.max(...topZs)).toBeGreaterThanOrEqual(0.35);
   });
+
+  it('keeps press_crown.glb symmetric in XZ with wide beam proportions and a flush pillar-cap bottom', () => {
+    const crown = readGlbBounds('press_crown.glb');
+    const centerX = (crown.min[0] + crown.max[0]) / 2;
+    const centerY = (crown.min[1] + crown.max[1]) / 2;
+    const centerZ = (crown.min[2] + crown.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Wide horizontal gantry crown beam spanning both pillars (X > Z > Y).
+    expect(crown.size[0]).toBeGreaterThan(crown.size[2] * 2.5);
+    expect(crown.size[2]).toBeGreaterThan(crown.size[1] * 1.2);
+
+    // Bottom face must span both gantry pillar tops cleanly at min.y so crown clearance matches
+    // computeMovingPressHeadY().
+    const bottomVerts = crown.vertices.filter(([, y]) => Math.abs(y - crown.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    const bottomXs = bottomVerts.map(([x]) => x);
+    expect(Math.min(...bottomXs)).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...bottomXs)).toBeGreaterThanOrEqual(0.48);
+  });
 });
