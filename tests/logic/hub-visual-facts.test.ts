@@ -340,24 +340,31 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(warmed.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
   });
 
-  it('tags locked branch door slabs with model door-slab and leaves door posts and trunks untagged', () => {
+  it('tags locked branch door slabs with model door-slab, all door posts with model door-post, and leaves trunks untagged', () => {
     const system = progression();
     const fresh = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(fresh.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(2);
+    expect(fresh.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
     expect(slabs(fresh, HUB_DOORS[1]!.x)[0]?.model).toBe('door-slab');
     expect(slabs(fresh, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
     for (const door of HUB_DOORS) {
-      for (const post of doorPosts(fresh, door.x)) expect(post.model).toBeUndefined();
+      for (const post of doorPosts(fresh, door.x)) expect(post.model).toBe('door-post');
       expect(trunk(fresh, door.x)?.model).toBeUndefined();
     }
 
     system.update(['P1', 'P2', 'P3', 'BM-1']);
     const afterA = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(afterA.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(1);
+    expect(afterA.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
     expect(slabs(afterA, HUB_DOORS[2]!.x)[0]?.model).toBe('door-slab');
 
     system.update(['P1', 'P2', 'P3', 'BM-1', 'B1', 'B2', 'B3', 'BM-2']);
     const afterB = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     expect(afterB.filter((mesh) => mesh.model === 'door-slab')).toHaveLength(0);
+    expect(afterB.filter((mesh) => mesh.model === 'door-post')).toHaveLength(6);
+    for (const post of doorPosts(afterB, HUB_DOORS[2]!.x)) {
+      expect(post.model).toBe('door-post');
+      expect(post.color).toBe(OPEN_TEAL);
+    }
   });
 });

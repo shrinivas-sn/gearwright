@@ -51,6 +51,7 @@ export interface LabWorldMesh {
   readonly model?:
     | 'clue-plate'
     | 'door-slab'
+    | 'door-post'
     | 'regulator-column'
     | 'regulator-cap'
     | 'regulator-plinth';

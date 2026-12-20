@@ -1,0 +1,68 @@
+# Sealed/Open Branch Bulkhead Doorway Jamb Pillar (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches doorBoxes() left & right posts: X = 0.20, Y = 3.20, Z = 0.50 (centered [-0.10, 0.10] x [-0.25, 0.25] x [-1.60, 1.60]).
+# X- and Y-symmetric so the same GLB seats cleanly on both left and right flanking jambs of every branch door
+# and reads sharply from both Crucible Hall (-Z) and inside each branch room (+Z).
+#   - Base plinth foot flush at Z = -1.60 (hall floor y = 0.00).
+#   - Top header cap flush at Z = +1.60 (doorway lintel y = 3.20).
+#   - Extreme outer faces hit exact X = +-0.10 and Y = +-0.25 so { unitFit: true } aligns 1:1 with colliders.
+
+# 1. Stepped base plinth foot and top header cap (overlapping cores for clean manifold CSG union)
+base_foot = box(0.20, 0.50, 0.24) | move(0, 0, -1.48)
+base_step = box(0.184, 0.46, 0.14) | move(0, 0, -1.31)
+base_collar = box(0.194, 0.48, 0.06) | move(0, 0, -1.21)
+
+cap_collar = box(0.194, 0.48, 0.06) | move(0, 0, 1.21)
+cap_step = box(0.184, 0.46, 0.14) | move(0, 0, 1.31)
+cap_head = box(0.20, 0.50, 0.24) | move(0, 0, 1.48)
+
+# 2. Industrial H-section column core: recessed central web with heavy front/rear flanges and side spines
+core_web = box(0.14, 0.36, 2.56) | move(0, 0, 0)
+flange_f = box(0.184, 0.08, 2.48) | move(0, 0.19, 0)
+flange_b = box(0.184, 0.08, 2.48) | move(0, -0.19, 0)
+side_spine_l = box(0.04, 0.09, 2.48) | move(-0.07, 0, 0)
+side_spine_r = box(0.04, 0.09, 2.48) | move(0.07, 0, 0)
+
+# Side web stiffening gusset ribs
+rib_l1 = box(0.04, 0.32, 0.06) | move(-0.068, 0, -0.90)
+rib_l2 = box(0.04, 0.32, 0.06) | move(-0.068, 0, -0.30)
+rib_l3 = box(0.04, 0.32, 0.06) | move(-0.068, 0, 0.30)
+rib_l4 = box(0.04, 0.32, 0.06) | move(-0.068, 0, 0.90)
+
+rib_r1 = box(0.04, 0.32, 0.06) | move(0.068, 0, -0.90)
+rib_r2 = box(0.04, 0.32, 0.06) | move(0.068, 0, -0.30)
+rib_r3 = box(0.04, 0.32, 0.06) | move(0.068, 0, 0.30)
+rib_r4 = box(0.04, 0.32, 0.06) | move(0.068, 0, 0.90)
+
+# 3. Horizontal stiffening collar bands and central latch-strike side lugs
+band_b = box(0.192, 0.48, 0.12) | move(0, 0, -0.60)
+band_m = box(0.196, 0.49, 0.16) | move(0, 0, 0)
+band_t = box(0.192, 0.48, 0.12) | move(0, 0, 0.60)
+
+lug_l = box(0.025, 0.18, 0.11) | move(-0.0875, 0, 0)
+lug_r = box(0.025, 0.18, 0.11) | move(0.0875, 0, 0)
+
+# 4. Front (+Y) and rear (-Y) vertical trim rails breaking up the flange faces
+trim_f_t = box(0.084, 0.036, 0.40) | move(0, 0.227, 0.92)
+trim_f_mu = box(0.084, 0.036, 0.34) | move(0, 0.227, 0.30)
+trim_f_ml = box(0.084, 0.036, 0.34) | move(0, 0.227, -0.30)
+trim_f_b = box(0.084, 0.036, 0.40) | move(0, 0.227, -0.92)
+
+trim_b_t = box(0.084, 0.036, 0.40) | move(0, -0.227, 0.92)
+trim_b_mu = box(0.084, 0.036, 0.34) | move(0, -0.227, 0.30)
+trim_b_ml = box(0.084, 0.036, 0.34) | move(0, -0.227, -0.30)
+trim_b_b = box(0.084, 0.036, 0.40) | move(0, -0.227, -0.92)
+
+# 5. Exposed hex anchor bolts on base/cap collars, stiffening bands, and central latch studs (reach Y = +-0.25)
+bf_btl = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(-0.052, 0.225, -0.60)
+bf_btr = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(0.052, 0.225, -0.60)
+bf_tpl = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(-0.052, 0.225, 0.60)
+bf_tpr = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(0.052, 0.225, 0.60)
+bf_mid = cyl(r=0.034, h=0.05, segs=6) | rot(90, 0, 0) | move(0, 0.225, 0)
+
+bb_btl = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(-0.052, -0.225, -0.60)
+bb_btr = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(0.052, -0.225, -0.60)
+bb_tpl = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(-0.052, -0.225, 0.60)
+bb_tpr = cyl(r=0.024, h=0.05, segs=6) | rot(90, 0, 0) | move(0.052, -0.225, 0.60)
+bb_mid = cyl(r=0.034, h=0.05, segs=6) | rot(90, 0, 0) | move(0, -0.225, 0)
+
+door_post = base_foot | add(base_step) | add(base_collar) | add(cap_collar) | add(cap_step) | add(cap_head) | add(core_web) | add(flange_f) | add(flange_b) | add(side_spine_l) | add(side_spine_r) | add(rib_l1) | add(rib_l2) | add(rib_l3) | add(rib_l4) | add(rib_r1) | add(rib_r2) | add(rib_r3) | add(rib_r4) | add(band_b) | add(band_m) | add(band_t) | add(lug_l) | add(lug_r) | add(trim_f_t) | add(trim_f_mu) | add(trim_f_ml) | add(trim_f_b) | add(trim_b_t) | add(trim_b_mu) | add(trim_b_ml) | add(trim_b_b) | add(bf_btl) | add(bf_btr) | add(bf_tpl) | add(bf_tpr) | add(bf_mid) | add(bb_btl) | add(bb_btr) | add(bb_tpl) | add(bb_tpr) | add(bb_mid) | mat("door_post", color=(0.29, 0.31, 0.34), metallic=0.38, roughness=0.58)

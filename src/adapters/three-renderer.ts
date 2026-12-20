@@ -383,6 +383,8 @@ export class ThreeRenderer implements RenderPort {
   private cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private doorSlabGeometry: THREE.BufferGeometry | null = null;
   private doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private doorPostGeometry: THREE.BufferGeometry | null = null;
+  private doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -679,6 +681,7 @@ export class ThreeRenderer implements RenderPort {
     this.worldDisposables = [];
     this.cluePlateMeshes = [];
     this.doorSlabMeshes = [];
+    this.doorPostMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -694,29 +697,53 @@ export class ThreeRenderer implements RenderPort {
       if (
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
+        mesh.model === 'door-post' ||
         mesh.model === 'regulator-column' ||
         mesh.model === 'regulator-cap' ||
         mesh.model === 'regulator-plinth'
       ) {
         const isDoorSlab = mesh.model === 'door-slab';
+        const isDoorPost = mesh.model === 'door-post';
         const isColumn = mesh.model === 'regulator-column';
         const isCap = mesh.model === 'regulator-cap';
         const isPlinth = mesh.model === 'regulator-plinth';
         const material = new THREE.MeshStandardMaterial({
           color: mesh.color,
-          roughness: isDoorSlab ? 0.58 : isColumn ? 0.56 : isCap ? 0.62 : isPlinth ? 0.68 : 0.45,
-          metalness: isDoorSlab ? 0.42 : isColumn ? 0.38 : isCap ? 0.35 : isPlinth ? 0.35 : 0.52
+          roughness: isDoorSlab
+            ? 0.58
+            : isDoorPost
+              ? 0.58
+              : isColumn
+                ? 0.56
+                : isCap
+                  ? 0.62
+                  : isPlinth
+                    ? 0.68
+                    : 0.45,
+          metalness: isDoorSlab
+            ? 0.42
+            : isDoorPost
+              ? 0.38
+              : isColumn
+                ? 0.38
+                : isCap
+                  ? 0.35
+                  : isPlinth
+                    ? 0.35
+                    : 0.52
         });
         this.worldDisposables.push(material);
         let geometry = isDoorSlab
           ? this.doorSlabGeometry
-          : isColumn
-            ? this.regulatorColumnGeometry
-            : isCap
-              ? this.regulatorCapGeometry
-              : isPlinth
-                ? this.regulatorPlinthGeometry
-                : this.cluePlateGeometry;
+          : isDoorPost
+            ? this.doorPostGeometry
+            : isColumn
+              ? this.regulatorColumnGeometry
+              : isCap
+                ? this.regulatorCapGeometry
+                : isPlinth
+                  ? this.regulatorPlinthGeometry
+                  : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
@@ -728,6 +755,7 @@ export class ThreeRenderer implements RenderPort {
         propMesh.receiveShadow = true;
         this.labGroup.add(propMesh);
         if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
+        else if (isDoorPost) this.doorPostMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
         else if (isCap) this.regulatorCapMeshes.push(propMesh);
         else if (isPlinth) this.regulatorPlinthMeshes.push(propMesh);
@@ -827,6 +855,7 @@ export class ThreeRenderer implements RenderPort {
     readonly forgeStation?: string;
     readonly cluePlate?: string;
     readonly doorSlab?: string;
+    readonly doorPost?: string;
     readonly regulatorColumn?: string;
     readonly regulatorCap?: string;
     readonly regulatorPlinth?: string;
@@ -1047,6 +1076,16 @@ export class ThreeRenderer implements RenderPort {
           this.regulatorPlinthGeometry = g;
           for (const plinth of this.regulatorPlinthMeshes) {
             plinth.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.doorPost,
+        (g) => {
+          this.doorPostGeometry = g;
+          for (const post of this.doorPostMeshes) {
+            post.geometry = g;
           }
         },
         { unitFit: true }
@@ -1812,6 +1851,8 @@ export class ThreeRenderer implements RenderPort {
     this.cluePlateMeshes = [];
     this.doorSlabGeometry = null;
     this.doorSlabMeshes = [];
+    this.doorPostGeometry = null;
+    this.doorPostMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

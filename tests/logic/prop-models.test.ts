@@ -621,4 +621,33 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...frontVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.05);
     expect(Math.max(...frontVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.45);
   });
+
+  it('keeps door_post.glb centered, X/Z-symmetric, and flush on floor/lintel for left and right branch doorway jambs', () => {
+    const post = readGlbBounds('door_post.glb');
+    const centerX = (post.min[0] + post.max[0]) / 2;
+    const centerY = (post.min[1] + post.max[1]) / 2;
+    const centerZ = (post.min[2] + post.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Tall slender doorway jamb matching doorBoxes() posts (0.20 x 3.20 x 0.50).
+    expect(post.size[1]).toBeGreaterThan(post.size[2] * 6);
+    expect(post.size[2]).toBeGreaterThan(post.size[0] * 2.2);
+
+    // Flush base plate at min.y (world y = 0) spanning the full 0.20 x 0.50 footprint.
+    const bottomVerts = post.vertices.filter(([, y]) => Math.abs(y - post.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.098);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.098);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.248);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.248);
+
+    // Flush top header cap at max.y (world y = 3.2) spanning the full 0.20 x 0.50 footprint.
+    const topVerts = post.vertices.filter(([, y]) => Math.abs(y - post.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.098);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.098);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.248);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.248);
+  });
 });

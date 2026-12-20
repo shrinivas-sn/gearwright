@@ -1760,6 +1760,97 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model door-post meshes via upgradePropModels({ doorPost }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      doorPostGeometry: THREE.BufferGeometry | null;
+      doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() uses fallback unit box and tracks both flanking posts.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'door-post',
+        min: { x: -1.2, y: 0, z: 19.3 },
+        max: { x: -1.0, y: 3.2, z: 19.8 },
+        color: 0x4a5057
+      },
+      {
+        kind: 'box',
+        model: 'door-post',
+        min: { x: 1.0, y: 0, z: 19.3 },
+        max: { x: 1.2, y: 3.2, z: 19.8 },
+        color: 0x4a5057
+      },
+      {
+        kind: 'box',
+        min: { x: -6, y: 2.6, z: 16.5 },
+        max: { x: 12, y: 2.9, z: 16.7 },
+        color: 0x3a3f45
+      }
+    ]);
+    expect(internal.doorPostMeshes).toHaveLength(2);
+    const firstLeft = internal.doorPostMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstLeft.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstLeft.material, 'dispose');
+    expect(firstLeft.material.color.getHex()).toBe(0x4a5057);
+    expect(firstLeft.position.x).toBeCloseTo(-1.1, 5);
+    expect(firstLeft.position.y).toBeCloseTo(1.6, 5);
+    expect(firstLeft.position.z).toBeCloseTo(19.55, 5);
+    expect(firstLeft.scale.x).toBeCloseTo(0.2, 5);
+    expect(firstLeft.scale.y).toBeCloseTo(3.2, 5);
+    expect(firstLeft.scale.z).toBeCloseTo(0.5, 5);
+
+    // 2. Lazy upgrade swaps both existing posts in place.
+    const postGeom = new THREE.BoxGeometry(1, 1, 1);
+    const postDisposeSpy = vi.spyOn(postGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(postGeom);
+    const loaded = await renderer.upgradePropModels({ doorPost: '/door_post.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/door_post.glb', { unitFit: true });
+    expect(internal.doorPostGeometry).toBe(postGeom);
+    expect(firstLeft.geometry).toBe(postGeom);
+    expect(internal.doorPostMeshes[1]!.geometry).toBe(postGeom);
+
+    // 3. Rebuild world with open teal posts -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'door-post',
+        min: { x: -1.2, y: 0, z: 19.3 },
+        max: { x: -1.0, y: 3.2, z: 19.8 },
+        color: 0x5fb8a6
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(postDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.doorPostMeshes).toHaveLength(1);
+    const secondPost = internal.doorPostMeshes[0]!;
+    expect(secondPost.geometry).toBe(postGeom);
+    expect(secondPost.material.color.getHex()).toBe(0x5fb8a6);
+    const secondMatDisposeSpy = vi.spyOn(secondPost.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const postGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const post2DisposeSpy = vi.spyOn(postGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(postGeom2);
+    expect(await renderer.upgradePropModels({ doorPost: '/door_post_v2.glb' })).toBe(1);
+    expect(secondPost.geometry).toBe(postGeom2);
+
+    renderer.dispose();
+    expect(internal.doorPostGeometry).toBeNull();
+    expect(internal.doorPostMeshes).toHaveLength(0);
+    expect(postDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(post2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

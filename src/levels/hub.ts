@@ -91,6 +91,7 @@ interface Box {
   readonly model?:
     | 'clue-plate'
     | 'door-slab'
+    | 'door-post'
     | 'regulator-column'
     | 'regulator-cap'
     | 'regulator-plinth';
@@ -228,12 +229,14 @@ function doorBoxes(door: HubDoor, enterable: boolean): Box[] {
   const left: Box = {
     min: [door.x - DOOR_HALF_WIDTH - DOOR_POST_WIDTH, 0, door.z],
     max: [door.x - DOOR_HALF_WIDTH, DOOR_HEIGHT, door.z + 0.5],
-    color: enterable ? HUB_OPEN : HUB_STONE
+    color: enterable ? HUB_OPEN : HUB_STONE,
+    model: 'door-post'
   };
   const right: Box = {
     min: [door.x + DOOR_HALF_WIDTH, 0, door.z],
     max: [door.x + DOOR_HALF_WIDTH + DOOR_POST_WIDTH, DOOR_HEIGHT, door.z + 0.5],
-    color: enterable ? HUB_OPEN : HUB_STONE
+    color: enterable ? HUB_OPEN : HUB_STONE,
+    model: 'door-post'
   };
   const boxes = [left, right];
   // The slab exists only while the branch is not enterable: §6's "sealed, visual".

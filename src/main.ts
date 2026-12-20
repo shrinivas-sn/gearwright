@@ -2018,6 +2018,7 @@ function boot(): void {
     forgeStation: new URL('../assets/models/forge_station.glb', import.meta.url).href,
     cluePlate: new URL('../assets/models/clue_plate.glb', import.meta.url).href,
     doorSlab: new URL('../assets/models/door_slab.glb', import.meta.url).href,
+    doorPost: new URL('../assets/models/door_post.glb', import.meta.url).href,
     regulatorColumn: new URL('../assets/models/regulator_column.glb', import.meta.url).href,
     regulatorCap: new URL('../assets/models/regulator_cap.glb', import.meta.url).href,
     regulatorPlinth: new URL('../assets/models/regulator_plinth.glb', import.meta.url).href
