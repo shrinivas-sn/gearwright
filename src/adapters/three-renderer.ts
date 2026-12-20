@@ -378,6 +378,7 @@ export class ThreeRenderer implements RenderPort {
   private valveGeometry: THREE.BufferGeometry;
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
@@ -765,6 +766,7 @@ export class ThreeRenderer implements RenderPort {
     readonly hazardBase?: string;
     readonly pressCrown?: string;
     readonly pressPillar?: string;
+    readonly forgeStation?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -907,6 +909,32 @@ export class ThreeRenderer implements RenderPort {
             visual.pillarR.geometry = g;
             visual.pillarR.scale.set(0.11, 1, 0.14);
           }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.forgeStation,
+        (g) => {
+          if (this.scene === null) return;
+          if (this.forgeStationMesh !== null) {
+            this.forgeStationMesh.geometry = g;
+            return;
+          }
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0x9b7644,
+            metalness: 0.72,
+            roughness: 0.4,
+            emissive: 0x2a1a08,
+            emissiveIntensity: 0.25
+          });
+          this.disposables.push(mat);
+          const mesh = new THREE.Mesh(g, mat);
+          mesh.position.set(0, 0.7, 13.91);
+          mesh.scale.set(1.9, 0.5, 0.18);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+          this.forgeStationMesh = mesh;
         },
         { unitFit: true }
       )
@@ -1666,6 +1694,7 @@ export class ThreeRenderer implements RenderPort {
     this.pressPillarGeometry = null;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
+    this.forgeStationMesh = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();

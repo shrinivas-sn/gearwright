@@ -1301,6 +1301,52 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(pillarDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('mounts the upgraded forge_station.glb flush against the Regulator plinth via upgradePropModels({ forgeStation }) and cleans up on dispose()', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    const forgeGeom = new THREE.BoxGeometry(1, 1, 1);
+    const forgeDisposeSpy = vi.spyOn(forgeGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(forgeGeom);
+
+    const loaded = await renderer.upgradePropModels({ forgeStation: '/forge_station.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/forge_station.glb', { unitFit: true });
+    const mesh = internal.forgeStationMesh;
+    expect(mesh).not.toBeNull();
+    expect(mesh!.geometry).toBe(forgeGeom);
+    expect(scene.children).toContain(mesh);
+    // Spans x [-0.95, 0.95] (clearing clue plates at ±1.1), y [0.45, 0.95], z [13.82, 14.00].
+    expect(mesh!.position.x).toBeCloseTo(0, 6);
+    expect(mesh!.position.y).toBeCloseTo(0.7, 6);
+    expect(mesh!.position.z).toBeCloseTo(13.91, 6);
+    expect(mesh!.scale.x).toBeCloseTo(1.9, 6);
+    expect(mesh!.scale.y).toBeCloseTo(0.5, 6);
+    expect(mesh!.scale.z).toBeCloseTo(0.18, 6);
+    expect(mesh!.position.z + mesh!.scale.z / 2).toBeCloseTo(14.0, 6);
+    expect(mesh!.position.z - mesh!.scale.z / 2).toBeCloseTo(13.82, 6);
+
+    const matDisposeSpy = vi.spyOn(mesh!.material, 'dispose');
+    const forgeGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const forge2DisposeSpy = vi.spyOn(forgeGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(forgeGeom2);
+    const loaded2 = await renderer.upgradePropModels({ forgeStation: '/forge_station_v2.glb' });
+    expect(loaded2).toBe(1);
+    expect(internal.forgeStationMesh).toBe(mesh);
+    expect(mesh!.geometry).toBe(forgeGeom2);
+
+    renderer.dispose();
+    expect(internal.forgeStationMesh).toBeNull();
+    expect(forgeDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(forge2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

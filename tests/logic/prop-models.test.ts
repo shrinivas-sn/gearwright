@@ -423,4 +423,32 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.065);
     expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.065);
   });
+
+  it('keeps forge_station.glb centered with console proportions, flush back plate at max.z, and player-facing front relief at min.z', () => {
+    const forge = readGlbBounds('forge_station.glb');
+    const centerX = (forge.min[0] + forge.max[0]) / 2;
+    const centerY = (forge.min[1] + forge.max[1]) / 2;
+    const centerZ = (forge.min[2] + forge.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Wide, low, shallow plinth-mounted console matching FORGE_BOX (1.90 x 0.50 x 0.18).
+    expect(forge.size[0]).toBeGreaterThan(forge.size[1] * 3);
+    expect(forge.size[1]).toBeGreaterThan(forge.size[2] * 2);
+
+    // Flat mounting back plate at +Z (flush against the Regulator plinth collider at z = 14.0).
+    const backVerts = forge.vertices.filter(([, , z]) => Math.abs(z - forge.max[2]) < 1e-4);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.9);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.9);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.22);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.22);
+
+    // Protruding front relief (dials, bezel, anvil emblem) faces the player toward -Z.
+    const frontVerts = forge.vertices.filter(([, , z]) => Math.abs(z - forge.min[2]) < 1e-3);
+    expect(frontVerts.length).toBeGreaterThanOrEqual(4);
+    const frontSpanX =
+      Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
+    expect(frontSpanX).toBeLessThan(forge.size[0] * 0.95);
+  });
 });

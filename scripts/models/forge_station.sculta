@@ -1,0 +1,51 @@
+# Great Regulator Forge Console (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Flat back mounting plate at Y = -0.09 -> glTF +Z = +0.09 (flush against Regulator plinth at z = 14.0).
+# Protruding brass dials, hearth grille, and anvil relief at Y = +0.09 -> glTF -Z = -0.09 (faces player).
+
+chassis = box(1.90, 0.07, 0.50) | move(0, -0.055, 0)
+fascia = box(1.74, 0.05, 0.40) | move(0, -0.005, 0)
+
+rail_top = box(1.86, 0.06, 0.052) | move(0, 0.008, 0.214)
+rail_bot = box(1.86, 0.06, 0.052) | move(0, 0.008, -0.214)
+stile_l = box(0.048, 0.062, 0.40) | move(-0.29, 0.011, 0)
+stile_r = box(0.048, 0.062, 0.40) | move(0.29, 0.011, 0)
+
+gusset_tl = box(0.09, 0.066, 0.09) | move(-0.87, 0.012, 0.18)
+gusset_tr = box(0.09, 0.066, 0.09) | move(0.87, 0.012, 0.18)
+gusset_bl = box(0.09, 0.066, 0.09) | move(-0.87, 0.012, -0.18)
+gusset_br = box(0.09, 0.066, 0.09) | move(0.87, 0.012, -0.18)
+
+bolt_tl = cyl(r=0.019, h=0.032, segs=6) | rot(90, 0, 0) | move(-0.87, 0.048, 0.18)
+bolt_tr = cyl(r=0.019, h=0.032, segs=6) | rot(90, 0, 0) | move(0.87, 0.048, 0.18)
+bolt_bl = cyl(r=0.019, h=0.032, segs=6) | rot(90, 0, 0) | move(-0.87, 0.048, -0.18)
+bolt_br = cyl(r=0.019, h=0.032, segs=6) | rot(90, 0, 0) | move(0.87, 0.048, -0.18)
+
+# Left bay: pressure calibration dial bezel with recessed face and spindle hub
+dial_bezel = cyl(r=0.132, h=0.065, segs=24) | rot(90, 0, 0) | move(-0.59, 0.025, 0.0)
+dial_recess = cyl(r=0.092, h=0.045, segs=24) | rot(90, 0, 0) | move(-0.59, 0.050, 0.0)
+dial_hub = cyl(r=0.026, h=0.052, segs=12) | rot(90, 0, 0) | move(-0.59, 0.042, 0.0)
+dial_needle = box(0.018, 0.024, 0.072) | rot(0, -32, 0) | move(-0.57, 0.048, 0.026)
+
+# Right bay: forge selector wheel with cross spokes and front cap (reaches Y = +0.09)
+wheel_base = cyl(r=0.130, h=0.058, segs=20) | rot(90, 0, 0) | move(0.59, 0.024, 0.0)
+wheel_spoke_h = box(0.215, 0.036, 0.032) | move(0.59, 0.055, 0.0)
+wheel_spoke_v = box(0.032, 0.036, 0.215) | move(0.59, 0.055, 0.0)
+wheel_cap = cyl(r=0.044, h=0.046, segs=16) | rot(90, 0, 0) | move(0.59, 0.067, 0.0)
+
+# Center bay: hearth grille slot, bars, stepped anvil boss (reaches Y = +0.09), and 4 top indicator pips
+hearth_frame = box(0.46, 0.056, 0.24) | move(0, 0.014, 0.0)
+hearth_slot = box(0.35, 0.048, 0.088) | move(0, 0.032, 0.048)
+grate_l = box(0.024, 0.040, 0.115) | move(-0.085, 0.028, 0.048)
+grate_c = box(0.024, 0.040, 0.115) | move(0, 0.028, 0.048)
+grate_r = box(0.024, 0.040, 0.115) | move(0.085, 0.028, 0.048)
+
+anvil_foot = box(0.24, 0.058, 0.046) | move(0, 0.046, -0.098)
+anvil_waist = box(0.13, 0.052, 0.054) | move(0, 0.046, -0.058)
+anvil_face = box(0.30, 0.064, 0.044) | move(0, 0.058, -0.024)
+
+pip_1 = box(0.056, 0.038, 0.032) | move(-0.155, 0.026, 0.152)
+pip_2 = box(0.056, 0.038, 0.032) | move(-0.052, 0.026, 0.152)
+pip_3 = box(0.056, 0.038, 0.032) | move(0.052, 0.026, 0.152)
+pip_4 = box(0.056, 0.038, 0.032) | move(0.155, 0.026, 0.152)
+
+forge_station = chassis | add(fascia) | add(rail_top) | add(rail_bot) | add(stile_l) | add(stile_r) | add(gusset_tl) | add(gusset_tr) | add(gusset_bl) | add(gusset_br) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(dial_bezel) | cut(dial_recess) | add(dial_hub) | add(dial_needle) | add(wheel_base) | add(wheel_spoke_h) | add(wheel_spoke_v) | add(wheel_cap) | add(hearth_frame) | cut(hearth_slot) | add(grate_l) | add(grate_c) | add(grate_r) | add(anvil_foot) | add(anvil_waist) | add(anvil_face) | add(pip_1) | add(pip_2) | add(pip_3) | add(pip_4) | mat("forge_bronze", color=(0.56, 0.42, 0.24), metallic=0.72, roughness=0.40)

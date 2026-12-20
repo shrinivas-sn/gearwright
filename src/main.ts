@@ -2014,7 +2014,8 @@ function boot(): void {
     pressHead: new URL('../assets/models/press_head.glb', import.meta.url).href,
     hazardBase: new URL('../assets/models/hazard_base.glb', import.meta.url).href,
     pressCrown: new URL('../assets/models/press_crown.glb', import.meta.url).href,
-    pressPillar: new URL('../assets/models/press_pillar.glb', import.meta.url).href
+    pressPillar: new URL('../assets/models/press_pillar.glb', import.meta.url).href,
+    forgeStation: new URL('../assets/models/forge_station.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {
