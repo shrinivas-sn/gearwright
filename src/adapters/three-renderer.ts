@@ -664,6 +664,7 @@ export class ThreeRenderer implements RenderPort {
     // One merged mesh per colour: same look, a fraction of the draw calls.
     const byColor = new Map<number, THREE.BufferGeometry[]>();
     for (const mesh of meshes) {
+      if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
       const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
       const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
@@ -881,9 +882,9 @@ export class ThreeRenderer implements RenderPort {
     update.position.y = Number.isFinite(state.position.y) ? state.position.y : 0;
     update.position.z = Number.isFinite(state.position.z) ? state.position.z : 0;
     update.facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : 0;
-    update.speed = state.speed;
-    update.walkSpeed = state.walkSpeed;
-    update.runSpeed = state.runSpeed;
+    update.speed = Number.isFinite(state.speed) ? state.speed : 0;
+    update.walkSpeed = Number.isFinite(state.walkSpeed) ? state.walkSpeed : 0;
+    update.runSpeed = Number.isFinite(state.runSpeed) ? state.runSpeed : 0;
     update.grounded = state.grounded;
     update.carrying = this.holding;
     update.dt = dt;
@@ -894,8 +895,8 @@ export class ThreeRenderer implements RenderPort {
     if (ground === undefined) {
       update.footGroundY = null;
     } else {
-      this.footGround.left = ground.left;
-      this.footGround.right = ground.right;
+      this.footGround.left = ground.left !== null && Number.isFinite(ground.left) ? ground.left : null;
+      this.footGround.right = ground.right !== null && Number.isFinite(ground.right) ? ground.right : null;
       update.footGroundY = this.footGround;
     }
     const view = this.view;
@@ -908,7 +909,7 @@ export class ThreeRenderer implements RenderPort {
   }
 
   setFocusMarker(state: FocusMarkerState | null): void {
-    if (!state) {
+    if (!state || !isFinitePoint(state.point)) {
       this.focusMarker.visible = false;
       this.hasFocusPoint = false;
       return;
@@ -928,6 +929,7 @@ export class ThreeRenderer implements RenderPort {
     let anyHeld = false;
     for (const state of states) {
       const { center, halfExtents } = state;
+      if (!isFinitePoint(center) || !isFinitePoint(halfExtents)) continue;
       seen.add(state.id);
       const visual = this.carryableVisual(state.id);
       const geometry =
@@ -989,7 +991,7 @@ export class ThreeRenderer implements RenderPort {
         this.heldPartCenter.x = center.x;
         this.heldPartCenter.y = center.y;
         this.heldPartCenter.z = center.z;
-        if (state.grip !== undefined) {
+        if (state.grip !== undefined && isFinitePoint(state.grip)) {
           this.heldPartGrip.x = state.grip.x;
           this.heldPartGrip.y = state.grip.y;
           this.heldPartGrip.z = state.grip.z;
@@ -1012,6 +1014,7 @@ export class ThreeRenderer implements RenderPort {
     if (!this.scene) return;
     const seen = new Set<string>();
     for (const state of states) {
+      if (!isFinitePoint(state.center) || !isFinitePoint(state.halfExtents)) continue;
       seen.add(state.socketId);
       const visual = this.markerVisual(state.socketId);
       visual.mesh.position.set(state.center.x, state.center.y, state.center.z);
@@ -1227,7 +1230,7 @@ export class ThreeRenderer implements RenderPort {
 
     const seen = new Set<string>();
     for (const target of state.targets) {
-      if (!isFinitePoint(target.center)) {
+      if (!isFinitePoint(target.center) || !isFinitePoint(target.halfExtents)) {
         continue;
       }
       seen.add(target.id);
@@ -1335,7 +1338,7 @@ export class ThreeRenderer implements RenderPort {
   }
 
   setDebugRay(state: DebugRayState | null): void {
-    if (!state) {
+    if (!state || !isFinitePoint(state.origin) || !isFinitePoint(state.end)) {
       this.debugRay.visible = false;
       return;
     }
@@ -1398,10 +1401,12 @@ export class ThreeRenderer implements RenderPort {
     // into simulation state.
     const pose = this.view;
     if (pose) {
-      camera.position.set(pose.eye.x, pose.eye.y, pose.eye.z);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
-      if (Math.abs(camera.fov - pose.fov) > 1e-4) {
+      if (isFinitePoint(pose.eye) && isFinitePoint(pose.target)) {
+        camera.position.set(pose.eye.x, pose.eye.y, pose.eye.z);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+      }
+      if (Number.isFinite(pose.fov) && pose.fov > 0 && pose.fov < 180 && Math.abs(camera.fov - pose.fov) > 1e-4) {
         camera.fov = pose.fov;
         camera.updateProjectionMatrix();
       }

@@ -1064,4 +1064,195 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     renderer.dispose();
   });
+
+  it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      renderer: {
+        render: ReturnType<typeof vi.fn>;
+        setPixelRatio: ReturnType<typeof vi.fn>;
+        setSize: ReturnType<typeof vi.fn>;
+        dispose: ReturnType<typeof vi.fn>;
+      } | null;
+      labGroup: THREE.Group;
+      body: PlayerBody;
+      focusMarker: THREE.Mesh;
+      hasFocusPoint: boolean;
+      carryableVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      heldPartGrip: { x: number; y: number; z: number };
+      holding: boolean;
+      markerVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      scannerVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.Material }>;
+      debugRay: THREE.Line;
+    };
+    internal.scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100);
+    camera.position.set(1, 2, 3);
+    internal.camera = camera;
+    internal.renderer = {
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn()
+    };
+
+    // 1. setLabWorld: skips boxes with non-finite min/max while keeping valid geometry.
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: Number.NaN, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, color: 0x112233 },
+      { kind: 'box', min: { x: 0, y: 0, z: 0 }, max: { x: Number.POSITIVE_INFINITY, y: 1, z: 1 }, color: 0x445566 },
+      { kind: 'box', min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, color: 0x778899 }
+    ]);
+    expect(internal.labGroup.children.length).toBe(1);
+
+    // 2. syncPlayerMarker: sanitises non-finite speeds and footGroundY heights.
+    const updateSpy = vi.fn();
+    internal.body = { object: new THREE.Group(), update: updateSpy, facts: vi.fn() };
+    renderer.syncPlayerMarker({
+      position: { x: 1, y: 0, z: 2 },
+      facingYaw: 0,
+      grounded: true,
+      speed: Number.NaN,
+      walkSpeed: Number.POSITIVE_INFINITY,
+      runSpeed: Number.NEGATIVE_INFINITY,
+      footGroundY: { left: Number.NaN, right: 0.25 }
+    });
+    const lastUpdate = updateSpy.mock.calls[0]?.[0];
+    expect(lastUpdate.speed).toBe(0);
+    expect(lastUpdate.walkSpeed).toBe(0);
+    expect(lastUpdate.runSpeed).toBe(0);
+    expect(lastUpdate.footGroundY).toEqual({ left: null, right: 0.25 });
+
+    // 3. setFocusMarker: hides marker and clears hasFocusPoint on non-finite point.
+    renderer.setFocusMarker({ id: 'a', kind: 'part', verb: 'grab', point: { x: 1, y: 2, z: 3 } });
+    expect(internal.focusMarker.visible).toBe(true);
+    expect(internal.hasFocusPoint).toBe(true);
+    renderer.setFocusMarker({ id: 'a', kind: 'part', verb: 'grab', point: { x: Number.NaN, y: 2, z: 3 } });
+    expect(internal.focusMarker.visible).toBe(false);
+    expect(internal.hasFocusPoint).toBe(false);
+
+    // 4. setCarryables: skips non-finite center/halfExtents and falls back non-finite grip to center.
+    renderer.setCarryables([
+      {
+        id: 'part/nan-center',
+        visual: 'gear',
+        center: { x: Number.NaN, y: 1, z: 0 },
+        halfExtents: { x: 0.2, y: 0.2, z: 0.2 },
+        yaw: 0,
+        spinAngle: 0,
+        held: false,
+        blocked: false,
+        attached: false
+      },
+      {
+        id: 'part/nan-extents',
+        visual: 'gear',
+        center: { x: 0, y: 1, z: 0 },
+        halfExtents: { x: Number.POSITIVE_INFINITY, y: 0.2, z: 0.2 },
+        yaw: 0,
+        spinAngle: 0,
+        held: false,
+        blocked: false,
+        attached: false
+      },
+      {
+        id: 'part/bad-grip',
+        visual: 'gear',
+        center: { x: 3, y: 1, z: 4 },
+        halfExtents: { x: 0.2, y: 0.2, z: 0.2 },
+        yaw: 0,
+        spinAngle: 0,
+        held: true,
+        blocked: false,
+        attached: false,
+        grip: { x: Number.NaN, y: 1, z: 4 }
+      }
+    ]);
+    expect(internal.carryableVisuals.has('part/nan-center')).toBe(false);
+    expect(internal.carryableVisuals.has('part/nan-extents')).toBe(false);
+    expect(internal.carryableVisuals.get('part/bad-grip')?.mesh.visible).toBe(true);
+    expect(internal.holding).toBe(true);
+    expect(internal.heldPartGrip).toEqual({ x: 3, y: 1, z: 4 });
+
+    // 5. setSnapMarkers: skips non-finite center/halfExtents.
+    renderer.setSnapMarkers([
+      {
+        socketId: 'sock/nan-center',
+        center: { x: Number.NaN, y: 1, z: 0 },
+        halfExtents: { x: 0.2, y: 0.2, z: 0.2 },
+        state: 'available'
+      },
+      {
+        socketId: 'sock/nan-extents',
+        center: { x: 0, y: 1, z: 0 },
+        halfExtents: { x: 0.2, y: Number.NaN, z: 0.2 },
+        state: 'available'
+      },
+      {
+        socketId: 'sock/ok',
+        center: { x: 1, y: 1, z: 1 },
+        halfExtents: { x: 0.2, y: 0.2, z: 0.2 },
+        state: 'preview'
+      }
+    ]);
+    expect(internal.markerVisuals.has('sock/nan-center')).toBe(false);
+    expect(internal.markerVisuals.has('sock/nan-extents')).toBe(false);
+    expect(internal.markerVisuals.get('sock/ok')?.mesh.visible).toBe(true);
+
+    // 6. setScannerOverlay: skips targets with non-finite halfExtents.
+    renderer.setScannerOverlay({
+      strength: 0.8,
+      targets: [
+        {
+          id: 'scan/nan-extents',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 0, y: 1, z: 0 },
+          halfExtents: { x: Number.NaN, y: 0.2, z: 0.2 }
+        },
+        {
+          id: 'scan/ok',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 1, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: []
+    });
+    expect(internal.scannerVisuals.has('scan/nan-extents')).toBe(false);
+    expect(internal.scannerVisuals.get('scan/ok')?.mesh.visible).toBe(true);
+
+    // 7. setDebugRay: hides line when origin or end is non-finite.
+    renderer.setDebugRay({ origin: { x: 0, y: 0, z: 0 }, end: { x: 1, y: 1, z: 1 }, hit: true });
+    expect(internal.debugRay.visible).toBe(true);
+    renderer.setDebugRay({ origin: { x: Number.NaN, y: 0, z: 0 }, end: { x: 1, y: 1, z: 1 }, hit: true });
+    expect(internal.debugRay.visible).toBe(false);
+    renderer.setDebugRay({ origin: { x: 0, y: 0, z: 0 }, end: { x: 1, y: Number.POSITIVE_INFINITY, z: 1 }, hit: true });
+    expect(internal.debugRay.visible).toBe(false);
+
+    // 8. render: ignores non-finite camera eye/target/fov instead of poisoning the camera.
+    renderer.setView({
+      eye: { x: Number.NaN, y: 5, z: 5 },
+      target: { x: 0, y: 0, z: 0 },
+      fov: Number.NaN
+    });
+    renderer.render(1);
+    expect(camera.position.x).toBe(1);
+    expect(camera.position.y).toBe(2);
+    expect(camera.position.z).toBe(3);
+    expect(camera.fov).toBe(60);
+
+    renderer.setView({
+      eye: { x: 4, y: 5, z: 6 },
+      target: { x: 0, y: 1, z: 0 },
+      fov: 0
+    });
+    renderer.render(1);
+    expect(camera.position.x).toBe(4);
+    expect(camera.fov).toBe(60);
+
+    renderer.dispose();
+  });
 });
