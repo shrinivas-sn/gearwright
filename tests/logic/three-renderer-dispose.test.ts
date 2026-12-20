@@ -1513,6 +1513,89 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model regulator-column meshes via upgradePropModels({ regulatorColumn }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      regulatorColumnGeometry: THREE.BufferGeometry | null;
+      regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    // 1. Pre-load setLabWorld() uses fallback unit box and tracks the mesh.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-column',
+        min: { x: -1.2, y: 1, z: 15 },
+        max: { x: 1.2, y: 5, z: 16 },
+        color: 0x6f7b86
+      },
+      {
+        kind: 'box',
+        min: { x: -3, y: 0, z: 14 },
+        max: { x: 3, y: 1, z: 17 },
+        color: 0x4a5057
+      }
+    ]);
+    expect(internal.regulatorColumnMeshes).toHaveLength(1);
+    const firstCol = internal.regulatorColumnMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(firstCol.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstCol.material, 'dispose');
+    expect(firstCol.material.color.getHex()).toBe(0x6f7b86);
+    expect(firstCol.position.x).toBeCloseTo(0, 5);
+    expect(firstCol.position.y).toBeCloseTo(3, 5);
+    expect(firstCol.position.z).toBeCloseTo(15.5, 5);
+    expect(firstCol.scale.x).toBeCloseTo(2.4, 5);
+    expect(firstCol.scale.y).toBeCloseTo(4.0, 5);
+    expect(firstCol.scale.z).toBeCloseTo(1.0, 5);
+
+    // 2. Lazy upgrade swaps existing column in place.
+    const colGeom = new THREE.BoxGeometry(1, 1, 1);
+    const colDisposeSpy = vi.spyOn(colGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(colGeom);
+    const loaded = await renderer.upgradePropModels({ regulatorColumn: '/regulator_column.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_column.glb', { unitFit: true });
+    expect(internal.regulatorColumnGeometry).toBe(colGeom);
+    expect(firstCol.geometry).toBe(colGeom);
+
+    // 3. Rebuild world (stage warms from dormant 0x6f7b86 -> 0x6f9aa6) -> frees old fallback & material once, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'regulator-column',
+        min: { x: -1.2, y: 1, z: 15 },
+        max: { x: 1.2, y: 5, z: 16 },
+        color: 0x6f9aa6
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(colDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.regulatorColumnMeshes).toHaveLength(1);
+    const secondCol = internal.regulatorColumnMeshes[0]!;
+    expect(secondCol.geometry).toBe(colGeom);
+    expect(secondCol.material.color.getHex()).toBe(0x6f9aa6);
+    const secondMatDisposeSpy = vi.spyOn(secondCol.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const colGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const col2DisposeSpy = vi.spyOn(colGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(colGeom2);
+    expect(await renderer.upgradePropModels({ regulatorColumn: '/regulator_column_v2.glb' })).toBe(1);
+    expect(secondCol.geometry).toBe(colGeom2);
+
+    renderer.dispose();
+    expect(internal.regulatorColumnGeometry).toBeNull();
+    expect(internal.regulatorColumnMeshes).toHaveLength(0);
+    expect(colDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(col2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

@@ -1,0 +1,70 @@
+# Great Regulator Centerpiece Column (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches REGULATOR_BOXES[1]: X = [-1.20, 1.20], Y = [1.00, 5.00], Z = [15.00, 16.00] (size 2.40 x 4.00 x 1.00).
+# Sculta Y = +0.50 -> glTF Z = -0.50 (front face facing the player at world z = 15.0).
+# A flush mounting pad at Y = +0.50 covers clue/regulator-plate (world x [-0.60, 0.60], y [2.00, 2.55] -> Z [-1.00, -0.45]).
+
+shaft = box(1.96, 0.78, 3.68) | move(0, 0, 0)
+
+# Stepped plinth base (bottom flush at Z = -2.00) and capital crown (top flush at Z = +2.00)
+base_1 = box(2.40, 1.00, 0.16) | move(0, 0, -1.92)
+base_2 = box(2.24, 0.92, 0.18) | move(0, 0, -1.76)
+cap_1 = box(2.24, 0.92, 0.18) | move(0, 0, 1.76)
+cap_2 = box(2.40, 1.00, 0.16) | move(0, 0, 1.92)
+
+# Flanking buttress pilasters and outer silhouette fins
+pil_l = box(0.32, 0.88, 3.48) | move(-0.98, 0, 0)
+pil_r = box(0.32, 0.88, 3.48) | move(0.98, 0, 0)
+fin_l = box(0.10, 0.44, 3.36) | move(-1.14, 0, 0)
+fin_r = box(0.10, 0.44, 3.36) | move(1.14, 0, 0)
+
+# Front & back vertical pier trims (flush at Y = +-0.50, clear of the central clue plate)
+trim_fl = box(0.22, 0.14, 3.40) | move(-0.88, 0.43, 0)
+trim_fr = box(0.22, 0.14, 3.40) | move(0.88, 0.43, 0)
+trim_bl = box(0.22, 0.14, 3.40) | move(-0.88, -0.43, 0)
+trim_br = box(0.22, 0.14, 3.40) | move(0.88, -0.43, 0)
+
+# Horizontal stiffening collar belts (clear of clue plate Z [-1.085, -0.365])
+belt_b = box(2.26, 0.96, 0.14) | move(0, 0, -1.28)
+belt_m = box(2.26, 0.96, 0.14) | move(0, 0, -0.16)
+belt_u = box(2.26, 0.96, 0.14) | move(0, 0, 0.94)
+belt_t = box(2.26, 0.96, 0.14) | move(0, 0, 1.44)
+
+# Flush front clue-plate mounting pad (Y = +0.50 across X [-0.68, 0.68], Z [-1.085, -0.365])
+plate_pad = box(1.36, 0.16, 0.72) | move(0, 0.42, -0.725)
+
+# Front upper recessed Regulator pressure rose / turbine medallion (between belt_m and belt_u)
+rose_outer = cyl(r=0.42, h=0.14, segs=24) | rot(90, 0, 0) | move(0, 0.43, 0.39)
+rose_hole = cyl(r=0.29, h=0.08, segs=24) | rot(90, 0, 0) | move(0, 0.47, 0.39)
+rose_bezel = rose_outer | cut(rose_hole)
+rose_hub = cyl(r=0.13, h=0.14, segs=12) | rot(90, 0, 0) | move(0, 0.43, 0.39)
+rose_sp_h = box(0.68, 0.08, 0.06) | move(0, 0.43, 0.39)
+rose_sp_v = box(0.06, 0.08, 0.68) | move(0, 0.43, 0.39)
+rose_sp_d1 = box(0.64, 0.07, 0.05) | rot(0, 45, 0) | move(0, 0.43, 0.39)
+rose_sp_d2 = box(0.64, 0.07, 0.05) | rot(0, -45, 0) | move(0, 0.43, 0.39)
+
+# Upper front manifold conduit risers flanking the rose medallion
+riser_fl = cyl(r=0.055, h=1.60, segs=12) | move(-0.58, 0.41, 0.64)
+riser_fr = cyl(r=0.055, h=1.60, segs=12) | move(0.58, 0.41, 0.64)
+
+# Rear spine rib and panel plates (so the back facing Branches B & C has matching relief)
+rear_spine = box(0.24, 0.14, 3.40) | move(0, -0.43, 0)
+rear_riser_l = cyl(r=0.055, h=3.40, segs=12) | move(-0.54, -0.41, 0)
+rear_riser_r = cyl(r=0.055, h=3.40, segs=12) | move(0.54, -0.41, 0)
+
+# Base and upper bay anchor struts (clean industrial symmetry)
+strut_l = box(0.14, 0.12, 0.44) | move(-0.42, 0.42, -1.50)
+strut_r = box(0.14, 0.12, 0.44) | move(0.42, 0.42, -1.50)
+
+# Front upper recessed bay crossbars between belt_u and belt_t (bus header louver)
+louver_l = box(0.38, 0.09, 0.12) | move(-0.30, 0.42, 1.19)
+louver_r = box(0.38, 0.09, 0.12) | move(0.30, 0.42, 1.19)
+
+# Decorative hex bolts along the base and crown front faces
+bolt_bl = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(-0.62, 0.46, -1.76)
+bolt_bm = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(0, 0.46, -1.76)
+bolt_br = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(0.62, 0.46, -1.76)
+bolt_tl = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(-0.62, 0.46, 1.76)
+bolt_tm = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(0, 0.46, 1.76)
+bolt_tr = cyl(r=0.042, h=0.06, segs=6) | rot(90, 0, 0) | move(0.62, 0.46, 1.76)
+
+regulator_column = shaft | add(base_1) | add(base_2) | add(cap_1) | add(cap_2) | add(pil_l) | add(pil_r) | add(fin_l) | add(fin_r) | add(trim_fl) | add(trim_fr) | add(trim_bl) | add(trim_br) | add(belt_b) | add(belt_m) | add(belt_u) | add(belt_t) | add(plate_pad) | add(rose_bezel) | add(rose_hub) | add(rose_sp_h) | add(rose_sp_v) | add(rose_sp_d1) | add(rose_sp_d2) | add(riser_fl) | add(riser_fr) | add(rear_spine) | add(rear_riser_l) | add(rear_riser_r) | add(strut_l) | add(strut_r) | add(louver_l) | add(louver_r) | add(bolt_bl) | add(bolt_bm) | add(bolt_br) | add(bolt_tl) | add(bolt_tm) | add(bolt_tr) | mat("regulator_column", color=(0.44, 0.48, 0.53), metallic=0.38, roughness=0.55)

@@ -507,4 +507,45 @@ describe('Sculta GLB prop model orientation and normalization', () => {
       Math.max(...frontVerts.map(([x]) => x)) - Math.min(...frontVerts.map(([x]) => x));
     expect(frontSpanX).toBeLessThan(slab.size[0] * 0.6);
   });
+
+  it('keeps regulator_column.glb centered with monumental column proportions, flush base/cap, and a front mounting pad for the clue plate', () => {
+    const col = readGlbBounds('regulator_column.glb');
+    const centerX = (col.min[0] + col.max[0]) / 2;
+    const centerY = (col.min[1] + col.max[1]) / 2;
+    const centerZ = (col.min[2] + col.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Monumental Great Regulator column matching REGULATOR_BOXES[1] (2.40 x 4.00 x 1.00).
+    expect(col.size[1]).toBeGreaterThan(col.size[0] * 1.5);
+    expect(col.size[0]).toBeGreaterThan(col.size[2] * 2.1);
+
+    // Flush bottom base (seats on plinth y = 1.0) and top crown (meets cap y = 5.0).
+    const bottomVerts = col.vertices.filter(([, y]) => Math.abs(y - col.min[1]) < 1e-4);
+    const topVerts = col.vertices.filter(([, y]) => Math.abs(y - col.max[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.18);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.18);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.48);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-1.18);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(1.18);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.48);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.48);
+
+    // Player-facing (-Z) mounting pad covers clue/regulator-plate (world x: [-0.6, 0.6], y: [2.0, 2.55] -> local y: [-1.0, -0.45]).
+    const platePadVerts = col.vertices.filter(
+      ([x, y, z]) =>
+        Math.abs(z - col.min[2]) < 1e-4 &&
+        Math.abs(x) <= 0.72 &&
+        y >= -1.12 &&
+        y <= -0.34
+    );
+    expect(platePadVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...platePadVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.6);
+    expect(Math.max(...platePadVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.6);
+    expect(Math.min(...platePadVerts.map(([, y]) => y))).toBeLessThanOrEqual(-1.0);
+    expect(Math.max(...platePadVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(-0.45);
+  });
 });

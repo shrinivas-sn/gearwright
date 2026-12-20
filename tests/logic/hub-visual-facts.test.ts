@@ -313,7 +313,25 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(plates).toHaveLength(CLUE_DEFINITIONS.length);
     expect(lowPlate(meshes, -2.1)?.model).toBe('clue-plate');
     expect(lowPlate(meshes, 1.1)?.model).toBe('clue-plate');
-    expect(column(meshes)?.model).toBeUndefined();
+    expect(bus(meshes)?.model).toBeUndefined();
+  });
+
+  it('tags the Great Regulator column with model regulator-column across stages while plinth and cap stay untagged', () => {
+    const system = progression();
+    const dormant = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    expect(dormant.filter((mesh) => mesh.model === 'regulator-column')).toHaveLength(1);
+    expect(column(dormant)?.model).toBe('regulator-column');
+    expect(column(dormant)?.color).toBe(REGULATOR_DORMANT);
+    const plinth = dormant.find((mesh) => mesh.min.y === 0 && mesh.max.y === 1);
+    const cap = dormant.find((mesh) => mesh.min.y === 5 && mesh.max.y === 5.6);
+    expect(plinth?.model).toBeUndefined();
+    expect(cap?.model).toBeUndefined();
+
+    system.update(['P1', 'P2', 'P3', 'BM-1']);
+    const warmed = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    expect(warmed.filter((mesh) => mesh.model === 'regulator-column')).toHaveLength(1);
+    expect(column(warmed)?.model).toBe('regulator-column');
+    expect(column(warmed)?.color).toBe(REGULATOR_WARMED);
   });
 
   it('tags locked branch door slabs with model door-slab and leaves door posts and trunks untagged', () => {
