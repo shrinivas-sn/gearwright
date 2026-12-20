@@ -738,6 +738,7 @@ export function bm1PropInteractables(enabled: boolean): ReadonlyArray<Interactab
 export function bm1PropMeshes(performed: (actionId: string) => boolean): ReadonlyArray<LabWorldMesh> {
   return BM1_PROPS.map((prop): LabWorldMesh => ({
     kind: 'box',
+    model: 'staged-prop',
     min: {
       x: prop.centerX - BM1_PROP_HALF.x,
       y: BM1_PROP_Y - BM1_PROP_HALF.y,

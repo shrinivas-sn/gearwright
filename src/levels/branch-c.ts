@@ -561,6 +561,7 @@ export function cm3PropInteractables(enabled: boolean): ReadonlyArray<Interactab
 export function cm3PropMeshes(performed: (actionId: string) => boolean): ReadonlyArray<LabWorldMesh> {
   return CM3_PROPS.map((prop): LabWorldMesh => ({
     kind: 'box',
+    model: 'staged-prop',
     min: { x: prop.centerX - CM3_PROP_HALF.x, y: CM3_PROP_Y - CM3_PROP_HALF.y, z: CM3_PANEL_Z - CM3_PROP_HALF.z },
     max: { x: prop.centerX + CM3_PROP_HALF.x, y: CM3_PROP_Y + CM3_PROP_HALF.y, z: CM3_PANEL_Z + CM3_PROP_HALF.z },
     color: performed(prop.id) ? prop.accent : CM3_PROP_DORMANT

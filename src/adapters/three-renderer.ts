@@ -407,6 +407,8 @@ export class ThreeRenderer implements RenderPort {
   private controlPanelMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private bearingBlockGeometry: THREE.BufferGeometry | null = null;
   private bearingBlockMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private stagedPropGeometry: THREE.BufferGeometry | null = null;
+  private stagedPropMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -715,6 +717,7 @@ export class ThreeRenderer implements RenderPort {
     this.machinePlinthMeshes = [];
     this.controlPanelMeshes = [];
     this.bearingBlockMeshes = [];
+    this.stagedPropMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -811,6 +814,7 @@ export class ThreeRenderer implements RenderPort {
         mesh.model === 'governor' ||
         mesh.model === 'machine-plinth' ||
         mesh.model === 'bearing-block' ||
+        mesh.model === 'staged-prop' ||
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
         mesh.model === 'door-post' ||
@@ -827,6 +831,7 @@ export class ThreeRenderer implements RenderPort {
         const isGovernor = mesh.model === 'governor';
         const isMachinePlinth = mesh.model === 'machine-plinth';
         const isBearingBlock = mesh.model === 'bearing-block';
+        const isStagedProp = mesh.model === 'staged-prop';
         const isDoorSlab = mesh.model === 'door-slab';
         const isDoorPost = mesh.model === 'door-post';
         const isColumn = mesh.model === 'regulator-column';
@@ -852,7 +857,9 @@ export class ThreeRenderer implements RenderPort {
                           ? 0.58
                           : isBearingBlock
                             ? 0.48
-                            : isDoorSlab
+                            : isStagedProp
+                              ? 0.44
+                              : isDoorSlab
                               ? 0.58
                               : isDoorPost
                                 ? 0.58
@@ -881,7 +888,9 @@ export class ThreeRenderer implements RenderPort {
                           ? 0.42
                           : isBearingBlock
                             ? 0.52
-                            : isDoorSlab
+                            : isStagedProp
+                              ? 0.48
+                              : isDoorSlab
                               ? 0.42
                               : isDoorPost
                                 ? 0.38
@@ -912,7 +921,9 @@ export class ThreeRenderer implements RenderPort {
                         ? this.machinePlinthGeometry
                         : isBearingBlock
                           ? this.bearingBlockGeometry
-                          : isDoorSlab
+                          : isStagedProp
+                            ? this.stagedPropGeometry
+                            : isDoorSlab
                             ? this.doorSlabGeometry
                             : isDoorPost
                               ? this.doorPostGeometry
@@ -942,6 +953,7 @@ export class ThreeRenderer implements RenderPort {
         else if (isGovernor) this.governorMeshes.push(propMesh);
         else if (isMachinePlinth) this.machinePlinthMeshes.push(propMesh);
         else if (isBearingBlock) this.bearingBlockMeshes.push(propMesh);
+        else if (isStagedProp) this.stagedPropMeshes.push(propMesh);
         else if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
         else if (isDoorPost) this.doorPostMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
@@ -1058,6 +1070,7 @@ export class ThreeRenderer implements RenderPort {
     readonly machinePlinth?: string;
     readonly controlPanel?: string;
     readonly bearingBlock?: string;
+    readonly stagedProp?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1395,6 +1408,16 @@ export class ThreeRenderer implements RenderPort {
           this.bearingBlockGeometry = g;
           for (const block of this.bearingBlockMeshes) {
             block.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.stagedProp,
+        (g) => {
+          this.stagedPropGeometry = g;
+          for (const prop of this.stagedPropMeshes) {
+            prop.geometry = g;
           }
         },
         { unitFit: true }
@@ -2184,6 +2207,8 @@ export class ThreeRenderer implements RenderPort {
     this.controlPanelMeshes = [];
     this.bearingBlockGeometry = null;
     this.bearingBlockMeshes = [];
+    this.stagedPropGeometry = null;
+    this.stagedPropMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

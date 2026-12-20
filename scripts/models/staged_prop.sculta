@@ -1,0 +1,94 @@
+# Industrial Console Throw-Lever / Priming Switch Station (Staged Prop)
+# (Z-up in Sculta -> Y-up in glTF, Sculta Y -> glTF -Z, centered at origin)
+# Matches BM-1, BM-2, and CM-3 staged console props exact bounds:
+#   0.50 (X width) x 0.40 (Y height) x 0.40 (Z depth).
+# Exact outer bounding box: [-0.25, -0.20, -0.20] .. [0.25, 0.20, 0.20].
+#   - Solid flush bolted mounting base plate at Z = -0.20 (props sit 10 cm above panel top).
+#   - X/Y-symmetric housing so every branch console reads crisply from either side.
+#   - Side pivot trunnion bosses and hex caps reaching exact +-0.25 X.
+#   - Twin arched lever quadrant guard cheeks flanking a central throw-lever slot.
+#   - Centered upright throw-lever shaft with T-bar handle grip flush at Z = +0.20.
+
+# 1. Solid flush bolted mounting base plate & stepped plinth collar (bottom flush at Z = -0.20)
+base_plate = box(0.50, 0.40, 0.044) | move(0, 0, -0.178)
+base_collar = box(0.41, 0.31, 0.028) | move(0, 0, -0.142)
+
+# 4 exposed corner hex anchor bolts seated on base ledges (clear of collar & inside +-0.25 / +-0.20)
+ab_fl = cyl(r=0.017, h=0.026, segs=6) | move(-0.226, 0.172, -0.143)
+ab_fr = cyl(r=0.017, h=0.026, segs=6) | move(0.226, 0.172, -0.143)
+ab_bl = cyl(r=0.017, h=0.026, segs=6) | move(-0.226, -0.172, -0.143)
+ab_br = cyl(r=0.017, h=0.026, segs=6) | move(0.226, -0.172, -0.143)
+
+# 2. Switch-gear housing body, waist band & 4 corner chamfer ribs
+body = box(0.38, 0.29, 0.172) | move(0, 0, -0.042)
+waist_band = box(0.414, 0.318, 0.028) | move(0, 0, -0.056)
+
+rib_fl = box(0.036, 0.036, 0.172) | move(-0.184, 0.138, -0.042)
+rib_fr = box(0.036, 0.036, 0.172) | move(0.184, 0.138, -0.042)
+rib_bl = box(0.036, 0.036, 0.172) | move(-0.184, -0.138, -0.042)
+rib_br = box(0.036, 0.036, 0.172) | move(0.184, -0.138, -0.042)
+
+# Front & back lower recessed nameplate louver panels + rivets
+plate_f_raw = box(0.24, 0.028, 0.068) | move(0, 0.148, -0.098)
+plate_b_raw = box(0.24, 0.028, 0.068) | move(0, -0.148, -0.098)
+louver_f1 = box(0.19, 0.018, 0.010) | move(0, 0.160, -0.110)
+louver_f2 = box(0.19, 0.018, 0.010) | move(0, 0.160, -0.086)
+louver_b1 = box(0.19, 0.018, 0.010) | move(0, -0.160, -0.110)
+louver_b2 = box(0.19, 0.018, 0.010) | move(0, -0.160, -0.086)
+plate_f = plate_f_raw | cut(louver_f1) | cut(louver_f2)
+plate_b = plate_b_raw | cut(louver_b1) | cut(louver_b2)
+
+# Front & back upper status beacon lens housings (strictly inside +-0.20 Y)
+beacon_f = cyl(r=0.034, h=0.030, segs=16) | rot(90, 0, 0) | move(0, 0.156, -0.008)
+beacon_cap_f = cyl(r=0.022, h=0.016, segs=12) | rot(90, 0, 0) | move(0, 0.174, -0.008)
+beacon_b = cyl(r=0.034, h=0.030, segs=16) | rot(90, 0, 0) | move(0, -0.156, -0.008)
+beacon_cap_b = cyl(r=0.022, h=0.016, segs=12) | rot(90, 0, 0) | move(0, -0.174, -0.008)
+
+# 4 exposed waist-band tie-bolts (front & back)
+wb_fl = cyl(r=0.013, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.140, 0.160, -0.056)
+wb_fr = cyl(r=0.013, h=0.022, segs=6) | rot(90, 0, 0) | move(0.140, 0.160, -0.056)
+wb_bl = cyl(r=0.013, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.140, -0.160, -0.056)
+wb_br = cyl(r=0.013, h=0.022, segs=6) | rot(90, 0, 0) | move(0.140, -0.160, -0.056)
+
+# 3. Side trunnion pivot bosses & hex caps reaching exact +-0.25 X
+trun_l = cyl(r=0.056, h=0.062, segs=24) | rot(0, 90, 0) | move(-0.211, 0, 0.010)
+trun_r = cyl(r=0.056, h=0.062, segs=24) | rot(0, 90, 0) | move(0.211, 0, 0.010)
+trun_cap_l = cyl(r=0.030, h=0.024, segs=6) | rot(0, 90, 0) | move(-0.238, 0, 0.010)
+trun_cap_r = cyl(r=0.030, h=0.024, segs=6) | rot(0, 90, 0) | move(0.238, 0, 0.010)
+
+# 4. Top console deck plate, 4 corner hex bolts & twin arched quadrant guard cheeks
+top_deck = box(0.41, 0.31, 0.028) | move(0, 0, 0.058)
+db_fl = cyl(r=0.013, h=0.022, segs=6) | move(-0.172, 0.122, 0.072)
+db_fr = cyl(r=0.013, h=0.022, segs=6) | move(0.172, 0.122, 0.072)
+db_bl = cyl(r=0.013, h=0.022, segs=6) | move(-0.172, -0.122, 0.072)
+db_br = cyl(r=0.013, h=0.022, segs=6) | move(0.172, -0.122, 0.072)
+
+cheek_f = cyl(r=0.086, h=0.032, segs=24) | rot(90, 0, 0) | move(0, 0.056, 0.056)
+cheek_b = cyl(r=0.086, h=0.032, segs=24) | rot(90, 0, 0) | move(0, -0.056, 0.056)
+
+# 5. Central throw-lever pivot hub, upright shaft & flat-crowned T-bar handle flush at Z = +0.20
+lever_hub = cyl(r=0.036, h=0.076, segs=16) | rot(90, 0, 0) | move(0, 0, 0.074)
+lever_shaft = cyl(r=0.018, h=0.114, segs=16) | move(0, 0, 0.126)
+lever_collar = cyl(r=0.026, h=0.022, segs=16) | move(0, 0, 0.158)
+
+# T-bar handle grip: chunky machined center bar flush at Z = +0.20 with round end pommels
+grip_bar = box(0.156, 0.042, 0.044) | move(0, 0, 0.178)
+grip_end_l = cyl(r=0.025, h=0.026, segs=16) | rot(0, 90, 0) | move(-0.088, 0, 0.175)
+grip_end_r = cyl(r=0.025, h=0.026, segs=16) | rot(0, 90, 0) | move(0.088, 0, 0.175)
+
+staged_prop = (
+  base_plate
+  | add(base_collar)
+  | add(ab_fl) | add(ab_fr) | add(ab_bl) | add(ab_br)
+  | add(body) | add(waist_band)
+  | add(rib_fl) | add(rib_fr) | add(rib_bl) | add(rib_br)
+  | add(plate_f) | add(plate_b)
+  | add(beacon_f) | add(beacon_cap_f) | add(beacon_b) | add(beacon_cap_b)
+  | add(wb_fl) | add(wb_fr) | add(wb_bl) | add(wb_br)
+  | add(trun_l) | add(trun_r) | add(trun_cap_l) | add(trun_cap_r)
+  | add(top_deck) | add(db_fl) | add(db_fr) | add(db_bl) | add(db_br)
+  | add(cheek_f) | add(cheek_b)
+  | add(lever_hub) | add(lever_shaft) | add(lever_collar)
+  | add(grip_bar) | add(grip_end_l) | add(grip_end_r)
+  | mat("staged_prop", color=(0.35, 0.39, 0.42), metallic=0.48, roughness=0.44)
+)

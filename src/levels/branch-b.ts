@@ -377,6 +377,7 @@ export function bm2PropInteractables(enabled: boolean): ReadonlyArray<Interactab
 export function bm2PropMeshes(performed: (actionId: string) => boolean): ReadonlyArray<LabWorldMesh> {
   return BM2_PROPS.map((prop): LabWorldMesh => ({
     kind: 'box',
+    model: 'staged-prop',
     min: { x: prop.centerX - BM2_PROP_HALF.x, y: BM2_PROP_Y - BM2_PROP_HALF.y, z: BM2_PANEL_Z - BM2_PROP_HALF.z },
     max: { x: prop.centerX + BM2_PROP_HALF.x, y: BM2_PROP_Y + BM2_PROP_HALF.y, z: BM2_PANEL_Z + BM2_PROP_HALF.z },
     color: performed(prop.id) ? prop.accent : BM2_PROP_DORMANT

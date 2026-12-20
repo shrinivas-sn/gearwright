@@ -1006,4 +1006,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     const minRadialInXy = Math.min(...block.vertices.map(([x, y]) => Math.hypot(x, y)));
     expect(minRadialInXy).toBeGreaterThanOrEqual(0.161);
   });
+
+  it('keeps staged_prop.glb centered, X/Z-symmetric, flush on its bolted base, spanning +-0.25 X trunnions, and topped by a centered lever grip at max.y', () => {
+    const prop = readGlbBounds('staged_prop.glb');
+    const centerX = (prop.min[0] + prop.max[0]) / 2;
+    const centerY = (prop.min[1] + prop.max[1]) / 2;
+    const centerZ = (prop.min[2] + prop.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Exact BM-1 / BM-2 / CM-3 staged-prop bounds: 0.50 (X) x 0.40 (Y height) x 0.40 (Z depth).
+    expect(prop.size[0]).toBeCloseTo(0.5, 2);
+    expect(prop.size[1]).toBeCloseTo(0.4, 2);
+    expect(prop.size[2]).toBeCloseTo(0.4, 2);
+
+    // Flush bolted mounting base plate at min.y spanning +-0.25 in X and +-0.20 in Z.
+    const bottomVerts = prop.vertices.filter(([, y]) => Math.abs(y - prop.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.248);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.248);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.198);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.198);
+
+    // Side pivot trunnion caps reach +-0.25 in X near mid-height.
+    const negXVerts = prop.vertices.filter(([x, y]) => Math.abs(x - prop.min[0]) < 1e-4 && y > -0.1 && y < 0.12);
+    const posXVerts = prop.vertices.filter(([x, y]) => Math.abs(x - prop.max[0]) < 1e-4 && y > -0.1 && y < 0.12);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(6);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(6);
+
+    // Centered top T-bar throw-lever handle reaches exact max.y.
+    const topVerts = prop.vertices.filter(([, y]) => Math.abs(y - prop.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

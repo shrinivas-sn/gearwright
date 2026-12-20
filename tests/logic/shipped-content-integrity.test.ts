@@ -25,6 +25,7 @@ import {
   BM1_ANCHORS,
   BM1_FIXED,
   BM1_WORLD,
+  bm1PropMeshes,
   BRANCH_A_INTERACTABLES,
   P3_ANCHORS,
   P3_FIXED,
@@ -43,6 +44,7 @@ import {
   BM2_ANCHORS,
   BM2_FIXED,
   BM2_WORLD,
+  bm2PropMeshes,
   BRANCH_B_INTERACTABLES
 } from '../../src/levels/branch-b.ts';
 import {
@@ -58,7 +60,8 @@ import {
   C3_WORLD,
   CM3_ANCHORS,
   CM3_FIXED,
-  CM3_WORLD
+  CM3_WORLD,
+  cm3PropMeshes
 } from '../../src/levels/branch-c.ts';
 import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
 import { vec3 } from '../../src/core/vec3.ts';
@@ -742,5 +745,32 @@ describe('shipped level — PLAN T4.4', () => {
       expect(block.min.y).toBeCloseTo(1.02, 5);
       expect(block.max.y).toBeCloseTo(1.38, 5);
     }
+  });
+
+  it('tags all 12 staged console props across BM-1, BM-2, and CM-3 with model staged-prop and exact 0.50 x 0.40 x 0.40 bounds while keeping dynamic dormant/lit colours', () => {
+    const groups = [
+      { label: 'BM-1', dormant: 0x2f3439, meshes: bm1PropMeshes, activeId: 'bm1/prime-feed', activeColor: 0x5fb8a6 },
+      { label: 'BM-2', dormant: 0x2f3439, meshes: bm2PropMeshes, activeId: 'bm2/prime-inlet', activeColor: 0xc06a4a },
+      { label: 'CM-3', dormant: 0x2f3439, meshes: cm3PropMeshes, activeId: 'cm3/prime-blast', activeColor: 0xd2763f }
+    ];
+    let total = 0;
+    for (const group of groups) {
+      const dormantList = group.meshes(() => false);
+      expect(dormantList, `${group.label} count`).toHaveLength(4);
+      for (const prop of dormantList) {
+        expect(prop.model, `${group.label} model`).toBe('staged-prop');
+        expect(prop.max.x - prop.min.x).toBeCloseTo(0.5, 5);
+        expect(prop.max.y - prop.min.y).toBeCloseTo(0.4, 5);
+        expect(prop.max.z - prop.min.z).toBeCloseTo(0.4, 5);
+        expect(prop.min.y).toBeCloseTo(1.05, 5);
+        expect(prop.max.y).toBeCloseTo(1.45, 5);
+        expect(prop.color).toBe(group.dormant);
+      }
+      const activeList = group.meshes((id) => id === group.activeId);
+      expect(activeList[0]?.color).toBe(group.activeColor);
+      expect(activeList[0]?.model).toBe('staged-prop');
+      total += dormantList.length;
+    }
+    expect(total).toBe(12);
   });
 });

@@ -2813,6 +2813,91 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model staged-prop meshes via upgradePropModels({ stagedProp }) across dormant-to-lit rebuilds and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      stagedPropGeometry: THREE.BufferGeometry | null;
+      stagedPropMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds dormant + lit staged props with fallback unit box and dynamic colours.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'staged-prop',
+        min: { x: -2.25, y: 1.05, z: -16.8 },
+        max: { x: -1.75, y: 1.45, z: -16.4 },
+        color: 0x2f3439
+      },
+      {
+        kind: 'box',
+        model: 'staged-prop',
+        min: { x: 1.75, y: 1.05, z: -16.8 },
+        max: { x: 2.25, y: 1.45, z: -16.4 },
+        color: 0xd2b04f
+      }
+    ]);
+    expect(internal.stagedPropMeshes).toHaveLength(2);
+    const dormantProp = internal.stagedPropMeshes[0]!;
+    const litProp = internal.stagedPropMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(dormantProp.geometry, 'dispose');
+    const dormantMatDisposeSpy = vi.spyOn(dormantProp.material, 'dispose');
+    const litMatDisposeSpy = vi.spyOn(litProp.material, 'dispose');
+    expect(dormantProp.scale.x).toBeCloseTo(0.5, 5);
+    expect(dormantProp.scale.y).toBeCloseTo(0.4, 5);
+    expect(dormantProp.scale.z).toBeCloseTo(0.4, 5);
+    expect(dormantProp.position.y).toBeCloseTo(1.25, 5);
+    expect(dormantProp.material.color.getHex()).toBe(0x2f3439);
+    expect(litProp.material.color.getHex()).toBe(0xd2b04f);
+
+    // 2. Lazy upgrade swaps both staged props in place.
+    const propGeom = new THREE.BoxGeometry(1, 1, 1);
+    const propDisposeSpy = vi.spyOn(propGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(propGeom);
+    const loaded = await renderer.upgradePropModels({ stagedProp: '/staged_prop.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/staged_prop.glb', { unitFit: true });
+    expect(internal.stagedPropGeometry).toBe(propGeom);
+    expect(dormantProp.geometry).toBe(propGeom);
+    expect(litProp.geometry).toBe(propGeom);
+
+    // 3. Rebuild (prop switches from dormant -> lit accent) frees fallback + old materials, keeps GLB alive.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'staged-prop',
+        min: { x: -2.25, y: 1.05, z: -16.8 },
+        max: { x: -1.75, y: 1.45, z: -16.4 },
+        color: 0x5fb8a6
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(dormantMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(litMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(propDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.stagedPropMeshes).toHaveLength(1);
+    const rebuiltProp = internal.stagedPropMeshes[0]!;
+    expect(rebuiltProp.geometry).toBe(propGeom);
+    expect(rebuiltProp.material.color.getHex()).toBe(0x5fb8a6);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltProp.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const propGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const prop2DisposeSpy = vi.spyOn(propGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(propGeom2);
+    expect(await renderer.upgradePropModels({ stagedProp: '/staged_prop_v2.glb' })).toBe(1);
+    expect(rebuiltProp.geometry).toBe(propGeom2);
+
+    renderer.dispose();
+    expect(internal.stagedPropGeometry).toBeNull();
+    expect(internal.stagedPropMeshes).toHaveLength(0);
+    expect(propDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(prop2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

@@ -59,6 +59,7 @@ export interface LabWorldMesh {
     | 'machine-plinth'
     | 'control-panel'
     | 'bearing-block'
+    | 'staged-prop'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'
