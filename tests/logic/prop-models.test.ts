@@ -678,4 +678,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...frontVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.148);
     expect(Math.max(...frontVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.148);
   });
+
+  it('keeps boiler_vessel.glb centered, upright with exact BOILER_DEF proportions, flush skirt base, and top relief cap', () => {
+    const boiler = readGlbBounds('boiler_vessel.glb');
+    const centerX = (boiler.min[0] + boiler.max[0]) / 2;
+    const centerY = (boiler.min[1] + boiler.max[1]) / 2;
+    const centerZ = (boiler.min[2] + boiler.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Upright industrial pressure vessel matching BOILER_DEF.halfExtents (0.90 x 1.20 x 0.90).
+    expect(boiler.size[0]).toBeCloseTo(boiler.size[2], 3);
+    expect(boiler.size[1]).toBeGreaterThan(boiler.size[0] * 1.25);
+    expect(boiler.size[1]).toBeLessThan(boiler.size[0] * 1.45);
+
+    // Flush circular/lugged base skirt at min.y (seats directly on y = 0.5 boiler plinths).
+    const bottomVerts = boiler.vertices.filter(([, y]) => Math.abs(y - boiler.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.44);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.44);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.44);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.44);
+
+    // Top steam relief turret cap reaches max.y cleanly at the center.
+    const topVerts = boiler.vertices.filter(([, y]) => Math.abs(y - boiler.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

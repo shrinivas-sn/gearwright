@@ -280,14 +280,16 @@ function anchorLookup(anchors: ReadonlyArray<Anchor>, label: string) {
 function componentMesh(
   pose: Pose,
   halfExtents: { readonly x: number; readonly y: number; readonly z: number },
-  color: number
+  color: number,
+  model?: LabWorldMesh['model']
 ): LabWorldMesh {
-  return {
+  const base: LabWorldMesh = {
     kind: 'box',
     min: { x: pose.center.x - halfExtents.x, y: pose.center.y - halfExtents.y, z: pose.center.z - halfExtents.z },
     max: { x: pose.center.x + halfExtents.x, y: pose.center.y + halfExtents.y, z: pose.center.z + halfExtents.z },
     color
   };
+  return model === undefined ? base : { ...base, model };
 }
 
 /** Authored structure box: `solid` ones also become colliders. */
@@ -527,7 +529,7 @@ export const P3_WORLD: PlacedWorld = {
   colliders: structureColliders(P3_BOXES),
   meshes: [
     ...structureMeshes(P3_BOXES),
-    componentMesh(p3AnchorPose('anchor/p3-boiler'), BOILER_DEF.halfExtents, P3_BOILER_COLOR),
+    componentMesh(p3AnchorPose('anchor/p3-boiler'), BOILER_DEF.halfExtents, P3_BOILER_COLOR, 'boiler-vessel'),
     componentMesh(p3AnchorPose('anchor/p3-out-main'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR),
     componentMesh(p3AnchorPose('anchor/p3-out-aux'), OUTLET_DEF.halfExtents, P3_OUTLET_COLOR),
     componentMesh(p3AnchorPose('anchor/p3-manifold'), MANIFOLD_DEF.halfExtents, P3_IRON_COLOR)
@@ -661,7 +663,7 @@ export const BM1_WORLD: PlacedWorld = {
     componentMesh(bm1AnchorPose('anchor/bm1-crank'), SHAFT_DEF.halfExtents, BM1_SHAFT_COLOR),
     componentMesh(bm1AnchorPose('anchor/bm1-dynamo'), BM1_DYNAMO_DEF.halfExtents, BM1_DYNAMO_COLOR),
     componentMesh(bm1AnchorPose('anchor/bm1-gauge'), OUTLET_DEF.halfExtents, BM1_GAUGE_COLOR),
-    componentMesh(bm1AnchorPose('anchor/bm1-boiler'), BOILER_DEF.halfExtents, BM1_BOILER_COLOR)
+    componentMesh(bm1AnchorPose('anchor/bm1-boiler'), BOILER_DEF.halfExtents, BM1_BOILER_COLOR, 'boiler-vessel')
     // The staged props are deliberately *absent* here: their appearance is a function
     // of the action history (ADR-018), so the composition composes `bm1PropMeshes`
     // into the world instead — the same split the hub uses for its stages (§26).

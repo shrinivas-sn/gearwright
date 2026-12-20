@@ -1951,6 +1951,94 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model boiler-vessel meshes via upgradePropModels({ boilerVessel }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      boilerVesselGeometry: THREE.BufferGeometry | null;
+      boilerVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit meshes for both Branch A/B and Branch C boiler colours.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'boiler-vessel',
+        min: { x: -0.45, y: 0.5, z: -15.05 },
+        max: { x: 0.45, y: 1.7, z: -14.15 },
+        color: 0xc06a4a
+      },
+      {
+        kind: 'cylinder-y',
+        model: 'boiler-vessel',
+        min: { x: 9.55, y: 0.5, z: 23.05 },
+        max: { x: 10.45, y: 1.7, z: 23.95 },
+        color: 0xb8563c
+      }
+    ]);
+    expect(internal.boilerVesselMeshes).toHaveLength(2);
+    const boilerA = internal.boilerVesselMeshes[0]!;
+    const boilerC = internal.boilerVesselMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(boilerA.geometry, 'dispose');
+    const matADisposeSpy = vi.spyOn(boilerA.material, 'dispose');
+    const matCDisposeSpy = vi.spyOn(boilerC.material, 'dispose');
+
+    expect(boilerA.position.x).toBeCloseTo(0, 5);
+    expect(boilerA.position.y).toBeCloseTo(1.1, 5);
+    expect(boilerA.position.z).toBeCloseTo(-14.6, 5);
+    expect(boilerA.scale.x).toBeCloseTo(0.9, 5);
+    expect(boilerA.scale.y).toBeCloseTo(1.2, 5);
+    expect(boilerA.scale.z).toBeCloseTo(0.9, 5);
+    expect(boilerA.material.color.getHex()).toBe(0xc06a4a);
+    expect(boilerC.material.color.getHex()).toBe(0xb8563c);
+
+    // 2. Lazy upgrade swaps both existing boiler meshes in place.
+    const boilerGeom = new THREE.BoxGeometry(1, 1, 1);
+    const boilerDisposeSpy = vi.spyOn(boilerGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(boilerGeom);
+    const loaded = await renderer.upgradePropModels({ boilerVessel: '/boiler_vessel.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/boiler_vessel.glb', { unitFit: true });
+    expect(internal.boilerVesselGeometry).toBe(boilerGeom);
+    expect(boilerA.geometry).toBe(boilerGeom);
+    expect(boilerC.geometry).toBe(boilerGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-y',
+        model: 'boiler-vessel',
+        min: { x: 14.55, y: 0.5, z: 28.55 },
+        max: { x: 15.45, y: 1.7, z: 29.45 },
+        color: 0xb8563c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matADisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(boilerDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.boilerVesselMeshes).toHaveLength(1);
+    const rebuiltBoiler = internal.boilerVesselMeshes[0]!;
+    expect(rebuiltBoiler.geometry).toBe(boilerGeom);
+    expect(rebuiltBoiler.material.color.getHex()).toBe(0xb8563c);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltBoiler.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const boilerGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const boiler2DisposeSpy = vi.spyOn(boilerGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(boilerGeom2);
+    expect(await renderer.upgradePropModels({ boilerVessel: '/boiler_vessel_v2.glb' })).toBe(1);
+    expect(rebuiltBoiler.geometry).toBe(boilerGeom2);
+
+    renderer.dispose();
+    expect(internal.boilerVesselGeometry).toBeNull();
+    expect(internal.boilerVesselMeshes).toHaveLength(0);
+    expect(boilerDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(boiler2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

@@ -628,4 +628,15 @@ describe('shipped level — PLAN T4.4', () => {
 
     expect(overlaps).toEqual([]);
   });
+
+  it('tags all 10 shipped boiler meshes across Branches A, B, and C with model boiler-vessel and exact BOILER_DEF bounds', () => {
+    const boilerMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'boiler-vessel');
+    expect(boilerMeshes).toHaveLength(10);
+    for (const mesh of boilerMeshes) {
+      expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.9, 5);
+      expect(mesh.max.y - mesh.min.y).toBeCloseTo(1.2, 5);
+      expect(mesh.max.z - mesh.min.z).toBeCloseTo(0.9, 5);
+      expect(mesh.min.y).toBeCloseTo(0.5, 5);
+    }
+  });
 });

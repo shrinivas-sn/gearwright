@@ -49,6 +49,7 @@ export interface LabWorldMesh {
   readonly kind: 'box' | 'cylinder-z' | 'cylinder-y';
   /** Optional hero prop geometry to substitute for a box mesh (presentation only). */
   readonly model?:
+    | 'boiler-vessel'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

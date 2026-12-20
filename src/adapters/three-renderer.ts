@@ -387,6 +387,8 @@ export class ThreeRenderer implements RenderPort {
   private doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private powerTrunkGeometry: THREE.BufferGeometry | null = null;
   private powerTrunkMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private boilerVesselGeometry: THREE.BufferGeometry | null = null;
+  private boilerVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -685,6 +687,7 @@ export class ThreeRenderer implements RenderPort {
     this.doorSlabMeshes = [];
     this.doorPostMeshes = [];
     this.powerTrunkMeshes = [];
+    this.boilerVesselMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -735,6 +738,7 @@ export class ThreeRenderer implements RenderPort {
         continue;
       }
       if (
+        mesh.model === 'boiler-vessel' ||
         mesh.model === 'clue-plate' ||
         mesh.model === 'door-slab' ||
         mesh.model === 'door-post' ||
@@ -742,6 +746,7 @@ export class ThreeRenderer implements RenderPort {
         mesh.model === 'regulator-cap' ||
         mesh.model === 'regulator-plinth'
       ) {
+        const isBoiler = mesh.model === 'boiler-vessel';
         const isDoorSlab = mesh.model === 'door-slab';
         const isDoorPost = mesh.model === 'door-post';
         const isColumn = mesh.model === 'regulator-column';
@@ -749,41 +754,47 @@ export class ThreeRenderer implements RenderPort {
         const isPlinth = mesh.model === 'regulator-plinth';
         const material = new THREE.MeshStandardMaterial({
           color: mesh.color,
-          roughness: isDoorSlab
-            ? 0.58
-            : isDoorPost
+          roughness: isBoiler
+            ? 0.52
+            : isDoorSlab
               ? 0.58
-              : isColumn
-                ? 0.56
-                : isCap
-                  ? 0.62
-                  : isPlinth
-                    ? 0.68
-                    : 0.45,
-          metalness: isDoorSlab
-            ? 0.42
-            : isDoorPost
-              ? 0.38
-              : isColumn
+              : isDoorPost
+                ? 0.58
+                : isColumn
+                  ? 0.56
+                  : isCap
+                    ? 0.62
+                    : isPlinth
+                      ? 0.68
+                      : 0.45,
+          metalness: isBoiler
+            ? 0.45
+            : isDoorSlab
+              ? 0.42
+              : isDoorPost
                 ? 0.38
-                : isCap
-                  ? 0.35
-                  : isPlinth
+                : isColumn
+                  ? 0.38
+                  : isCap
                     ? 0.35
-                    : 0.52
+                    : isPlinth
+                      ? 0.35
+                      : 0.52
         });
         this.worldDisposables.push(material);
-        let geometry = isDoorSlab
-          ? this.doorSlabGeometry
-          : isDoorPost
-            ? this.doorPostGeometry
-            : isColumn
-              ? this.regulatorColumnGeometry
-              : isCap
-                ? this.regulatorCapGeometry
-                : isPlinth
-                  ? this.regulatorPlinthGeometry
-                  : this.cluePlateGeometry;
+        let geometry = isBoiler
+          ? this.boilerVesselGeometry
+          : isDoorSlab
+            ? this.doorSlabGeometry
+            : isDoorPost
+              ? this.doorPostGeometry
+              : isColumn
+                ? this.regulatorColumnGeometry
+                : isCap
+                  ? this.regulatorCapGeometry
+                  : isPlinth
+                    ? this.regulatorPlinthGeometry
+                    : this.cluePlateGeometry;
         if (geometry === null) {
           geometry = new THREE.BoxGeometry(1, 1, 1);
           this.worldDisposables.push(geometry);
@@ -794,7 +805,8 @@ export class ThreeRenderer implements RenderPort {
         propMesh.castShadow = true;
         propMesh.receiveShadow = true;
         this.labGroup.add(propMesh);
-        if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
+        if (isBoiler) this.boilerVesselMeshes.push(propMesh);
+        else if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
         else if (isDoorPost) this.doorPostMeshes.push(propMesh);
         else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
         else if (isCap) this.regulatorCapMeshes.push(propMesh);
@@ -900,6 +912,7 @@ export class ThreeRenderer implements RenderPort {
     readonly regulatorColumn?: string;
     readonly regulatorCap?: string;
     readonly regulatorPlinth?: string;
+    readonly boilerVessel?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1137,6 +1150,16 @@ export class ThreeRenderer implements RenderPort {
           this.powerTrunkGeometry = g;
           for (const seg of this.powerTrunkMeshes) {
             seg.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.boilerVessel,
+        (g) => {
+          this.boilerVesselGeometry = g;
+          for (const boiler of this.boilerVesselMeshes) {
+            boiler.geometry = g;
           }
         },
         { unitFit: true }
@@ -1906,6 +1929,8 @@ export class ThreeRenderer implements RenderPort {
     this.doorPostMeshes = [];
     this.powerTrunkGeometry = null;
     this.powerTrunkMeshes = [];
+    this.boilerVesselGeometry = null;
+    this.boilerVesselMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

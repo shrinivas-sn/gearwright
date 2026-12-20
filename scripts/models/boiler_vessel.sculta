@@ -1,0 +1,62 @@
+# Industrial Riveted Steam Boiler Vessel (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches BOILER_DEF.halfExtents (0.45 x 0.60 x 0.45 -> size 0.90 x 1.20 x 0.90) for 1:1 { unitFit: true }.
+#   - Base skirt and 4 radial mounting lugs flush at Z = -0.60 (world y = 0.5 plinth top).
+#   - Outer lugs hit exact +-0.45 on X and Y; safety relief turret cap hits exact Z = +0.60.
+
+# 1. Stepped base skirt flange and 4 radial floor mounting lugs (bottom flush at Z = -0.60)
+base_ring = cyl(r=0.41, h=0.07, segs=24) | move(0, 0, -0.565)
+lug_nx = box(0.11, 0.14, 0.08) | move(-0.395, 0, -0.56)
+lug_px = box(0.11, 0.14, 0.08) | move(0.395, 0, -0.56)
+lug_ny = box(0.14, 0.11, 0.08) | move(0, -0.395, -0.56)
+lug_py = box(0.14, 0.11, 0.08) | move(0, 0.395, -0.56)
+lug_bolts = cyl(r=0.026, h=0.04, segs=6) | radial(4, r=0.405, axis=z) | move(0, 0, -0.505)
+base_collar = cyl(r=0.38, h=0.06, segs=24) | move(0, 0, -0.50)
+
+# 2. Main vertical pressure drum shell
+drum = cyl(r=0.345, h=0.80, segs=24) | move(0, 0, -0.09)
+
+# 3. Twin riveted steel waist reinforcement bands
+band_lo = cyl(r=0.375, h=0.075, segs=24) | move(0, 0, -0.28)
+band_hi = cyl(r=0.375, h=0.075, segs=24) | move(0, 0, 0.06)
+rivets_lo = cyl(r=0.017, h=0.04, segs=6) | rot(0, 90, 0) | radial(12, r=0.375, axis=z) | move(0, 0, -0.28)
+rivets_hi = cyl(r=0.017, h=0.04, segs=6) | rot(0, 90, 0) | radial(12, r=0.375, axis=z) | move(0, 0, 0.06)
+
+# 4. Four diagonal stiffening ribs (leaving cardinal faces clear for ports, hatch & sight glass)
+ribs = box(0.08, 0.044, 0.78) | radial(4, r=0.345, axis=z) | rot(0, 0, 45) | move(0, 0, -0.09)
+
+# 5. Side flanged steam outlet manifold ports (+-X)
+port_stem = cyl(r=0.082, h=0.86, segs=16) | rot(0, 90, 0) | move(0, 0, -0.11)
+port_flange_nx = cyl(r=0.125, h=0.036, segs=16) | rot(0, 90, 0) | move(-0.422, 0, -0.11)
+port_flange_px = cyl(r=0.125, h=0.036, segs=16) | rot(0, 90, 0) | move(0.422, 0, -0.11)
+port_bolts_nx = cyl(r=0.015, h=0.056, segs=6) | rot(0, 90, 0) | radial(6, r=0.10, axis=x) | move(-0.415, 0, -0.11)
+port_bolts_px = cyl(r=0.015, h=0.056, segs=6) | rot(0, 90, 0) | radial(6, r=0.10, axis=x) | move(0.415, 0, -0.11)
+
+# 6. Front (-Y) riveted firebox inspection hatch and latch bar
+hatch_frame = box(0.24, 0.08, 0.22) | move(0, -0.34, -0.11)
+hatch_door = box(0.18, 0.04, 0.16) | move(0, -0.382, -0.11)
+hatch_bar = box(0.26, 0.028, 0.032) | move(0, -0.402, -0.11)
+hatch_bolt_l = cyl(r=0.018, h=0.03, segs=6) | rot(90, 0, 0) | move(-0.105, -0.41, -0.11)
+hatch_bolt_r = cyl(r=0.018, h=0.03, segs=6) | rot(90, 0, 0) | move(0.105, -0.41, -0.11)
+
+# 7. Rear (+Y) boiler water sight-glass column with upper/lower bolted glands
+sight_gland_lo = box(0.10, 0.10, 0.05) | move(0, 0.355, -0.22)
+sight_gland_hi = box(0.10, 0.10, 0.05) | move(0, 0.355, 0.06)
+sight_tube = cyl(r=0.024, h=0.28, segs=12) | move(0, 0.388, -0.08)
+sight_guard_l = box(0.016, 0.028, 0.28) | move(-0.042, 0.388, -0.08)
+sight_guard_r = box(0.016, 0.028, 0.28) | move(0.042, 0.388, -0.08)
+
+# 8. Upper stepped pressure dome crown
+dome_collar = cyl(r=0.375, h=0.06, segs=24) | move(0, 0, 0.31)
+dome_lower = cone(r0=0.35, r1=0.285, h=0.09, segs=24) | move(0, 0, 0.38)
+dome_upper = cone(r0=0.285, r1=0.165, h=0.075, segs=24) | move(0, 0, 0.4575)
+
+# 9. Top safety relief valve turret & cap (exact top Z = +0.60) plus secondary pressure whistle
+turret_flange = cyl(r=0.145, h=0.036, segs=12) | move(0, 0, 0.498)
+turret_neck = cyl(r=0.092, h=0.06, segs=16) | move(0, 0, 0.535)
+turret_vent = cyl(r=0.042, h=0.14, segs=12) | rot(0, 90, 0) | move(0.11, 0, 0.54)
+turret_cap = cyl(r=0.122, h=0.042, segs=8) | move(0, 0, 0.579)
+whistle_base = cyl(r=0.056, h=0.04, segs=10) | move(-0.18, -0.06, 0.435)
+whistle_pipe = cyl(r=0.032, h=0.095, segs=12) | move(-0.18, -0.06, 0.49)
+whistle_cap = cyl(r=0.044, h=0.022, segs=12) | move(-0.18, -0.06, 0.538)
+
+boiler_vessel = base_ring | add(lug_nx) | add(lug_px) | add(lug_ny) | add(lug_py) | add(lug_bolts) | add(base_collar) | add(drum) | add(band_lo) | add(band_hi) | add(rivets_lo) | add(rivets_hi) | add(ribs) | add(port_stem) | add(port_flange_nx) | add(port_flange_px) | add(port_bolts_nx) | add(port_bolts_px) | add(hatch_frame) | add(hatch_door) | add(hatch_bar) | add(hatch_bolt_l) | add(hatch_bolt_r) | add(sight_gland_lo) | add(sight_gland_hi) | add(sight_tube) | add(sight_guard_l) | add(sight_guard_r) | add(dome_collar) | add(dome_lower) | add(dome_upper) | add(turret_flange) | add(turret_neck) | add(turret_vent) | add(turret_cap) | add(whistle_base) | add(whistle_pipe) | add(whistle_cap) | mat("boiler_vessel", color=(0.75, 0.42, 0.29), metallic=0.45, roughness=0.52)

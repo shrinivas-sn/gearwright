@@ -2022,7 +2022,8 @@ function boot(): void {
     powerTrunk: new URL('../assets/models/power_trunk.glb', import.meta.url).href,
     regulatorColumn: new URL('../assets/models/regulator_column.glb', import.meta.url).href,
     regulatorCap: new URL('../assets/models/regulator_cap.glb', import.meta.url).href,
-    regulatorPlinth: new URL('../assets/models/regulator_plinth.glb', import.meta.url).href
+    regulatorPlinth: new URL('../assets/models/regulator_plinth.glb', import.meta.url).href,
+    boilerVessel: new URL('../assets/models/boiler_vessel.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {
