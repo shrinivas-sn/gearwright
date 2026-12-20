@@ -1154,30 +1154,76 @@ function boxOf(entry) {
 }
 
 async function scenarioTitle(cdp) {
-  const titleUrl = BASE.replace('skipTitle=1&', '');
+  const titleUrl = BASE.replace(/([?&])skipTitle=\d+(&?)/, (_, lead, trail) =>
+    trail === '&' ? lead : ''
+  );
   await cdp.send('Page.navigate', { url: titleUrl });
-  await sleep(4000);
-  const before = await evaluate(
-    cdp,
-    "({ visible: !!document.querySelector('.gw-title') && !document.querySelector('.gw-title').classList.contains('gw-title--hidden'), buttonText: document.querySelector('.gw-title-start')?.textContent })"
-  );
-  const rect = await evaluate(
-    cdp,
-    "(() => { const r = document.querySelector('.gw-title-start').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()"
-  );
-  await clickAt(cdp, rect.x, rect.y);
-  await sleep(1000);
-  const afterHidden = await evaluate(
-    cdp,
-    "document.querySelector('.gw-title').classList.contains('gw-title--hidden')"
-  );
-  const lifecycle = await evaluate(cdp, 'window.__gearwright ? window.__gearwright.snapshot().lifecycle : null');
+  const deadline = Date.now() + 15000;
+  let before = { visible: false, buttonText: null };
+  let rect = null;
+  while (Date.now() < deadline) {
+    const sample = await evaluate(
+      cdp,
+      `(() => {
+        const title = document.querySelector('.gw-title');
+        const start = document.querySelector('.gw-title-start');
+        const r = start?.getBoundingClientRect() ?? null;
+        return {
+          before: {
+            visible: title !== null && !title.classList.contains('gw-title--hidden'),
+            buttonText: start?.textContent ?? null
+          },
+          rect: r !== null && r.width > 0 && r.height > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null
+        };
+      })()`
+    ).catch(() => null);
+    if (sample !== null) {
+      before = sample.before;
+      rect = sample.rect;
+      if (before.visible && rect !== null) break;
+    }
+    await sleep(250);
+  }
+  let afterHidden = null;
+  let lifecycle = null;
+  if (rect !== null) {
+    await clickAt(cdp, rect.x, rect.y);
+    const hideDeadline = Date.now() + 5000;
+    while (Date.now() < hideDeadline) {
+      const sample = await evaluate(
+        cdp,
+        `(() => ({
+          afterHidden: document.querySelector('.gw-title')?.classList.contains('gw-title--hidden') ?? null,
+          lifecycle: window.__gearwright ? window.__gearwright.snapshot().lifecycle : null
+        }))()`
+      ).catch(() => null);
+      if (sample !== null) {
+        afterHidden = sample.afterHidden;
+        lifecycle = sample.lifecycle;
+        if (afterHidden === true && lifecycle === 'running') break;
+      }
+      await sleep(200);
+    }
+  }
   report.data.title = {
     visibleAtBoot: before.visible,
     buttonText: before.buttonText,
     hiddenAfterStart: afterHidden,
     lifecycle
   };
+  if (before.visible !== true) {
+    report.problems.push('title: title screen was not visible at boot');
+  }
+  if (rect === null) {
+    report.problems.push('title: start button was missing or had no clickable box');
+  } else {
+    if (afterHidden !== true) {
+      report.problems.push('title: title screen did not hide after clicking start');
+    }
+    if (lifecycle !== 'running') {
+      report.problems.push(`title: lifecycle did not enter running after start (got ${JSON.stringify(lifecycle)})`);
+    }
+  }
   drainConsole(cdp);
 }
 
@@ -3599,7 +3645,7 @@ async function main() {
     if (still.length < 10) {
       report.problems.push('arms: too few samples while standing still (is a body drawn?)');
     } else {
-      if (still.muzzleDrift > 0.005) {
+      if (report.data.arms.still.muzzleDrift > 0.005) {
         report.problems.push(
           `arms: the muzzle drifted ${report.data.arms.still.muzzleDrift} m while standing still (a renderer-driven mount loops)`
         );
@@ -3627,10 +3673,10 @@ async function main() {
       insideBody: handsInsideBody(walk),
       // Spread of each hand's body-relative position over the whole walk: drift, not per-frame
       // noise, is what a broken solve shows (it walks away from the gun over seconds).
-      leftSpread: Number(
+      leftSpread: walk.length === 0 ? 0 : Number(
         (Math.max(...walk.map((s) => s.left.z)) - Math.min(...walk.map((s) => s.left.z))).toFixed(4)
       ),
-      rightSpread: Number(
+      rightSpread: walk.length === 0 ? 0 : Number(
         (Math.max(...walk.map((s) => s.right.z)) - Math.min(...walk.map((s) => s.right.z))).toFixed(4)
       )
     };
