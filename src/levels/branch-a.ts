@@ -165,7 +165,7 @@ interface MachineBox {
 
 const MACHINE_BOXES: ReadonlyArray<MachineBox> = [
   // Base rail under the mounting line: the machine's footprint (solid).
-  { min: [P1_X - 0.6, 0, -1.0], max: [P1_X + 0.6, 0.7, 1.0], color: FRAME_COLOR, solid: true },
+  { min: [P1_X - 0.6, 0, -1.0], max: [P1_X + 0.6, 0.7, 1.0], color: FRAME_COLOR, solid: true, model: 'frame-rail' },
   // Back plate behind the mounts (solid). It stops clear of the gear's seated box, so
   // a correctly seated gear can never be reported as embedded.
   { min: [P1_X - 0.55, 0.7, -1.0], max: [P1_X - 0.45, 1.7, 1.0], color: FRAME_COLOR, solid: true },
@@ -436,7 +436,7 @@ const P2_SHAFT_COLOR = 0xb8c2cc;
 
 const P2_BOXES: ReadonlyArray<StructureBox> = [
   // Base rail under the mounting line (solid).
-  { min: [P2_X - 0.6, 0, -1.6], max: [P2_X + 0.6, 0.7, 1.6], color: P2_FRAME_COLOR, solid: true },
+  { min: [P2_X - 0.6, 0, -1.6], max: [P2_X + 0.6, 0.7, 1.6], color: P2_FRAME_COLOR, solid: true, model: 'frame-rail' },
   // Back plate (solid), clear of the gear's seated box (x 7.7–8.3) on the far side.
   { min: [P2_X - 0.55, 0.7, -1.6], max: [P2_X - 0.45, 1.7, 1.6], color: P2_FRAME_COLOR, solid: true },
   // Top cap, high enough to clear every socket volume.

@@ -1042,4 +1042,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps machine_frame_rail.glb centered, X/Z-symmetric, flush on its bolted base slab, with flush end-coupling bulkheads and top way deck', () => {
+    const rail = readGlbBounds('machine_frame_rail.glb');
+    const centerX = (rail.min[0] + rail.max[0]) / 2;
+    const centerY = (rail.min[1] + rail.max[1]) / 2;
+    const centerZ = (rail.min[2] + rail.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Modular bay proportions: 1.00 (X bay length) x 0.70 (Y height) x 1.20 (Z cross-width).
+    expect(rail.size[0]).toBeCloseTo(1.0, 2);
+    expect(rail.size[1]).toBeCloseTo(0.7, 2);
+    expect(rail.size[2]).toBeCloseTo(1.2, 2);
+
+    // Flush bolted floor flange slab at min.y spanning +-0.50 in X and +-0.60 in Z.
+    const bottomVerts = rail.vertices.filter(([, y]) => Math.abs(y - rail.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.598);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.598);
+
+    // Flush machined top way deck at max.y spanning full +-0.50 in X and +-0.60 in Z.
+    const topVerts = rail.vertices.filter(([, y]) => Math.abs(y - rail.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.598);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.598);
+
+    // Flush end-coupling seam bulkheads at X = +-0.50 for seamless multi-bay tiling.
+    const negXVerts = rail.vertices.filter(([x]) => Math.abs(x - rail.min[0]) < 1e-4);
+    const posXVerts = rail.vertices.filter(([x]) => Math.abs(x - rail.max[0]) < 1e-4);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+  });
 });

@@ -60,6 +60,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.bearingBlockMeshes = []');
     expect(body).toContain('this.stagedPropGeometry = null');
     expect(body).toContain('this.stagedPropMeshes = []');
+    expect(body).toContain('this.frameRailGeometry = null');
+    expect(body).toContain('this.frameRailMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {

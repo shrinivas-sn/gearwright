@@ -1,0 +1,102 @@
+# Industrial Modular Machine Frame Base Rail Bay
+# (Z-up in Sculta -> Y-up in glTF, Sculta Y -> glTF -Z, centered at origin)
+# Tiled end-to-end along P1 (2.00 m -> 2 bays) and P2 (3.20 m -> 3 bays) in Branch A.
+# Strictly X/Y symmetric so both sides of each gearbox bed show full cast-iron rail detail.
+# Exact outer bounding box: [-0.50, -0.60, -0.35] .. [0.50, 0.60, 0.35] (size = [1.00, 1.20, 0.70]):
+#   - Bolted floor mounting flange flush at Z = -0.35 (world y = 0.00).
+#   - Machined top T-slot way deck flush at Z = +0.35 (world y = 0.70), zero protrusions.
+#   - End-coupling seam bulkheads flush at X = +-0.50 for seamless multi-bay tiling.
+
+# 1. Stepped bolted floor flange & base collar (exact +-0.50 X, +-0.60 Y, bottom flush at Z = -0.35)
+foot_slab = box(1.00, 1.20, 0.08) | move(0, 0, -0.31)
+foot_collar = box(0.92, 1.04, 0.05) | move(0, 0, -0.245)
+
+# 2. Core box-girder web with twin recessed side pockets per flank
+core_raw = box(0.84, 0.80, 0.44) | move(0, 0, 0.00)
+pocket_fl = box(0.24, 0.08, 0.26) | move(-0.24, 0.40, 0.00)
+pocket_fr = box(0.24, 0.08, 0.26) | move(0.24, 0.40, 0.00)
+pocket_bl = box(0.24, 0.08, 0.26) | move(-0.24, -0.40, 0.00)
+pocket_br = box(0.24, 0.08, 0.26) | move(0.24, -0.40, 0.00)
+core_web = core_raw | cut(pocket_fl) | cut(pocket_fr) | cut(pocket_bl) | cut(pocket_br)
+
+# Horizontal framing rails above/below side pockets (leaves access plates completely uncrossed)
+rail_lo = box(0.86, 0.86, 0.042) | move(0, 0, -0.165)
+rail_hi = box(0.86, 0.86, 0.042) | move(0, 0, 0.165)
+rib_fl = box(0.064, 0.14, 0.44) | move(-0.37, 0.41, 0.00)
+rib_fr = box(0.064, 0.14, 0.44) | move(0.37, 0.41, 0.00)
+rib_bl = box(0.064, 0.14, 0.44) | move(-0.37, -0.41, 0.00)
+rib_br = box(0.064, 0.14, 0.44) | move(0.37, -0.41, 0.00)
+rib_fc = box(0.072, 0.12, 0.44) | move(0, 0.40, 0.00)
+rib_bc = box(0.072, 0.12, 0.44) | move(0, -0.40, 0.00)
+
+# Side horizontal bolted oil-sump access plates in recessed pockets (X/Y symmetric)
+plate_fl = box(0.19, 0.042, 0.21) | move(-0.225, 0.376, 0.00)
+plate_fr = box(0.19, 0.042, 0.21) | move(0.225, 0.376, 0.00)
+plate_bl = box(0.19, 0.042, 0.21) | move(-0.225, -0.376, 0.00)
+plate_br = box(0.19, 0.042, 0.21) | move(0.225, -0.376, 0.00)
+
+# 3. Upper stepped corbel neck & flush machined top T-slot way deck (Z = +0.35)
+top_neck = box(0.92, 1.06, 0.06) | move(0, 0, 0.25)
+drip_rail_f = box(0.92, 0.06, 0.038) | move(0, 0.55, 0.261)
+drip_rail_b = box(0.92, 0.06, 0.038) | move(0, -0.55, 0.261)
+top_deck_raw = box(1.00, 1.20, 0.07) | move(0, 0, 0.315)
+
+# Shallow parallel longitudinal T-slot / oil-way grooves on top deck (never protrude above +0.35)
+# Cut after joining end bulkheads so both inner T-slots run continuously edge-to-edge across tiled bays.
+slot_f = box(1.08, 0.056, 0.032) | move(0, 0.24, 0.348)
+slot_b = box(1.08, 0.056, 0.032) | move(0, -0.24, 0.348)
+groove_f = box(0.84, 0.032, 0.024) | move(0, 0.45, 0.348)
+groove_b = box(0.84, 0.032, 0.024) | move(0, -0.45, 0.348)
+
+# 4. Flush end-coupling seam bulkheads at X = +-0.50 (with recessed pockets & internal tie-bolts)
+end_l_raw = box(0.08, 1.12, 0.70) | move(-0.46, 0, 0)
+end_r_raw = box(0.08, 1.12, 0.70) | move(0.46, 0, 0)
+end_cut_l = box(0.036, 0.72, 0.42) | move(-0.50, 0, 0)
+end_cut_r = box(0.036, 0.72, 0.42) | move(0.50, 0, 0)
+end_l = end_l_raw | cut(end_cut_l)
+end_r = end_r_raw | cut(end_cut_r)
+
+# End cross-stiffener bars recessed inside +-0.50
+end_bar_l = box(0.022, 0.66, 0.048) | move(-0.486, 0, 0)
+end_bar_r = box(0.022, 0.66, 0.048) | move(0.486, 0, 0)
+
+# Recessed end tie-bolts strictly inside +-0.50
+eb_lu_l = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(-0.485, 0.27, 0.14)
+eb_ll_l = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(-0.485, 0.27, -0.14)
+eb_ru_l = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(-0.485, -0.27, 0.14)
+eb_rl_l = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(-0.485, -0.27, -0.14)
+
+eb_lu_r = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(0.485, 0.27, 0.14)
+eb_ll_r = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(0.485, 0.27, -0.14)
+eb_ru_r = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(0.485, -0.27, 0.14)
+eb_rl_r = cyl(r=0.022, h=0.024, segs=6) | rot(0, 90, 0) | move(0.485, -0.27, -0.14)
+
+# 5. Exposed hex anchor bolts on the stepped floor flange ledges (clear of collar & bulkheads)
+fb_fl = cyl(r=0.024, h=0.036, segs=6) | move(-0.32, 0.562, -0.256)
+fb_fr = cyl(r=0.024, h=0.036, segs=6) | move(0.32, 0.562, -0.256)
+fb_bl = cyl(r=0.024, h=0.036, segs=6) | move(-0.32, -0.562, -0.256)
+fb_br = cyl(r=0.024, h=0.036, segs=6) | move(0.32, -0.562, -0.256)
+
+# Exposed hex bolts on the side inspection access plates (centered at +-0.225 X)
+sb_fl_u = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.225, 0.400, 0.064)
+sb_fl_d = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.225, 0.400, -0.064)
+sb_fr_u = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(0.225, 0.400, 0.064)
+sb_fr_d = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(0.225, 0.400, -0.064)
+sb_bl_u = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.225, -0.400, 0.064)
+sb_bl_d = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.225, -0.400, -0.064)
+sb_br_u = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(0.225, -0.400, 0.064)
+sb_br_d = cyl(r=0.015, h=0.022, segs=6) | rot(90, 0, 0) | move(0.225, -0.400, -0.064)
+
+# Exposed hex tie-bolts seated directly on the outer vertical buttress ribs
+nb_fl_u = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.37, 0.484, 0.165)
+nb_fl_d = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.37, 0.484, -0.165)
+nb_fr_u = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(0.37, 0.484, 0.165)
+nb_fr_d = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(0.37, 0.484, -0.165)
+nb_bl_u = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.37, -0.484, 0.165)
+nb_bl_d = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.37, -0.484, -0.165)
+nb_br_u = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(0.37, -0.484, 0.165)
+nb_br_d = cyl(r=0.016, h=0.026, segs=6) | rot(90, 0, 0) | move(0.37, -0.484, -0.165)
+
+body_raw = foot_slab | add(foot_collar) | add(core_web) | add(rail_lo) | add(rail_hi) | add(rib_fl) | add(rib_fr) | add(rib_bl) | add(rib_br) | add(rib_fc) | add(rib_bc) | add(plate_fl) | add(plate_fr) | add(plate_bl) | add(plate_br) | add(top_neck) | add(drip_rail_f) | add(drip_rail_b) | add(top_deck_raw) | add(end_l) | add(end_r) | add(end_bar_l) | add(end_bar_r) | add(eb_lu_l) | add(eb_ll_l) | add(eb_ru_l) | add(eb_rl_l) | add(eb_lu_r) | add(eb_ll_r) | add(eb_ru_r) | add(eb_rl_r) | add(fb_fl) | add(fb_fr) | add(fb_bl) | add(fb_br) | add(sb_fl_u) | add(sb_fl_d) | add(sb_fr_u) | add(sb_fr_d) | add(sb_bl_u) | add(sb_bl_d) | add(sb_br_u) | add(sb_br_d) | add(nb_fl_u) | add(nb_fl_d) | add(nb_fr_u) | add(nb_fr_d) | add(nb_bl_u) | add(nb_bl_d) | add(nb_br_u) | add(nb_br_d)
+
+machine_frame_rail = body_raw | cut(slot_f) | cut(slot_b) | cut(groove_f) | cut(groove_b) | mat("machine_frame_rail", color=(0.55, 0.58, 0.61), metallic=0.45, roughness=0.56)

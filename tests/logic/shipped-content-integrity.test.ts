@@ -773,4 +773,21 @@ describe('shipped level — PLAN T4.4', () => {
     }
     expect(total).toBe(12);
   });
+
+  it('tags both P1 and P2 frame base rails with model frame-rail and exact 1.20 x 0.70 footprint bounds', () => {
+    const rails = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'frame-rail');
+    expect(rails).toHaveLength(2);
+    const sorted = [...rails].sort((a, b) => a.min.x - b.min.x);
+    expect(sorted[0]!.max.x - sorted[0]!.min.x).toBeCloseTo(1.2, 5);
+    expect(sorted[0]!.min.y).toBeCloseTo(0, 5);
+    expect(sorted[0]!.max.y).toBeCloseTo(0.7, 5);
+    expect(sorted[0]!.max.z - sorted[0]!.min.z).toBeCloseTo(2.0, 5);
+    expect(sorted[0]!.color).toBe(0x8b939c);
+
+    expect(sorted[1]!.max.x - sorted[1]!.min.x).toBeCloseTo(1.2, 5);
+    expect(sorted[1]!.min.y).toBeCloseTo(0, 5);
+    expect(sorted[1]!.max.y).toBeCloseTo(0.7, 5);
+    expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
+    expect(sorted[1]!.color).toBe(0x9a8f7c);
+  });
 });

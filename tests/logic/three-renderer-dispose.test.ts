@@ -2898,6 +2898,106 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('tiles model frame-rail meshes along Z (2 bays for 2.0 m, 3 bays for 3.2 m) and X via upgradePropModels({ frameRail }) and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      frameRailGeometry: THREE.BufferGeometry | null;
+      frameRailMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load fallback tiling: P1 2.0 m -> 2 bays, P2 3.2 m -> 3 bays (5 total).
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'frame-rail',
+        min: { x: -0.6, y: 0, z: -1.0 },
+        max: { x: 0.6, y: 0.7, z: 1.0 },
+        color: 0x8b939c
+      },
+      {
+        kind: 'box',
+        model: 'frame-rail',
+        min: { x: 7.4, y: 0, z: -1.6 },
+        max: { x: 8.6, y: 0.7, z: 1.6 },
+        color: 0x9a8f7c
+      }
+    ]);
+    expect(internal.frameRailMeshes).toHaveLength(5);
+    const p1Seg0 = internal.frameRailMeshes[0]!;
+    const p1Seg1 = internal.frameRailMeshes[1]!;
+    const p2Seg0 = internal.frameRailMeshes[2]!;
+    const p2Seg2 = internal.frameRailMeshes[4]!;
+    const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
+    const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
+
+    expect(p1Seg0.position.x).toBeCloseTo(0, 5);
+    expect(p1Seg0.position.y).toBeCloseTo(0.35, 5);
+    expect(p1Seg0.position.z).toBeCloseTo(-0.5, 5);
+    expect(p1Seg1.position.z).toBeCloseTo(0.5, 5);
+    expect(p1Seg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(p1Seg0.scale.x).toBeCloseTo(1.0, 5);
+    expect(p1Seg0.scale.y).toBeCloseTo(0.7, 5);
+    expect(p1Seg0.scale.z).toBeCloseTo(1.2, 5);
+    expect(p1Seg0.material.color.getHex()).toBe(0x8b939c);
+
+    expect(p2Seg0.scale.x).toBeCloseTo(3.2 / 3, 5);
+    expect(p2Seg0.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 0.5, 5);
+    expect(p2Seg2.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 2.5, 5);
+    expect(p2Seg0.material.color.getHex()).toBe(0x9a8f7c);
+
+    // 2. Lazy upgrade swaps all tiled rail segments in place.
+    const railGeom = new THREE.BoxGeometry(1, 1, 1);
+    const railDisposeSpy = vi.spyOn(railGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(railGeom);
+    const loaded = await renderer.upgradePropModels({ frameRail: '/machine_frame_rail.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/machine_frame_rail.glb', { unitFit: true });
+    expect(internal.frameRailGeometry).toBe(railGeom);
+    for (const seg of internal.frameRailMeshes) {
+      expect(seg.geometry).toBe(railGeom);
+    }
+
+    // 3. Rebuild with an X-aligned rail verifies unrotated X tiling + old resource cleanup.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'frame-rail',
+        min: { x: -1.0, y: 0, z: -0.6 },
+        max: { x: 1.0, y: 0.7, z: 0.6 },
+        color: 0x8b939c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(railDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.frameRailMeshes).toHaveLength(2);
+    const xSeg0 = internal.frameRailMeshes[0]!;
+    expect(xSeg0.geometry).toBe(railGeom);
+    expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
+    expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
+    expect(xSeg0.scale.x).toBeCloseTo(1.0, 5);
+    expect(xSeg0.scale.z).toBeCloseTo(1.2, 5);
+    const xMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const railGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const rail2DisposeSpy = vi.spyOn(railGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(railGeom2);
+    expect(await renderer.upgradePropModels({ frameRail: '/machine_frame_rail_v2.glb' })).toBe(1);
+    expect(xSeg0.geometry).toBe(railGeom2);
+
+    renderer.dispose();
+    expect(internal.frameRailGeometry).toBeNull();
+    expect(internal.frameRailMeshes).toHaveLength(0);
+    expect(railDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rail2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
