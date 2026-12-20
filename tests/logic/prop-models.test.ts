@@ -768,4 +768,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
       expect(stationTop.length).toBeGreaterThanOrEqual(4);
     }
   });
+
+  it('keeps drive_shaft.glb centered, Z-elongated with exact SHAFT_DEF proportions, radial flanges at +-0.16, and flush end bosses at +-0.50', () => {
+    const shaft = readGlbBounds('drive_shaft.glb');
+    const centerX = (shaft.min[0] + shaft.max[0]) / 2;
+    const centerY = (shaft.min[1] + shaft.max[1]) / 2;
+    const centerZ = (shaft.min[2] + shaft.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Horizontal machined drive/driven shaft matching SHAFT_DEF/DRIVEN_SHAFT_DEF halfExtents (0.32 x 0.32 x 1.00 along Z).
+    expect(shaft.size[0]).toBeCloseTo(0.32, 2);
+    expect(shaft.size[1]).toBeCloseTo(0.32, 2);
+    expect(shaft.size[2]).toBeCloseTo(1.0, 2);
+
+    // End bosses sit flush at min.z and max.z (-0.50 / +0.50) centered on the shaft axis.
+    const backVerts = shaft.vertices.filter(([, , z]) => Math.abs(z - shaft.min[2]) < 1e-4);
+    const frontVerts = shaft.vertices.filter(([, , z]) => Math.abs(z - shaft.max[2]) < 1e-4);
+    expect(backVerts.length).toBeGreaterThanOrEqual(8);
+    expect(frontVerts.length).toBeGreaterThanOrEqual(8);
+    expect((Math.min(...backVerts.map(([x]) => x)) + Math.max(...backVerts.map(([x]) => x))) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...backVerts.map(([, y]) => y)) + Math.max(...backVerts.map(([, y]) => y))) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...frontVerts.map(([x]) => x)) + Math.max(...frontVerts.map(([x]) => x))) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...frontVerts.map(([, y]) => y)) + Math.max(...frontVerts.map(([, y]) => y))) / 2).toBeCloseTo(0, 3);
+
+    // Outer coupling flanges reach exact +-0.16 in both X and Y so shafts seat flush on y = 0.84 pedestals.
+    const bottomVerts = shaft.vertices.filter(([, y]) => Math.abs(y - shaft.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.42);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.42);
+  });
 });

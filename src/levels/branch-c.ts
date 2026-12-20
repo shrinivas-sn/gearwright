@@ -396,7 +396,7 @@ export const C2_WORLD: PlacedWorld = {
   colliders: structureColliders(C2_BOXES),
   meshes: [
     ...structureMeshes(C2_BOXES),
-    componentMesh(c2AnchorPose('anchor/c2-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z'),
+    componentMesh(c2AnchorPose('anchor/c2-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z', 'drive-shaft'),
     componentMesh(c2AnchorPose('anchor/c2-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, C2_VESSEL_COLOR, 'cylinder-y'),
     componentMesh(c2AnchorPose('anchor/c2-gauge'), OUTLET_DEF.halfExtents, CRUCIBLE_FIRE, 'cylinder-y', 'pressure-outlet'),
     componentMesh(c2AnchorPose('anchor/c2-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y', 'boiler-vessel')
@@ -506,7 +506,7 @@ export const CM3_WORLD: PlacedWorld = {
   colliders: structureColliders(CM3_BOXES),
   meshes: [
     ...structureMeshes(CM3_BOXES),
-    componentMesh(cm3AnchorPose('anchor/cm3-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z'),
+    componentMesh(cm3AnchorPose('anchor/cm3-crank'), SHAFT_DEF.halfExtents, CRUCIBLE_CAST, 'cylinder-z', 'drive-shaft'),
     componentMesh(cm3AnchorPose('anchor/cm3-vessel'), CRUCIBLE_VESSEL_DEF.halfExtents, CM3_VESSEL_COLOR, 'cylinder-y'),
     componentMesh(cm3AnchorPose('anchor/cm3-outlet'), OUTLET_DEF.halfExtents, CM3_OUTLET_COLOR, 'cylinder-y', 'pressure-outlet'),
     componentMesh(cm3AnchorPose('anchor/cm3-boiler'), BOILER_DEF.halfExtents, CRUCIBLE_BOILER, 'cylinder-y', 'boiler-vessel')

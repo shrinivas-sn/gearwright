@@ -1,0 +1,53 @@
+# Industrial Machined Flanged Drive / Driven Shaft (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches SHAFT_DEF & DRIVEN_SHAFT_DEF halfExtents (0.16 x 0.16 x 0.50 -> size 0.32 x 0.32 x 1.00 along world Z).
+# X-, Y-, and Z-symmetric so both drive cranks and driven outputs/flywheel shafts look crisp from every angle.
+#   - Sculta Y -> glTF -Z: machined stub-axle bosses flush at Y = +-0.500 (exact 1.00 m length).
+#   - Bolted end-coupling flanges & twin central clamp rings hit exact radius 0.160 (seated flush on y = 0.84 pedestals).
+
+# 1. Main horizontal machined shaft core along Y (rot(90, 0, 0) maps Z-axis cylinder to Y-axis)
+core = cyl(r=0.088, h=0.90, segs=24) | rot(90, 0, 0)
+
+# 2. Four full-length machined keyway spline ribs along the shaft core
+spline_px = box(0.028, 0.86, 0.032) | move(0.086, 0, 0)
+spline_nx = box(0.028, 0.86, 0.032) | move(-0.086, 0, 0)
+spline_pz = box(0.032, 0.86, 0.028) | move(0, 0, 0.086)
+spline_nz = box(0.032, 0.86, 0.028) | move(0, 0, -0.086)
+
+# 3. Heavy central split coupling drum & twin clamp rings (exact outer radius 0.160)
+mid_drum = cyl(r=0.146, h=0.136, segs=24) | rot(90, 0, 0)
+mid_ring_n = cyl(r=0.160, h=0.038, segs=24) | rot(90, 0, 0) | move(0, -0.044, 0)
+mid_ring_p = cyl(r=0.160, h=0.038, segs=24) | rot(90, 0, 0) | move(0, 0.044, 0)
+mid_bolts_n = cyl(r=0.015, h=0.026, segs=6) | rot(90, 0, 0) | radial(8, r=0.128, axis=y) | move(0, -0.068, 0)
+mid_bolts_p = cyl(r=0.015, h=0.026, segs=6) | rot(90, 0, 0) | radial(8, r=0.128, axis=y) | move(0, 0.068, 0)
+
+# 4. Twin inboard journal bearing sleeves & retaining collars
+journal_n = cyl(r=0.124, h=0.104, segs=24) | rot(90, 0, 0) | move(0, -0.240, 0)
+journal_p = cyl(r=0.124, h=0.104, segs=24) | rot(90, 0, 0) | move(0, 0.240, 0)
+jcollar_ni = cyl(r=0.138, h=0.024, segs=24) | rot(90, 0, 0) | move(0, -0.188, 0)
+jcollar_no = cyl(r=0.138, h=0.024, segs=24) | rot(90, 0, 0) | move(0, -0.292, 0)
+jcollar_pi = cyl(r=0.138, h=0.024, segs=24) | rot(90, 0, 0) | move(0, 0.188, 0)
+jcollar_po = cyl(r=0.138, h=0.024, segs=24) | rot(90, 0, 0) | move(0, 0.292, 0)
+
+# Grease-cap bosses seated inside outer radius 0.160
+grease_nt = cyl(r=0.018, h=0.030, segs=8) | move(0, -0.240, 0.135)
+grease_nb = cyl(r=0.018, h=0.030, segs=8) | move(0, -0.240, -0.135)
+grease_pt = cyl(r=0.018, h=0.030, segs=8) | move(0, 0.240, 0.135)
+grease_pb = cyl(r=0.018, h=0.030, segs=8) | move(0, 0.240, -0.135)
+
+# 5. Bolted end-coupling flanges (exact outer radius 0.160) & recessed hex bolts
+end_flange_n = cyl(r=0.160, h=0.048, segs=24) | rot(90, 0, 0) | move(0, -0.440, 0)
+end_flange_p = cyl(r=0.160, h=0.048, segs=24) | rot(90, 0, 0) | move(0, 0.440, 0)
+end_shoulder_n = cyl(r=0.118, h=0.032, segs=24) | rot(90, 0, 0) | move(0, -0.468, 0)
+end_shoulder_p = cyl(r=0.118, h=0.032, segs=24) | rot(90, 0, 0) | move(0, 0.468, 0)
+end_bolts_n = cyl(r=0.014, h=0.030, segs=6) | rot(90, 0, 0) | radial(6, r=0.132, axis=y) | move(0, -0.464, 0)
+end_bolts_p = cyl(r=0.014, h=0.030, segs=6) | rot(90, 0, 0) | radial(6, r=0.132, axis=y) | move(0, 0.464, 0)
+end_bolts_ni = cyl(r=0.014, h=0.030, segs=6) | rot(90, 0, 0) | radial(6, r=0.132, axis=y) | move(0, -0.416, 0)
+end_bolts_pi = cyl(r=0.014, h=0.030, segs=6) | rot(90, 0, 0) | radial(6, r=0.132, axis=y) | move(0, 0.416, 0)
+
+# 6. Flush machined stub-axle bosses at exact Y = +-0.500 with recessed center spindle bores
+stub_n = cyl(r=0.078, h=0.036, segs=20) | rot(90, 0, 0) | move(0, -0.482, 0)
+stub_p = cyl(r=0.078, h=0.036, segs=20) | rot(90, 0, 0) | move(0, 0.482, 0)
+bore_n = cyl(r=0.038, h=0.030, segs=16) | rot(90, 0, 0) | move(0, -0.494, 0)
+bore_p = cyl(r=0.038, h=0.030, segs=16) | rot(90, 0, 0) | move(0, 0.494, 0)
+
+drive_shaft = core | add(spline_px) | add(spline_nx) | add(spline_pz) | add(spline_nz) | add(mid_drum) | add(mid_ring_n) | add(mid_ring_p) | add(mid_bolts_n) | add(mid_bolts_p) | add(journal_n) | add(journal_p) | add(jcollar_ni) | add(jcollar_no) | add(jcollar_pi) | add(jcollar_po) | add(grease_nt) | add(grease_nb) | add(grease_pt) | add(grease_pb) | add(end_flange_n) | add(end_flange_p) | add(end_shoulder_n) | add(end_shoulder_p) | add(end_bolts_n) | add(end_bolts_p) | add(end_bolts_ni) | add(end_bolts_pi) | add(stub_n) | add(stub_p) | cut(bore_n) | cut(bore_p) | mat("drive_shaft", color=(0.72, 0.76, 0.80), metallic=0.68, roughness=0.38)

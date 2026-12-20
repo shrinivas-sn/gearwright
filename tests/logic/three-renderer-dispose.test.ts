@@ -2215,6 +2215,94 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model drive-shaft meshes via upgradePropModels({ driveShaft }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      driveShaftGeometry: THREE.BufferGeometry | null;
+      driveShaftMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit meshes for steel crank and brass flywheel colours.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-z',
+        model: 'drive-shaft',
+        min: { x: -8.16, y: 1.04, z: 0.1 },
+        max: { x: -7.84, y: 1.36, z: 1.1 },
+        color: 0xb8c2cc
+      },
+      {
+        kind: 'box',
+        model: 'drive-shaft',
+        min: { x: -0.16, y: 0.84, z: 31.5 },
+        max: { x: 0.16, y: 1.16, z: 32.5 },
+        color: 0xd2a04f
+      }
+    ]);
+    expect(internal.driveShaftMeshes).toHaveLength(2);
+    const shaftSteel = internal.driveShaftMeshes[0]!;
+    const shaftBrass = internal.driveShaftMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(shaftSteel.geometry, 'dispose');
+    const matSteelDisposeSpy = vi.spyOn(shaftSteel.material, 'dispose');
+    const matBrassDisposeSpy = vi.spyOn(shaftBrass.material, 'dispose');
+
+    expect(shaftSteel.position.x).toBeCloseTo(-8, 5);
+    expect(shaftSteel.position.y).toBeCloseTo(1.2, 5);
+    expect(shaftSteel.position.z).toBeCloseTo(0.6, 5);
+    expect(shaftSteel.scale.x).toBeCloseTo(0.32, 5);
+    expect(shaftSteel.scale.y).toBeCloseTo(0.32, 5);
+    expect(shaftSteel.scale.z).toBeCloseTo(1.0, 5);
+    expect(shaftSteel.material.color.getHex()).toBe(0xb8c2cc);
+    expect(shaftBrass.material.color.getHex()).toBe(0xd2a04f);
+
+    // 2. Lazy upgrade swaps both existing shaft meshes in place.
+    const shaftGeom = new THREE.BoxGeometry(1, 1, 1);
+    const shaftDisposeSpy = vi.spyOn(shaftGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(shaftGeom);
+    const loaded = await renderer.upgradePropModels({ driveShaft: '/drive_shaft.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/drive_shaft.glb', { unitFit: true });
+    expect(internal.driveShaftGeometry).toBe(shaftGeom);
+    expect(shaftSteel.geometry).toBe(shaftGeom);
+    expect(shaftBrass.geometry).toBe(shaftGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'cylinder-z',
+        model: 'drive-shaft',
+        min: { x: 10.04, y: 0.84, z: 27.1 },
+        max: { x: 10.36, y: 1.16, z: 28.1 },
+        color: 0x8d949c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matSteelDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matBrassDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(shaftDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.driveShaftMeshes).toHaveLength(1);
+    const rebuiltShaft = internal.driveShaftMeshes[0]!;
+    expect(rebuiltShaft.geometry).toBe(shaftGeom);
+    expect(rebuiltShaft.material.color.getHex()).toBe(0x8d949c);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltShaft.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const shaftGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const shaft2DisposeSpy = vi.spyOn(shaftGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(shaftGeom2);
+    expect(await renderer.upgradePropModels({ driveShaft: '/drive_shaft_v2.glb' })).toBe(1);
+    expect(rebuiltShaft.geometry).toBe(shaftGeom2);
+
+    renderer.dispose();
+    expect(internal.driveShaftGeometry).toBeNull();
+    expect(internal.driveShaftMeshes).toHaveLength(0);
+    expect(shaftDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(shaft2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

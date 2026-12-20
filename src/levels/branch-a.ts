@@ -184,6 +184,7 @@ function shaftMesh(
   const center = p1AnchorPose(anchorId).center;
   return {
     kind: 'cylinder-z',
+    model: 'drive-shaft',
     min: { x: center.x - halfExtents.x, y: center.y - halfExtents.y, z: center.z - halfExtents.z },
     max: { x: center.x + halfExtents.x, y: center.y + halfExtents.y, z: center.z + halfExtents.z },
     color: SHAFT_COLOR
@@ -441,8 +442,8 @@ export const P2_WORLD: PlacedWorld = {
   colliders: structureColliders(P2_BOXES),
   meshes: [
     ...structureMeshes(P2_BOXES),
-    componentMesh(p2AnchorPose('anchor/p2-crank'), SHAFT_DEF.halfExtents, P2_SHAFT_COLOR),
-    componentMesh(p2AnchorPose('anchor/p2-output'), DRIVEN_SHAFT_DEF.halfExtents, P2_SHAFT_COLOR)
+    componentMesh(p2AnchorPose('anchor/p2-crank'), SHAFT_DEF.halfExtents, P2_SHAFT_COLOR, 'drive-shaft'),
+    componentMesh(p2AnchorPose('anchor/p2-output'), DRIVEN_SHAFT_DEF.halfExtents, P2_SHAFT_COLOR, 'drive-shaft')
   ]
 };
 
@@ -660,7 +661,7 @@ export const BM1_WORLD: PlacedWorld = {
   colliders: structureColliders(BM1_BOXES),
   meshes: [
     ...structureMeshes(BM1_BOXES),
-    componentMesh(bm1AnchorPose('anchor/bm1-crank'), SHAFT_DEF.halfExtents, BM1_SHAFT_COLOR),
+    componentMesh(bm1AnchorPose('anchor/bm1-crank'), SHAFT_DEF.halfExtents, BM1_SHAFT_COLOR, 'drive-shaft'),
     componentMesh(bm1AnchorPose('anchor/bm1-dynamo'), BM1_DYNAMO_DEF.halfExtents, BM1_DYNAMO_COLOR),
     componentMesh(bm1AnchorPose('anchor/bm1-gauge'), OUTLET_DEF.halfExtents, BM1_GAUGE_COLOR, 'pressure-outlet'),
     componentMesh(bm1AnchorPose('anchor/bm1-boiler'), BOILER_DEF.halfExtents, BM1_BOILER_COLOR, 'boiler-vessel')

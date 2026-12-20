@@ -661,4 +661,14 @@ describe('shipped level — PLAN T4.4', () => {
       expect(mesh.min.y).toBeCloseTo(0, 5);
     }
   });
+
+  it('tags all 10 shipped shaft meshes across Branches A, B, and C with model drive-shaft and exact SHAFT_DEF bounds', () => {
+    const shaftMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'drive-shaft');
+    expect(shaftMeshes).toHaveLength(10);
+    for (const mesh of shaftMeshes) {
+      expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.32, 5);
+      expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.32, 5);
+      expect(mesh.max.z - mesh.min.z).toBeCloseTo(1.0, 5);
+    }
+  });
 });

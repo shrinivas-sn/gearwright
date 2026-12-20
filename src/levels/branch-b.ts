@@ -321,8 +321,8 @@ export const BM2_WORLD: PlacedWorld = {
   colliders: structureColliders(BM2_BOXES),
   meshes: [
     ...structureMeshes(BM2_BOXES),
-    componentMesh(bm2AnchorPose('anchor/bm2-crank'), SHAFT_DEF.halfExtents, BM2_SHAFT_COLOR),
-    componentMesh(bm2AnchorPose('anchor/bm2-flywheel'), DRIVEN_SHAFT_DEF.halfExtents, BM2_FLYWHEEL_COLOR),
+    componentMesh(bm2AnchorPose('anchor/bm2-crank'), SHAFT_DEF.halfExtents, BM2_SHAFT_COLOR, 'drive-shaft'),
+    componentMesh(bm2AnchorPose('anchor/bm2-flywheel'), DRIVEN_SHAFT_DEF.halfExtents, BM2_FLYWHEEL_COLOR, 'drive-shaft'),
     componentMesh(bm2AnchorPose('anchor/bm2-condenser'), OUTLET_DEF.halfExtents, BM2_CONDENSER_COLOR, 'pressure-outlet'),
     componentMesh(bm2AnchorPose('anchor/bm2-boiler'), BOILER_DEF.halfExtents, BM2_BOILER_COLOR, 'boiler-vessel')
     // The staged props are deliberately absent: their appearance is a function of the
@@ -471,7 +471,7 @@ export const B2_WORLD: PlacedWorld = {
   colliders: structureColliders(B2_BOXES),
   meshes: [
     ...structureMeshes(B2_BOXES),
-    componentMesh(b2AnchorPose('anchor/b2-crank'), SHAFT_DEF.halfExtents, 0xb8c2cc),
+    componentMesh(b2AnchorPose('anchor/b2-crank'), SHAFT_DEF.halfExtents, 0xb8c2cc, 'drive-shaft'),
     componentMesh(b2AnchorPose('anchor/b2-governor'), GOVERNOR_DEF.halfExtents, B2_GOVERNOR_COLOR),
     componentMesh(b2AnchorPose('anchor/b2-boiler'), BOILER_DEF.halfExtents, THERMAL_BOILER, 'boiler-vessel'),
     componentMesh(b2AnchorPose('anchor/b2-gauge'), OUTLET_DEF.halfExtents, THERMAL_OUTLET, 'pressure-outlet')
