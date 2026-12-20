@@ -318,7 +318,7 @@ const BM2_BOXES: ReadonlyArray<StructureBox> = [
   { min: [5.0, 0, 31.1], max: [6.2, 0.5, 32.3], color: BM2_IRON_COLOR, solid: true, model: 'machine-plinth' },
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm
   // gap, so §18 never discards a prop as embedded in its own panel.
-  { min: [-2.6, 0, 30.4], max: [2.6, 0.95, 30.8], color: BM2_PANEL_COLOR, solid: true }
+  { min: [-2.6, 0, 30.4], max: [2.6, 0.95, 30.8], color: BM2_PANEL_COLOR, solid: true, model: 'control-panel' }
 ];
 
 export const BM2_WORLD: PlacedWorld = {

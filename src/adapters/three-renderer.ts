@@ -403,6 +403,8 @@ export class ThreeRenderer implements RenderPort {
   private governorMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private machinePlinthGeometry: THREE.BufferGeometry | null = null;
   private machinePlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private controlPanelGeometry: THREE.BufferGeometry | null = null;
+  private controlPanelMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -709,6 +711,7 @@ export class ThreeRenderer implements RenderPort {
     this.bm1DynamoMeshes = [];
     this.governorMeshes = [];
     this.machinePlinthMeshes = [];
+    this.controlPanelMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -755,6 +758,43 @@ export class ThreeRenderer implements RenderPort {
           segMesh.receiveShadow = true;
           this.labGroup.add(segMesh);
           this.powerTrunkMeshes.push(segMesh);
+        }
+        continue;
+      }
+      if (mesh.model === 'control-panel') {
+        const alongX = sizeX >= sizeZ;
+        const span = alongX ? sizeX : sizeZ;
+        const crossDepth = alongX ? sizeZ : sizeX;
+        const count = Math.max(1, Math.ceil(span / 1.8));
+        const segLen = span / count;
+        const material = new THREE.MeshStandardMaterial({
+          color: mesh.color,
+          roughness: 0.52,
+          metalness: 0.46
+        });
+        this.worldDisposables.push(material);
+        let geometry = this.controlPanelGeometry;
+        if (geometry === null) {
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          this.worldDisposables.push(geometry);
+        }
+        const centerX = mesh.min.x + sizeX / 2;
+        const centerY = mesh.min.y + sizeY / 2;
+        const centerZ = mesh.min.z + sizeZ / 2;
+        for (let i = 0; i < count; i += 1) {
+          const offset = (i + 0.5) * segLen;
+          const segMesh = new THREE.Mesh(geometry, material);
+          if (alongX) {
+            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
+          } else {
+            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
+            segMesh.rotation.y = Math.PI / 2;
+          }
+          segMesh.scale.set(segLen, sizeY, crossDepth);
+          segMesh.castShadow = true;
+          segMesh.receiveShadow = true;
+          this.labGroup.add(segMesh);
+          this.controlPanelMeshes.push(segMesh);
         }
         continue;
       }
@@ -1004,6 +1044,7 @@ export class ThreeRenderer implements RenderPort {
     readonly bm1Dynamo?: string;
     readonly governor?: string;
     readonly machinePlinth?: string;
+    readonly controlPanel?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1321,6 +1362,16 @@ export class ThreeRenderer implements RenderPort {
           this.machinePlinthGeometry = g;
           for (const plinth of this.machinePlinthMeshes) {
             plinth.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.controlPanel,
+        (g) => {
+          this.controlPanelGeometry = g;
+          for (const panel of this.controlPanelMeshes) {
+            panel.geometry = g;
           }
         },
         { unitFit: true }
@@ -2106,6 +2157,8 @@ export class ThreeRenderer implements RenderPort {
     this.governorMeshes = [];
     this.machinePlinthGeometry = null;
     this.machinePlinthMeshes = [];
+    this.controlPanelGeometry = null;
+    this.controlPanelMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

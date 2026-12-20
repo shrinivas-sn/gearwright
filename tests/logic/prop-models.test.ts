@@ -936,4 +936,44 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.485);
     expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.485);
   });
+
+  it('keeps control_panel.glb centered, X/Z-symmetric, and flush on floor, top deck, and end-coupling seams', () => {
+    const panel = readGlbBounds('control_panel.glb');
+    const centerX = (panel.min[0] + panel.max[0]) / 2;
+    const centerY = (panel.min[1] + panel.max[1]) / 2;
+    const centerZ = (panel.min[2] + panel.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Modular console bay proportions: 1.70 (width) x 0.95 (height) x 0.40 (depth).
+    expect(panel.size[0]).toBeCloseTo(1.7, 2);
+    expect(panel.size[1]).toBeCloseTo(0.95, 2);
+    expect(panel.size[2]).toBeCloseTo(0.4, 2);
+
+    // Flush full-footprint kick-plinth at min.y (world y = 0.00).
+    const bottomVerts = panel.vertices.filter(([, y]) => Math.abs(y - panel.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.848);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.848);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.198);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.198);
+
+    // Flush top workbench deck at max.y (world y = 0.95) with zero protrusions clipping staged props at y = 1.05.
+    const topVerts = panel.vertices.filter(([, y]) => Math.abs(y - panel.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.848);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.848);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.198);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.198);
+
+    // Flush X end-coupling flanges at +-0.85 so tiled bays join seamlessly across BM-1/BM-2 (3 bays) and CM-3 (4 bays).
+    const leftVerts = panel.vertices.filter(([x]) => Math.abs(x - panel.min[0]) < 1e-4);
+    const rightVerts = panel.vertices.filter(([x]) => Math.abs(x - panel.max[0]) < 1e-4);
+    expect(leftVerts.length).toBeGreaterThanOrEqual(8);
+    expect(rightVerts.length).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...leftVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.473);
+    expect(Math.max(...leftVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.473);
+    expect(Math.min(...rightVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.473);
+    expect(Math.max(...rightVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.473);
+  });
 });

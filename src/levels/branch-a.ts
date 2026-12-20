@@ -658,7 +658,7 @@ const BM1_BOXES: ReadonlyArray<StructureBox> = [
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm
   // gap: §18 discards any interactable whose box overlaps a collider, and a prop
   // embedded in its own panel is exactly Bug 14's mistake in another costume.
-  { min: [-2.6, 0, -16.9], max: [2.6, 0.95, -16.5], color: BM1_PANEL_COLOR, solid: true }
+  { min: [-2.6, 0, -16.9], max: [2.6, 0.95, -16.5], color: BM1_PANEL_COLOR, solid: true, model: 'control-panel' }
 ];
 
 export const BM1_WORLD: PlacedWorld = {

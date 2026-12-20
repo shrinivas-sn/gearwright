@@ -1,0 +1,130 @@
+# Industrial Modular Master Control Console Bay (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Tiled end-to-end across Branches A (BM-1: 5.2m -> 3 bays), B (BM-2: 5.2m -> 3 bays), and C (CM-3: 6.8m -> 4 bays).
+# Strictly X/Y symmetric so both BM-1 (player views +Z) and BM-2/CM-3 (player views -Z) show full instrument detail.
+# Exact outer bounding box: [-0.85, -0.20, -0.475] .. [0.85, 0.20, 0.475] (size = [1.70, 0.40, 0.95]):
+#   - Base kick-plinth flush at Z = -0.475 (world y = 0.00).
+#   - Top machined workbench deck flush at Z = +0.475 (world y = 0.95) with zero protrusions (10 cm clearance below staged props).
+#   - End-coupling flanges flush at X = +-0.85 spanning full Y/Z for seamless multi-bay tiling.
+
+# 1. Stepped chassis massing (exact outer bounds +-0.85 x +-0.20 x +-0.475)
+base_plinth = box(1.70, 0.40, 0.09) | move(0, 0, -0.43)
+base_step = box(1.64, 0.36, 0.04) | move(0, 0, -0.365)
+core_body = box(1.58, 0.30, 0.76) | move(0, 0, 0.01)
+waist_band = box(1.66, 0.365, 0.046) | move(0, 0, 0.085)
+top_neck = box(1.66, 0.37, 0.045) | move(0, 0, 0.3825)
+top_deck_raw = box(1.70, 0.40, 0.07) | move(0, 0, 0.44)
+
+# Shallow machined perimeter groove on the top deck (never protrudes above +0.475)
+deck_groove_l = box(0.03, 0.26, 0.024) | move(-0.70, 0, 0.475)
+deck_groove_r = box(0.03, 0.26, 0.024) | move(0.70, 0, 0.475)
+deck_groove_f = box(1.43, 0.024, 0.024) | move(0, 0.13, 0.475)
+deck_groove_b = box(1.43, 0.024, 0.024) | move(0, -0.13, 0.475)
+top_deck = top_deck_raw | cut(deck_groove_l) | cut(deck_groove_r) | cut(deck_groove_f) | cut(deck_groove_b)
+
+# 2. Flush end-coupling seam plates (exact X = +-0.85, full Y = +-0.20, full Z = +-0.475) with subtle end-bay relief
+end_l_raw = box(0.05, 0.40, 0.95) | move(-0.825, 0, 0)
+end_r_raw = box(0.05, 0.40, 0.95) | move(0.825, 0, 0)
+end_cut_l = box(0.024, 0.28, 0.72) | move(-0.85, 0, 0.01)
+end_cut_r = box(0.024, 0.28, 0.72) | move(0.85, 0, 0.01)
+end_l = end_l_raw | cut(end_cut_l)
+end_r = end_r_raw | cut(end_cut_r)
+# Side louver bars & end-frame bolts recessed strictly inside +-0.85
+end_lv1_l = box(0.014, 0.22, 0.032) | move(-0.838, 0, -0.14)
+end_lv2_l = box(0.014, 0.22, 0.032) | move(-0.838, 0, -0.02)
+end_lv3_l = box(0.014, 0.22, 0.032) | move(-0.838, 0, 0.10)
+end_lv1_r = box(0.014, 0.22, 0.032) | move(0.838, 0, -0.14)
+end_lv2_r = box(0.014, 0.22, 0.032) | move(0.838, 0, -0.02)
+end_lv3_r = box(0.014, 0.22, 0.032) | move(0.838, 0, 0.10)
+end_bt_lu_l = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(-0.841, 0.115, 0.30)
+end_bt_ll_l = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(-0.841, 0.115, -0.28)
+end_bt_ru_l = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(-0.841, -0.115, 0.30)
+end_bt_rl_l = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(-0.841, -0.115, -0.28)
+end_bt_lu_r = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(0.841, 0.115, 0.30)
+end_bt_ll_r = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(0.841, 0.115, -0.28)
+end_bt_ru_r = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(0.841, -0.115, 0.30)
+end_bt_rl_r = cyl(r=0.015, h=0.014, segs=6) | rot(0, 90, 0) | move(0.841, -0.115, -0.28)
+
+# 3. Vertical pilasters & central mullions framing 3 sub-bays (left, center, right)
+pil_l = box(0.08, 0.365, 0.80) | move(-0.76, 0, 0.01)
+pil_r = box(0.08, 0.365, 0.80) | move(0.76, 0, 0.01)
+mul_l = box(0.06, 0.355, 0.80) | move(-0.27, 0, 0.01)
+mul_r = box(0.06, 0.355, 0.80) | move(0.27, 0, 0.01)
+
+# 4. Lower cabinet doors (left/right bays, front +Y and back -Y symmetric, Z = -0.345..+0.062)
+door_ll_f = box(0.37, 0.032, 0.33) | move(-0.51, 0.155, -0.145)
+door_lr_f = box(0.37, 0.032, 0.33) | move(0.51, 0.155, -0.145)
+door_ll_b = box(0.37, 0.032, 0.33) | move(-0.51, -0.155, -0.145)
+door_lr_b = box(0.37, 0.032, 0.33) | move(0.51, -0.155, -0.145)
+
+# Door grab handles (reach +-0.192, strictly inside +-0.20)
+hdl_ll_f = box(0.026, 0.030, 0.11) | move(-0.375, 0.177, -0.12)
+hdl_lr_f = box(0.026, 0.030, 0.11) | move(0.375, 0.177, -0.12)
+hdl_ll_b = box(0.026, 0.030, 0.11) | move(-0.375, -0.177, -0.12)
+hdl_lr_b = box(0.026, 0.030, 0.11) | move(0.375, -0.177, -0.12)
+
+# Lower center bay ventilation louvers (front & back symmetric)
+louv_1_f = box(0.42, 0.034, 0.028) | move(0, 0.156, -0.25)
+louv_2_f = box(0.42, 0.034, 0.028) | move(0, 0.156, -0.17)
+louv_3_f = box(0.42, 0.034, 0.028) | move(0, 0.156, -0.09)
+louv_4_f = box(0.42, 0.034, 0.028) | move(0, 0.156, -0.01)
+louv_1_b = box(0.42, 0.034, 0.028) | move(0, -0.156, -0.25)
+louv_2_b = box(0.42, 0.034, 0.028) | move(0, -0.156, -0.17)
+louv_3_b = box(0.42, 0.034, 0.028) | move(0, -0.156, -0.09)
+louv_4_b = box(0.42, 0.034, 0.028) | move(0, -0.156, -0.01)
+
+# 5. Upper instrument fascia (Z = +0.108..+0.360, front & back symmetric)
+# Left bay: recessed circular pressure calibration gauge bezel + hub + needle
+dial_bez_f_raw = cyl(r=0.088, h=0.048, segs=20) | rot(90, 0, 0) | move(-0.51, 0.158, 0.235)
+dial_cut_f = cyl(r=0.062, h=0.040, segs=20) | rot(90, 0, 0) | move(-0.51, 0.174, 0.235)
+dial_bez_f = dial_bez_f_raw | cut(dial_cut_f)
+dial_hub_f = cyl(r=0.018, h=0.042, segs=12) | rot(90, 0, 0) | move(-0.51, 0.166, 0.235)
+dial_ndl_f = box(0.014, 0.022, 0.048) | rot(0, 32, 0) | move(-0.496, 0.168, 0.252)
+
+dial_bez_b_raw = cyl(r=0.088, h=0.048, segs=20) | rot(90, 0, 0) | move(-0.51, -0.158, 0.235)
+dial_cut_b = cyl(r=0.062, h=0.040, segs=20) | rot(90, 0, 0) | move(-0.51, -0.174, 0.235)
+dial_bez_b = dial_bez_b_raw | cut(dial_cut_b)
+dial_hub_b = cyl(r=0.018, h=0.042, segs=12) | rot(90, 0, 0) | move(-0.51, -0.166, 0.235)
+dial_ndl_b = box(0.014, 0.022, 0.048) | rot(0, -32, 0) | move(-0.496, -0.168, 0.252)
+
+# Right bay: 4-spoke trim valve wheel + cap (reaches +-0.194)
+whl_base_f = cyl(r=0.086, h=0.044, segs=18) | rot(90, 0, 0) | move(0.51, 0.156, 0.235)
+whl_sh_f = box(0.145, 0.028, 0.022) | move(0.51, 0.174, 0.235)
+whl_sv_f = box(0.022, 0.028, 0.145) | move(0.51, 0.174, 0.235)
+whl_cap_f = cyl(r=0.030, h=0.036, segs=12) | rot(90, 0, 0) | move(0.51, 0.176, 0.235)
+
+whl_base_b = cyl(r=0.086, h=0.044, segs=18) | rot(90, 0, 0) | move(0.51, -0.156, 0.235)
+whl_sh_b = box(0.145, 0.028, 0.022) | move(0.51, -0.174, 0.235)
+whl_sv_b = box(0.022, 0.028, 0.145) | move(0.51, -0.174, 0.235)
+whl_cap_b = cyl(r=0.030, h=0.036, segs=12) | rot(90, 0, 0) | move(0.51, -0.176, 0.235)
+
+# Center bay: nameplate switch housing, twin toggle levers, and 3 upper indicator pips
+sw_plate_f = box(0.38, 0.032, 0.10) | move(0, 0.156, 0.205)
+sw_t1_f = box(0.030, 0.034, 0.056) | move(-0.09, 0.176, 0.205)
+sw_t2_f = box(0.030, 0.034, 0.056) | move(0.09, 0.176, 0.205)
+pip_1_f = box(0.068, 0.032, 0.032) | move(-0.115, 0.158, 0.305)
+pip_2_f = box(0.068, 0.032, 0.032) | move(0, 0.158, 0.305)
+pip_3_f = box(0.068, 0.032, 0.032) | move(0.115, 0.158, 0.305)
+
+sw_plate_b = box(0.38, 0.032, 0.10) | move(0, -0.156, 0.205)
+sw_t1_b = box(0.030, 0.034, 0.056) | move(-0.09, -0.176, 0.205)
+sw_t2_b = box(0.030, 0.034, 0.056) | move(0.09, -0.176, 0.205)
+pip_1_b = box(0.068, 0.032, 0.032) | move(-0.115, -0.158, 0.305)
+pip_2_b = box(0.068, 0.032, 0.032) | move(0, -0.158, 0.305)
+pip_3_b = box(0.068, 0.032, 0.032) | move(0.115, -0.158, 0.305)
+
+# 6. Exposed hex tie-bolts on pilasters and waist band (strictly inside +-0.20)
+bt_ll_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.76, 0.183, -0.29)
+bt_lu_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.76, 0.183, 0.31)
+bt_rl_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.76, 0.183, -0.29)
+bt_ru_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.76, 0.183, 0.31)
+bt_ml_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.27, 0.180, 0.085)
+bt_mr_f = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.27, 0.180, 0.085)
+
+bt_ll_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.76, -0.183, -0.29)
+bt_lu_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.76, -0.183, 0.31)
+bt_rl_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.76, -0.183, -0.29)
+bt_ru_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.76, -0.183, 0.31)
+bt_ml_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.27, -0.180, 0.085)
+bt_mr_b = cyl(r=0.017, h=0.026, segs=6) | rot(90, 0, 0) | move(0.27, -0.180, 0.085)
+
+control_panel = base_plinth | add(base_step) | add(core_body) | add(waist_band) | add(top_neck) | add(top_deck) | add(end_l) | add(end_r) | add(end_lv1_l) | add(end_lv2_l) | add(end_lv3_l) | add(end_lv1_r) | add(end_lv2_r) | add(end_lv3_r) | add(end_bt_lu_l) | add(end_bt_ll_l) | add(end_bt_ru_l) | add(end_bt_rl_l) | add(end_bt_lu_r) | add(end_bt_ll_r) | add(end_bt_ru_r) | add(end_bt_rl_r) | add(pil_l) | add(pil_r) | add(mul_l) | add(mul_r) | add(door_ll_f) | add(door_lr_f) | add(door_ll_b) | add(door_lr_b) | add(hdl_ll_f) | add(hdl_lr_f) | add(hdl_ll_b) | add(hdl_lr_b) | add(louv_1_f) | add(louv_2_f) | add(louv_3_f) | add(louv_4_f) | add(louv_1_b) | add(louv_2_b) | add(louv_3_b) | add(louv_4_b) | add(dial_bez_f) | add(dial_hub_f) | add(dial_ndl_f) | add(dial_bez_b) | add(dial_hub_b) | add(dial_ndl_b) | add(whl_base_f) | add(whl_sh_f) | add(whl_sv_f) | add(whl_cap_f) | add(whl_base_b) | add(whl_sh_b) | add(whl_sv_b) | add(whl_cap_b) | add(sw_plate_f) | add(sw_t1_f) | add(sw_t2_f) | add(pip_1_f) | add(pip_2_f) | add(pip_3_f) | add(sw_plate_b) | add(sw_t1_b) | add(sw_t2_b) | add(pip_1_b) | add(pip_2_b) | add(pip_3_b) | add(bt_ll_f) | add(bt_lu_f) | add(bt_rl_f) | add(bt_ru_f) | add(bt_ml_f) | add(bt_mr_f) | add(bt_ll_b) | add(bt_lu_b) | add(bt_rl_b) | add(bt_ru_b) | add(bt_ml_b) | add(bt_mr_b) | mat("control_panel", color=(0.30, 0.34, 0.38), metallic=0.46, roughness=0.52)

@@ -2629,6 +2629,106 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('tiles model control-panel meshes along X (3 bays for 5.2 m, 4 bays for 6.8 m) and rotated Z via upgradePropModels({ controlPanel }) and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      controlPanelGeometry: THREE.BufferGeometry | null;
+      controlPanelMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() tiles BM-1 (5.2 m -> 3 bays) and CM-3 (6.8 m -> 4 bays) using fallback unit box.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'control-panel',
+        min: { x: -2.6, y: 0, z: -16.9 },
+        max: { x: 2.6, y: 0.95, z: -16.5 },
+        color: 0x3b444c
+      },
+      {
+        kind: 'box',
+        model: 'control-panel',
+        min: { x: 12.4, y: 0, z: 30.4 },
+        max: { x: 19.2, y: 0.95, z: 30.8 },
+        color: 0x4b423c
+      }
+    ]);
+    expect(internal.controlPanelMeshes).toHaveLength(7);
+    const bm1Seg0 = internal.controlPanelMeshes[0]!;
+    const bm1Seg2 = internal.controlPanelMeshes[2]!;
+    const cm3Seg0 = internal.controlPanelMeshes[3]!;
+    const cm3Seg3 = internal.controlPanelMeshes[6]!;
+    const fallbackDisposeSpy = vi.spyOn(bm1Seg0.geometry, 'dispose');
+    const bm1MatDisposeSpy = vi.spyOn(bm1Seg0.material, 'dispose');
+    const cm3MatDisposeSpy = vi.spyOn(cm3Seg0.material, 'dispose');
+
+    expect(bm1Seg0.rotation.y).toBeCloseTo(0, 5);
+    expect(bm1Seg0.scale.x).toBeCloseTo(5.2 / 3, 5);
+    expect(bm1Seg0.scale.y).toBeCloseTo(0.95, 5);
+    expect(bm1Seg0.scale.z).toBeCloseTo(0.4, 5);
+    expect(bm1Seg0.position.x).toBeCloseTo(-2.6 + (5.2 / 3) * 0.5, 5);
+    expect(bm1Seg2.position.x).toBeCloseTo(-2.6 + (5.2 / 3) * 2.5, 5);
+    expect(bm1Seg0.position.y).toBeCloseTo(0.475, 5);
+    expect(bm1Seg0.material.color.getHex()).toBe(0x3b444c);
+
+    expect(cm3Seg0.scale.x).toBeCloseTo(6.8 / 4, 5);
+    expect(cm3Seg0.position.x).toBeCloseTo(12.4 + 1.7 * 0.5, 5);
+    expect(cm3Seg3.position.x).toBeCloseTo(12.4 + 1.7 * 3.5, 5);
+    expect(cm3Seg0.material.color.getHex()).toBe(0x4b423c);
+
+    // 2. Lazy upgrade swaps all 7 bay segments in place.
+    const panelGeom = new THREE.BoxGeometry(1, 1, 1);
+    const panelDisposeSpy = vi.spyOn(panelGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(panelGeom);
+    const loaded = await renderer.upgradePropModels({ controlPanel: '/control_panel.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/control_panel.glb', { unitFit: true });
+    expect(internal.controlPanelGeometry).toBe(panelGeom);
+    for (const seg of internal.controlPanelMeshes) {
+      expect(seg.geometry).toBe(panelGeom);
+    }
+
+    // 3. Rebuild world with a Z-aligned console rotates segments PI/2 and frees prior fallback + materials.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'control-panel',
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 0.4, y: 0.95, z: 3.4 },
+        color: 0x556677
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(bm1MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(cm3MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(panelDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.controlPanelMeshes).toHaveLength(2);
+    const zSeg0 = internal.controlPanelMeshes[0]!;
+    expect(zSeg0.geometry).toBe(panelGeom);
+    expect(zSeg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(zSeg0.scale.x).toBeCloseTo(1.7, 5);
+    expect(zSeg0.scale.y).toBeCloseTo(0.95, 5);
+    expect(zSeg0.scale.z).toBeCloseTo(0.4, 5);
+    expect(zSeg0.position.z).toBeCloseTo(0.85, 5);
+    const zMatDisposeSpy = vi.spyOn(zSeg0.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const panelGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const panel2DisposeSpy = vi.spyOn(panelGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(panelGeom2);
+    expect(await renderer.upgradePropModels({ controlPanel: '/control_panel_v2.glb' })).toBe(1);
+    expect(zSeg0.geometry).toBe(panelGeom2);
+
+    renderer.dispose();
+    expect(internal.controlPanelGeometry).toBeNull();
+    expect(internal.controlPanelMeshes).toHaveLength(0);
+    expect(panelDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(panel2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(zMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

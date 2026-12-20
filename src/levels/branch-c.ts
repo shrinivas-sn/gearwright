@@ -503,7 +503,7 @@ const CM3_BOXES: ReadonlyArray<StructureBox> = [
   { min: [21.5, 0, 31.5], max: [22.5, 0.5, 32.5], color: CRUCIBLE_IRON, solid: true, model: 'machine-plinth' },
   // Control panel (solid). The props sit *above* its top face (y = 0.95) with a 10 cm gap, so
   // §18 never discards a prop as embedded in its own panel.
-  { min: [12.4, 0, 30.4], max: [19.2, 0.95, 30.8], color: CM3_PANEL_COLOR, solid: true }
+  { min: [12.4, 0, 30.4], max: [19.2, 0.95, 30.8], color: CM3_PANEL_COLOR, solid: true, model: 'control-panel' }
 ];
 
 export const CM3_WORLD: PlacedWorld = {

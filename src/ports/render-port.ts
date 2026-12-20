@@ -57,6 +57,7 @@ export interface LabWorldMesh {
     | 'bm1-dynamo'
     | 'governor'
     | 'machine-plinth'
+    | 'control-panel'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

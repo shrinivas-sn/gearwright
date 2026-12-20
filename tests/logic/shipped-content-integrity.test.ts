@@ -703,7 +703,7 @@ describe('shipped level — PLAN T4.4', () => {
     expect(governor.min.y).toBeCloseTo(0.4, 5);
   });
 
-  it('tags all 33 compact machine plinths, posts, and pedestals across Branches A, B, and C with model machine-plinth while leaving wide control panels untagged', () => {
+  it('tags all 33 compact machine plinths, posts, and pedestals across Branches A, B, and C with model machine-plinth and all 3 wide control panels with model control-panel', () => {
     const plinthMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'machine-plinth');
     expect(plinthMeshes).toHaveLength(33);
     for (const mesh of plinthMeshes) {
@@ -717,7 +717,7 @@ describe('shipped level — PLAN T4.4', () => {
       expect(ratio).toBeLessThanOrEqual(1.7);
     }
 
-    // Wide control panels (width >= 5 m, depth <= 0.5 m, bench height <= 1.2 m) must remain untagged so they are never stretched.
+    // Wide control panels (BM-1, BM-2, CM-3: width >= 5 m, depth <= 0.5 m, height 0.95 m) use tiled modular control-panel bays.
     const controlPanels = SHIPPED_WORLD.meshes.filter(
       (mesh) =>
         mesh.max.x - mesh.min.x >= 5 &&
@@ -726,7 +726,10 @@ describe('shipped level — PLAN T4.4', () => {
     );
     expect(controlPanels).toHaveLength(3);
     for (const panel of controlPanels) {
-      expect(panel.model).toBeUndefined();
+      expect(panel.model).toBe('control-panel');
+      expect(panel.min.y).toBeCloseTo(0, 5);
+      expect(panel.max.y).toBeCloseTo(0.95, 5);
+      expect(panel.max.z - panel.min.z).toBeCloseTo(0.4, 5);
     }
   });
 });
