@@ -1,0 +1,66 @@
+# Industrial Split Pillow-Block (Plummer-Block) Shaft Bearing Housing
+# (Z-up in Sculta -> Y-up in glTF, Sculta Y -> glTF -Z, centered at origin)
+# Matches P1 & P2 bearing blocks exact bounds: 0.60 (X) x 0.36 (Y height) x 0.30 (Z depth along shaft).
+# Exact outer bounding box: [-0.30, -0.15, -0.18] .. [0.30, 0.15, 0.18].
+#   - Stepped bolted base mounting feet flush at Z = -0.18 spanning +-0.30 in X and +-0.15 in Y.
+#   - Arched split upper cap with flat oil-cup saddle pad flush at Z = +0.18.
+#   - Genuine hollow cylindrical through-bore (r = 0.164) along shaft axis (Sculta Y / glTF Z),
+#     clearing drive_shaft.glb outer coupling flanges (r = 0.160).
+
+# 1. Main base foot plate (exact +-0.30 X, +-0.15 Y, bottom flush at Z = -0.18)
+foot_plate = box(0.60, 0.30, 0.056) | move(0, 0, -0.152)
+
+# Stepped shoulder ledges above foot ears
+foot_step_l = box(0.11, 0.25, 0.028) | move(-0.235, 0, -0.112)
+foot_step_r = box(0.11, 0.25, 0.028) | move(0.235, 0, -0.112)
+
+# 2. Lower saddle pedestal & arched upper cap body
+lower_saddle = box(0.41, 0.25, 0.14) | move(0, 0, -0.07)
+outer_ring = cyl(r=0.180, h=0.26, segs=32) | rot(90, 0, 0)
+
+# Front & back machined journal seal lip collars (reach exact Y = +-0.15)
+seal_collar_f = cyl(r=0.178, h=0.032, segs=32) | rot(90, 0, 0) | move(0, 0.134, 0)
+seal_collar_b = cyl(r=0.178, h=0.032, segs=32) | rot(90, 0, 0) | move(0, -0.134, 0)
+
+# Flat top oil-cup / lubricator saddle pad flush at Z = +0.18
+top_crown_pad = box(0.13, 0.18, 0.042) | move(0, 0, 0.159)
+# Shallow recessed oil port slot on top crown (never protrudes above +0.18)
+oil_port_cut = cyl(r=0.022, h=0.016, segs=12) | move(0, 0, 0.178)
+
+# 3. Split-cap clamping ears on both sides (with recessed horizontal parting groove at Z = 0)
+ear_l_raw = box(0.092, 0.210, 0.115) | move(-0.196, 0, 0)
+ear_r_raw = box(0.092, 0.210, 0.115) | move(0.196, 0, 0)
+part_groove_l = box(0.044, 0.226, 0.016) | move(-0.232, 0, 0)
+part_groove_r = box(0.044, 0.226, 0.016) | move(0.232, 0, 0)
+ear_l = ear_l_raw | cut(part_groove_l)
+ear_r = ear_r_raw | cut(part_groove_r)
+
+# 4. Vertical stiffening cheek gusset ribs tying foot steps into split ears
+rib_lf = box(0.036, 0.032, 0.10) | move(-0.206, 0.086, -0.075)
+rib_lb = box(0.036, 0.032, 0.10) | move(-0.206, -0.086, -0.075)
+rib_rf = box(0.036, 0.032, 0.10) | move(0.206, 0.086, -0.075)
+rib_rb = box(0.036, 0.032, 0.10) | move(0.206, -0.086, -0.075)
+
+# 5. Exposed hex bolts: 4 foot anchor bolts (clear of ears) + 4 split-cap clamp bolts + 4 face tie-bolts
+fb_lf = cyl(r=0.020, h=0.032, segs=6) | move(-0.268, 0.092, -0.112)
+fb_lb = cyl(r=0.020, h=0.032, segs=6) | move(-0.268, -0.092, -0.112)
+fb_rf = cyl(r=0.020, h=0.032, segs=6) | move(0.268, 0.092, -0.112)
+fb_rb = cyl(r=0.020, h=0.032, segs=6) | move(0.268, -0.092, -0.112)
+
+cb_lf = cyl(r=0.017, h=0.030, segs=6) | move(-0.214, 0.068, 0.066)
+cb_lb = cyl(r=0.017, h=0.030, segs=6) | move(-0.214, -0.068, 0.066)
+cb_rf = cyl(r=0.017, h=0.030, segs=6) | move(0.214, 0.068, 0.066)
+cb_rb = cyl(r=0.017, h=0.030, segs=6) | move(0.214, -0.068, 0.066)
+
+# Side grease-fitting / inspection hex plugs on the outer ring faces (inside +-0.15 Y)
+sb_lf = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.198, 0.108, 0.032)
+sb_lb = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(-0.198, -0.108, 0.032)
+sb_rf = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(0.198, 0.108, 0.032)
+sb_rb = cyl(r=0.013, h=0.024, segs=6) | rot(90, 0, 0) | move(0.198, -0.108, 0.032)
+
+# 6. Combine housing and cut genuine cylindrical shaft through-bore (r = 0.164 clears r = 0.160 flanges)
+housing_raw = foot_plate | add(foot_step_l) | add(foot_step_r) | add(lower_saddle) | add(outer_ring) | add(seal_collar_f) | add(seal_collar_b) | add(top_crown_pad) | add(ear_l) | add(ear_r) | add(rib_lf) | add(rib_lb) | add(rib_rf) | add(rib_rb) | add(fb_lf) | add(fb_lb) | add(fb_rf) | add(fb_rb) | add(cb_lf) | add(cb_lb) | add(cb_rf) | add(cb_rb) | add(sb_lf) | add(sb_lb) | add(sb_rf) | add(sb_rb)
+
+bore = cyl(r=0.164, h=0.40, segs=32) | rot(90, 0, 0)
+
+bearing_block = housing_raw | cut(oil_port_cut) | cut(bore) | mat("bearing_block", color=(0.55, 0.58, 0.61), metallic=0.52, roughness=0.48)

@@ -160,6 +160,7 @@ interface MachineBox {
   readonly max: readonly [number, number, number];
   readonly color: number;
   readonly solid: boolean;
+  readonly model?: LabWorldMesh['model'];
 }
 
 const MACHINE_BOXES: ReadonlyArray<MachineBox> = [
@@ -172,8 +173,8 @@ const MACHINE_BOXES: ReadonlyArray<MachineBox> = [
   { min: [P1_X - 0.55, 1.7, -1.0], max: [P1_X + 0.55, 1.8, 1.0], color: FRAME_COLOR, solid: true },
   // Bearing blocks around the two shaft mounts (solid). A mounted shaft passes
   // through its block, which is exactly what a bearing looks like.
-  { min: [P1_X - 0.3, 1.02, 0.45], max: [P1_X + 0.3, 1.38, 0.75], color: FRAME_COLOR, solid: true },
-  { min: [P1_X - 0.3, 1.02, -0.75], max: [P1_X + 0.3, 1.38, -0.45], color: FRAME_COLOR, solid: true }
+  { min: [P1_X - 0.3, 1.02, 0.45], max: [P1_X + 0.3, 1.38, 0.75], color: FRAME_COLOR, solid: true, model: 'bearing-block' },
+  { min: [P1_X - 0.3, 1.02, -0.75], max: [P1_X + 0.3, 1.38, -0.45], color: FRAME_COLOR, solid: true, model: 'bearing-block' }
 ];
 
 /** A shaft's render box, derived from its definition at its mount anchor. */
@@ -202,12 +203,15 @@ export const P1_WORLD: PlacedWorld = {
     max: { x: box.max[0], y: box.max[1], z: box.max[2] }
   })),
   meshes: [
-    ...MACHINE_BOXES.map((box) => ({
-      kind: 'box' as const,
-      min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
-      color: box.color
-    })),
+    ...MACHINE_BOXES.map((box): LabWorldMesh => {
+      const base: LabWorldMesh = {
+        kind: 'box',
+        min: { x: box.min[0], y: box.min[1], z: box.min[2] },
+        max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+        color: box.color
+      };
+      return box.model === undefined ? base : { ...base, model: box.model };
+    }),
     shaftMesh('anchor/p1-shaft-a', SHAFT_DEF.halfExtents),
     shaftMesh('anchor/p1-shaft-b', DRIVEN_SHAFT_DEF.halfExtents)
   ]
@@ -438,8 +442,8 @@ const P2_BOXES: ReadonlyArray<StructureBox> = [
   // Top cap, high enough to clear every socket volume.
   { min: [P2_X - 0.55, 1.7, -1.6], max: [P2_X + 0.55, 1.8, 1.6], color: P2_FRAME_COLOR, solid: true },
   // Bearing blocks around the two shaft mounts (solid).
-  { min: [P2_X - 0.3, 1.02, 1.05], max: [P2_X + 0.3, 1.38, 1.35], color: P2_FRAME_COLOR, solid: true },
-  { min: [P2_X - 0.3, 1.02, -1.35], max: [P2_X + 0.3, 1.38, -1.05], color: P2_FRAME_COLOR, solid: true }
+  { min: [P2_X - 0.3, 1.02, 1.05], max: [P2_X + 0.3, 1.38, 1.35], color: P2_FRAME_COLOR, solid: true, model: 'bearing-block' },
+  { min: [P2_X - 0.3, 1.02, -1.35], max: [P2_X + 0.3, 1.38, -1.05], color: P2_FRAME_COLOR, solid: true, model: 'bearing-block' }
 ];
 
 export const P2_WORLD: PlacedWorld = {

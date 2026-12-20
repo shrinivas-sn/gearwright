@@ -2031,7 +2031,8 @@ function boot(): void {
     bm1Dynamo: new URL('../assets/models/bm1_dynamo.glb', import.meta.url).href,
     governor: new URL('../assets/models/governor.glb', import.meta.url).href,
     machinePlinth: new URL('../assets/models/machine_plinth.glb', import.meta.url).href,
-    controlPanel: new URL('../assets/models/control_panel.glb', import.meta.url).href
+    controlPanel: new URL('../assets/models/control_panel.glb', import.meta.url).href,
+    bearingBlock: new URL('../assets/models/bearing_block.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

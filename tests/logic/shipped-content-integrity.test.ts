@@ -731,5 +731,16 @@ describe('shipped level — PLAN T4.4', () => {
       expect(panel.max.y).toBeCloseTo(0.95, 5);
       expect(panel.max.z - panel.min.z).toBeCloseTo(0.4, 5);
     }
+
+    // All 4 pillow-block shaft bearing blocks (P1: 2, P2: 2) use model bearing-block around y = 1.20.
+    const bearingBlocks = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'bearing-block');
+    expect(bearingBlocks).toHaveLength(4);
+    for (const block of bearingBlocks) {
+      expect(block.max.x - block.min.x).toBeCloseTo(0.6, 5);
+      expect(block.max.y - block.min.y).toBeCloseTo(0.36, 5);
+      expect(block.max.z - block.min.z).toBeCloseTo(0.3, 5);
+      expect(block.min.y).toBeCloseTo(1.02, 5);
+      expect(block.max.y).toBeCloseTo(1.38, 5);
+    }
   });
 });

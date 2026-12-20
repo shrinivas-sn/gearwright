@@ -976,4 +976,34 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.min(...rightVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.473);
     expect(Math.max(...rightVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.473);
   });
+
+  it('keeps bearing_block.glb centered, X/Z-symmetric, flush on foot/crown, and hollow along the shaft bore', () => {
+    const block = readGlbBounds('bearing_block.glb');
+    const centerX = (block.min[0] + block.max[0]) / 2;
+    const centerY = (block.min[1] + block.max[1]) / 2;
+    const centerZ = (block.min[2] + block.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Exact P1/P2 bearing-block proportions: 0.60 (X width) x 0.36 (Y height) x 0.30 (Z depth along shaft).
+    expect(block.size[0]).toBeCloseTo(0.6, 2);
+    expect(block.size[1]).toBeCloseTo(0.36, 2);
+    expect(block.size[2]).toBeCloseTo(0.3, 2);
+
+    // Flush base foot flange at min.y spanning +-0.30 in X and +-0.15 in Z.
+    const bottomVerts = block.vertices.filter(([, y]) => Math.abs(y - block.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.298);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.298);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.148);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.148);
+
+    // Flush top crown cap at max.y.
+    const topVerts = block.vertices.filter(([, y]) => Math.abs(y - block.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+
+    // Genuine hollow shaft through-bore along Z clearing drive_shaft.glb outer coupling flanges (r = 0.160).
+    const minRadialInXy = Math.min(...block.vertices.map(([x, y]) => Math.hypot(x, y)));
+    expect(minRadialInXy).toBeGreaterThanOrEqual(0.161);
+  });
 });

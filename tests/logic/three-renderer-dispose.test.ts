@@ -2729,6 +2729,90 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(zMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model bearing-block meshes via upgradePropModels({ bearingBlock }) across rebuild and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      bearingBlockGeometry: THREE.BufferGeometry | null;
+      bearingBlockMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds P1 & P2 bearing blocks with fallback unit box and per-branch colours.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'bearing-block',
+        min: { x: -8.3, y: 1.02, z: 0.45 },
+        max: { x: -7.7, y: 1.38, z: 0.75 },
+        color: 0x8b939c
+      },
+      {
+        kind: 'box',
+        model: 'bearing-block',
+        min: { x: 7.7, y: 1.02, z: 1.05 },
+        max: { x: 8.3, y: 1.38, z: 1.35 },
+        color: 0x9a8f7c
+      }
+    ]);
+    expect(internal.bearingBlockMeshes).toHaveLength(2);
+    const p1Block = internal.bearingBlockMeshes[0]!;
+    const p2Block = internal.bearingBlockMeshes[1]!;
+    const fallbackDisposeSpy = vi.spyOn(p1Block.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(p1Block.material, 'dispose');
+    const p2MatDisposeSpy = vi.spyOn(p2Block.material, 'dispose');
+    expect(p1Block.scale.x).toBeCloseTo(0.6, 5);
+    expect(p1Block.scale.y).toBeCloseTo(0.36, 5);
+    expect(p1Block.scale.z).toBeCloseTo(0.3, 5);
+    expect(p1Block.position.y).toBeCloseTo(1.2, 5);
+    expect(p1Block.material.color.getHex()).toBe(0x8b939c);
+    expect(p2Block.material.color.getHex()).toBe(0x9a8f7c);
+
+    // 2. Lazy upgrade swaps both blocks in place.
+    const blockGeom = new THREE.BoxGeometry(1, 1, 1);
+    const blockDisposeSpy = vi.spyOn(blockGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(blockGeom);
+    const loaded = await renderer.upgradePropModels({ bearingBlock: '/bearing_block.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/bearing_block.glb', { unitFit: true });
+    expect(internal.bearingBlockGeometry).toBe(blockGeom);
+    expect(p1Block.geometry).toBe(blockGeom);
+    expect(p2Block.geometry).toBe(blockGeom);
+
+    // 3. Rebuild frees fallback + previous materials while preserving upgraded GLB geometry.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'bearing-block',
+        min: { x: -8.3, y: 1.02, z: -0.75 },
+        max: { x: -7.7, y: 1.38, z: -0.45 },
+        color: 0x8b939c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(blockDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.bearingBlockMeshes).toHaveLength(1);
+    const rebuiltBlock = internal.bearingBlockMeshes[0]!;
+    expect(rebuiltBlock.geometry).toBe(blockGeom);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltBlock.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const blockGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const block2DisposeSpy = vi.spyOn(blockGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(blockGeom2);
+    expect(await renderer.upgradePropModels({ bearingBlock: '/bearing_block_v2.glb' })).toBe(1);
+    expect(rebuiltBlock.geometry).toBe(blockGeom2);
+
+    renderer.dispose();
+    expect(internal.bearingBlockGeometry).toBeNull();
+    expect(internal.bearingBlockMeshes).toHaveLength(0);
+    expect(blockDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(block2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

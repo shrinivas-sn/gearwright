@@ -58,6 +58,7 @@ export interface LabWorldMesh {
     | 'governor'
     | 'machine-plinth'
     | 'control-panel'
+    | 'bearing-block'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'
