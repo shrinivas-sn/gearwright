@@ -803,4 +803,122 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     renderer.dispose();
   });
+
+  it('sanitises non-finite values across setRangeTargets, setFeedbackPulse, setScannerOverlay, resize, setWeaponView, and setShotEffects', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      width: number;
+      height: number;
+      pixelRatio: number;
+      targetVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial }>;
+      pulseMesh: THREE.Mesh;
+      pulseMaterial: THREE.MeshBasicMaterial;
+      scannerVisuals: Map<string, { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial }>;
+      scannerRoute: THREE.Line;
+      weaponGroup: THREE.Group;
+      tracerLine: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+      flashMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+      impactMesh: THREE.InstancedMesh;
+      impactMaterial: THREE.MeshBasicMaterial;
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100);
+
+    // 1. setRangeTargets: NaN hitFlash becomes 0; non-finite baseCenter is skipped.
+    renderer.setRangeTargets([
+      { id: 'target/nan-flash', baseCenter: { x: 1, y: 0, z: 2 }, hitFlash: Number.NaN },
+      { id: 'target/nan-pos', baseCenter: { x: Number.NaN, y: 0, z: 2 }, hitFlash: 0.5 }
+    ]);
+    const nanFlashTarget = internal.targetVisuals.get('target/nan-flash')!;
+    expect(nanFlashTarget.mesh.rotation.x).toBeCloseTo(0, 6);
+    expect(nanFlashTarget.material.emissiveIntensity).toBeCloseTo(0.25, 6);
+    expect(internal.targetVisuals.has('target/nan-pos')).toBe(false);
+
+    // 2. setFeedbackPulse: NaN strength or non-finite point hides the pulse instead of drawing NaN.
+    renderer.setFeedbackPulse({ kind: 'attach', point: { x: 1, y: 2, z: 3 }, strength: Number.NaN });
+    expect(internal.pulseMesh.visible).toBe(false);
+    renderer.setFeedbackPulse({ kind: 'attach', point: { x: Number.POSITIVE_INFINITY, y: 2, z: 3 }, strength: 0.7 });
+    expect(internal.pulseMesh.visible).toBe(false);
+
+    // 3. setScannerOverlay: NaN strength hides highlights and route.
+    renderer.setScannerOverlay({
+      strength: 0.8,
+      targets: [
+        {
+          id: 'scan/a',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 0, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: [
+        { x: 0, y: 1, z: 0 },
+        { x: 1, y: 1, z: 0 }
+      ]
+    });
+    expect(internal.scannerVisuals.get('scan/a')?.mesh.visible).toBe(true);
+    renderer.setScannerOverlay({
+      strength: Number.NaN,
+      targets: [
+        {
+          id: 'scan/a',
+          kind: 'socket',
+          role: 'named',
+          center: { x: 0, y: 1, z: 0 },
+          halfExtents: { x: 0.2, y: 0.2, z: 0.2 }
+        }
+      ],
+      route: [
+        { x: 0, y: 1, z: 0 },
+        { x: 1, y: 1, z: 0 }
+      ]
+    });
+    expect(internal.scannerVisuals.get('scan/a')?.mesh.visible).toBe(false);
+    expect(internal.scannerRoute.visible).toBe(false);
+
+    // 4. resize: non-finite width/height/pixelRatio keep safe positive finite values.
+    renderer.resize(800, 400, 1.25);
+    renderer.resize(Number.NaN, Number.POSITIVE_INFINITY, Number.NaN);
+    expect(internal.width).toBe(800);
+    expect(internal.height).toBe(400);
+    expect(internal.pixelRatio).toBe(1.25);
+    expect(Number.isFinite(internal.camera.aspect)).toBe(true);
+    expect(internal.camera.aspect).toBeCloseTo(2, 6);
+
+    // 5. setWeaponView: NaN adsBlend keeps weapon y flush with muzzle y.
+    renderer.setWeaponView({
+      weaponId: 'weapon/ar',
+      weaponClass: 'assault',
+      muzzle: { x: 1, y: 2, z: 3 },
+      aimDirection: { x: 0, y: 0, z: -1 },
+      adsBlend: Number.NaN,
+      holstered: false
+    });
+    expect(internal.weaponGroup.position.y).toBeCloseTo(2, 6);
+
+    // 6. setShotEffects: NaN tracer strength, flashPoint, and impact strength never poison opacity or draw NaN marks.
+    renderer.setShotEffects({
+      tracers: [
+        { from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 }, strength: Number.NaN },
+        { from: { x: 0, y: 1, z: 0 }, to: { x: 1, y: 1, z: 0 }, strength: 0.5 }
+      ],
+      muzzleFlash: 0.8,
+      flashPoint: { x: Number.NaN, y: 1, z: 0 },
+      impacts: [
+        { point: { x: 1, y: 1, z: 0 }, normal: { x: 0, y: 1, z: 0 }, strength: Number.NaN },
+        { point: { x: 2, y: 1, z: 0 }, normal: { x: 0, y: 1, z: 0 }, strength: 0.4 }
+      ]
+    });
+    expect(Number.isFinite(internal.tracerLine.material.opacity)).toBe(true);
+    expect(internal.tracerLine.material.opacity).toBeCloseTo(0.25 + 0.7 * 0.5, 6);
+    expect(internal.flashMesh.visible).toBe(false);
+    expect(internal.impactMesh.count).toBe(1);
+    expect(Number.isFinite(internal.impactMaterial.opacity)).toBe(true);
+    expect(internal.impactMaterial.opacity).toBeCloseTo(0.25 + 0.6 * 0.4, 6);
+
+    renderer.dispose();
+  });
 });

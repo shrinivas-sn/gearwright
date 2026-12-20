@@ -42,4 +42,18 @@ describe('moving-press visual geometry', () => {
     const warnEnd = computeMovingPressHeadY(shortHeight, 'warning', 1);
     expect(warnEnd - headHalfH).toBeGreaterThanOrEqual(MOVING_PRESS_GEOMETRY.baseHeight);
   });
+
+  it('sanitises non-finite height and intensity values', () => {
+    const warnNan = computeMovingPressHeadY(pressHeight, 'warning', Number.NaN);
+    expect(Number.isFinite(warnNan)).toBe(true);
+    expect(warnNan).toBeCloseTo(computeMovingPressHeadY(pressHeight, 'warning', 0), 5);
+
+    const nanHeight = computeMovingPressHeadY(Number.NaN, 'dormant', 0);
+    expect(Number.isFinite(nanHeight)).toBe(true);
+    expect(nanHeight - headHalfH).toBeGreaterThanOrEqual(MOVING_PRESS_GEOMETRY.baseHeight);
+
+    const infHeight = computeMovingPressHeadY(Number.POSITIVE_INFINITY, 'warning', 0.5);
+    expect(Number.isFinite(infHeight)).toBe(true);
+    expect(infHeight - headHalfH).toBeGreaterThanOrEqual(MOVING_PRESS_GEOMETRY.baseHeight);
+  });
 });

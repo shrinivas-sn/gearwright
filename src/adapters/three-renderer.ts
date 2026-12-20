@@ -170,6 +170,14 @@ export const MOVING_PRESS_GEOMETRY = {
   crownHeightRatio: 0.12
 } as const;
 
+function clamp01Finite(value: number): number {
+  return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0;
+}
+
+function isFinitePoint(point: { readonly x: number; readonly y: number; readonly z: number }): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+}
+
 /**
  * Compute the local Y center of a moving-press ram head so:
  * - `active` seats the bottom of the head flush on the base plate top,
@@ -181,13 +189,13 @@ export function computeMovingPressHeadY(
   phase: 'dormant' | 'warning' | 'active',
   intensity: number
 ): number {
-  const sy = Math.max(0.2, height);
+  const sy = Number.isFinite(height) ? Math.max(0.2, height) : 0.2;
   const headHalfH = (MOVING_PRESS_GEOMETRY.headBaseHeight * MOVING_PRESS_GEOMETRY.headScaleY) / 2;
   const activeY = MOVING_PRESS_GEOMETRY.baseHeight + headHalfH;
   const maxY = Math.max(activeY, sy * (1 - MOVING_PRESS_GEOMETRY.crownHeightRatio / 2) - headHalfH);
   if (phase === 'active') return activeY;
   if (phase === 'dormant') return Math.min(Math.max(sy * 0.82, activeY), maxY);
-  const clampedIntensity = Math.min(Math.max(intensity, 0), 1);
+  const clampedIntensity = clamp01Finite(intensity);
   return Math.min(Math.max(sy * 0.78 - clampedIntensity * 0.25, activeY), maxY);
 }
 /** Pools, not growth: a sustained fight costs what a single shot costs (the plan's budget rule). */
@@ -1093,6 +1101,7 @@ export class ThreeRenderer implements RenderPort {
     if (!this.scene) return;
     const seen = new Set<string>();
     for (const state of states) {
+      if (!isFinitePoint(state.baseCenter)) continue;
       seen.add(state.id);
       let visual = this.targetVisuals.get(state.id);
       if (!visual) {
@@ -1115,7 +1124,7 @@ export class ThreeRenderer implements RenderPort {
         visual.mesh.geometry = this.targetGeometry;
       }
       visual.mesh.position.set(state.baseCenter.x, state.baseCenter.y, state.baseCenter.z);
-      const flash = Math.min(Math.max(state.hitFlash, 0), 1);
+      const flash = clamp01Finite(state.hitFlash);
       visual.mesh.rotation.x = -flash * 0.28;
       visual.material.emissive.setHex(flash > 0.05 ? 0xf2a63c : 0x30120c);
       visual.material.emissiveIntensity = 0.25 + flash * 0.95;
@@ -1127,8 +1136,8 @@ export class ThreeRenderer implements RenderPort {
   }
 
   setFeedbackPulse(state: FeedbackPulseState | null): void {
-    const strength = state ? Math.min(Math.max(state.strength, 0), 1) : 0;
-    if (state === null || strength <= 0) {
+    const strength = state ? clamp01Finite(state.strength) : 0;
+    if (state === null || strength <= 0 || !isFinitePoint(state.point)) {
       this.pulseMesh.visible = false;
       return;
     }
@@ -1153,7 +1162,7 @@ export class ThreeRenderer implements RenderPort {
    */
   setScannerOverlay(state: ScannerOverlayState | null): void {
     if (!this.scene) return;
-    const strength = state ? Math.min(Math.max(state.strength, 0), 1) : 0;
+    const strength = state ? clamp01Finite(state.strength) : 0;
     if (state === null || strength <= 0) {
       for (const visual of this.scannerVisuals.values()) visual.mesh.visible = false;
       this.scannerRoute.visible = false;
@@ -1162,7 +1171,7 @@ export class ThreeRenderer implements RenderPort {
 
     const seen = new Set<string>();
     for (const target of state.targets) {
-      if (!Number.isFinite(target.center.x) || !Number.isFinite(target.center.y) || !Number.isFinite(target.center.z)) {
+      if (!isFinitePoint(target.center)) {
         continue;
       }
       seen.add(target.id);
@@ -1191,7 +1200,7 @@ export class ThreeRenderer implements RenderPort {
     let written = 0;
     for (const point of state.route) {
       if (written >= SCANNER_ROUTE_CAPACITY) break;
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) {
+      if (!isFinitePoint(point)) {
         continue;
       }
       attribute.setXYZ(written, point.x, point.y, point.z);
@@ -1283,9 +1292,13 @@ export class ThreeRenderer implements RenderPort {
   }
 
   resize(width: number, height: number, pixelRatio: number): void {
-    this.width = Math.max(1, Math.floor(width));
-    this.height = Math.max(1, Math.floor(height));
-    this.pixelRatio = this.degraded ? 1 : Math.min(Math.max(0.5, pixelRatio), this.options.maxPixelRatio);
+    if (Number.isFinite(width)) this.width = Math.max(1, Math.floor(width));
+    if (Number.isFinite(height)) this.height = Math.max(1, Math.floor(height));
+    if (this.degraded) {
+      this.pixelRatio = 1;
+    } else if (Number.isFinite(pixelRatio)) {
+      this.pixelRatio = Math.min(Math.max(0.5, pixelRatio), this.options.maxPixelRatio);
+    }
 
     if (this.camera) {
       this.camera.aspect = this.width / this.height;
@@ -1379,7 +1392,7 @@ export class ThreeRenderer implements RenderPort {
       muzzle.z + this.aimScratch.z
     );
     // Aiming brings the weapon up to the sights: a small, readable shift rather than a rig.
-    this.weaponGroup.position.y += 0.05 * Math.min(Math.max(state.adsBlend, 0), 1);
+    this.weaponGroup.position.y += 0.05 * clamp01Finite(state.adsBlend);
     this.weaponGroup.visible = true;
     // The body's two-handed grip, read off the same mount the mesh draws: the rear hand on the
     // stock, the front hand on the barrel, measured back from the muzzle along the shot line.
@@ -1412,24 +1425,21 @@ export class ThreeRenderer implements RenderPort {
     for (const tracer of state.tracers) {
       if (drawn >= TRACER_CAPACITY) break;
       const { from, to } = tracer;
-      if (
-        !Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(from.z) ||
-        !Number.isFinite(to.x) || !Number.isFinite(to.y) || !Number.isFinite(to.z)
-      ) {
+      if (!isFinitePoint(from) || !isFinitePoint(to)) {
         continue;
       }
       attribute.setXYZ(drawn * 2, from.x, from.y, from.z);
       attribute.setXYZ(drawn * 2 + 1, to.x, to.y, to.z);
       drawn += 1;
-      strongest = Math.max(strongest, tracer.strength);
+      strongest = Math.max(strongest, clamp01Finite(tracer.strength));
     }
     if (drawn > 0) attribute.needsUpdate = true;
     this.tracerGeometry.setDrawRange(0, drawn * 2);
     this.tracerLine.visible = drawn > 0;
-    this.tracerLine.material.opacity = 0.25 + 0.7 * Math.min(Math.max(strongest, 0), 1);
+    this.tracerLine.material.opacity = 0.25 + 0.7 * strongest;
 
-    const flash = Math.min(Math.max(state.muzzleFlash, 0), 1);
-    this.flashMesh.visible = flash > 0;
+    const flash = clamp01Finite(state.muzzleFlash);
+    this.flashMesh.visible = flash > 0 && isFinitePoint(state.flashPoint);
     if (this.flashMesh.visible) {
       this.flashMesh.position.set(state.flashPoint.x, state.flashPoint.y, state.flashPoint.z);
       this.flashMesh.scale.setScalar(0.7 + 0.8 * flash);
@@ -1443,13 +1453,8 @@ export class ThreeRenderer implements RenderPort {
     let strongestMark = 0;
     for (const impact of state.impacts) {
       if (marks >= IMPACT_CAPACITY) break;
-      const strength = Math.min(Math.max(impact.strength, 0), 1);
-      if (strength <= 0) continue;
-      if (
-        !Number.isFinite(impact.point.x) ||
-        !Number.isFinite(impact.point.y) ||
-        !Number.isFinite(impact.point.z)
-      ) {
+      const strength = clamp01Finite(impact.strength);
+      if (strength <= 0 || !isFinitePoint(impact.point)) {
         continue;
       }
       this.impactPosition.set(impact.point.x, impact.point.y, impact.point.z);
