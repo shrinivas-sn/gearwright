@@ -682,4 +682,14 @@ describe('shipped level — PLAN T4.4', () => {
       expect(mesh.min.y).toBeCloseTo(0.3, 5);
     }
   });
+
+  it('tags the shipped BM-1 dynamo mesh in Branch A with model bm1-dynamo and exact BM1_DYNAMO_DEF bounds', () => {
+    const dynamoMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'bm1-dynamo');
+    expect(dynamoMeshes).toHaveLength(1);
+    const dynamo = dynamoMeshes[0]!;
+    expect(dynamo.max.x - dynamo.min.x).toBeCloseTo(1.4, 5);
+    expect(dynamo.max.y - dynamo.min.y).toBeCloseTo(1.3, 5);
+    expect(dynamo.max.z - dynamo.min.z).toBeCloseTo(1.0, 5);
+    expect(dynamo.min.y).toBeCloseTo(0.35, 5);
+  });
 });

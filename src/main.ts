@@ -2027,7 +2027,8 @@ function boot(): void {
     pressureOutlet: new URL('../assets/models/pressure_outlet.glb', import.meta.url).href,
     valveManifold: new URL('../assets/models/valve_manifold.glb', import.meta.url).href,
     driveShaft: new URL('../assets/models/drive_shaft.glb', import.meta.url).href,
-    crucibleVessel: new URL('../assets/models/crucible_vessel.glb', import.meta.url).href
+    crucibleVessel: new URL('../assets/models/crucible_vessel.glb', import.meta.url).href,
+    bm1Dynamo: new URL('../assets/models/bm1_dynamo.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

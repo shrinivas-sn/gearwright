@@ -54,6 +54,7 @@ export interface LabWorldMesh {
     | 'valve-manifold'
     | 'drive-shaft'
     | 'crucible-vessel'
+    | 'bm1-dynamo'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

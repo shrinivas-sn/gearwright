@@ -2391,6 +2391,82 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('upgrades model bm1-dynamo meshes via upgradePropModels({ bm1Dynamo }) before and after setLabWorld() and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      bm1DynamoGeometry: THREE.BufferGeometry | null;
+      bm1DynamoMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load setLabWorld() builds fallback unit box for BM-1 dynamo.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'bm1-dynamo',
+        min: { x: -0.7, y: 0.35, z: -18.5 },
+        max: { x: 0.7, y: 1.65, z: -17.5 },
+        color: 0xb08a4a
+      }
+    ]);
+    expect(internal.bm1DynamoMeshes).toHaveLength(1);
+    const dynamoMesh = internal.bm1DynamoMeshes[0]!;
+    const fallbackDisposeSpy = vi.spyOn(dynamoMesh.geometry, 'dispose');
+    const matDisposeSpy = vi.spyOn(dynamoMesh.material, 'dispose');
+
+    expect(dynamoMesh.position.x).toBeCloseTo(0, 5);
+    expect(dynamoMesh.position.y).toBeCloseTo(1.0, 5);
+    expect(dynamoMesh.position.z).toBeCloseTo(-18.0, 5);
+    expect(dynamoMesh.scale.x).toBeCloseTo(1.4, 5);
+    expect(dynamoMesh.scale.y).toBeCloseTo(1.3, 5);
+    expect(dynamoMesh.scale.z).toBeCloseTo(1.0, 5);
+    expect(dynamoMesh.material.color.getHex()).toBe(0xb08a4a);
+
+    // 2. Lazy upgrade swaps existing dynamo in place.
+    const dynamoGeom = new THREE.BoxGeometry(1, 1, 1);
+    const dynamoDisposeSpy = vi.spyOn(dynamoGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(dynamoGeom);
+    const loaded = await renderer.upgradePropModels({ bm1Dynamo: '/bm1_dynamo.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/bm1_dynamo.glb', { unitFit: true });
+    expect(internal.bm1DynamoGeometry).toBe(dynamoGeom);
+    expect(dynamoMesh.geometry).toBe(dynamoGeom);
+
+    // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + material.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'bm1-dynamo',
+        min: { x: -0.7, y: 0.35, z: -18.5 },
+        max: { x: 0.7, y: 1.65, z: -17.5 },
+        color: 0xc29c5c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(dynamoDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.bm1DynamoMeshes).toHaveLength(1);
+    const rebuiltDynamo = internal.bm1DynamoMeshes[0]!;
+    expect(rebuiltDynamo.geometry).toBe(dynamoGeom);
+    expect(rebuiltDynamo.material.color.getHex()).toBe(0xc29c5c);
+    const rebuiltMatDisposeSpy = vi.spyOn(rebuiltDynamo.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const dynamoGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const dynamo2DisposeSpy = vi.spyOn(dynamoGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(dynamoGeom2);
+    expect(await renderer.upgradePropModels({ bm1Dynamo: '/bm1_dynamo_v2.glb' })).toBe(1);
+    expect(rebuiltDynamo.geometry).toBe(dynamoGeom2);
+
+    renderer.dispose();
+    expect(internal.bm1DynamoGeometry).toBeNull();
+    expect(internal.bm1DynamoMeshes).toHaveLength(0);
+    expect(dynamoDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(dynamo2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

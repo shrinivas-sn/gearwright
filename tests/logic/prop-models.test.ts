@@ -834,4 +834,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
     expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
   });
+
+  it('keeps bm1_dynamo.glb centered with exact BM1_DYNAMO_DEF proportions, flush base feet, dual X ports at +-0.70, and centered top turret', () => {
+    const dynamo = readGlbBounds('bm1_dynamo.glb');
+    const centerX = (dynamo.min[0] + dynamo.max[0]) / 2;
+    const centerY = (dynamo.min[1] + dynamo.max[1]) / 2;
+    const centerZ = (dynamo.min[2] + dynamo.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Horizontal industrial steam-driven dynamo matching BM1_DYNAMO_DEF.halfExtents (1.40 x 1.30 x 1.00).
+    expect(dynamo.size[0]).toBeCloseTo(1.4, 2);
+    expect(dynamo.size[1]).toBeCloseTo(1.3, 2);
+    expect(dynamo.size[2]).toBeCloseTo(1.0, 2);
+
+    // Flush bolted mounting rails/feet sit at min.y and span broadly across X and Z (anchored inside the y = 0..0.5 plinth).
+    const bottomVerts = dynamo.vertices.filter(([, y]) => Math.abs(y - dynamo.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(16);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.62);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.62);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.46);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.46);
+
+    // West drive-in bearing flange (-X) and east feed-in steam flange (+X) reach exact +-0.70.
+    const negXVerts = dynamo.vertices.filter(([x, y]) => Math.abs(x - dynamo.min[0]) < 1e-4 && y > -0.35 && y < 0.35);
+    const posXVerts = dynamo.vertices.filter(([x, y]) => Math.abs(x - dynamo.max[0]) < 1e-4 && y > -0.35 && y < 0.35);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+
+    // Top terminal/governor housing reaches exact max.y cleanly at the center.
+    const topVerts = dynamo.vertices.filter(([, y]) => Math.abs(y - dynamo.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(8);
+    const topXs = topVerts.map(([x]) => x);
+    const topZs = topVerts.map(([, , z]) => z);
+    expect((Math.min(...topXs) + Math.max(...topXs)) / 2).toBeCloseTo(0, 3);
+    expect((Math.min(...topZs) + Math.max(...topZs)) / 2).toBeCloseTo(0, 3);
+  });
 });

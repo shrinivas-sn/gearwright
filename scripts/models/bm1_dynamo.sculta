@@ -1,0 +1,90 @@
+# Industrial Steam-Driven Dynamo (Z-up in Sculta -> Y-up in glTF, centered at origin)
+# Matches BM1_DYNAMO_DEF.halfExtents (0.70 x 0.65 x 0.50 -> size 1.40 x 1.30 x 1.00) for 1:1 { unitFit: true }.
+#   - Twin bolted skid rails & cross bed flush at Z = -0.65, spanning +-0.64 (X) and exact +-0.50 (Y).
+#   - West (-X) drive-in coupling flange reaches exact X = -0.70 (bm1-crank rotation intake).
+#   - East (+X) feed-in steam flange reaches exact X = +0.70 (bm1-boiler pressure intake).
+#   - Centered top regulator/terminal turret cap flush at Z = +0.65.
+
+# 1. Stepped cast-iron mounting base, twin skid rails & 8 anchor bolts (bottom flush at Z = -0.65)
+rail_f = box(1.28, 0.22, 0.11) | move(0, -0.39, -0.595)
+rail_b = box(1.28, 0.22, 0.11) | move(0, 0.39, -0.595)
+base_bed = box(1.16, 0.88, 0.08) | move(0, 0, -0.61)
+rail_bolt_fl1 = cyl(r=0.026, h=0.044, segs=6) | move(-0.54, -0.43, -0.525)
+rail_bolt_fl2 = cyl(r=0.026, h=0.044, segs=6) | move(-0.18, -0.43, -0.525)
+rail_bolt_fr1 = cyl(r=0.026, h=0.044, segs=6) | move(0.18, -0.43, -0.525)
+rail_bolt_fr2 = cyl(r=0.026, h=0.044, segs=6) | move(0.54, -0.43, -0.525)
+rail_bolt_bl1 = cyl(r=0.026, h=0.044, segs=6) | move(-0.54, 0.43, -0.525)
+rail_bolt_bl2 = cyl(r=0.026, h=0.044, segs=6) | move(-0.18, 0.43, -0.525)
+rail_bolt_br1 = cyl(r=0.026, h=0.044, segs=6) | move(0.18, 0.43, -0.525)
+rail_bolt_br2 = cyl(r=0.026, h=0.044, segs=6) | move(0.54, 0.43, -0.525)
+
+# Twin saddle cradle pedestals supporting the stator housing & steam chest
+saddle_w = box(0.24, 0.72, 0.36) | move(-0.34, 0, -0.41)
+saddle_e = box(0.26, 0.68, 0.36) | move(0.32, 0, -0.41)
+saddle_web = box(0.46, 0.56, 0.24) | move(-0.01, 0, -0.47)
+
+# 2. Horizontal cylindrical stator housing with radial cooling fins & twin end bells
+stator_drum = cyl(r=0.41, h=0.68, segs=24) | rot(0, 90, 0) | move(-0.10, 0, -0.02)
+fin_1 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(-0.34, 0, -0.02)
+fin_2 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(-0.26, 0, -0.02)
+fin_3 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(-0.18, 0, -0.02)
+fin_4 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(-0.10, 0, -0.02)
+fin_5 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(-0.02, 0, -0.02)
+fin_6 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(0.06, 0, -0.02)
+fin_7 = cyl(r=0.46, h=0.036, segs=24) | rot(0, 90, 0) | move(0.14, 0, -0.02)
+
+# Stator outer tie-ribs & bolted end-bell rings
+tie_ribs = box(0.68, 0.048, 0.048) | radial(4, r=0.435, axis=x) | rot(45, 0, 0) | move(-0.10, 0, -0.02)
+bell_w = cyl(r=0.435, h=0.075, segs=24) | rot(0, 90, 0) | move(-0.445, 0, -0.02)
+bell_w_bolts = cyl(r=0.020, h=0.045, segs=6) | rot(0, 90, 0) | radial(8, r=0.385, axis=x) | move(-0.495, 0, -0.02)
+bell_e = cyl(r=0.435, h=0.075, segs=24) | rot(0, 90, 0) | move(0.245, 0, -0.02)
+bell_e_bolts = cyl(r=0.020, h=0.045, segs=6) | rot(0, 90, 0) | radial(8, r=0.385, axis=x) | move(0.295, 0, -0.02)
+
+# 3. West (-X) rotational drive-in bearing housing & coupling flange (exact X = -0.70)
+west_cone = cone(r0=0.36, r1=0.22, h=0.14, segs=20) | rot(0, -90, 0) | move(-0.545, 0, -0.02)
+west_neck = cyl(r=0.165, h=0.08, segs=20) | rot(0, 90, 0) | move(-0.625, 0, -0.02)
+west_flange = cyl(r=0.235, h=0.055, segs=20) | rot(0, 90, 0) | move(-0.6725, 0, -0.02)
+west_bolts = cyl(r=0.018, h=0.04, segs=6) | rot(0, 90, 0) | radial(6, r=0.19, axis=x) | move(-0.665, 0, -0.02)
+west_bore = cyl(r=0.09, h=0.08, segs=16) | rot(0, 90, 0) | move(-0.69, 0, -0.02)
+
+# 4. East (+X) steam-feed collector manifold & bolted pressure flange (exact X = +0.70)
+east_chest = cyl(r=0.34, h=0.28, segs=24) | rot(0, 90, 0) | move(0.40, 0, -0.02)
+east_band_1 = cyl(r=0.37, h=0.048, segs=24) | rot(0, 90, 0) | move(0.35, 0, -0.02)
+east_band_2 = cyl(r=0.37, h=0.048, segs=24) | rot(0, 90, 0) | move(0.49, 0, -0.02)
+east_rivets = cyl(r=0.017, h=0.044, segs=6) | rot(90, 0, 0) | radial(8, r=0.365, axis=x) | move(0.49, 0, -0.02)
+east_cone = cone(r0=0.31, r1=0.19, h=0.09, segs=20) | rot(0, 90, 0) | move(0.575, 0, -0.02)
+east_neck = cyl(r=0.155, h=0.06, segs=20) | rot(0, 90, 0) | move(0.635, 0, -0.02)
+east_flange = cyl(r=0.23, h=0.05, segs=20) | rot(0, 90, 0) | move(0.675, 0, -0.02)
+east_bolts = cyl(r=0.018, h=0.04, segs=6) | rot(0, 90, 0) | radial(6, r=0.185, axis=x) | move(0.665, 0, -0.02)
+east_bore = cyl(r=0.088, h=0.08, segs=16) | rot(0, 90, 0) | move(0.69, 0, -0.02)
+
+# 5. Front (-Y, player-facing) inspection hatch & rear (+Y) louvered field-coil cover
+front_frame = box(0.46, 0.08, 0.28) | move(-0.10, -0.435, -0.02)
+front_door = box(0.36, 0.045, 0.19) | move(-0.10, -0.470, -0.02)
+front_bar = box(0.42, 0.028, 0.032) | move(-0.10, -0.484, -0.02)
+front_bolt_1 = cyl(r=0.017, h=0.032, segs=6) | rot(90, 0, 0) | move(-0.29, -0.480, 0.08)
+front_bolt_2 = cyl(r=0.017, h=0.032, segs=6) | rot(90, 0, 0) | move(0.09, -0.480, 0.08)
+front_bolt_3 = cyl(r=0.017, h=0.032, segs=6) | rot(90, 0, 0) | move(-0.29, -0.480, -0.12)
+front_bolt_4 = cyl(r=0.017, h=0.032, segs=6) | rot(90, 0, 0) | move(0.09, -0.480, -0.12)
+
+rear_frame = box(0.44, 0.08, 0.28) | move(-0.10, 0.435, -0.02)
+rear_louver_1 = box(0.32, 0.04, 0.028) | move(-0.10, 0.475, 0.06)
+rear_louver_2 = box(0.32, 0.04, 0.028) | move(-0.10, 0.475, -0.02)
+rear_louver_3 = box(0.32, 0.04, 0.028) | move(-0.10, 0.475, -0.10)
+
+# 6. Centered top terminal junction box, twin ceramic bushings & governor turret cap (exact top Z = +0.65)
+top_saddle = box(0.56, 0.44, 0.10) | move(0, 0, 0.41)
+term_box = box(0.48, 0.36, 0.11) | move(0, 0, 0.495)
+term_lid = box(0.54, 0.42, 0.045) | move(0, 0, 0.555)
+lid_bolt_1 = cyl(r=0.018, h=0.032, segs=6) | move(-0.22, -0.16, 0.58)
+lid_bolt_2 = cyl(r=0.018, h=0.032, segs=6) | move(0.22, -0.16, 0.58)
+lid_bolt_3 = cyl(r=0.018, h=0.032, segs=6) | move(-0.22, 0.16, 0.58)
+lid_bolt_4 = cyl(r=0.018, h=0.032, segs=6) | move(0.22, 0.16, 0.58)
+insul_l = cyl(r=0.042, h=0.065, segs=12) | move(-0.16, 0, 0.595)
+insul_r = cyl(r=0.042, h=0.065, segs=12) | move(0.16, 0, 0.595)
+turret_collar = cyl(r=0.11, h=0.045, segs=16) | move(0, 0, 0.59)
+turret_cap = cyl(r=0.088, h=0.05, segs=12) | move(0, 0, 0.625)
+ear_w = box(0.05, 0.09, 0.14) | move(-0.34, 0, 0.42)
+ear_e = box(0.05, 0.09, 0.20) | move(0.35, 0, 0.39)
+
+bm1_dynamo = rail_f | add(rail_b) | add(base_bed) | add(rail_bolt_fl1) | add(rail_bolt_fl2) | add(rail_bolt_fr1) | add(rail_bolt_fr2) | add(rail_bolt_bl1) | add(rail_bolt_bl2) | add(rail_bolt_br1) | add(rail_bolt_br2) | add(saddle_w) | add(saddle_e) | add(saddle_web) | add(stator_drum) | add(fin_1) | add(fin_2) | add(fin_3) | add(fin_4) | add(fin_5) | add(fin_6) | add(fin_7) | add(tie_ribs) | add(bell_w) | add(bell_w_bolts) | add(bell_e) | add(bell_e_bolts) | add(west_cone) | add(west_neck) | add(west_flange) | add(west_bolts) | add(east_chest) | add(east_band_1) | add(east_band_2) | add(east_rivets) | add(east_cone) | add(east_neck) | add(east_flange) | add(east_bolts) | add(front_frame) | add(front_door) | add(front_bar) | add(front_bolt_1) | add(front_bolt_2) | add(front_bolt_3) | add(front_bolt_4) | add(rear_frame) | add(rear_louver_1) | add(rear_louver_2) | add(rear_louver_3) | add(top_saddle) | add(term_box) | add(term_lid) | add(lid_bolt_1) | add(lid_bolt_2) | add(lid_bolt_3) | add(lid_bolt_4) | add(insul_l) | add(insul_r) | add(turret_collar) | add(turret_cap) | add(ear_w) | add(ear_e) | cut(west_bore) | cut(east_bore) | mat("bm1_dynamo", color=(0.69, 0.54, 0.29), metallic=0.58, roughness=0.44)

@@ -662,7 +662,7 @@ export const BM1_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(BM1_BOXES),
     componentMesh(bm1AnchorPose('anchor/bm1-crank'), SHAFT_DEF.halfExtents, BM1_SHAFT_COLOR, 'drive-shaft'),
-    componentMesh(bm1AnchorPose('anchor/bm1-dynamo'), BM1_DYNAMO_DEF.halfExtents, BM1_DYNAMO_COLOR),
+    componentMesh(bm1AnchorPose('anchor/bm1-dynamo'), BM1_DYNAMO_DEF.halfExtents, BM1_DYNAMO_COLOR, 'bm1-dynamo'),
     componentMesh(bm1AnchorPose('anchor/bm1-gauge'), OUTLET_DEF.halfExtents, BM1_GAUGE_COLOR, 'pressure-outlet'),
     componentMesh(bm1AnchorPose('anchor/bm1-boiler'), BOILER_DEF.halfExtents, BM1_BOILER_COLOR, 'boiler-vessel')
     // The staged props are deliberately *absent* here: their appearance is a function
