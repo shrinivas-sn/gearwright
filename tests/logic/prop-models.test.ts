@@ -1177,4 +1177,25 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     );
     expect(innerMouthVerts).toHaveLength(0);
   });
+
+  it('keeps wall_gauge_cluster.glb centered, proportioned 0.78x0.62x0.19, flat-backed at min.z, and detailed with recessed dials/handwheel on +Z', () => {
+    const cluster = readGlbBounds('wall_gauge_cluster.glb');
+    expect((cluster.min[0] + cluster.max[0]) / 2).toBeCloseTo(0, 3);
+    expect((cluster.min[1] + cluster.max[1]) / 2).toBeCloseTo(0, 3);
+    expect((cluster.min[2] + cluster.max[2]) / 2).toBeCloseTo(0, 3);
+    expect(cluster.size[0]).toBeCloseTo(0.78, 2);
+    expect(cluster.size[1]).toBeCloseTo(0.62, 2);
+    expect(cluster.size[2]).toBeCloseTo(0.19, 2);
+
+    // Flat rectangular backplate spans full width & height at min.z with far fewer vertices than
+    // the detailed front half (dials, screws, needles, manifold, handwheel).
+    const backVerts = cluster.vertices.filter(([, , z]) => z <= cluster.min[2] + 0.01);
+    const frontVerts = cluster.vertices.filter(([, , z]) => z > 0);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.388);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.388);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.308);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.308);
+    expect(frontVerts.length).toBeGreaterThan(backVerts.length * 4);
+  });
 });

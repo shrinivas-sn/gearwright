@@ -30,6 +30,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('slot.meshes = []');
     expect(body).toContain('this.pendantLampGeometry = null');
     expect(body).toContain('this.pendantLampMeshes = []');
+    expect(body).toContain('this.wallGaugeClusterGeometry = null');
+    expect(body).toContain('this.wallGaugeClusterMeshes = []');
     expect(body).toContain('this.doorBeaconMaterials.clear()');
     expect(body).toContain('this.surfaceTextures = null');
   });
@@ -50,6 +52,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labBody).toContain('computeFloorGrateBoxes(');
     expect(labBody).toContain('computeCeilingTrussBoxes(');
     expect(labBody).toContain('computeWallPipeBoxes(');
+    expect(labBody).toContain('this.mountWallGaugeClusters(meshes)');
     expect(labBody).toContain('this.updateDoorBeacons(meshes)');
     expect(labBody).toContain('this.updateRegulatorCore(meshes)');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");

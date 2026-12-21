@@ -1,0 +1,52 @@
+# Industrial Twin Pressure-Gauge Wall Manifold Cluster (Z-up in Sculta -> Y-up in glTF)
+# Oriented so the mounting backplate sits at +Y (glTF -Z) and dials/handwheel protrude toward -Y (glTF +Z).
+# Mounted with { unitFit: true } scaled to 0.78 x 0.62 x 0.19 m at eye level along facility perimeter walls.
+
+# 1. Heavy cast-iron wall mounting backplate, inner raised frame rail & 4 corner anchor bolts
+plate_back = box(0.78, 0.036, 0.62) | move(0, 0.077, 0)
+plate_frame = box(0.68, 0.022, 0.52) | move(0, 0.052, 0)
+bolt_tl = cyl(r=0.021, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.345, 0.050, 0.265)
+bolt_tr = cyl(r=0.021, h=0.026, segs=6) | rot(90, 0, 0) | move(0.345, 0.050, 0.265)
+bolt_bl = cyl(r=0.021, h=0.026, segs=6) | rot(90, 0, 0) | move(-0.345, 0.050, -0.265)
+bolt_br = cyl(r=0.021, h=0.026, segs=6) | rot(90, 0, 0) | move(0.345, 0.050, -0.265)
+
+# 2. Horizontal collector manifold header, vertical feed legs, end caps & saddle clamps
+manifold_bar = cyl(r=0.038, h=0.60, segs=20) | rot(0, 90, 0) | move(0, 0.008, -0.145)
+manifold_cap_l = cyl(r=0.054, h=0.028, segs=16) | rot(0, 90, 0) | move(-0.295, 0.008, -0.145)
+manifold_cap_r = cyl(r=0.054, h=0.028, segs=16) | rot(0, 90, 0) | move(0.295, 0.008, -0.145)
+saddle_l = box(0.052, 0.095, 0.095) | move(-0.19, 0.032, -0.145)
+saddle_r = box(0.052, 0.095, 0.095) | move(0.19, 0.032, -0.145)
+leg_l = cyl(r=0.028, h=0.22, segs=16) | move(-0.19, 0.008, -0.04)
+leg_r = cyl(r=0.028, h=0.22, segs=16) | move(0.19, 0.008, -0.04)
+
+# 3. Left & right pressure-gauge dial turrets with recessed cavities, spindles, needles & bezel screws
+stem_l = cyl(r=0.038, h=0.056, segs=16) | rot(90, 0, 0) | move(-0.19, 0.022, 0.095)
+bezel_l = cyl(r=0.146, h=0.072, segs=28) | rot(90, 0, 0) | move(-0.19, -0.018, 0.095)
+cavity_l = cyl(r=0.114, h=0.038, segs=28) | rot(90, 0, 0) | move(-0.19, -0.042, 0.095)
+hub_l = cyl(r=0.024, h=0.030, segs=12) | rot(90, 0, 0) | move(-0.19, -0.030, 0.095)
+needle_l = box(0.016, 0.020, 0.088) | rot(0, -32, 0) | move(-0.212, -0.030, 0.128)
+screws_l = cyl(r=0.010, h=0.018, segs=6) | rot(90, 0, 0) | radial(8, r=0.130, axis=y) | move(-0.19, -0.052, 0.095)
+
+stem_r = cyl(r=0.038, h=0.056, segs=16) | rot(90, 0, 0) | move(0.19, 0.022, 0.095)
+bezel_r = cyl(r=0.146, h=0.072, segs=28) | rot(90, 0, 0) | move(0.19, -0.018, 0.095)
+cavity_r = cyl(r=0.114, h=0.038, segs=28) | rot(90, 0, 0) | move(0.19, -0.042, 0.095)
+hub_r = cyl(r=0.024, h=0.030, segs=12) | rot(90, 0, 0) | move(0.19, -0.030, 0.095)
+needle_r = box(0.016, 0.020, 0.088) | rot(0, 28, 0) | move(0.209, -0.030, 0.129)
+screws_r = cyl(r=0.010, h=0.018, segs=6) | rot(90, 0, 0) | radial(8, r=0.130, axis=y) | move(0.19, -0.052, 0.095)
+
+# 4. Lower center shutoff / bleeder valve boss, stem & 4-spoke handwheel (reaches front Y = -0.095)
+valve_boss = cyl(r=0.056, h=0.082, segs=16) | rot(90, 0, 0) | move(0, 0.010, -0.145)
+valve_nut = cyl(r=0.044, h=0.032, segs=6) | rot(90, 0, 0) | move(0, -0.032, -0.145)
+valve_stem = cyl(r=0.018, h=0.068, segs=12) | rot(90, 0, 0) | move(0, -0.052, -0.145)
+wheel_rim = torus(R=0.072, r=0.012, segs=24, rings=10) | rot(90, 0, 0) | move(0, -0.083, -0.145)
+wheel_spokes_h = box(0.144, 0.018, 0.018) | move(0, -0.083, -0.145)
+wheel_spokes_v = box(0.018, 0.018, 0.144) | move(0, -0.083, -0.145)
+wheel_cap = cyl(r=0.024, h=0.026, segs=12) | rot(90, 0, 0) | move(0, -0.082, -0.145)
+
+# 5. Small central brass/steel identification plaque between the two gauges
+id_plaque = box(0.092, 0.020, 0.054) | move(0, 0.035, 0.215)
+id_rivet_l = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(-0.032, 0.024, 0.215)
+id_rivet_r = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(0.032, 0.024, 0.215)
+
+# Assemble and subtract genuine recessed dial cavities
+wall_gauge_cluster = plate_back | add(plate_frame) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(manifold_bar) | add(manifold_cap_l) | add(manifold_cap_r) | add(saddle_l) | add(saddle_r) | add(leg_l) | add(leg_r) | add(stem_l) | add(bezel_l) | cut(cavity_l) | add(hub_l) | add(needle_l) | add(screws_l) | add(stem_r) | add(bezel_r) | cut(cavity_r) | add(hub_r) | add(needle_r) | add(screws_r) | add(valve_boss) | add(valve_nut) | add(valve_stem) | add(wheel_rim) | add(wheel_spokes_h) | add(wheel_spokes_v) | add(wheel_cap) | add(id_plaque) | add(id_rivet_l) | add(id_rivet_r) | mat("wall_gauge_iron", color=(0.36, 0.40, 0.44), metallic=0.62, roughness=0.44)

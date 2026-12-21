@@ -552,6 +552,88 @@ export function computeWallPilasterBoxes(
   return boxes;
 }
 
+export interface WallGaugeClusterSpec {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly normal: WallPilasterNormal;
+}
+
+/**
+ * Dimensions and material finish for Sculta 3D `wall_gauge_cluster.glb` twin pressure-gauge
+ * manifolds mounted flush on full-height perimeter walls at player eye level across all 4
+ * facility rooms (`castShadow = false`, `receiveShadow = true`).
+ */
+export const WALL_GAUGE_CLUSTER_SPECS = {
+  width: 0.78,
+  height: 0.62,
+  depth: 0.19,
+  defaultY: 2.05,
+  color: 0x5c6670,
+  roughness: 0.44,
+  metalness: 0.62
+} as const;
+
+export const SHIPPED_WALL_GAUGE_CLUSTERS: ReadonlyArray<WallGaugeClusterSpec> = [
+  // Pressure Gallery / Branch A (4).
+  { id: 'gallery-south-w', x: -10.5, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -20, normal: '+z' },
+  { id: 'gallery-south-e', x: 10.5, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -20, normal: '+z' },
+  { id: 'gallery-west-mid', x: -20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -7, normal: '+x' },
+  { id: 'gallery-east-mid', x: 20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -7, normal: '-x' },
+  // Crucible Hall (4).
+  { id: 'hall-west-mid', x: -20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 16.5, normal: '+x' },
+  { id: 'hall-east-mid', x: 20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 16.5, normal: '-x' },
+  { id: 'hall-south-w', x: -12, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 8.5, normal: '+z' },
+  { id: 'hall-north-w', x: -12, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 20, normal: '-z' },
+  // Branch B — Thermal Line (2).
+  { id: 'branch-b-west-mid', x: -8, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '+x' },
+  { id: 'branch-b-east-mid', x: 8, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '-x' },
+  // Branch C — Great Crucible (2).
+  { id: 'branch-c-west-mid', x: 9, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '+x' },
+  { id: 'branch-c-east-mid', x: 24, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 28, normal: '-x' }
+];
+
+/**
+ * Pure helper returning only the wall gauge clusters whose full backplate width is backed
+ * flush by a real full-height 4.0 m room wall inside `meshes`.
+ */
+export function computeWallGaugeClusterPlacements(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS
+): WallGaugeClusterSpec[] {
+  const eps = 1e-4;
+  const fullWalls = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      Math.abs(mesh.min.y) <= eps &&
+      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+  );
+  if (fullWalls.length === 0) return [];
+
+  const halfW = WALL_GAUGE_CLUSTER_SPECS.width / 2;
+  const placements: WallGaugeClusterSpec[] = [];
+  for (const spec of specs) {
+    const backed = fullWalls.some((w) => {
+      if (spec.normal === '+z') {
+        return Math.abs(spec.z - w.max.z) <= eps && spec.x - halfW >= w.min.x - eps && spec.x + halfW <= w.max.x + eps;
+      }
+      if (spec.normal === '-z') {
+        return Math.abs(spec.z - w.min.z) <= eps && spec.x - halfW >= w.min.x - eps && spec.x + halfW <= w.max.x + eps;
+      }
+      if (spec.normal === '+x') {
+        return Math.abs(spec.x - w.max.x) <= eps && spec.z - halfW >= w.min.z - eps && spec.z + halfW <= w.max.z + eps;
+      }
+      return Math.abs(spec.x - w.min.x) <= eps && spec.z - halfW >= w.min.z - eps && spec.z + halfW <= w.max.z + eps;
+    });
+    if (backed) placements.push(spec);
+  }
+  return placements;
+}
+
 export interface CornerRiserSpec {
   readonly id: string;
   readonly x: number;
@@ -1613,6 +1695,7 @@ export interface PropModelUrls {
   readonly frameBackPlate?: string;
   readonly frameTopCap?: string;
   readonly pendantLamp?: string;
+  readonly wallGaugeCluster?: string;
 }
 
 export interface TiledWorldModelConfig {
@@ -2036,6 +2119,10 @@ export class ThreeRenderer implements RenderPort {
   private pressPillarGeometry: THREE.BufferGeometry | null = null;
   private pendantLampGeometry: THREE.BufferGeometry | null = null;
   private pendantLampMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private wallGaugeClusterGeometry: THREE.BufferGeometry | null = null;
+  private wallGaugeClusterFallbackGeometry: THREE.BufferGeometry | null = null;
+  private wallGaugeClusterMaterial: THREE.MeshStandardMaterial | null = null;
+  private wallGaugeClusterMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly doorBeaconMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
@@ -2533,6 +2620,7 @@ export class ThreeRenderer implements RenderPort {
       this.labGroup.add(mesh);
     }
     this.labGroup.visible = this.labGroup.children.length > 0;
+    this.mountWallGaugeClusters(meshes);
     this.updateDoorBeacons(meshes);
     this.updateRegulatorCore(meshes);
   }
@@ -2753,6 +2841,16 @@ export class ThreeRenderer implements RenderPort {
           }
         },
         { baseFitHeight: 0.42 }
+      ),
+      trySwap(
+        urls.wallGaugeCluster,
+        (g) => {
+          this.wallGaugeClusterGeometry = g;
+          for (const mesh of this.wallGaugeClusterMeshes) {
+            mesh.geometry = g;
+          }
+        },
+        { unitFit: true }
       ),
       ...WORLD_MODEL_IDS.map((id) => {
         const spec = WORLD_MODEL_SPECS[id];
@@ -3538,6 +3636,10 @@ export class ThreeRenderer implements RenderPort {
     this.pressPillarGeometry = null;
     this.pendantLampGeometry = null;
     this.pendantLampMeshes = [];
+    this.wallGaugeClusterGeometry = null;
+    this.wallGaugeClusterFallbackGeometry = null;
+    this.wallGaugeClusterMaterial = null;
+    this.wallGaugeClusterMeshes = [];
     this.doorBeaconMaterials.clear();
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
@@ -3685,6 +3787,55 @@ export class ThreeRenderer implements RenderPort {
     scene.environmentIntensity = 0.35;
     room.dispose();
     pmrem.dispose();
+  }
+
+  private mountWallGaugeClusters(meshes: ReadonlyArray<LabWorldMesh>): void {
+    this.wallGaugeClusterMeshes = [];
+    const placements = computeWallGaugeClusterPlacements(meshes);
+    if (placements.length === 0) return;
+
+    if (this.wallGaugeClusterFallbackGeometry === null) {
+      this.wallGaugeClusterFallbackGeometry = new THREE.BoxGeometry(1, 1, 1);
+      this.disposables.push(this.wallGaugeClusterFallbackGeometry);
+    }
+    if (this.wallGaugeClusterMaterial === null) {
+      this.wallGaugeClusterMaterial = new THREE.MeshStandardMaterial({
+        color: WALL_GAUGE_CLUSTER_SPECS.color,
+        roughness: WALL_GAUGE_CLUSTER_SPECS.roughness,
+        metalness: WALL_GAUGE_CLUSTER_SPECS.metalness
+      });
+      this.disposables.push(this.wallGaugeClusterMaterial);
+    }
+
+    const geometry = this.wallGaugeClusterGeometry ?? this.wallGaugeClusterFallbackGeometry;
+    const material = this.wallGaugeClusterMaterial;
+    const { width, height, depth } = WALL_GAUGE_CLUSTER_SPECS;
+
+    for (const spec of placements) {
+      const group = new THREE.Group();
+      group.name = `wall-gauge-${spec.id}-group`;
+      group.position.set(spec.x, spec.y, spec.z);
+      group.rotation.y =
+        spec.normal === '+z'
+          ? 0
+          : spec.normal === '-z'
+            ? Math.PI
+            : spec.normal === '+x'
+              ? Math.PI / 2
+              : -Math.PI / 2;
+
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `wall-gauge-${spec.id}`;
+      mesh.scale.set(width, height, depth);
+      mesh.position.set(0, 0, depth / 2);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      this.labGroup.add(group);
+      this.wallGaugeClusterMeshes.push(mesh);
+    }
+    this.labGroup.visible = true;
   }
 
   private mountPracticalLampFixtures(): void {

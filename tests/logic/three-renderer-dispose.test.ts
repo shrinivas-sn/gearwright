@@ -37,9 +37,12 @@ import {
   SHIPPED_FLOOR_GRATES,
   SHIPPED_PERIMETER_PIPE_RUNS,
   SHIPPED_PRACTICAL_LIGHTS,
+  SHIPPED_WALL_GAUGE_CLUSTERS,
   SHIPPED_WALL_PILASTERS,
   SHIPPED_ZONE_SIGNAGE,
   ThreeRenderer,
+  computeWallGaugeClusterPlacements,
+  WALL_GAUGE_CLUSTER_SPECS,
   WALL_PILASTER_SPECS,
   WALL_PIPE_SPECS,
   WALL_TRIM_SPECS
@@ -3429,8 +3432,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
     // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged floor grate/hatch meshes (recess, steel).
-    expect(internal.labGroup.children.length).toBe(9);
+    // + 2 merged floor grate/hatch meshes (recess, steel) + 2 wall gauge clusters backed by the south wall.
+    expect(internal.labGroup.children.length).toBe(11);
+    expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-w-group')).toBeInstanceOf(THREE.Group);
+    expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-e-group')).toBeInstanceOf(THREE.Group);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
@@ -5280,5 +5285,178 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rMat).toHaveBeenCalledTimes(1);
     expect(sGeom).toHaveBeenCalledTimes(1);
     expect(sMat).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts 12 wall-backed non-shadow-casting wall_gauge_cluster meshes clearing all walls/trim/pilasters/pipes/signboards/beacons/lamps/colliders, upgrades via GLB, and disposes once', async () => {
+    const eps = 1e-4;
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false),
+      ...BRANCH_A_WORLD.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes
+    ];
+
+    expect(SHIPPED_WALL_GAUGE_CLUSTERS).toHaveLength(12);
+    expect(computeWallGaugeClusterPlacements([])).toEqual([]);
+    expect(
+      computeWallGaugeClusterPlacements([
+        { kind: 'box', min: { x: 100, y: 0, z: 100 }, max: { x: 105, y: 4, z: 101 }, color: 0x555555 }
+      ])
+    ).toEqual([]);
+    // Branch B owns the shared x = 8..9 divider wall, so its +X face also backs branch-c-west-mid.
+    expect(computeWallGaugeClusterPlacements(BRANCH_B_WORLD.meshes).map((c) => c.id).sort()).toEqual([
+      'branch-b-east-mid',
+      'branch-b-west-mid',
+      'branch-c-west-mid'
+    ]);
+
+    const placements = computeWallGaugeClusterPlacements(worldMeshes);
+    expect(placements).toHaveLength(SHIPPED_WALL_GAUGE_CLUSTERS.length);
+
+    const w = WALL_GAUGE_CLUSTER_SPECS.width;
+    const h = WALL_GAUGE_CLUSTER_SPECS.height;
+    const d = WALL_GAUGE_CLUSTER_SPECS.depth;
+    const halfW = w / 2;
+    const halfH = h / 2;
+
+    const toWorldBox = (spec: (typeof SHIPPED_WALL_GAUGE_CLUSTERS)[number]) => {
+      const minY = spec.y - halfH;
+      const maxY = spec.y + halfH;
+      if (spec.normal === '+z') {
+        return { min: { x: spec.x - halfW, y: minY, z: spec.z }, max: { x: spec.x + halfW, y: maxY, z: spec.z + d } };
+      }
+      if (spec.normal === '-z') {
+        return { min: { x: spec.x - halfW, y: minY, z: spec.z - d }, max: { x: spec.x + halfW, y: maxY, z: spec.z } };
+      }
+      if (spec.normal === '+x') {
+        return { min: { x: spec.x, y: minY, z: spec.z - halfW }, max: { x: spec.x + d, y: maxY, z: spec.z + halfW } };
+      }
+      return { min: { x: spec.x - d, y: minY, z: spec.z - halfW }, max: { x: spec.x, y: maxY, z: spec.z + halfW } };
+    };
+
+    const overlaps3D = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ) =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    const obstacles: Array<{
+      label: string;
+      min: { x: number; y: number; z: number };
+      max: { x: number; y: number; z: number };
+    }> = [];
+    for (const b of computeWallPilasterBoxes(worldMeshes)) obstacles.push({ label: 'pilaster', min: b.min, max: b.max });
+    for (const b of computeWallPipeBoxes(worldMeshes)) obstacles.push({ label: 'wall-pipe', min: b.min, max: b.max });
+    for (const m of worldMeshes) {
+      if (!Number.isFinite(m.min.x)) continue;
+      obstacles.push({ label: `world:${m.model ?? m.kind}`, min: m.min, max: m.max });
+    }
+    for (const c of [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ]) {
+      obstacles.push({ label: 'collider', min: c.min, max: c.max });
+    }
+    for (const dSign of SHIPPED_DOOR_SIGNAGE) {
+      const alongX = Math.abs(Math.sin(dSign.rotationY)) < 0.5;
+      const sx = alongX ? dSign.width / 2 : 0.09;
+      const sz = alongX ? 0.09 : dSign.width / 2;
+      obstacles.push({
+        label: `door-sign:${dSign.doorId}`,
+        min: { x: dSign.position.x - sx, y: dSign.position.y - dSign.height / 2, z: dSign.position.z - sz },
+        max: { x: dSign.position.x + sx, y: dSign.position.y + dSign.height / 2, z: dSign.position.z + sz }
+      });
+    }
+    for (const zSign of SHIPPED_ZONE_SIGNAGE) {
+      const alongX = Math.abs(Math.sin(zSign.rotationY)) < 0.5;
+      const sx = alongX ? zSign.width / 2 : 0.09;
+      const sz = alongX ? 0.09 : zSign.width / 2;
+      obstacles.push({
+        label: `zone-sign:${zSign.id}`,
+        min: { x: zSign.position.x - sx, y: zSign.position.y - zSign.height / 2, z: zSign.position.z - sz },
+        max: { x: zSign.position.x + sx, y: zSign.position.y + zSign.height / 2, z: zSign.position.z + sz }
+      });
+    }
+
+    const clusterBoxes = placements.map((spec) => ({ id: spec.id, box: toWorldBox(spec), spec }));
+    for (const { id, box, spec } of clusterBoxes) {
+      // Strictly above baseboards and strictly below overhead pipes.
+      expect(box.min.y, `${id} above baseboard`).toBeGreaterThan(WALL_TRIM_SPECS.baseboardHeightEW);
+      expect(box.max.y, `${id} below pipes`).toBeLessThan(WALL_PIPE_SPECS.mainPipeBottomY);
+      expect(Math.abs(spec.z) + Math.abs(spec.x)).toBeGreaterThan(0);
+      for (const obs of obstacles) {
+        expect(overlaps3D(box, obs), `${id} clears ${obs.label}`).toBe(false);
+      }
+    }
+    for (let i = 0; i < clusterBoxes.length; i += 1) {
+      for (let j = i + 1; j < clusterBoxes.length; j += 1) {
+        expect(
+          overlaps3D(clusterBoxes[i]!.box, clusterBoxes[j]!.box),
+          `${clusterBoxes[i]!.id} vs ${clusterBoxes[j]!.id}`
+        ).toBe(false);
+      }
+    }
+
+    // Verify live mounting, rotation, non-shadow-casting flags, GLB swap, rebuild reuse, and double-dispose.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      wallGaugeClusterGeometry: THREE.BufferGeometry | null;
+      wallGaugeClusterMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.wallGaugeClusterMeshes).toHaveLength(0);
+
+    renderer.setLabWorld(worldMeshes);
+    expect(internal.wallGaugeClusterMeshes).toHaveLength(12);
+    for (const mesh of internal.wallGaugeClusterMeshes) {
+      expect(mesh.castShadow).toBe(false);
+      expect(mesh.receiveShadow).toBe(true);
+      expect(mesh.scale.x).toBeCloseTo(w, 5);
+      expect(mesh.scale.y).toBeCloseTo(h, 5);
+      expect(mesh.scale.z).toBeCloseTo(d, 5);
+      expect(mesh.position.z).toBeCloseTo(d / 2, 5);
+    }
+    const firstSharedGeom = internal.wallGaugeClusterMeshes[0]!.geometry;
+    const firstSharedMat = internal.wallGaugeClusterMeshes[0]!.material;
+    const geomDispose = vi.spyOn(firstSharedGeom, 'dispose');
+    const matDispose = vi.spyOn(firstSharedMat, 'dispose');
+
+    // Rebuild reuses shared fallback geometry & material without disposing them mid-session.
+    renderer.setLabWorld(worldMeshes);
+    expect(internal.wallGaugeClusterMeshes).toHaveLength(12);
+    expect(geomDispose).toHaveBeenCalledTimes(0);
+    expect(matDispose).toHaveBeenCalledTimes(0);
+
+    const glbGeom = new THREE.BoxGeometry(1, 1, 1);
+    const glbDispose = vi.spyOn(glbGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(glbGeom);
+    const loaded = await renderer.upgradePropModels({ wallGaugeCluster: '/wall_gauge_cluster.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/wall_gauge_cluster.glb', { unitFit: true });
+    expect(internal.wallGaugeClusterGeometry).toBe(glbGeom);
+    for (const mesh of internal.wallGaugeClusterMeshes) {
+      expect(mesh.geometry).toBe(glbGeom);
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    expect(internal.wallGaugeClusterGeometry).toBeNull();
+    expect(internal.wallGaugeClusterMeshes).toEqual([]);
+    expect(geomDispose).toHaveBeenCalledTimes(1);
+    expect(matDispose).toHaveBeenCalledTimes(1);
+    expect(glbDispose).toHaveBeenCalledTimes(1);
   });
 });
