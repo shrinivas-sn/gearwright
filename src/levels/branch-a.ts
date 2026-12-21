@@ -170,7 +170,7 @@ const MACHINE_BOXES: ReadonlyArray<MachineBox> = [
   // a correctly seated gear can never be reported as embedded.
   { min: [P1_X - 0.55, 0.7, -1.0], max: [P1_X - 0.45, 1.7, 1.0], color: FRAME_COLOR, solid: true, model: 'frame-back-plate' },
   // Top cap: closes the frame visually, high enough to clear every socket volume.
-  { min: [P1_X - 0.55, 1.7, -1.0], max: [P1_X + 0.55, 1.8, 1.0], color: FRAME_COLOR, solid: true },
+  { min: [P1_X - 0.55, 1.7, -1.0], max: [P1_X + 0.55, 1.8, 1.0], color: FRAME_COLOR, solid: true, model: 'frame-top-cap' },
   // Bearing blocks around the two shaft mounts (solid). A mounted shaft passes
   // through its block, which is exactly what a bearing looks like.
   { min: [P1_X - 0.3, 1.02, 0.45], max: [P1_X + 0.3, 1.38, 0.75], color: FRAME_COLOR, solid: true, model: 'bearing-block' },
@@ -440,7 +440,7 @@ const P2_BOXES: ReadonlyArray<StructureBox> = [
   // Back plate (solid), clear of the gear's seated box (x 7.7–8.3) on the far side.
   { min: [P2_X - 0.55, 0.7, -1.6], max: [P2_X - 0.45, 1.7, 1.6], color: P2_FRAME_COLOR, solid: true, model: 'frame-back-plate' },
   // Top cap, high enough to clear every socket volume.
-  { min: [P2_X - 0.55, 1.7, -1.6], max: [P2_X + 0.55, 1.8, 1.6], color: P2_FRAME_COLOR, solid: true },
+  { min: [P2_X - 0.55, 1.7, -1.6], max: [P2_X + 0.55, 1.8, 1.6], color: P2_FRAME_COLOR, solid: true, model: 'frame-top-cap' },
   // Bearing blocks around the two shaft mounts (solid).
   { min: [P2_X - 0.3, 1.02, 1.05], max: [P2_X + 0.3, 1.38, 1.35], color: P2_FRAME_COLOR, solid: true, model: 'bearing-block' },
   { min: [P2_X - 0.3, 1.02, -1.35], max: [P2_X + 0.3, 1.38, -1.05], color: P2_FRAME_COLOR, solid: true, model: 'bearing-block' }

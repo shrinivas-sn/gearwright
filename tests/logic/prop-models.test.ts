@@ -1114,4 +1114,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(negXVerts.length).toBeGreaterThanOrEqual(8);
     expect(posXVerts.length).toBeGreaterThanOrEqual(8);
   });
+
+  it('keeps frame_top_cap.glb centered, X/Z-symmetric, flush on cornice/base rims and end-coupling bulkheads for seamless bay tiling', () => {
+    const cap = readGlbBounds('frame_top_cap.glb');
+    const centerX = (cap.min[0] + cap.max[0]) / 2;
+    const centerY = (cap.min[1] + cap.max[1]) / 2;
+    const centerZ = (cap.min[2] + cap.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Modular bay proportions: 1.00 (X bay length) x 0.10 (Y height) x 1.10 (Z depth).
+    expect(cap.size[0]).toBeCloseTo(1.0, 2);
+    expect(cap.size[1]).toBeCloseTo(0.1, 2);
+    expect(cap.size[2]).toBeCloseTo(1.1, 2);
+
+    // Flush bottom mounting flange at min.y spanning +-0.50 in X and +-0.55 in Z.
+    const bottomVerts = cap.vertices.filter(([, y]) => Math.abs(y - cap.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.548);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.548);
+
+    // Flush top canopy roof deck at max.y spanning +-0.50 in X and +-0.55 in Z.
+    const topVerts = cap.vertices.filter(([, y]) => Math.abs(y - cap.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.548);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.548);
+
+    // Flush end-coupling bulkheads at X = +-0.50 for seamless multi-bay tiling.
+    const negXVerts = cap.vertices.filter(([x]) => Math.abs(x - cap.min[0]) < 1e-4);
+    const posXVerts = cap.vertices.filter(([x]) => Math.abs(x - cap.max[0]) < 1e-4);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+  });
 });

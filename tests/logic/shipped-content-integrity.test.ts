@@ -807,4 +807,21 @@ describe('shipped level — PLAN T4.4', () => {
     expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
     expect(sorted[1]!.color).toBe(0x9a8f7c);
   });
+
+  it('tags both P1 and P2 frame top caps with model frame-top-cap and exact 1.10 x 0.10 bounds', () => {
+    const caps = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'frame-top-cap');
+    expect(caps).toHaveLength(2);
+    const sorted = [...caps].sort((a, b) => a.min.x - b.min.x);
+    expect(sorted[0]!.max.x - sorted[0]!.min.x).toBeCloseTo(1.1, 5);
+    expect(sorted[0]!.min.y).toBeCloseTo(1.7, 5);
+    expect(sorted[0]!.max.y).toBeCloseTo(1.8, 5);
+    expect(sorted[0]!.max.z - sorted[0]!.min.z).toBeCloseTo(2.0, 5);
+    expect(sorted[0]!.color).toBe(0x8b939c);
+
+    expect(sorted[1]!.max.x - sorted[1]!.min.x).toBeCloseTo(1.1, 5);
+    expect(sorted[1]!.min.y).toBeCloseTo(1.7, 5);
+    expect(sorted[1]!.max.y).toBeCloseTo(1.8, 5);
+    expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
+    expect(sorted[1]!.color).toBe(0x9a8f7c);
+  });
 });

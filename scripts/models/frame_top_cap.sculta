@@ -1,0 +1,93 @@
+# Industrial Modular Machine Frame Top Cap / Crown Canopy Bay
+# (Z-up in Sculta -> Y-up in glTF, Sculta Y -> glTF -Z, centered at origin)
+# Tiled end-to-end along P1 (2.00 m -> 2 bays) and P2 (3.20 m -> 3 bays) in Branch A.
+# Strictly X/Y symmetric so both the back-plate edge and overhanging front canopy show full relief.
+# Exact outer bounding box: [-0.50, -0.55, -0.05] .. [0.50, 0.55, 0.05] (size = [1.00, 1.10, 0.10]):
+#   - Bottom mounting flange & waffle ribs flush at Z = -0.05 (world y = 1.70, on frame_back_plate.glb).
+#   - Top canopy roof deck flush at Z = +0.05 (world y = 1.80), zero protrusions above +0.05.
+#   - End-coupling seam bulkheads flush at X = +-0.50 for seamless multi-bay tiling.
+
+# 1. Outer cornice & base flange rims defining the exact [-0.50, -0.55, -0.05]..[0.50, 0.55, 0.05] envelope
+top_rim = box(1.00, 1.10, 0.026) | move(0, 0, 0.037)
+bot_rim = box(1.00, 1.10, 0.022) | move(0, 0, -0.039)
+
+# 2. Recessed waist core web (Y = +-0.495 creating crisp fascia shadow channels along +-0.55)
+core_web = box(0.94, 0.99, 0.054) | move(0, 0, -0.002)
+
+# 3. Flush end-coupling seam bulkheads at X = +-0.50 for seamless multi-bay tiling
+end_l = box(0.036, 1.10, 0.10) | move(-0.482, 0, 0)
+end_r = box(0.036, 1.10, 0.10) | move(0.482, 0, 0)
+
+# 4. Side fascia vertical stiffener pilasters / corbel ribs (strictly inside +-0.55 Y)
+pil_fc = box(0.074, 0.10, 0.064) | move(0, 0.495, -0.002)
+pil_bc = box(0.074, 0.10, 0.064) | move(0, -0.495, -0.002)
+pil_fl = box(0.048, 0.092, 0.064) | move(-0.245, 0.492, -0.002)
+pil_fr = box(0.048, 0.092, 0.064) | move(0.245, 0.492, -0.002)
+pil_bl = box(0.048, 0.092, 0.064) | move(-0.245, -0.492, -0.002)
+pil_br = box(0.048, 0.092, 0.064) | move(0.245, -0.492, -0.002)
+
+# Side fascia horizontal waist bead rail (proud of core_web +-0.495, recessed inside +-0.55)
+bead_f = box(0.94, 0.032, 0.018) | move(0, 0.504, -0.002)
+bead_b = box(0.94, 0.032, 0.018) | move(0, -0.504, -0.002)
+
+# 5. Exposed hex tie-bolts seated on the fascia waist web (Y = +-0.530, strictly inside +-0.55)
+bf_1 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(-0.365, 0.514, -0.002)
+bf_2 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(-0.125, 0.514, -0.002)
+bf_3 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(0.125, 0.514, -0.002)
+bf_4 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(0.365, 0.514, -0.002)
+
+bb_1 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(-0.365, -0.514, -0.002)
+bb_2 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(-0.125, -0.514, -0.002)
+bb_3 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(0.125, -0.514, -0.002)
+bb_4 = cyl(r=0.013, h=0.042, segs=6) | rot(90, 0, 0) | move(0.365, -0.514, -0.002)
+
+# Assemble raw shell before cutting continuous top grooves, top inspection coffers, and underside waffle pockets
+shell_raw = top_rim | add(bot_rim) | add(core_web) | add(end_l) | add(end_r) | add(pil_fc) | add(pil_bc) | add(pil_fl) | add(pil_fr) | add(pil_bl) | add(pil_br) | add(bead_f) | add(bead_b) | add(bf_1) | add(bf_2) | add(bf_3) | add(bf_4) | add(bb_1) | add(bb_2) | add(bb_3) | add(bb_4)
+
+# 6. Top canopy deck grooves (run continuously edge-to-edge along X across tiled bays)
+top_groove_f = box(1.08, 0.044, 0.022) | move(0, 0.405, 0.049)
+top_groove_b = box(1.08, 0.044, 0.022) | move(0, -0.405, 0.049)
+
+# Top recessed coffer pockets flanking central transverse bar
+top_cof_l = box(0.34, 0.62, 0.024) | move(-0.23, 0, 0.049)
+top_cof_r = box(0.34, 0.62, 0.024) | move(0.23, 0, 0.049)
+
+# 7. Underside cast-iron waffle coffer pockets (visible from player eye height looking up at y = 1.70)
+bot_cof_fl = box(0.34, 0.28, 0.022) | move(-0.23, 0.21, -0.049)
+bot_cof_fr = box(0.34, 0.28, 0.022) | move(0.23, 0.21, -0.049)
+bot_cof_bl = box(0.34, 0.28, 0.022) | move(-0.23, -0.21, -0.049)
+bot_cof_br = box(0.34, 0.28, 0.022) | move(0.23, -0.21, -0.049)
+
+# Cut end-coupling recessed pockets so adjacent seams stay cleanly bounded inside +-0.50
+end_cut_l = box(0.026, 0.72, 0.052) | move(-0.50, 0, -0.002)
+end_cut_r = box(0.026, 0.72, 0.052) | move(0.50, 0, -0.002)
+
+shell_cut = shell_raw | cut(top_groove_f) | cut(top_groove_b) | cut(top_cof_l) | cut(top_cof_r) | cut(bot_cof_fl) | cut(bot_cof_fr) | cut(bot_cof_bl) | cut(bot_cof_br) | cut(end_cut_l) | cut(end_cut_r)
+
+# 8. Recessed bolted inspection cover plates inside top coffers (top face at Z = +0.044, bolts at +0.048 <= +0.05)
+hatch_l = box(0.27, 0.52, 0.014) | move(-0.23, 0, 0.037)
+hatch_r = box(0.27, 0.52, 0.014) | move(0.23, 0, 0.037)
+
+hb_l1 = cyl(r=0.013, h=0.016, segs=6) | move(-0.33, 0.22, 0.040)
+hb_l2 = cyl(r=0.013, h=0.016, segs=6) | move(-0.13, 0.22, 0.040)
+hb_l3 = cyl(r=0.013, h=0.016, segs=6) | move(-0.33, -0.22, 0.040)
+hb_l4 = cyl(r=0.013, h=0.016, segs=6) | move(-0.13, -0.22, 0.040)
+
+hb_r1 = cyl(r=0.013, h=0.016, segs=6) | move(0.13, 0.22, 0.040)
+hb_r2 = cyl(r=0.013, h=0.016, segs=6) | move(0.33, 0.22, 0.040)
+hb_r3 = cyl(r=0.013, h=0.016, segs=6) | move(0.13, -0.22, 0.040)
+hb_r4 = cyl(r=0.013, h=0.016, segs=6) | move(0.33, -0.22, 0.040)
+
+# Recessed end tie-bolts strictly inside +-0.50 X
+eb_l1 = cyl(r=0.013, h=0.016, segs=6) | rot(0, 90, 0) | move(-0.487, 0.24, -0.002)
+eb_l2 = cyl(r=0.013, h=0.016, segs=6) | rot(0, 90, 0) | move(-0.487, -0.24, -0.002)
+eb_r1 = cyl(r=0.013, h=0.016, segs=6) | rot(0, 90, 0) | move(0.487, 0.24, -0.002)
+eb_r2 = cyl(r=0.013, h=0.016, segs=6) | rot(0, 90, 0) | move(0.487, -0.24, -0.002)
+
+# Subtle underside coffer hex tie-bosses (bottom at Z = -0.046 >= -0.05)
+ub_fl = cyl(r=0.016, h=0.016, segs=6) | move(-0.23, 0.21, -0.038)
+ub_fr = cyl(r=0.016, h=0.016, segs=6) | move(0.23, 0.21, -0.038)
+ub_bl = cyl(r=0.016, h=0.016, segs=6) | move(-0.23, -0.21, -0.038)
+ub_br = cyl(r=0.016, h=0.016, segs=6) | move(0.23, -0.21, -0.038)
+
+frame_top_cap = shell_cut | add(hatch_l) | add(hatch_r) | add(hb_l1) | add(hb_l2) | add(hb_l3) | add(hb_l4) | add(hb_r1) | add(hb_r2) | add(hb_r3) | add(hb_r4) | add(eb_l1) | add(eb_l2) | add(eb_r1) | add(eb_r2) | add(ub_fl) | add(ub_fr) | add(ub_bl) | add(ub_br) | mat("frame_top_cap", color=(0.55, 0.58, 0.61), metallic=0.45, roughness=0.56)

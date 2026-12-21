@@ -62,6 +62,7 @@ export interface LabWorldMesh {
     | 'staged-prop'
     | 'frame-rail'
     | 'frame-back-plate'
+    | 'frame-top-cap'
     | 'clue-plate'
     | 'door-slab'
     | 'door-post'

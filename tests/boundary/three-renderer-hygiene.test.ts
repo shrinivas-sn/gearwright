@@ -64,6 +64,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.frameRailMeshes = []');
     expect(body).toContain('this.frameBackPlateGeometry = null');
     expect(body).toContain('this.frameBackPlateMeshes = []');
+    expect(body).toContain('this.frameTopCapGeometry = null');
+    expect(body).toContain('this.frameTopCapMeshes = []');
   });
 
   it('uses computeKeyLightShadowConfig inside buildLights()', () => {
