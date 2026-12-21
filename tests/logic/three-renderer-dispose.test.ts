@@ -16,6 +16,7 @@ import {
   CEILING_TRUSS_SPECS,
   computeCeilingTrussBoxes,
   computeFloorConduitGeometry,
+  computeFloorGrateBoxes,
   computeRoomWallTrim,
   computeWallPilasterBoxes,
   computeWallPipeBoxes,
@@ -23,6 +24,7 @@ import {
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
   FLOOR_CONDUIT_SPECS,
+  FLOOR_GRATE_SPECS,
   REGULATOR_CORE_STAGE_STATES,
   resolveDoorBeaconStates,
   resolveFloorConduitStates,
@@ -32,6 +34,7 @@ import {
   SHIPPED_CORNER_RISERS,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_FLOOR_CONDUITS,
+  SHIPPED_FLOOR_GRATES,
   SHIPPED_PERIMETER_PIPE_RUNS,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_PILASTERS,
@@ -44,9 +47,9 @@ import {
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
 import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
 import { SHIPPED_RANGE_TARGETS } from '../../src/data/targets.ts';
-import { BRANCH_A_WORLD, bm1PropMeshes } from '../../src/levels/branch-a.ts';
-import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
-import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
+import { BRANCH_A_CARRYABLES, BRANCH_A_WORLD, bm1PropMeshes } from '../../src/levels/branch-a.ts';
+import { BRANCH_B_CARRYABLES, BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
+import { BRANCH_C_CARRYABLES, BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
 import { GAME_ROOM } from '../../src/levels/game-room.ts';
 import { HUB_DOORS, hubColliders, hubMeshes } from '../../src/levels/hub.ts';
 import type { PlayerBody } from '../../src/adapters/character-rig.ts';
@@ -3425,12 +3428,15 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
-    // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes).
-    expect(internal.labGroup.children.length).toBe(7);
+    // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes)
+    // + 2 merged floor grate/hatch meshes (recess, steel).
+    expect(internal.labGroup.children.length).toBe(9);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pipes')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('floor-grate-recess')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('floor-grate-steel')).toBeInstanceOf(THREE.Mesh);
 
     const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
     const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
@@ -3726,12 +3732,15 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-    // Floor + wall + 4 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters, pipes).
-    expect(meshes).toHaveLength(6);
+    // Floor + wall + 4 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters, pipes)
+    // + 2 merged non-shadow-casting floor grate/hatch meshes (recess, steel).
+    expect(meshes).toHaveLength(8);
     const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
     const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
     const pilasters = meshes.find((m) => m.name === 'room-wall-pilasters')!;
     const pipes = meshes.find((m) => m.name === 'room-wall-pipes')!;
+    const grateRecess = meshes.find((m) => m.name === 'floor-grate-recess')!;
+    const grateSteel = meshes.find((m) => m.name === 'floor-grate-steel')!;
     expect(coping.castShadow).toBe(false);
     expect(coping.receiveShadow).toBe(true);
     expect(baseboard.castShadow).toBe(false);
@@ -3740,6 +3749,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(pilasters.receiveShadow).toBe(true);
     expect(pipes.castShadow).toBe(false);
     expect(pipes.receiveShadow).toBe(true);
+    expect(grateRecess.castShadow).toBe(false);
+    expect(grateRecess.receiveShadow).toBe(true);
+    expect(grateSteel.castShadow).toBe(false);
+    expect(grateSteel.receiveShadow).toBe(true);
     const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
     const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
     expect(floor.castShadow).toBe(false);
@@ -5064,5 +5077,208 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     expect(rebuiltGeomDispose).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged non-shadow-casting floor drainage grates and bolted inspection hatches with zero overlaps', () => {
+    const eps = 1e-4;
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ): boolean =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    // 19 floor grates & inspection hatches across Crucible Hall (6), Pressure Gallery (7),
+    // Branch B (3), and Branch C (3).
+    expect(SHIPPED_FLOOR_GRATES).toHaveLength(19);
+    const grates = SHIPPED_FLOOR_GRATES.filter((g) => g.kind === 'grate');
+    const hatches = SHIPPED_FLOOR_GRATES.filter((g) => g.kind === 'hatch');
+    expect(grates.length).toBeGreaterThanOrEqual(8);
+    expect(hatches.length).toBeGreaterThanOrEqual(8);
+
+    // Empty and unrelated worlds emit zero grate/hatch boxes.
+    expect(computeFloorGrateBoxes([])).toEqual({ recessBoxes: [], steelBoxes: [] });
+    expect(
+      computeFloorGrateBoxes([
+        { kind: 'box', min: { x: 80, y: -1, z: 80 }, max: { x: 90, y: 0, z: 90 }, color: 0x3a3f45 }
+      ])
+    ).toEqual({ recessBoxes: [], steelBoxes: [] });
+
+    // Branch B floor alone emits only Branch B grates/hatches (no Hall/Gallery/C leaks).
+    const branchBOnly = computeFloorGrateBoxes(BRANCH_B_WORLD.meshes);
+    expect(branchBOnly.recessBoxes).toHaveLength(3);
+    expect(branchBOnly.steelBoxes.length).toBeGreaterThan(20);
+
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false)
+    ];
+
+    const { recessBoxes, steelBoxes } = computeFloorGrateBoxes(worldMeshes);
+    expect(recessBoxes).toHaveLength(SHIPPED_FLOOR_GRATES.length);
+    expect(steelBoxes.length).toBeGreaterThan(150);
+
+    const allBoxes = [...recessBoxes, ...steelBoxes];
+
+    // Check every generated box stays within low-profile floor bounds and has zero self-overlap.
+    for (const box of allBoxes) {
+      expect(box.min.y).toBeGreaterThanOrEqual(FLOOR_GRATE_SPECS.baseBottomY - eps);
+      expect(box.max.y).toBeLessThanOrEqual(FLOOR_GRATE_SPECS.hatchBarTopY + eps);
+    }
+    for (let i = 0; i < allBoxes.length; i += 1) {
+      for (let j = i + 1; j < allBoxes.length; j += 1) {
+        expect(boxesOverlap(allBoxes[i]!, allBoxes[j]!), `floor grate boxes ${i}/${j} overlap`).toBe(false);
+      }
+    }
+
+    // Verify every grate/hatch footprint sits strictly on a real floor mesh and clears all walls,
+    // trim, pilasters, machine colliders, loose carryables, floor conduits, thresholds, zone
+    // floor markings, and range targets.
+    const floorMeshes = worldMeshes.filter(
+      (m) => m.model === undefined && m.kind === 'box' && m.max.y <= eps && m.min.y < -eps
+    );
+    const xzOverlap = (
+      a: { minX: number; maxX: number; minZ: number; maxZ: number },
+      b: { minX: number; maxX: number; minZ: number; maxZ: number }
+    ): boolean => a.minX < b.maxX - eps && a.maxX > b.minX + eps && a.minZ < b.maxZ - eps && a.maxZ > b.minZ + eps;
+
+    const obstacles: Array<{ label: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+    for (const c of [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ]) {
+      if (c.max.y <= eps) continue;
+      obstacles.push({ label: 'collider', minX: c.min.x, maxX: c.max.x, minZ: c.min.z, maxZ: c.max.z });
+    }
+    for (const b of computeWallPilasterBoxes(worldMeshes)) {
+      obstacles.push({ label: 'pilaster', minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z });
+    }
+    for (const m of worldMeshes) {
+      if (m.model !== undefined || m.kind !== 'box') continue;
+      const trim = computeRoomWallTrim(m.min, m.max);
+      if (trim.baseboard !== null) {
+        obstacles.push({
+          label: 'baseboard',
+          minX: trim.baseboard.min.x,
+          maxX: trim.baseboard.max.x,
+          minZ: trim.baseboard.min.z,
+          maxZ: trim.baseboard.max.z
+        });
+      }
+    }
+    const conduitData = computeFloorConduitGeometry(worldMeshes);
+    for (const b of conduitData.trayBoxes) {
+      obstacles.push({ label: 'conduit', minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z });
+    }
+    for (const d of SHIPPED_DOOR_SIGNAGE) {
+      obstacles.push({
+        label: `threshold:${d.doorId}`,
+        minX: d.threshold.x - d.threshold.width / 2,
+        maxX: d.threshold.x + d.threshold.width / 2,
+        minZ: d.threshold.z - d.threshold.depth / 2,
+        maxZ: d.threshold.z + d.threshold.depth / 2
+      });
+    }
+    for (const z of SHIPPED_ZONE_SIGNAGE) {
+      obstacles.push({
+        label: `zone:${z.id}`,
+        minX: z.floorMarking.x - z.floorMarking.width / 2,
+        maxX: z.floorMarking.x + z.floorMarking.width / 2,
+        minZ: z.floorMarking.z - z.floorMarking.depth / 2,
+        maxZ: z.floorMarking.z + z.floorMarking.depth / 2
+      });
+    }
+    for (const t of SHIPPED_RANGE_TARGETS) {
+      obstacles.push({
+        label: `target:${t.id}`,
+        minX: t.hitVolume.min.x,
+        maxX: t.hitVolume.max.x,
+        minZ: t.hitVolume.min.z,
+        maxZ: t.hitVolume.max.z
+      });
+    }
+    for (const part of [...BRANCH_A_CARRYABLES, ...BRANCH_B_CARRYABLES, ...BRANCH_C_CARRYABLES]) {
+      const p = part.spawn.center;
+      const h = part.definition.halfExtents;
+      obstacles.push({
+        label: `part:${part.instanceId}`,
+        minX: p.x - h.x,
+        maxX: p.x + h.x,
+        minZ: p.z - h.z,
+        maxZ: p.z + h.z
+      });
+    }
+
+    for (const g of SHIPPED_FLOOR_GRATES) {
+      const supported = floorMeshes.some(
+        (f) => g.minX >= f.min.x - eps && g.maxX <= f.max.x + eps && g.minZ >= f.min.z - eps && g.maxZ <= f.max.z + eps
+      );
+      expect(supported, `floor grate ${g.id} sits on floor`).toBe(true);
+      for (const obs of obstacles) {
+        expect(xzOverlap(g, obs), `${g.id} clears ${obs.label}`).toBe(false);
+      }
+    }
+    for (let i = 0; i < SHIPPED_FLOOR_GRATES.length; i += 1) {
+      for (let j = i + 1; j < SHIPPED_FLOOR_GRATES.length; j += 1) {
+        expect(
+          xzOverlap(SHIPPED_FLOOR_GRATES[i]!, SHIPPED_FLOOR_GRATES[j]!),
+          `${SHIPPED_FLOOR_GRATES[i]!.id} vs ${SHIPPED_FLOOR_GRATES[j]!.id}`
+        ).toBe(false);
+      }
+    }
+
+    // Verify live ThreeRenderer mounting, non-shadow-casting flags, rebuild disposal, and double-dispose.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('floor-grate-recess')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('floor-grate-steel')).toBeUndefined();
+
+    renderer.setLabWorld(worldMeshes);
+    const recessMesh = internal.labGroup.getObjectByName('floor-grate-recess') as THREE.Mesh | undefined;
+    const steelMesh = internal.labGroup.getObjectByName('floor-grate-steel') as THREE.Mesh | undefined;
+    expect(recessMesh).toBeInstanceOf(THREE.Mesh);
+    expect(steelMesh).toBeInstanceOf(THREE.Mesh);
+    expect(recessMesh!.castShadow).toBe(false);
+    expect(recessMesh!.receiveShadow).toBe(true);
+    expect(steelMesh!.castShadow).toBe(false);
+    expect(steelMesh!.receiveShadow).toBe(true);
+
+    const firstRecessGeom = vi.spyOn(recessMesh!.geometry, 'dispose');
+    const firstRecessMat = vi.spyOn(recessMesh!.material as THREE.Material, 'dispose');
+    const firstSteelGeom = vi.spyOn(steelMesh!.geometry, 'dispose');
+    const firstSteelMat = vi.spyOn(steelMesh!.material as THREE.Material, 'dispose');
+    renderer.setLabWorld(worldMeshes);
+    expect(firstRecessGeom).toHaveBeenCalledTimes(1);
+    expect(firstRecessMat).toHaveBeenCalledTimes(1);
+    expect(firstSteelGeom).toHaveBeenCalledTimes(1);
+    expect(firstSteelMat).toHaveBeenCalledTimes(1);
+
+    const rebuiltRecess = internal.labGroup.getObjectByName('floor-grate-recess') as THREE.Mesh;
+    const rebuiltSteel = internal.labGroup.getObjectByName('floor-grate-steel') as THREE.Mesh;
+    const rGeom = vi.spyOn(rebuiltRecess.geometry, 'dispose');
+    const rMat = vi.spyOn(rebuiltRecess.material as THREE.Material, 'dispose');
+    const sGeom = vi.spyOn(rebuiltSteel.geometry, 'dispose');
+    const sMat = vi.spyOn(rebuiltSteel.material as THREE.Material, 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(rGeom).toHaveBeenCalledTimes(1);
+    expect(rMat).toHaveBeenCalledTimes(1);
+    expect(sGeom).toHaveBeenCalledTimes(1);
+    expect(sMat).toHaveBeenCalledTimes(1);
   });
 });

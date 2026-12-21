@@ -1065,6 +1065,218 @@ export function computeFloorConduitGeometry(
   return { trayBoxes, busBoxesByDoor };
 }
 
+export type FloorGrateKind = 'grate' | 'hatch';
+
+export interface FloorGrateSpec {
+  readonly id: string;
+  readonly kind: FloorGrateKind;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+/**
+ * Low-profile industrial steel floor drainage grates and bolted inspection hatches placed
+ * across open floor bays of all 4 facility rooms. Outer frames, slats, lids, bolts, and
+ * handles merge into one steel draw call; recessed dark sump liners merge into one matte
+ * backing draw call (`castShadow = false`, `receiveShadow = true`).
+ */
+export const FLOOR_GRATE_SPECS = {
+  baseBottomY: 0.004,
+  recessTopY: 0.008,
+  frameTopY: 0.018,
+  frameWidth: 0.08,
+  slatTopY: 0.017,
+  slatWidth: 0.04,
+  slatSpacing: 0.14,
+  tieHalfWidth: 0.025,
+  hatchLidGap: 0.024,
+  hatchLidTopY: 0.019,
+  hatchBoltHalfSize: 0.028,
+  hatchBoltInset: 0.1,
+  hatchBoltTopY: 0.026,
+  hatchCleatHalfWidth: 0.022,
+  hatchHandleHalfLen: 0.14,
+  hatchHandleHalfWidth: 0.022,
+  hatchCleatTopY: 0.025,
+  hatchBarTopY: 0.03,
+  recessColor: 0x15181c,
+  recessRoughness: 0.92,
+  recessMetalness: 0.15,
+  steelColor: 0x3b424a,
+  steelRoughness: 0.48,
+  steelMetalness: 0.64
+} as const;
+
+export const SHIPPED_FLOOR_GRATES: ReadonlyArray<FloorGrateSpec> = [
+  // Crucible Hall (6)
+  { id: 'hall-grate-west', kind: 'grate', minX: -15.0, maxX: -9.0, minZ: 12.6, maxZ: 13.6 },
+  { id: 'hall-grate-east', kind: 'grate', minX: 14.0, maxX: 18.0, minZ: 12.6, maxZ: 13.6 },
+  { id: 'hall-grate-range-side', kind: 'grate', minX: 5.4, maxX: 9.0, minZ: 12.2, maxZ: 13.0 },
+  { id: 'hall-hatch-sw', kind: 'hatch', minX: -16.0, maxX: -14.4, minZ: 9.6, maxZ: 11.2 },
+  { id: 'hall-hatch-nw', kind: 'hatch', minX: -16.0, maxX: -14.4, minZ: 16.8, maxZ: 18.4 },
+  { id: 'hall-hatch-ne', kind: 'hatch', minX: 16.0, maxX: 17.6, minZ: 16.8, maxZ: 18.4 },
+  // Pressure Gallery / Branch A (7)
+  { id: 'gallery-grate-west-aisle', kind: 'grate', minX: -4.0, maxX: -2.8, minZ: -7.0, maxZ: 3.0 },
+  { id: 'gallery-grate-east-aisle', kind: 'grate', minX: 2.8, maxX: 4.0, minZ: -7.0, maxZ: 3.0 },
+  { id: 'gallery-grate-cross', kind: 'grate', minX: -2.2, maxX: 2.2, minZ: -9.2, maxZ: -8.2 },
+  { id: 'gallery-hatch-sw', kind: 'hatch', minX: -15.2, maxX: -13.6, minZ: -14.8, maxZ: -13.2 },
+  { id: 'gallery-hatch-nw', kind: 'hatch', minX: -15.2, maxX: -13.6, minZ: 2.2, maxZ: 3.8 },
+  { id: 'gallery-hatch-se', kind: 'hatch', minX: 13.6, maxX: 15.2, minZ: -14.8, maxZ: -13.2 },
+  { id: 'gallery-hatch-ne', kind: 'hatch', minX: 13.6, maxX: 15.2, minZ: 2.2, maxZ: 3.8 },
+  // Thermal Line / Branch B (3)
+  { id: 'branch-b-grate-center', kind: 'grate', minX: -1.4, maxX: 1.4, minZ: 25.4, maxZ: 26.4 },
+  { id: 'branch-b-grate-west', kind: 'grate', minX: -6.4, maxX: -5.2, minZ: 25.8, maxZ: 29.4 },
+  { id: 'branch-b-hatch-nw', kind: 'hatch', minX: -6.8, maxX: -5.4, minZ: 30.6, maxZ: 32.0 },
+  // Great Crucible / Branch C (3)
+  { id: 'branch-c-grate-east', kind: 'grate', minX: 18.2, maxX: 22.0, minZ: 26.6, maxZ: 27.6 },
+  { id: 'branch-c-grate-south', kind: 'grate', minX: 17.0, maxX: 20.2, minZ: 21.3, maxZ: 22.1 },
+  { id: 'branch-c-hatch-sw', kind: 'hatch', minX: 10.4, maxX: 11.8, minZ: 29.8, maxZ: 31.2 }
+];
+
+/**
+ * Pure helper generating strictly non-overlapping recessed pit backing boxes and raised steel
+ * frame/slat/lid/bolt/handle boxes for each floor grate or hatch whose XZ footprint sits
+ * fully on a real floor mesh inside `meshes`.
+ */
+export function computeFloorGrateBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<FloorGrateSpec> = SHIPPED_FLOOR_GRATES
+): { recessBoxes: WallTrimBox[]; steelBoxes: WallTrimBox[] } {
+  const eps = 1e-4;
+  const floorMeshes = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      isFloorSurfaceBox(mesh.min, mesh.max)
+  );
+  if (floorMeshes.length === 0) {
+    return { recessBoxes: [], steelBoxes: [] };
+  }
+
+  const s = FLOOR_GRATE_SPECS;
+  const fw = s.frameWidth;
+  const recessBoxes: WallTrimBox[] = [];
+  const steelBoxes: WallTrimBox[] = [];
+
+  for (const spec of specs) {
+    const supported = floorMeshes.some(
+      (f) =>
+        spec.minX >= f.min.x - eps &&
+        spec.maxX <= f.max.x + eps &&
+        spec.minZ >= f.min.z - eps &&
+        spec.maxZ <= f.max.z + eps
+    );
+    if (!supported) continue;
+
+    const ix0 = spec.minX + fw;
+    const ix1 = spec.maxX - fw;
+    const iz0 = spec.minZ + fw;
+    const iz1 = spec.maxZ - fw;
+    if (ix1 - ix0 <= 0.1 || iz1 - iz0 <= 0.1) continue;
+
+    // 4 disjoint outer perimeter frame rails.
+    steelBoxes.push(
+      { min: { x: spec.minX, y: s.baseBottomY, z: spec.minZ }, max: { x: spec.minX + fw, y: s.frameTopY, z: spec.maxZ } },
+      { min: { x: spec.maxX - fw, y: s.baseBottomY, z: spec.minZ }, max: { x: spec.maxX, y: s.frameTopY, z: spec.maxZ } },
+      { min: { x: ix0, y: s.baseBottomY, z: spec.minZ }, max: { x: ix1, y: s.frameTopY, z: spec.minZ + fw } },
+      { min: { x: ix0, y: s.baseBottomY, z: spec.maxZ - fw }, max: { x: ix1, y: s.frameTopY, z: spec.maxZ } }
+    );
+
+    // Dark matte recessed pit / shadow-gap liner strictly below slats/lid.
+    recessBoxes.push({
+      min: { x: ix0, y: s.baseBottomY, z: iz0 },
+      max: { x: ix1, y: s.recessTopY, z: iz1 }
+    });
+
+    const cx = (ix0 + ix1) / 2;
+    const cz = (iz0 + iz1) / 2;
+
+    if (spec.kind === 'grate') {
+      const innerSpanX = ix1 - ix0;
+      const innerSpanZ = iz1 - iz0;
+      const halfSlat = s.slatWidth / 2;
+      if (innerSpanX >= innerSpanZ) {
+        // E–W trench grate: longitudinal tie strap along X, bearing slats split along Z.
+        steelBoxes.push({
+          min: { x: ix0, y: s.recessTopY, z: cz - s.tieHalfWidth },
+          max: { x: ix1, y: s.slatTopY, z: cz + s.tieHalfWidth }
+        });
+        const count = Math.max(1, Math.floor(innerSpanX / s.slatSpacing));
+        const step = innerSpanX / (count + 1);
+        for (let i = 1; i <= count; i += 1) {
+          const sx = ix0 + i * step;
+          steelBoxes.push(
+            { min: { x: sx - halfSlat, y: s.recessTopY, z: iz0 }, max: { x: sx + halfSlat, y: s.slatTopY, z: cz - s.tieHalfWidth } },
+            { min: { x: sx - halfSlat, y: s.recessTopY, z: cz + s.tieHalfWidth }, max: { x: sx + halfSlat, y: s.slatTopY, z: iz1 } }
+          );
+        }
+      } else {
+        // N–S trench grate: longitudinal tie strap along Z, bearing slats split along X.
+        steelBoxes.push({
+          min: { x: cx - s.tieHalfWidth, y: s.recessTopY, z: iz0 },
+          max: { x: cx + s.tieHalfWidth, y: s.slatTopY, z: iz1 }
+        });
+        const count = Math.max(1, Math.floor(innerSpanZ / s.slatSpacing));
+        const step = innerSpanZ / (count + 1);
+        for (let i = 1; i <= count; i += 1) {
+          const sz = iz0 + i * step;
+          steelBoxes.push(
+            { min: { x: ix0, y: s.recessTopY, z: sz - halfSlat }, max: { x: cx - s.tieHalfWidth, y: s.slatTopY, z: sz + halfSlat } },
+            { min: { x: cx + s.tieHalfWidth, y: s.recessTopY, z: sz - halfSlat }, max: { x: ix1, y: s.slatTopY, z: sz + halfSlat } }
+          );
+        }
+      }
+      continue;
+    }
+
+    // Bolted inspection hatch: inset steel lid, 4 corner hex bolt bosses, and center lift handle.
+    const lx0 = ix0 + s.hatchLidGap;
+    const lx1 = ix1 - s.hatchLidGap;
+    const lz0 = iz0 + s.hatchLidGap;
+    const lz1 = iz1 - s.hatchLidGap;
+    if (lx1 - lx0 <= 0.08 || lz1 - lz0 <= 0.08) continue;
+
+    steelBoxes.push({
+      min: { x: lx0, y: s.recessTopY, z: lz0 },
+      max: { x: lx1, y: s.hatchLidTopY, z: lz1 }
+    });
+
+    const b = s.hatchBoltHalfSize;
+    const inset = s.hatchBoltInset;
+    if (lx1 - lx0 > (inset + b) * 2 && lz1 - lz0 > (inset + b) * 2) {
+      const boltCoords: ReadonlyArray<readonly [number, number]> = [
+        [lx0 + inset, lz0 + inset],
+        [lx1 - inset, lz0 + inset],
+        [lx0 + inset, lz1 - inset],
+        [lx1 - inset, lz1 - inset]
+      ];
+      for (const [bx, bz] of boltCoords) {
+        steelBoxes.push({
+          min: { x: bx - b, y: s.hatchLidTopY, z: bz - b },
+          max: { x: bx + b, y: s.hatchBoltTopY, z: bz + b }
+        });
+      }
+    }
+
+    const hlen = s.hatchHandleHalfLen;
+    const hhw = s.hatchHandleHalfWidth;
+    const chw = s.hatchCleatHalfWidth;
+    if (lx1 - lx0 > hlen * 2 + 0.1) {
+      steelBoxes.push(
+        { min: { x: cx - hlen, y: s.hatchLidTopY, z: cz - hhw }, max: { x: cx - hlen + chw * 2, y: s.hatchCleatTopY, z: cz + hhw } },
+        { min: { x: cx + hlen - chw * 2, y: s.hatchLidTopY, z: cz - hhw }, max: { x: cx + hlen, y: s.hatchCleatTopY, z: cz + hhw } },
+        { min: { x: cx - hlen, y: s.hatchCleatTopY, z: cz - hhw }, max: { x: cx + hlen, y: s.hatchBarTopY, z: cz + hhw } }
+      );
+    }
+  }
+
+  return { recessBoxes, steelBoxes };
+}
+
 export type CeilingTrussAxis = 'x' | 'z';
 
 export interface CeilingTrussSpec {
@@ -2259,6 +2471,29 @@ export class ThreeRenderer implements RenderPort {
           on ? FLOOR_CONDUIT_SPECS.onEmissiveIntensity : 0
         );
       }
+    }
+    const grateGeomData = computeFloorGrateBoxes(meshes);
+    if (grateGeomData.recessBoxes.length > 0) {
+      const recessGeoms: THREE.BufferGeometry[] = [];
+      for (const box of grateGeomData.recessBoxes) pushTrimBox(recessGeoms, box);
+      addMergedTrim(
+        'floor-grate-recess',
+        recessGeoms,
+        FLOOR_GRATE_SPECS.recessColor,
+        FLOOR_GRATE_SPECS.recessRoughness,
+        FLOOR_GRATE_SPECS.recessMetalness
+      );
+    }
+    if (grateGeomData.steelBoxes.length > 0) {
+      const steelGeoms: THREE.BufferGeometry[] = [];
+      for (const box of grateGeomData.steelBoxes) pushTrimBox(steelGeoms, box);
+      addMergedTrim(
+        'floor-grate-steel',
+        steelGeoms,
+        FLOOR_GRATE_SPECS.steelColor,
+        FLOOR_GRATE_SPECS.steelRoughness,
+        FLOOR_GRATE_SPECS.steelMetalness
+      );
     }
     for (const { color, surface, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
