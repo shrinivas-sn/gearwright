@@ -14,6 +14,10 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 
 import {
   computeRoomWallTrim,
+  DOOR_BEACON_BEZEL_SIZE,
+  DOOR_BEACON_COLORS,
+  DOOR_BEACON_OFFSET_X,
+  resolveDoorBeaconStates,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_ZONE_SIGNAGE,
@@ -27,7 +31,7 @@ import { BRANCH_A_WORLD } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
 import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
 import { GAME_ROOM } from '../../src/levels/game-room.ts';
-import { HUB_DOORS, hubColliders } from '../../src/levels/hub.ts';
+import { HUB_DOORS, hubColliders, hubMeshes } from '../../src/levels/hub.ts';
 import type { PlayerBody } from '../../src/adapters/character-rig.ts';
 
 function deferred<T>() {
@@ -4101,5 +4105,132 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(copingMatSpy).toHaveBeenCalledTimes(1);
     expect(baseboardGeomSpy).toHaveBeenCalledTimes(1);
     expect(baseboardMatSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts flanking bulkhead status beacons on all 3 branch doorways that track open/sealed state and dispose once', () => {
+    const renderer = new ThreeRenderer();
+    const scene = new THREE.Scene();
+    (renderer as unknown as { scene: THREE.Scene | null }).scene = scene;
+    (renderer as unknown as { mountDoorSignage: () => void }).mountDoorSignage();
+
+    const halfBezel = DOOR_BEACON_BEZEL_SIZE / 2;
+    const solidWalls = GAME_ROOM.meshes.filter(
+      (mesh) => mesh.min.y <= 0.001 && mesh.max.y >= 3.999
+    );
+    const allTrunks = hubMeshes(() => 'Locked', 0, () => false).filter(
+      (mesh) => mesh.model === 'power-trunk'
+    );
+    const eps = 1e-4;
+
+    const seenGeoms = new Set<THREE.BufferGeometry>();
+    const seenMats = new Set<THREE.Material>();
+    const disposals: Array<ReturnType<typeof vi.spyOn>> = [];
+
+    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+      const signGroup = scene.getObjectByName(`${spec.doorId}-sign`);
+      expect(signGroup).toBeInstanceOf(THREE.Group);
+
+      // Clears the signboard edge, coping top, and every power trunk.
+      const innerClearance = DOOR_BEACON_OFFSET_X - halfBezel - spec.width / 2;
+      expect(innerClearance).toBeGreaterThan(0.15);
+      expect(spec.position.y + halfBezel).toBeLessThanOrEqual(WALL_TRIM_SPECS.wallHeight + eps);
+      for (const trunk of allTrunks) {
+        expect(spec.position.y - halfBezel).toBeGreaterThan(trunk.max.y);
+      }
+
+      const cos = Math.cos(spec.rotationY);
+      const sin = Math.sin(spec.rotationY);
+      for (const [side, suffix] of [
+        [-1, 'L'],
+        [1, 'R']
+      ] as const) {
+        const localX = side * DOOR_BEACON_OFFSET_X;
+        const worldX = spec.position.x + localX * cos;
+        const worldZ = spec.position.z - localX * sin;
+
+        // Every beacon bezel sits fully backed by a solid room wall (not overhanging a lintel seam).
+        const wall = solidWalls.find(
+          (w) =>
+            worldX - halfBezel >= w.min.x - eps &&
+            worldX + halfBezel <= w.max.x + eps &&
+            spec.position.y - halfBezel >= w.min.y - eps &&
+            spec.position.y + halfBezel <= w.max.y + eps &&
+            Math.min(Math.abs(worldZ - w.min.z), Math.abs(worldZ - w.max.z)) <= 0.02
+        );
+        expect(wall).toBeDefined();
+
+        const beacon = signGroup!.getObjectByName(`${spec.doorId}-beacon-${suffix}`);
+        expect(beacon).toBeInstanceOf(THREE.Group);
+        expect(beacon!.position.x).toBeCloseTo(localX, 5);
+
+        const bezel = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-bezel`) as THREE.Mesh | undefined;
+        const collar = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-collar`) as THREE.Mesh | undefined;
+        const lens = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-lens`) as THREE.Mesh | undefined;
+        expect(bezel).toBeInstanceOf(THREE.Mesh);
+        expect(collar).toBeInstanceOf(THREE.Mesh);
+        expect(lens).toBeInstanceOf(THREE.Mesh);
+        for (const part of [bezel!, collar!, lens!]) {
+          expect(part.castShadow).toBe(false);
+          expect(part.receiveShadow).toBe(false);
+          if (!seenGeoms.has(part.geometry)) {
+            seenGeoms.add(part.geometry);
+            disposals.push(vi.spyOn(part.geometry, 'dispose'));
+          }
+          const mat = part.material as THREE.MeshStandardMaterial;
+          if (!seenMats.has(mat)) {
+            seenMats.add(mat);
+            disposals.push(vi.spyOn(mat, 'dispose'));
+          }
+        }
+      }
+    }
+
+    // Shared geometries: bezel, collar, lens (3 distinct across all 6 beacons).
+    const beaconParts: THREE.Mesh[] = [];
+    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+      for (const suffix of ['L', 'R'] as const) {
+        beaconParts.push(
+          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-bezel`) as THREE.Mesh,
+          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-collar`) as THREE.Mesh,
+          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-lens`) as THREE.Mesh
+        );
+      }
+    }
+    expect(new Set(beaconParts.map((m) => m.geometry)).size).toBe(3);
+
+    // State transitions driven by real hubMeshes() output: A open, B sealed, C sealed -> all open.
+    const state1 = (id: string) => (id === 'branch-a' ? 'Available' : 'Locked');
+    const meshes1 = hubMeshes(state1, 0, () => false);
+    const resolved1 = resolveDoorBeaconStates(meshes1);
+    expect(resolved1.get('door/branch-a')).toBe(true);
+    expect(resolved1.get('door/branch-b')).toBe(false);
+    expect(resolved1.get('door/branch-c')).toBe(false);
+
+    renderer.setLabWorld(meshes1);
+    const lensA = scene.getObjectByName('door/branch-a-beacon-L-lens') as THREE.Mesh;
+    const lensAR = scene.getObjectByName('door/branch-a-beacon-R-lens') as THREE.Mesh;
+    const lensB = scene.getObjectByName('door/branch-b-beacon-L-lens') as THREE.Mesh;
+    const lensC = scene.getObjectByName('door/branch-c-beacon-L-lens') as THREE.Mesh;
+    expect(lensA.material).toBe(lensAR.material);
+    expect((lensA.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.open);
+    expect((lensA.material as THREE.MeshStandardMaterial).emissive.getHex()).toBe(DOOR_BEACON_COLORS.open);
+    expect((lensB.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.sealed);
+    expect((lensC.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.sealed);
+
+    // Unlocking B and C flips their beacons to open.
+    const state2 = () => 'Complete' as const;
+    renderer.setLabWorld(hubMeshes(state2, 3, () => true));
+    expect((lensA.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.open);
+    expect((lensB.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.open);
+    expect((lensC.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.open);
+
+    // Empty world falls back cleanly to sealed (no stale open read).
+    renderer.setLabWorld([]);
+    expect((lensA.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.sealed);
+
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of disposals) expect(spy).toHaveBeenCalledTimes(1);
+    expect((renderer as unknown as { doorBeaconMaterials: Map<string, THREE.Material> }).doorBeaconMaterials.size).toBe(0);
   });
 });

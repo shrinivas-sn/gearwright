@@ -29,6 +29,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('slot.meshes = []');
     expect(body).toContain('this.pendantLampGeometry = null');
     expect(body).toContain('this.pendantLampMeshes = []');
+    expect(body).toContain('this.doorBeaconMaterials.clear()');
     expect(body).toContain('this.surfaceTextures = null');
   });
 
@@ -43,6 +44,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     const labBody = source.slice(labStart, labEnd);
     expect(labBody).toContain('this.placeWorldModel(mesh, mesh.model)');
     expect(labBody).toContain('computeRoomWallTrim(');
+    expect(labBody).toContain('this.updateDoorBeacons(meshes)');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");
     expect(labBody).not.toContain("mesh.model === 'boiler-vessel'");
   });

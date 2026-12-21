@@ -189,6 +189,16 @@ export interface DoorSignageSpec {
  * Overhead lintel stencil signboards and painted floor hazard thresholds for all 3 branch doors,
  * mounted flush on Crucible Hall's doorway lintels above the 3.2 m opening and clear of trunks.
  */
+export const DOOR_BEACON_COLORS = {
+  open: 0x5fb8a6,
+  sealed: 0xd25543
+} as const;
+
+export const DOOR_BEACON_OFFSET_X = 1.44;
+export const DOOR_BEACON_BEZEL_SIZE = 0.22;
+export const DOOR_BEACON_BEZEL_DEPTH = 0.05;
+export const DOOR_BEACON_LENS_RADIUS = 0.066;
+
 export const SHIPPED_DOOR_SIGNAGE: ReadonlyArray<DoorSignageSpec> = [
   {
     doorId: 'door/branch-a',
@@ -221,6 +231,32 @@ export const SHIPPED_DOOR_SIGNAGE: ReadonlyArray<DoorSignageSpec> = [
     threshold: { x: 12, z: 19.05, width: 2.0, depth: 0.46 }
   }
 ];
+
+/**
+ * Pure helper mapping each shipped branch doorway to `true` (open: flanking posts present, no
+ * blocking `door-slab`) or `false` (sealed / absent) from the current `LabWorldMesh` array.
+ */
+export function resolveDoorBeaconStates(meshes: ReadonlyArray<LabWorldMesh>): Map<string, boolean> {
+  const states = new Map<string, boolean>();
+  for (const spec of SHIPPED_DOOR_SIGNAGE) {
+    let hasPost = false;
+    let hasSlab = false;
+    for (const mesh of meshes) {
+      if (mesh.model !== 'door-post' && mesh.model !== 'door-slab') continue;
+      if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
+      const cx = (mesh.min.x + mesh.max.x) / 2;
+      const cz = (mesh.min.z + mesh.max.z) / 2;
+      if (Math.abs(cz - spec.position.z) >= 1.0) continue;
+      if (mesh.model === 'door-slab' && Math.abs(cx - spec.position.x) < 1.2) {
+        hasSlab = true;
+      } else if (mesh.model === 'door-post' && Math.abs(cx - spec.position.x) < 1.5) {
+        hasPost = true;
+      }
+    }
+    states.set(spec.doorId, hasPost && !hasSlab);
+  }
+  return states;
+}
 
 export interface ZoneSignageSpec {
   readonly id: string;
@@ -791,6 +827,7 @@ export class ThreeRenderer implements RenderPort {
   private pressPillarGeometry: THREE.BufferGeometry | null = null;
   private pendantLampGeometry: THREE.BufferGeometry | null = null;
   private pendantLampMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private readonly doorBeaconMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -1202,6 +1239,7 @@ export class ThreeRenderer implements RenderPort {
       this.labGroup.add(mesh);
     }
     this.labGroup.visible = this.labGroup.children.length > 0;
+    this.updateDoorBeacons(meshes);
   }
 
   /** Player-body facts for tooling (the harness asserts the body is built, drawn and placed). */
@@ -2193,6 +2231,7 @@ export class ThreeRenderer implements RenderPort {
     this.pressPillarGeometry = null;
     this.pendantLampGeometry = null;
     this.pendantLampMeshes = [];
+    this.doorBeaconMaterials.clear();
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.forgeStationMesh = null;
@@ -2462,7 +2501,25 @@ export class ThreeRenderer implements RenderPort {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
     });
-    this.disposables.push(housingGeom, housingMat, faceGeom, hazardTex, thresholdMat);
+    const beaconBezelGeom = new THREE.BoxGeometry(
+      DOOR_BEACON_BEZEL_SIZE,
+      DOOR_BEACON_BEZEL_SIZE,
+      DOOR_BEACON_BEZEL_DEPTH
+    );
+    const beaconCollarGeom = new THREE.CylinderGeometry(0.082, 0.088, 0.04, 16);
+    beaconCollarGeom.rotateX(Math.PI / 2);
+    const beaconLensGeom = new THREE.SphereGeometry(DOOR_BEACON_LENS_RADIUS, 14, 10);
+    this.disposables.push(
+      housingGeom,
+      housingMat,
+      faceGeom,
+      hazardTex,
+      thresholdMat,
+      beaconBezelGeom,
+      beaconCollarGeom,
+      beaconLensGeom
+    );
+    const doorBeaconIds = new Set(SHIPPED_DOOR_SIGNAGE.map((spec) => spec.doorId));
 
     const entries: ReadonlyArray<ZoneSignageSpec> = [
       ...SHIPPED_DOOR_SIGNAGE.map((spec) => ({
@@ -2509,6 +2566,51 @@ export class ThreeRenderer implements RenderPort {
       face.castShadow = false;
       face.receiveShadow = false;
       group.add(face);
+
+      if (doorBeaconIds.has(spec.id)) {
+        const lensMat = new THREE.MeshStandardMaterial({
+          color: DOOR_BEACON_COLORS.sealed,
+          emissive: DOOR_BEACON_COLORS.sealed,
+          emissiveIntensity: 1.6,
+          roughness: 0.24,
+          metalness: 0.05
+        });
+        this.disposables.push(lensMat);
+        this.doorBeaconMaterials.set(spec.id, lensMat);
+
+        for (const [side, suffix] of [
+          [-1, 'L'],
+          [1, 'R']
+        ] as const) {
+          const beacon = new THREE.Group();
+          beacon.name = `${spec.id}-beacon-${suffix}`;
+          beacon.position.set(side * DOOR_BEACON_OFFSET_X, 0, 0);
+
+          const bezel = new THREE.Mesh(beaconBezelGeom, housingMat);
+          bezel.name = `${spec.id}-beacon-${suffix}-bezel`;
+          bezel.position.set(0, 0, DOOR_BEACON_BEZEL_DEPTH / 2);
+          bezel.castShadow = false;
+          bezel.receiveShadow = false;
+          beacon.add(bezel);
+
+          const collar = new THREE.Mesh(beaconCollarGeom, housingMat);
+          collar.name = `${spec.id}-beacon-${suffix}-collar`;
+          collar.position.set(0, 0, 0.055);
+          collar.castShadow = false;
+          collar.receiveShadow = false;
+          beacon.add(collar);
+
+          const lens = new THREE.Mesh(beaconLensGeom, lensMat);
+          lens.name = `${spec.id}-beacon-${suffix}-lens`;
+          lens.position.set(0, 0, 0.056);
+          lens.castShadow = false;
+          lens.receiveShadow = false;
+          beacon.add(lens);
+
+          group.add(beacon);
+        }
+      }
+
       scene.add(group);
 
       const fm = spec.floorMarking;
@@ -2530,6 +2632,18 @@ export class ThreeRenderer implements RenderPort {
       threshold.castShadow = false;
       threshold.receiveShadow = true;
       scene.add(threshold);
+    }
+  }
+
+  private updateDoorBeacons(meshes: ReadonlyArray<LabWorldMesh>): void {
+    if (this.doorBeaconMaterials.size === 0) return;
+    const states = resolveDoorBeaconStates(meshes);
+    for (const [doorId, mat] of this.doorBeaconMaterials) {
+      const open = states.get(doorId) === true;
+      const color = open ? DOOR_BEACON_COLORS.open : DOOR_BEACON_COLORS.sealed;
+      mat.color.setHex(color);
+      mat.emissive.setHex(color);
+      mat.emissiveIntensity = open ? 1.4 : 1.6;
     }
   }
 
