@@ -392,6 +392,166 @@ export function computeRoomWallTrim(
   return { copingLower, copingUpper, baseboard };
 }
 
+export type WallPilasterNormal = '+x' | '-x' | '+z' | '-z';
+
+export interface WallPilasterSpec {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly normal: WallPilasterNormal;
+}
+
+/**
+ * Structural steel bay pilasters mounted flush against full-height room walls across
+ * Crucible Hall, Pressure Gallery, Branch B, and Branch C — adding architectural vertical
+ * rhythm in a single merged non-shadow-casting draw call (`room-wall-pilasters`).
+ */
+export const WALL_PILASTER_SPECS = {
+  bottomY: 0.004,
+  baseTopY: 0.22,
+  capBottomY: 3.78,
+  topY: 3.998,
+  shaftWidth: 0.28,
+  shaftDepth: 0.09,
+  capWidth: 0.4,
+  capDepth: 0.14,
+  color: 0x3f4750,
+  roughness: 0.48,
+  metalness: 0.6
+} as const;
+
+export const SHIPPED_WALL_PILASTERS: ReadonlyArray<WallPilasterSpec> = [
+  // Crucible Hall & Pressure Gallery south wall (z = -20, +z; frames lamp mount at x = 0).
+  { id: 'hall-south-w2', x: -14, z: -20, normal: '+z' },
+  { id: 'hall-south-w1', x: -7, z: -20, normal: '+z' },
+  { id: 'hall-south-e1', x: 7, z: -20, normal: '+z' },
+  { id: 'hall-south-e2', x: 14, z: -20, normal: '+z' },
+  // West wall (x = -20, +x).
+  { id: 'hall-west-s3', x: -20, z: -16, normal: '+x' },
+  { id: 'hall-west-s2', x: -20, z: -10, normal: '+x' },
+  { id: 'hall-west-s1', x: -20, z: -4, normal: '+x' },
+  { id: 'hall-west-s0', x: -20, z: 2, normal: '+x' },
+  { id: 'hall-west-n1', x: -20, z: 14, normal: '+x' },
+  // East wall (x = 20, -x).
+  { id: 'hall-east-s3', x: 20, z: -16, normal: '-x' },
+  { id: 'hall-east-s2', x: 20, z: -10, normal: '-x' },
+  { id: 'hall-east-s1', x: 20, z: -4, normal: '-x' },
+  { id: 'hall-east-s0', x: 20, z: 2, normal: '-x' },
+  { id: 'hall-east-n1', x: 20, z: 14, normal: '-x' },
+  // Crucible Hall north wall (z = 20, -z; clears Branch B & C doorways + beacons).
+  { id: 'hall-north-w2', x: -14, z: 20, normal: '-z' },
+  { id: 'hall-north-w1', x: -10, z: 20, normal: '-z' },
+  { id: 'hall-north-m1', x: 6, z: 20, normal: '-z' },
+  { id: 'hall-north-e1', x: 16, z: 20, normal: '-z' },
+  // Partition wall Hall side (z = 8.5, +z; clears Branch A door & range sign).
+  { id: 'part-north-w2', x: -14, z: 8.5, normal: '+z' },
+  { id: 'part-north-w1', x: -10, z: 8.5, normal: '+z' },
+  { id: 'part-north-e1', x: 2, z: 8.5, normal: '+z' },
+  { id: 'part-north-e2', x: 12, z: 8.5, normal: '+z' },
+  { id: 'part-north-e3', x: 16, z: 8.5, normal: '+z' },
+  // Partition wall Gallery side (z = 8.0, -z; clears Branch A door).
+  { id: 'part-south-w2', x: -14, z: 8.0, normal: '-z' },
+  { id: 'part-south-w1', x: -10, z: 8.0, normal: '-z' },
+  { id: 'part-south-e1', x: 0, z: 8.0, normal: '-z' },
+  { id: 'part-south-e2', x: 8, z: 8.0, normal: '-z' },
+  { id: 'part-south-e3', x: 16, z: 8.0, normal: '-z' },
+  // Branch B — Thermal Line.
+  { id: 'b-west-1', x: -8, z: 24, normal: '+x' },
+  { id: 'b-west-2', x: -8, z: 27, normal: '+x' },
+  { id: 'b-west-3', x: -8, z: 30, normal: '+x' },
+  { id: 'b-east-1', x: 8, z: 24, normal: '-x' },
+  { id: 'b-east-2', x: 8, z: 30, normal: '-x' },
+  { id: 'b-north-w', x: -5, z: 33, normal: '-z' },
+  { id: 'b-north-e', x: 5, z: 33, normal: '-z' },
+  // Branch C — Great Crucible.
+  { id: 'c-west-1', x: 9, z: 24, normal: '+x' },
+  { id: 'c-west-2', x: 9, z: 27, normal: '+x' },
+  { id: 'c-west-3', x: 9, z: 30, normal: '+x' },
+  { id: 'c-east-1', x: 24, z: 26, normal: '-x' },
+  { id: 'c-east-2', x: 24, z: 30, normal: '-x' },
+  { id: 'c-north-w', x: 12, z: 33, normal: '-z' },
+  { id: 'c-north-e', x: 20, z: 33, normal: '-z' },
+  { id: 'c-south-w', x: 16, z: 21, normal: '+z' },
+  { id: 'c-south-e', x: 20, z: 21, normal: '+z' }
+];
+
+function wallPilasterBox(
+  spec: WallPilasterSpec,
+  halfWidth: number,
+  depth: number,
+  minY: number,
+  maxY: number
+): WallTrimBox {
+  switch (spec.normal) {
+    case '+z':
+      return {
+        min: { x: spec.x - halfWidth, y: minY, z: spec.z },
+        max: { x: spec.x + halfWidth, y: maxY, z: spec.z + depth }
+      };
+    case '-z':
+      return {
+        min: { x: spec.x - halfWidth, y: minY, z: spec.z - depth },
+        max: { x: spec.x + halfWidth, y: maxY, z: spec.z }
+      };
+    case '+x':
+      return {
+        min: { x: spec.x, y: minY, z: spec.z - halfWidth },
+        max: { x: spec.x + depth, y: maxY, z: spec.z + halfWidth }
+      };
+    case '-x':
+      return {
+        min: { x: spec.x - depth, y: minY, z: spec.z - halfWidth },
+        max: { x: spec.x, y: maxY, z: spec.z + halfWidth }
+      };
+  }
+}
+
+/**
+ * Pure helper generating stepped base/shaft/capital boxes only for pilasters whose full
+ * width is backed flush by a real full-height room wall inside `meshes`.
+ */
+export function computeWallPilasterBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
+): WallTrimBox[] {
+  const eps = 1e-4;
+  const fullWalls = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      Math.abs(mesh.min.y) <= eps &&
+      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+  );
+  if (fullWalls.length === 0) return [];
+
+  const halfCap = WALL_PILASTER_SPECS.capWidth / 2;
+  const halfShaft = WALL_PILASTER_SPECS.shaftWidth / 2;
+  const boxes: WallTrimBox[] = [];
+  for (const spec of specs) {
+    const backed = fullWalls.some((w) => {
+      if (spec.normal === '+z') {
+        return Math.abs(spec.z - w.max.z) <= eps && spec.x - halfCap >= w.min.x - eps && spec.x + halfCap <= w.max.x + eps;
+      }
+      if (spec.normal === '-z') {
+        return Math.abs(spec.z - w.min.z) <= eps && spec.x - halfCap >= w.min.x - eps && spec.x + halfCap <= w.max.x + eps;
+      }
+      if (spec.normal === '+x') {
+        return Math.abs(spec.x - w.max.x) <= eps && spec.z - halfCap >= w.min.z - eps && spec.z + halfCap <= w.max.z + eps;
+      }
+      return Math.abs(spec.x - w.min.x) <= eps && spec.z - halfCap >= w.min.z - eps && spec.z + halfCap <= w.max.z + eps;
+    });
+    if (!backed) continue;
+    boxes.push(
+      wallPilasterBox(spec, halfCap, WALL_PILASTER_SPECS.capDepth, WALL_PILASTER_SPECS.bottomY, WALL_PILASTER_SPECS.baseTopY),
+      wallPilasterBox(spec, halfShaft, WALL_PILASTER_SPECS.shaftDepth, WALL_PILASTER_SPECS.baseTopY, WALL_PILASTER_SPECS.capBottomY),
+      wallPilasterBox(spec, halfCap, WALL_PILASTER_SPECS.capDepth, WALL_PILASTER_SPECS.capBottomY, WALL_PILASTER_SPECS.topY)
+    );
+  }
+  return boxes;
+}
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -1250,6 +1410,15 @@ export class ThreeRenderer implements RenderPort {
     };
     addMergedTrim('room-wall-coping', copingGeoms, WALL_TRIM_SPECS.copingColor, 0.44, 0.62);
     addMergedTrim('room-wall-baseboard', baseboardGeoms, WALL_TRIM_SPECS.baseboardColor, 0.56, 0.52);
+    const pilasterGeoms: THREE.BufferGeometry[] = [];
+    for (const box of computeWallPilasterBoxes(meshes)) pushTrimBox(pilasterGeoms, box);
+    addMergedTrim(
+      'room-wall-pilasters',
+      pilasterGeoms,
+      WALL_PILASTER_SPECS.color,
+      WALL_PILASTER_SPECS.roughness,
+      WALL_PILASTER_SPECS.metalness
+    );
     for (const { color, surface, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
       if (surface === 'floor' || surface === 'wall') {

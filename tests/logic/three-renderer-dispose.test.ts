@@ -14,14 +14,17 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 
 import {
   computeRoomWallTrim,
+  computeWallPilasterBoxes,
   DOOR_BEACON_BEZEL_SIZE,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
   resolveDoorBeaconStates,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
+  SHIPPED_WALL_PILASTERS,
   SHIPPED_ZONE_SIGNAGE,
   ThreeRenderer,
+  WALL_PILASTER_SPECS,
   WALL_TRIM_SPECS
 } from '../../src/adapters/three-renderer.ts';
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
@@ -3408,10 +3411,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
-    // 3 surface groups (floor, wall, plain cylinder) + 2 merged wall-trim meshes (coping, baseboard).
-    expect(internal.labGroup.children.length).toBe(5);
+    // 3 surface groups (floor, wall, plain cylinder) + 3 merged wall-trim meshes (coping, baseboard, pilasters).
+    expect(internal.labGroup.children.length).toBe(6);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
 
     const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
     const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
@@ -3707,14 +3711,17 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-    // Floor + wall + 2 merged non-shadow-casting wall-trim meshes (coping, baseboard).
-    expect(meshes).toHaveLength(4);
+    // Floor + wall + 3 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters).
+    expect(meshes).toHaveLength(5);
     const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
     const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
+    const pilasters = meshes.find((m) => m.name === 'room-wall-pilasters')!;
     expect(coping.castShadow).toBe(false);
     expect(coping.receiveShadow).toBe(true);
     expect(baseboard.castShadow).toBe(false);
     expect(baseboard.receiveShadow).toBe(true);
+    expect(pilasters.castShadow).toBe(false);
+    expect(pilasters.receiveShadow).toBe(true);
     const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
     const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
     expect(floor.castShadow).toBe(false);
@@ -4306,5 +4313,156 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     renderer.dispose();
     for (const spy of litMatDisposes) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged structural steel wall pilasters backed by real room walls, clearing signage/lamps/doors/colliders, and disposes once', () => {
+    const eps = 1e-4;
+    const allMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes
+    ];
+    const fullWalls = allMeshes.filter(
+      (mesh) => Math.abs(mesh.min.y) <= eps && Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+    );
+    const machineColliders = [
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders,
+      ...hubColliders(() => 'Locked')
+    ].filter(
+      (c) => !(Math.abs(c.min.y) <= eps && Math.abs(c.max.y - WALL_TRIM_SPECS.wallHeight) <= eps) &&
+             !(c.max.y <= 0.001)
+    );
+    const allTrunks = hubMeshes(() => 'Locked', 0, () => false).filter(
+      (mesh) => mesh.model === 'power-trunk'
+    );
+
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ) =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    expect(SHIPPED_WALL_PILASTERS.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(SHIPPED_WALL_PILASTERS.map((p) => p.id)).size).toBe(SHIPPED_WALL_PILASTERS.length);
+
+    // Every shipped pilaster produces 3 stepped boxes (base plinth, shaft, capital).
+    const pilasterBoxes = computeWallPilasterBoxes(allMeshes);
+    expect(pilasterBoxes).toHaveLength(SHIPPED_WALL_PILASTERS.length * 3);
+
+    // Synthetic / empty worlds emit zero pilasters (never float in mid-air).
+    expect(computeWallPilasterBoxes([])).toEqual([]);
+    expect(
+      computeWallPilasterBoxes([
+        { kind: 'box', min: { x: -2, y: 0, z: -2 }, max: { x: 2, y: 1, z: 2 }, color: 0x333333 }
+      ])
+    ).toEqual([]);
+
+    const halfWide = WALL_PILASTER_SPECS.capWidth / 2;
+    for (const spec of SHIPPED_WALL_PILASTERS) {
+      const alongX = spec.normal === '+z' || spec.normal === '-z';
+      // Backed flush across its entire base/capital width by a full-height room wall.
+      const backingWall = fullWalls.find((w) => {
+        if (alongX) {
+          const faceMatch =
+            spec.normal === '+z'
+              ? Math.abs(spec.z - w.max.z) <= eps
+              : Math.abs(spec.z - w.min.z) <= eps;
+          return faceMatch && spec.x - halfWide >= w.min.x - eps && spec.x + halfWide <= w.max.x + eps;
+        }
+        const faceMatch =
+          spec.normal === '+x'
+            ? Math.abs(spec.x - w.max.x) <= eps
+            : Math.abs(spec.x - w.min.x) <= eps;
+        return faceMatch && spec.z - halfWide >= w.min.z - eps && spec.z + halfWide <= w.max.z + eps;
+      });
+      expect(backingWall, `pilaster ${spec.id} must be backed by a full-height room wall`).toBeDefined();
+
+      // Clears every doorway opening and flanking beacon (±1.60 m).
+      for (const door of HUB_DOORS) {
+        if (Math.abs(spec.z - door.z) <= 1.2) {
+          expect(
+            Math.abs(spec.x - door.x) - halfWide,
+            `pilaster ${spec.id} clears door ${door.id}`
+          ).toBeGreaterThanOrEqual(1.6);
+        }
+      }
+
+      // Clears every zone signboard (including range and hazard signs).
+      for (const sign of SHIPPED_ZONE_SIGNAGE) {
+        const signHalfW = sign.width / 2 + 0.08;
+        if (Math.abs(spec.normal === '+z' || spec.normal === '-z' ? spec.z - sign.position.z : spec.x - sign.position.x) <= 0.6) {
+          const dist = alongX ? Math.abs(spec.x - sign.position.x) : Math.abs(spec.z - sign.position.z);
+          if (
+            (alongX && Math.abs(spec.z - sign.position.z) <= 0.25) ||
+            (!alongX && Math.abs(spec.x - sign.position.x) <= 0.25)
+          ) {
+            expect(dist - halfWide, `pilaster ${spec.id} clears zone sign ${sign.id}`).toBeGreaterThanOrEqual(signHalfW);
+          }
+        }
+      }
+
+      // Clears every practical light wall flange (anchor ± 0.14 m).
+      for (const light of SHIPPED_PRACTICAL_LIGHTS) {
+        if (
+          Math.abs(spec.x - light.mount.anchor.x) < halfWide + 0.14 &&
+          Math.abs(spec.z - light.mount.anchor.z) < halfWide + 0.14
+        ) {
+          throw new Error(`pilaster ${spec.id} overlaps light flange ${light.id}`);
+        }
+      }
+
+      // Verify each of the 3 stacked boxes stays within floor..coping and clears trunks/machines.
+      const ownBoxes = computeWallPilasterBoxes(allMeshes, [spec]);
+      expect(ownBoxes).toHaveLength(3);
+      for (const box of ownBoxes) {
+        expect(box.min.y).toBeGreaterThanOrEqual(WALL_PILASTER_SPECS.bottomY - eps);
+        expect(box.max.y).toBeLessThanOrEqual(WALL_PILASTER_SPECS.topY + eps);
+        for (const trunk of allTrunks) {
+          expect(boxesOverlap(box, trunk), `pilaster ${spec.id} clears power-trunk`).toBe(false);
+        }
+        for (const collider of machineColliders) {
+          expect(boxesOverlap(box, collider), `pilaster ${spec.id} clears machine collider`).toBe(false);
+        }
+      }
+    }
+
+    // Renderer merges all pilasters into 1 non-shadow-casting mesh and disposes cleanly once.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as { scene: THREE.Scene | null; labGroup: THREE.Group };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeUndefined();
+
+    renderer.setLabWorld(allMeshes);
+    const pilasterMesh = internal.labGroup.getObjectByName('room-wall-pilasters') as THREE.Mesh | undefined;
+    expect(pilasterMesh).toBeInstanceOf(THREE.Mesh);
+    expect(pilasterMesh!.castShadow).toBe(false);
+    expect(pilasterMesh!.receiveShadow).toBe(true);
+    const pilasterMat = pilasterMesh!.material as THREE.MeshStandardMaterial;
+    expect(pilasterMat.color.getHex()).toBe(WALL_PILASTER_SPECS.color);
+    const geomSpy = vi.spyOn(pilasterMesh!.geometry, 'dispose');
+    const matSpy = vi.spyOn(pilasterMat, 'dispose');
+
+    renderer.setLabWorld([]);
+    expect(geomSpy).toHaveBeenCalledTimes(1);
+    expect(matSpy).toHaveBeenCalledTimes(1);
+    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeUndefined();
+
+    renderer.setLabWorld(allMeshes);
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-wall-pilasters') as THREE.Mesh;
+    const rebuiltGeomSpy = vi.spyOn(rebuiltMesh.geometry, 'dispose');
+    const rebuiltMatSpy = vi.spyOn((rebuiltMesh.material as THREE.Material), 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(rebuiltGeomSpy).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatSpy).toHaveBeenCalledTimes(1);
   });
 });
