@@ -15,6 +15,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
 import {
+  applyWorldBoxUVs,
+  createSurfaceTextureSet,
+  isFloorSurfaceBox,
+  type SurfaceTextureSet
+} from './procedural-textures.ts';
+import {
   EMPTY_RENDER_STATS,
   type CameraPose,
   type CarryableRenderState,
@@ -305,6 +311,7 @@ export class ThreeRenderer implements RenderPort {
   private lights: THREE.Light[] = [];
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
+  private surfaceTextures: { floor: SurfaceTextureSet; wall: SurfaceTextureSet } | null = null;
   private readonly options: Required<RendererOptions>;
   private width = 1;
   private height = 1;
@@ -732,8 +739,9 @@ export class ThreeRenderer implements RenderPort {
     this.regulatorPlinthMeshes = [];
     this.labGroup.clear();
 
-    // One merged mesh per colour: same look, a fraction of the draw calls.
-    const byColor = new Map<number, THREE.BufferGeometry[]>();
+    // One merged mesh per surface + colour: same look, a fraction of the draw calls.
+    type ShellSurface = 'floor' | 'wall' | 'plain';
+    const byKey = new Map<string, { color: number; surface: ShellSurface; geometries: THREE.BufferGeometry[] }>();
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
@@ -1083,23 +1091,47 @@ export class ThreeRenderer implements RenderPort {
         continue;
       }
       let geometry: THREE.BufferGeometry;
+      let surface: ShellSurface = 'plain';
       if (mesh.kind === 'cylinder-z') {
         const radius = Math.min(sizeX, sizeY) / 2;
         geometry = new THREE.CylinderGeometry(radius, radius, sizeZ, 16);
         geometry.rotateX(Math.PI / 2);
+        geometry.translate(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
       } else if (mesh.kind === 'cylinder-y') {
         const radius = Math.min(sizeX, sizeZ) / 2;
         geometry = new THREE.CylinderGeometry(radius, radius, sizeY, 16);
+        geometry.translate(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
       } else {
         geometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
+        geometry.translate(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
+        applyWorldBoxUVs(geometry, 2.0);
+        surface = isFloorSurfaceBox(mesh.min, mesh.max) ? 'floor' : 'wall';
       }
-      geometry.translate(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
-      const list = byColor.get(mesh.color) ?? [];
-      list.push(geometry);
-      byColor.set(mesh.color, list);
+      const key = `${surface}:${mesh.color}`;
+      const entry = byKey.get(key);
+      if (entry) {
+        entry.geometries.push(geometry);
+      } else {
+        byKey.set(key, { color: mesh.color, surface, geometries: [geometry] });
+      }
     }
-    for (const [color, geometries] of byColor) {
-      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.15 });
+    for (const { color, surface, geometries } of byKey.values()) {
+      let material: THREE.MeshStandardMaterial;
+      if (surface === 'floor' || surface === 'wall') {
+        const textures = this.ensureSurfaceTextures();
+        const texSet = surface === 'floor' ? textures.floor : textures.wall;
+        material = new THREE.MeshStandardMaterial({
+          color,
+          map: texSet.map,
+          roughnessMap: texSet.roughnessMap,
+          roughness: 1.0,
+          bumpMap: texSet.bumpMap,
+          bumpScale: surface === 'floor' ? 0.03 : 0.035,
+          metalness: surface === 'floor' ? 0.14 : 0.18
+        });
+      } else {
+        material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.15 });
+      }
       this.worldDisposables.push(material);
       const merged = geometries.length === 1 ? geometries[0] ?? null : mergeGeometries(geometries, false);
       if (merged === null) {
@@ -2305,6 +2337,9 @@ export class ThreeRenderer implements RenderPort {
     this.disposed = true;
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
+    this.surfaceTextures?.floor.dispose();
+    this.surfaceTextures?.wall.dispose();
+    this.surfaceTextures = null;
     for (const item of this.disposables) item.dispose();
     this.disposables = [];
     for (const light of this.lights) {
@@ -2404,6 +2439,16 @@ export class ThreeRenderer implements RenderPort {
     this.lastRenderAt = 0;
     this.frameEmaMs = 16.7;
     this.lastMarkerAt = 0;
+  }
+
+  private ensureSurfaceTextures(): { floor: SurfaceTextureSet; wall: SurfaceTextureSet } {
+    if (this.surfaceTextures === null) {
+      this.surfaceTextures = {
+        floor: createSurfaceTextureSet('floor'),
+        wall: createSurfaceTextureSet('wall')
+      };
+    }
+    return this.surfaceTextures;
   }
 
   private applyViewport(): void {

@@ -3388,4 +3388,69 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     renderer.dispose();
   });
+
+  it('applies cached procedural PBR textures to untagged floor/wall boxes, leaves cylinders untextured, and disposes textures once', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      surfaceTextures: {
+        floor: { map: THREE.DataTexture; roughnessMap: THREE.DataTexture; bumpMap: THREE.DataTexture };
+        wall: { map: THREE.DataTexture; roughnessMap: THREE.DataTexture; bumpMap: THREE.DataTexture };
+      } | null;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: -20, y: -1, z: -20 }, max: { x: 20, y: 0, z: 20 }, color: 0x3a3f45 },
+      { kind: 'box', min: { x: -21, y: 0, z: -21 }, max: { x: 21, y: 4, z: -20 }, color: 0x2a2e33 },
+      { kind: 'box', min: { x: -8, y: -1, z: 20 }, max: { x: 8, y: 0, z: 34 }, color: 0x3a3f45 },
+      { kind: 'cylinder-y', min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 }, color: 0x445566 }
+    ]);
+
+    expect(internal.surfaceTextures).not.toBeNull();
+    const firstCache = internal.surfaceTextures!;
+    expect(internal.labGroup.children.length).toBe(3);
+
+    const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
+    const wallMesh = meshes.find((m) => m.material.color.getHex() === 0x2a2e33)!;
+    const cylMesh = meshes.find((m) => m.material.color.getHex() === 0x445566)!;
+
+    expect(floorMesh.material.map).toBe(firstCache.floor.map);
+    expect(floorMesh.material.roughnessMap).toBe(firstCache.floor.roughnessMap);
+    expect(floorMesh.material.bumpMap).toBe(firstCache.floor.bumpMap);
+    expect(floorMesh.material.roughness).toBe(1);
+
+    expect(wallMesh.material.map).toBe(firstCache.wall.map);
+    expect(wallMesh.material.roughnessMap).toBe(firstCache.wall.roughnessMap);
+    expect(wallMesh.material.bumpMap).toBe(firstCache.wall.bumpMap);
+    expect(wallMesh.material.roughness).toBe(1);
+
+    expect(cylMesh.material.map).toBeNull();
+    expect(cylMesh.material.roughnessMap).toBeNull();
+    expect(cylMesh.material.bumpMap).toBeNull();
+
+    const texSpies = [
+      vi.spyOn(firstCache.floor.map, 'dispose'),
+      vi.spyOn(firstCache.floor.roughnessMap, 'dispose'),
+      vi.spyOn(firstCache.floor.bumpMap, 'dispose'),
+      vi.spyOn(firstCache.wall.map, 'dispose'),
+      vi.spyOn(firstCache.wall.roughnessMap, 'dispose'),
+      vi.spyOn(firstCache.wall.bumpMap, 'dispose')
+    ];
+
+    // Rebuilding the lab world must reuse the cached PBR texture sets without disposing them.
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: -20, y: -1, z: -20 }, max: { x: 20, y: 0, z: 20 }, color: 0x3a3f45 }
+    ]);
+    expect(internal.surfaceTextures).toBe(firstCache);
+    for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(0);
+
+    // Double dispose frees all 6 textures exactly once and clears the cache reference.
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(internal.surfaceTextures).toBeNull();
+  });
 });
