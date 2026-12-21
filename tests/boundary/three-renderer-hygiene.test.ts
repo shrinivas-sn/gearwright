@@ -61,6 +61,16 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.mountDoorSignage()');
   });
 
+  it('mounts both SHIPPED_DOOR_SIGNAGE and SHIPPED_ZONE_SIGNAGE inside mountDoorSignage()', () => {
+    const start = source.indexOf('private mountDoorSignage(): void {');
+    const end = source.indexOf('private buildPlaceholderScene()', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    expect(body).toContain('SHIPPED_DOOR_SIGNAGE');
+    expect(body).toContain('SHIPPED_ZONE_SIGNAGE');
+  });
+
   it('builds a gantry frame (guide pillars and crown beam) and uses computeMovingPressHeadY for moving-press hazards', () => {
     const start = source.indexOf('setHazards(states: ReadonlyArray<HazardRenderState>): void {');
     const end = source.indexOf('setRangeTargets(', start);

@@ -15,9 +15,12 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 import {
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
+  SHIPPED_ZONE_SIGNAGE,
   ThreeRenderer
 } from '../../src/adapters/three-renderer.ts';
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
+import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
+import { SHIPPED_RANGE_TARGETS } from '../../src/data/targets.ts';
 import { BRANCH_A_WORLD } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
 import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
@@ -3798,6 +3801,162 @@ describe('ThreeRenderer constructor resource disposal', () => {
       expect(thresholdMat.polygonOffset).toBe(true);
 
       for (const mesh of [housing!, face!, threshold!]) {
+        if (!seenGeoms.has(mesh.geometry)) {
+          seenGeoms.add(mesh.geometry);
+          disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
+        }
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!seenMats.has(mat)) {
+          seenMats.add(mat);
+          disposals.push(vi.spyOn(mat, 'dispose'));
+        }
+        if (mat.map && !seenTexs.has(mat.map)) {
+          seenTexs.add(mat.map);
+          disposals.push(vi.spyOn(mat.map, 'dispose'));
+        }
+      }
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of disposals) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts wall stencil signboards and painted floor hazard markings for the live-fire range and both hazards', () => {
+    expect(SHIPPED_ZONE_SIGNAGE).toHaveLength(1 + SHIPPED_HAZARDS.length);
+    const allColliders = [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ];
+    const eps = 1e-4;
+
+    const rangeSpec = SHIPPED_ZONE_SIGNAGE.find((entry) => entry.id === 'range/live-fire');
+    expect(rangeSpec).toBeDefined();
+    const minTargetX = Math.min(...SHIPPED_RANGE_TARGETS.map((t) => t.hitVolume.min.x));
+    const maxTargetX = Math.max(...SHIPPED_RANGE_TARGETS.map((t) => t.hitVolume.max.x));
+    const maxTargetZ = Math.max(...SHIPPED_RANGE_TARGETS.map((t) => t.hitVolume.max.z));
+    expect(rangeSpec!.floorMarking.x - rangeSpec!.floorMarking.width / 2).toBeLessThanOrEqual(minTargetX);
+    expect(rangeSpec!.floorMarking.x + rangeSpec!.floorMarking.width / 2).toBeGreaterThanOrEqual(maxTargetX);
+    expect(rangeSpec!.floorMarking.z - rangeSpec!.floorMarking.depth / 2).toBeGreaterThan(maxTargetZ + 0.3);
+
+    for (const hazard of SHIPPED_HAZARDS) {
+      const spec = SHIPPED_ZONE_SIGNAGE.find((entry) => entry.id === hazard.id);
+      expect(spec, `missing zone signage spec for ${hazard.id}`).toBeDefined();
+      const fm = spec!.floorMarking;
+      expect(fm.x - fm.width / 2).toBeLessThanOrEqual(hazard.min.x - 0.25);
+      expect(fm.x + fm.width / 2).toBeGreaterThanOrEqual(hazard.max.x + 0.25);
+      expect(fm.z - fm.depth / 2).toBeLessThanOrEqual(hazard.min.z - 0.25);
+      expect(fm.z + fm.depth / 2).toBeGreaterThanOrEqual(hazard.max.z + 0.25);
+      expect(fm.squareUVs).toBe(true);
+    }
+
+    for (const spec of SHIPPED_ZONE_SIGNAGE) {
+      const signMinY = spec.position.y - spec.height / 2;
+      const signMaxY = spec.position.y + spec.height / 2;
+      expect(signMinY).toBeGreaterThanOrEqual(2.5);
+      expect(signMaxY).toBeLessThanOrEqual(4.0);
+
+      // Flush on either a Z-facing wall (rotationY 0/PI) or an X-facing wall (rotationY ±PI/2).
+      const normalX = Math.sin(spec.rotationY);
+      const normalZ = Math.cos(spec.rotationY);
+      expect(Math.max(Math.abs(normalX), Math.abs(normalZ))).toBeGreaterThan(0.99);
+      const isXNormal = Math.abs(normalX) > 0.9;
+      const mountedFlush = allColliders.some((c) => {
+        const yOk = signMinY >= c.min.y - eps && signMaxY <= c.max.y + eps;
+        if (!yOk) return false;
+        if (isXNormal) {
+          const zOk =
+            spec.position.z - spec.width / 2 >= c.min.z - eps &&
+            spec.position.z + spec.width / 2 <= c.max.z + eps;
+          const xFace =
+            Math.abs(spec.position.x - c.min.x) <= eps || Math.abs(spec.position.x - c.max.x) <= eps;
+          return zOk && xFace;
+        }
+        const xOk =
+          spec.position.x - spec.width / 2 >= c.min.x - eps &&
+          spec.position.x + spec.width / 2 <= c.max.x + eps;
+        const zFace =
+          Math.abs(spec.position.z - c.min.z) <= eps || Math.abs(spec.position.z - c.max.z) <= eps;
+        return xOk && zFace;
+      });
+      expect(mountedFlush, `${spec.id} signboard must mount flush on a wall collider face`).toBe(true);
+
+      // Floor marking must clear every static collider across all rooms.
+      const fm = spec.floorMarking;
+      const hitsCollider = allColliders.some(
+        (c) =>
+          fm.x + fm.width / 2 > c.min.x + eps &&
+          fm.x - fm.width / 2 < c.max.x - eps &&
+          0.01 > c.min.y + eps &&
+          0.002 < c.max.y - eps &&
+          fm.z + fm.depth / 2 > c.min.z + eps &&
+          fm.z - fm.depth / 2 < c.max.z - eps
+      );
+      expect(hitsCollider, `${spec.id} floor marking overlaps a collider`).toBe(false);
+    }
+
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      mountDoorSignage: () => void;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+    internal.mountDoorSignage();
+
+    const byName = new Map<string, THREE.Mesh>();
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name) byName.set(obj.name, obj);
+    });
+
+    const refDoor = SHIPPED_DOOR_SIGNAGE[0]!;
+    const refHousing = byName.get(`${refDoor.doorId}-sign-housing`)!;
+    const refThreshold = byName.get(`${refDoor.doorId}-threshold`)!;
+
+    const disposals: ReturnType<typeof vi.spyOn>[] = [];
+    const seenGeoms = new Set<THREE.BufferGeometry>();
+    const seenMats = new Set<THREE.Material>();
+    const seenTexs = new Set<THREE.Texture>();
+
+    for (const spec of SHIPPED_ZONE_SIGNAGE) {
+      const housing = byName.get(`${spec.id}-sign-housing`);
+      const face = byName.get(`${spec.id}-sign-face`);
+      const floor = byName.get(`${spec.id}-threshold`);
+      expect(housing, `missing ${spec.id}-sign-housing`).toBeDefined();
+      expect(face, `missing ${spec.id}-sign-face`).toBeDefined();
+      expect(floor, `missing ${spec.id}-threshold`).toBeDefined();
+
+      // Reuses shared GPU geometry and materials created by mountDoorSignage().
+      expect(housing!.geometry).toBe(refHousing.geometry);
+      expect(housing!.material).toBe(refHousing.material);
+      expect(floor!.material).toBe(refThreshold.material);
+      expect(housing!.castShadow).toBe(false);
+      expect(face!.castShadow).toBe(false);
+      expect(floor!.castShadow).toBe(false);
+      expect(floor!.receiveShadow).toBe(true);
+
+      if (spec.floorMarking.squareUVs) {
+        const uv = floor!.geometry.getAttribute('uv');
+        let minU = Number.POSITIVE_INFINITY;
+        let maxU = Number.NEGATIVE_INFINITY;
+        let minV = Number.POSITIVE_INFINITY;
+        let maxV = Number.NEGATIVE_INFINITY;
+        for (let i = 0; i < uv.count; i += 1) {
+          minU = Math.min(minU, uv.getX(i));
+          maxU = Math.max(maxU, uv.getX(i));
+          minV = Math.min(minV, uv.getY(i));
+          maxV = Math.max(maxV, uv.getY(i));
+        }
+        expect((maxU - minU) / (maxV - minV)).toBeCloseTo(
+          spec.floorMarking.width / spec.floorMarking.depth,
+          4
+        );
+      }
+
+      for (const mesh of [housing!, face!, floor!]) {
         if (!seenGeoms.has(mesh.geometry)) {
           seenGeoms.add(mesh.geometry);
           disposals.push(vi.spyOn(mesh.geometry, 'dispose'));

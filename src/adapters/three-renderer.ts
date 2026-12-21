@@ -222,6 +222,60 @@ export const SHIPPED_DOOR_SIGNAGE: ReadonlyArray<DoorSignageSpec> = [
   }
 ];
 
+export interface ZoneSignageSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly accent: number;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly width: number;
+  readonly height: number;
+  readonly rotationY: number;
+  readonly floorMarking: {
+    readonly x: number;
+    readonly z: number;
+    readonly width: number;
+    readonly depth: number;
+    readonly squareUVs?: boolean;
+  };
+}
+
+/**
+ * Wall-mounted stencil signboards and painted floor hazard markings for the live-fire range bay
+ * and both industrial hazards, sharing the same GPU geometry and stripe texture as door signage.
+ */
+export const SHIPPED_ZONE_SIGNAGE: ReadonlyArray<ZoneSignageSpec> = [
+  {
+    id: 'range/live-fire',
+    label: 'RANGE: LIVE FIRE',
+    accent: 0xe8b23a,
+    position: { x: 7.2, y: 3.15, z: 8.5 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: 0,
+    floorMarking: { x: 7.2, z: 11.4, width: 4.8, depth: 0.38 }
+  },
+  {
+    id: 'hazard/steam-jet-b',
+    label: 'CAUTION: STEAM VENT',
+    accent: 0x8fd0f0,
+    position: { x: 8.0, y: 3.15, z: 27.0 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: -Math.PI / 2,
+    floorMarking: { x: 6.2, z: 27.0, width: 2.0, depth: 1.8, squareUVs: true }
+  },
+  {
+    id: 'hazard/moving-press-c',
+    label: 'CAUTION: DROP PRESS',
+    accent: 0xff9248,
+    position: { x: 24.0, y: 3.15, z: 22.5 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: -Math.PI / 2,
+    floorMarking: { x: 22.0, z: 22.5, width: 2.0, depth: 2.0, squareUVs: true }
+  }
+];
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -2282,14 +2336,28 @@ export class ThreeRenderer implements RenderPort {
     });
     this.disposables.push(housingGeom, housingMat, faceGeom, hazardTex, thresholdMat);
 
-    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+    const entries: ReadonlyArray<ZoneSignageSpec> = [
+      ...SHIPPED_DOOR_SIGNAGE.map((spec) => ({
+        id: spec.doorId,
+        label: spec.label,
+        accent: spec.accent,
+        position: spec.position,
+        width: spec.width,
+        height: spec.height,
+        rotationY: spec.rotationY,
+        floorMarking: spec.threshold
+      })),
+      ...SHIPPED_ZONE_SIGNAGE
+    ];
+
+    for (const spec of entries) {
       const group = new THREE.Group();
-      group.name = `${spec.doorId}-sign`;
+      group.name = `${spec.id}-sign`;
       group.position.set(spec.position.x, spec.position.y, spec.position.z);
       group.rotation.y = spec.rotationY;
 
       const housing = new THREE.Mesh(housingGeom, housingMat);
-      housing.name = `${spec.doorId}-sign-housing`;
+      housing.name = `${spec.id}-sign-housing`;
       housing.scale.set(spec.width, spec.height, 1);
       housing.position.set(0, 0, housingDepth / 2);
       housing.castShadow = false;
@@ -2307,7 +2375,7 @@ export class ThreeRenderer implements RenderPort {
       });
       this.disposables.push(signTex, faceMat);
       const face = new THREE.Mesh(faceGeom, faceMat);
-      face.name = `${spec.doorId}-sign-face`;
+      face.name = `${spec.id}-sign-face`;
       face.scale.set(Math.max(0.1, spec.width - 0.08), Math.max(0.1, spec.height - 0.08), 1);
       face.position.set(0, 0, housingDepth + 0.002);
       face.castShadow = false;
@@ -2315,20 +2383,22 @@ export class ThreeRenderer implements RenderPort {
       group.add(face);
       scene.add(group);
 
-      const thresholdGeom = new THREE.PlaneGeometry(spec.threshold.width, spec.threshold.depth);
+      const fm = spec.floorMarking;
+      const thresholdGeom = new THREE.PlaneGeometry(fm.width, fm.depth);
       const uv = thresholdGeom.getAttribute('uv');
       if (uv) {
-        const repeatX = spec.threshold.width / Math.max(0.1, spec.threshold.depth * 2);
+        const repeatX = fm.squareUVs ? fm.width / 0.92 : fm.width / Math.max(0.1, fm.depth * 2);
+        const repeatY = fm.squareUVs ? fm.depth / 0.92 : 1;
         for (let i = 0; i < uv.count; i += 1) {
-          uv.setXY(i, uv.getX(i) * repeatX, uv.getY(i));
+          uv.setXY(i, uv.getX(i) * repeatX, uv.getY(i) * repeatY);
         }
         uv.needsUpdate = true;
       }
       this.disposables.push(thresholdGeom);
       const threshold = new THREE.Mesh(thresholdGeom, thresholdMat);
-      threshold.name = `${spec.doorId}-threshold`;
+      threshold.name = `${spec.id}-threshold`;
       threshold.rotation.x = -Math.PI / 2;
-      threshold.position.set(spec.threshold.x, 0.006, spec.threshold.z);
+      threshold.position.set(fm.x, 0.006, fm.z);
       threshold.castShadow = false;
       threshold.receiveShadow = true;
       scene.add(threshold);
