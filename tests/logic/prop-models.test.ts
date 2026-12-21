@@ -1078,4 +1078,40 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(negXVerts.length).toBeGreaterThanOrEqual(8);
     expect(posXVerts.length).toBeGreaterThanOrEqual(8);
   });
+
+  it('keeps frame_back_plate.glb centered, X/Z-symmetric, flush on bottom/top flanges and end-coupling stiles for seamless bay tiling', () => {
+    const plate = readGlbBounds('frame_back_plate.glb');
+    const centerX = (plate.min[0] + plate.max[0]) / 2;
+    const centerY = (plate.min[1] + plate.max[1]) / 2;
+    const centerZ = (plate.min[2] + plate.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerY).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    // Modular bay proportions: 1.00 (X bay length) x 1.00 (Y height) x 0.10 (Z thickness).
+    expect(plate.size[0]).toBeCloseTo(1.0, 2);
+    expect(plate.size[1]).toBeCloseTo(1.0, 2);
+    expect(plate.size[2]).toBeCloseTo(0.1, 2);
+
+    // Flush bottom mounting flange at min.y spanning +-0.50 in X and +-0.05 in Z.
+    const bottomVerts = plate.vertices.filter(([, y]) => Math.abs(y - plate.min[1]) < 1e-4);
+    expect(bottomVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...bottomVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...bottomVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...bottomVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.049);
+    expect(Math.max(...bottomVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.049);
+
+    // Flush top coping header at max.y spanning +-0.50 in X and +-0.05 in Z.
+    const topVerts = plate.vertices.filter(([, y]) => Math.abs(y - plate.max[1]) < 1e-4);
+    expect(topVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...topVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.498);
+    expect(Math.max(...topVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.498);
+    expect(Math.min(...topVerts.map(([, , z]) => z))).toBeLessThanOrEqual(-0.049);
+    expect(Math.max(...topVerts.map(([, , z]) => z))).toBeGreaterThanOrEqual(0.049);
+
+    // Flush end-coupling stiles at X = +-0.50 for seamless multi-bay tiling.
+    const negXVerts = plate.vertices.filter(([x]) => Math.abs(x - plate.min[0]) < 1e-4);
+    const posXVerts = plate.vertices.filter(([x]) => Math.abs(x - plate.max[0]) < 1e-4);
+    expect(negXVerts.length).toBeGreaterThanOrEqual(8);
+    expect(posXVerts.length).toBeGreaterThanOrEqual(8);
+  });
 });

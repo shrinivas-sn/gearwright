@@ -411,6 +411,8 @@ export class ThreeRenderer implements RenderPort {
   private stagedPropMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private frameRailGeometry: THREE.BufferGeometry | null = null;
   private frameRailMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private frameBackPlateGeometry: THREE.BufferGeometry | null = null;
+  private frameBackPlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
   private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private regulatorCapGeometry: THREE.BufferGeometry | null = null;
@@ -721,6 +723,7 @@ export class ThreeRenderer implements RenderPort {
     this.bearingBlockMeshes = [];
     this.stagedPropMeshes = [];
     this.frameRailMeshes = [];
+    this.frameBackPlateMeshes = [];
     this.regulatorColumnMeshes = [];
     this.regulatorCapMeshes = [];
     this.regulatorPlinthMeshes = [];
@@ -841,6 +844,43 @@ export class ThreeRenderer implements RenderPort {
           segMesh.receiveShadow = true;
           this.labGroup.add(segMesh);
           this.frameRailMeshes.push(segMesh);
+        }
+        continue;
+      }
+      if (mesh.model === 'frame-back-plate') {
+        const alongX = sizeX >= sizeZ;
+        const span = alongX ? sizeX : sizeZ;
+        const crossDepth = alongX ? sizeZ : sizeX;
+        const count = Math.max(1, Math.ceil(span / 1.2));
+        const segLen = span / count;
+        const material = new THREE.MeshStandardMaterial({
+          color: mesh.color,
+          roughness: 0.56,
+          metalness: 0.45
+        });
+        this.worldDisposables.push(material);
+        let geometry = this.frameBackPlateGeometry;
+        if (geometry === null) {
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          this.worldDisposables.push(geometry);
+        }
+        const centerX = mesh.min.x + sizeX / 2;
+        const centerY = mesh.min.y + sizeY / 2;
+        const centerZ = mesh.min.z + sizeZ / 2;
+        for (let i = 0; i < count; i += 1) {
+          const offset = (i + 0.5) * segLen;
+          const segMesh = new THREE.Mesh(geometry, material);
+          if (alongX) {
+            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
+          } else {
+            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
+            segMesh.rotation.y = Math.PI / 2;
+          }
+          segMesh.scale.set(segLen, sizeY, crossDepth);
+          segMesh.castShadow = true;
+          segMesh.receiveShadow = true;
+          this.labGroup.add(segMesh);
+          this.frameBackPlateMeshes.push(segMesh);
         }
         continue;
       }
@@ -1112,6 +1152,7 @@ export class ThreeRenderer implements RenderPort {
     readonly bearingBlock?: string;
     readonly stagedProp?: string;
     readonly frameRail?: string;
+    readonly frameBackPlate?: string;
   }): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
@@ -1469,6 +1510,16 @@ export class ThreeRenderer implements RenderPort {
           this.frameRailGeometry = g;
           for (const rail of this.frameRailMeshes) {
             rail.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.frameBackPlate,
+        (g) => {
+          this.frameBackPlateGeometry = g;
+          for (const plate of this.frameBackPlateMeshes) {
+            plate.geometry = g;
           }
         },
         { unitFit: true }
@@ -2262,6 +2313,8 @@ export class ThreeRenderer implements RenderPort {
     this.stagedPropMeshes = [];
     this.frameRailGeometry = null;
     this.frameRailMeshes = [];
+    this.frameBackPlateGeometry = null;
+    this.frameBackPlateMeshes = [];
     this.regulatorColumnGeometry = null;
     this.regulatorColumnMeshes = [];
     this.regulatorCapGeometry = null;

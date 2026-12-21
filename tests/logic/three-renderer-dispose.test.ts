@@ -2998,6 +2998,106 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('tiles model frame-back-plate meshes along Z (2 bays for 2.0 m, 3 bays for 3.2 m) and X via upgradePropModels({ frameBackPlate }) and disposes cleanly', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      frameBackPlateGeometry: THREE.BufferGeometry | null;
+      frameBackPlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    // 1. Pre-load fallback tiling: P1 2.0 m -> 2 bays, P2 3.2 m -> 3 bays (5 total).
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'frame-back-plate',
+        min: { x: -8.55, y: 0.7, z: -1.0 },
+        max: { x: -8.45, y: 1.7, z: 1.0 },
+        color: 0x8b939c
+      },
+      {
+        kind: 'box',
+        model: 'frame-back-plate',
+        min: { x: 7.45, y: 0.7, z: -1.6 },
+        max: { x: 7.55, y: 1.7, z: 1.6 },
+        color: 0x9a8f7c
+      }
+    ]);
+    expect(internal.frameBackPlateMeshes).toHaveLength(5);
+    const p1Seg0 = internal.frameBackPlateMeshes[0]!;
+    const p1Seg1 = internal.frameBackPlateMeshes[1]!;
+    const p2Seg0 = internal.frameBackPlateMeshes[2]!;
+    const p2Seg2 = internal.frameBackPlateMeshes[4]!;
+    const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
+    const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
+
+    expect(p1Seg0.position.x).toBeCloseTo(-8.5, 5);
+    expect(p1Seg0.position.y).toBeCloseTo(1.2, 5);
+    expect(p1Seg0.position.z).toBeCloseTo(-0.5, 5);
+    expect(p1Seg1.position.z).toBeCloseTo(0.5, 5);
+    expect(p1Seg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(p1Seg0.scale.x).toBeCloseTo(1.0, 5);
+    expect(p1Seg0.scale.y).toBeCloseTo(1.0, 5);
+    expect(p1Seg0.scale.z).toBeCloseTo(0.1, 5);
+    expect(p1Seg0.material.color.getHex()).toBe(0x8b939c);
+
+    expect(p2Seg0.scale.x).toBeCloseTo(3.2 / 3, 5);
+    expect(p2Seg0.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 0.5, 5);
+    expect(p2Seg2.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 2.5, 5);
+    expect(p2Seg0.material.color.getHex()).toBe(0x9a8f7c);
+
+    // 2. Lazy upgrade swaps all tiled plate segments in place.
+    const plateGeom = new THREE.BoxGeometry(1, 1, 1);
+    const plateDisposeSpy = vi.spyOn(plateGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plateGeom);
+    const loaded = await renderer.upgradePropModels({ frameBackPlate: '/frame_back_plate.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/frame_back_plate.glb', { unitFit: true });
+    expect(internal.frameBackPlateGeometry).toBe(plateGeom);
+    for (const seg of internal.frameBackPlateMeshes) {
+      expect(seg.geometry).toBe(plateGeom);
+    }
+
+    // 3. Rebuild with an X-aligned plate verifies unrotated X tiling + old resource cleanup.
+    renderer.setLabWorld([
+      {
+        kind: 'box',
+        model: 'frame-back-plate',
+        min: { x: -1.0, y: 0.7, z: -0.05 },
+        max: { x: 1.0, y: 1.7, z: 0.05 },
+        color: 0x8b939c
+      }
+    ]);
+    expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plateDisposeSpy).not.toHaveBeenCalled();
+    expect(internal.frameBackPlateMeshes).toHaveLength(2);
+    const xSeg0 = internal.frameBackPlateMeshes[0]!;
+    expect(xSeg0.geometry).toBe(plateGeom);
+    expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
+    expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
+    expect(xSeg0.scale.x).toBeCloseTo(1.0, 5);
+    expect(xSeg0.scale.z).toBeCloseTo(0.1, 5);
+    const xMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+
+    // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
+    const plateGeom2 = new THREE.BoxGeometry(1, 1, 1);
+    const plate2DisposeSpy = vi.spyOn(plateGeom2, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(plateGeom2);
+    expect(await renderer.upgradePropModels({ frameBackPlate: '/frame_back_plate_v2.glb' })).toBe(1);
+    expect(xSeg0.geometry).toBe(plateGeom2);
+
+    renderer.dispose();
+    expect(internal.frameBackPlateGeometry).toBeNull();
+    expect(internal.frameBackPlateMeshes).toHaveLength(0);
+    expect(plateDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(plate2DisposeSpy).toHaveBeenCalledTimes(1);
+    expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('guards non-finite inputs across setLabWorld, syncPlayerMarker, setFocusMarker, setCarryables, setSnapMarkers, setScannerOverlay, setDebugRay, and render', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {

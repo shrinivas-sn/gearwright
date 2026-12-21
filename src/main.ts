@@ -2034,7 +2034,8 @@ function boot(): void {
     controlPanel: new URL('../assets/models/control_panel.glb', import.meta.url).href,
     bearingBlock: new URL('../assets/models/bearing_block.glb', import.meta.url).href,
     stagedProp: new URL('../assets/models/staged_prop.glb', import.meta.url).href,
-    frameRail: new URL('../assets/models/machine_frame_rail.glb', import.meta.url).href
+    frameRail: new URL('../assets/models/machine_frame_rail.glb', import.meta.url).href,
+    frameBackPlate: new URL('../assets/models/frame_back_plate.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

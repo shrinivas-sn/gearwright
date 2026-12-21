@@ -1,0 +1,81 @@
+# Industrial Modular Machine Frame Back Plate Bay
+# (Z-up in Sculta -> Y-up in glTF, Sculta Y -> glTF -Z, centered at origin)
+# Tiled end-to-end along P1 (2.00 m -> 2 bays) and P2 (3.20 m -> 3 bays) in Branch A.
+# Strictly X/Y symmetric so both the inside-gearbox face and rear wall show full cast-iron relief.
+# Exact outer bounding box: [-0.50, -0.05, -0.50] .. [0.50, 0.05, 0.50] (size = [1.00, 0.10, 1.00]):
+#   - Bottom mounting rim flush at Z = -0.50 (world y = 0.70, resting on machine_frame_rail.glb).
+#   - Top coping rim flush at Z = +0.50 (world y = 1.70, meeting the gearbox top cap).
+#   - End-coupling vertical stiles flush at X = +-0.50 for seamless multi-bay tiling.
+
+# 1. Outer perimeter rim bands defining the exact [-0.50, -0.05, -0.50]..[0.50, 0.05, 0.50] envelope
+bottom_rim = box(1.00, 0.10, 0.024) | move(0, 0, -0.488)
+top_rim = box(1.00, 0.10, 0.024) | move(0, 0, 0.488)
+stile_rim_l = box(0.026, 0.10, 1.00) | move(-0.487, 0, 0)
+stile_rim_r = box(0.026, 0.10, 1.00) | move(0.487, 0, 0)
+
+# 2. Stepped bolt-flange bands (Y = +-0.040 so exposed hex bolts stand proud at +-0.049)
+bottom_flange = box(1.00, 0.080, 0.084) | move(0, 0, -0.438)
+top_flange = box(1.00, 0.080, 0.084) | move(0, 0, 0.438)
+stile_l = box(0.080, 0.080, 0.88) | move(-0.440, 0, 0)
+stile_r = box(0.080, 0.080, 0.88) | move(0.440, 0, 0)
+
+# 3. Recessed structural core web (Y = +-0.023)
+core_web = box(0.84, 0.046, 0.84) | move(0, 0, 0)
+
+# 4. Central vertical mullion, horizontal waist dado rail, and center junction boss (Y = +-0.039/0.041)
+mullion = box(0.068, 0.078, 0.84) | move(0, 0, 0)
+waist = box(0.84, 0.078, 0.064) | move(0, 0, 0)
+hub_boss = box(0.104, 0.082, 0.104) | move(0, 0, 0)
+
+# 5. Four corner foundry gusset braces strictly inside the perimeter rims
+gusset_ul = box(0.09, 0.068, 0.09) | rot(0, 45, 0) | move(-0.398, 0, 0.396)
+gusset_ur = box(0.09, 0.068, 0.09) | rot(0, 45, 0) | move(0.398, 0, 0.396)
+gusset_ll = box(0.09, 0.068, 0.09) | rot(0, 45, 0) | move(-0.398, 0, -0.396)
+gusset_lr = box(0.09, 0.068, 0.09) | rot(0, 45, 0) | move(0.398, 0, -0.396)
+
+# 6. Four raised bolted stiffener panels in the recessed coffers (Y = +-0.033)
+plate_ul = box(0.28, 0.066, 0.28) | move(-0.217, 0, 0.214)
+plate_ur = box(0.28, 0.066, 0.28) | move(0.217, 0, 0.214)
+plate_ll = box(0.28, 0.066, 0.28) | move(-0.217, 0, -0.214)
+plate_lr = box(0.28, 0.066, 0.28) | move(0.217, 0, -0.214)
+
+# Horizontal stiffening relief bars on each coffer panel (Y = +-0.038)
+bar_ul_hi = box(0.22, 0.076, 0.024) | move(-0.217, 0, 0.274)
+bar_ul_lo = box(0.22, 0.076, 0.024) | move(-0.217, 0, 0.154)
+bar_ur_hi = box(0.22, 0.076, 0.024) | move(0.217, 0, 0.274)
+bar_ur_lo = box(0.22, 0.076, 0.024) | move(0.217, 0, 0.154)
+bar_ll_hi = box(0.22, 0.076, 0.024) | move(-0.217, 0, -0.154)
+bar_ll_lo = box(0.22, 0.076, 0.024) | move(-0.217, 0, -0.274)
+bar_lr_hi = box(0.22, 0.076, 0.024) | move(0.217, 0, -0.154)
+bar_lr_lo = box(0.22, 0.076, 0.024) | move(0.217, 0, -0.274)
+
+# 7. Exposed through-wall hex tie-bolts (Y = -0.049..+0.049, proud of stepped flanges and plates)
+# Top flange row
+bt_1 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.34, 0, 0.438)
+bt_2 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.12, 0, 0.438)
+bt_3 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.12, 0, 0.438)
+bt_4 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.34, 0, 0.438)
+
+# Bottom flange row
+bb_1 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.34, 0, -0.438)
+bb_2 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.12, 0, -0.438)
+bb_3 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.12, 0, -0.438)
+bb_4 = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.34, 0, -0.438)
+
+# Left & right vertical stile bolts
+bl_u = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.437, 0, 0.214)
+bl_d = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(-0.437, 0, -0.214)
+br_u = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.437, 0, 0.214)
+br_d = cyl(r=0.015, h=0.098, segs=6) | rot(90, 0, 0) | move(0.437, 0, -0.214)
+
+# Central junction boss hex bolt
+bc = cyl(r=0.020, h=0.098, segs=6) | rot(90, 0, 0) | move(0, 0, 0)
+
+# Coffer panel center anchor bolts (proud of Y = +-0.033 plates)
+bp_ul = cyl(r=0.015, h=0.094, segs=6) | rot(90, 0, 0) | move(-0.217, 0, 0.214)
+bp_ur = cyl(r=0.015, h=0.094, segs=6) | rot(90, 0, 0) | move(0.217, 0, 0.214)
+bp_ll = cyl(r=0.015, h=0.094, segs=6) | rot(90, 0, 0) | move(-0.217, 0, -0.214)
+bp_lr = cyl(r=0.015, h=0.094, segs=6) | rot(90, 0, 0) | move(0.217, 0, -0.214)
+
+# Subtle cast-iron louver slots cut into the horizontal center band of each coffer panel? No, keep solid bolted panels for maximum durability and clean shading!
+frame_back_plate = bottom_rim | add(top_rim) | add(stile_rim_l) | add(stile_rim_r) | add(bottom_flange) | add(top_flange) | add(stile_l) | add(stile_r) | add(core_web) | add(mullion) | add(waist) | add(hub_boss) | add(gusset_ul) | add(gusset_ur) | add(gusset_ll) | add(gusset_lr) | add(plate_ul) | add(plate_ur) | add(plate_ll) | add(plate_lr) | add(bar_ul_hi) | add(bar_ul_lo) | add(bar_ur_hi) | add(bar_ur_lo) | add(bar_ll_hi) | add(bar_ll_lo) | add(bar_lr_hi) | add(bar_lr_lo) | add(bt_1) | add(bt_2) | add(bt_3) | add(bt_4) | add(bb_1) | add(bb_2) | add(bb_3) | add(bb_4) | add(bl_u) | add(bl_d) | add(br_u) | add(br_d) | add(bc) | add(bp_ul) | add(bp_ur) | add(bp_ll) | add(bp_lr) | mat("frame_back_plate", color=(0.55, 0.58, 0.61), metallic=0.45, roughness=0.56)

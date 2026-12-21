@@ -790,4 +790,21 @@ describe('shipped level — PLAN T4.4', () => {
     expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
     expect(sorted[1]!.color).toBe(0x9a8f7c);
   });
+
+  it('tags both P1 and P2 frame back plates with model frame-back-plate and exact 0.10 x 1.00 bounds', () => {
+    const plates = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'frame-back-plate');
+    expect(plates).toHaveLength(2);
+    const sorted = [...plates].sort((a, b) => a.min.x - b.min.x);
+    expect(sorted[0]!.max.x - sorted[0]!.min.x).toBeCloseTo(0.1, 5);
+    expect(sorted[0]!.min.y).toBeCloseTo(0.7, 5);
+    expect(sorted[0]!.max.y).toBeCloseTo(1.7, 5);
+    expect(sorted[0]!.max.z - sorted[0]!.min.z).toBeCloseTo(2.0, 5);
+    expect(sorted[0]!.color).toBe(0x8b939c);
+
+    expect(sorted[1]!.max.x - sorted[1]!.min.x).toBeCloseTo(0.1, 5);
+    expect(sorted[1]!.min.y).toBeCloseTo(0.7, 5);
+    expect(sorted[1]!.max.y).toBeCloseTo(1.7, 5);
+    expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
+    expect(sorted[1]!.color).toBe(0x9a8f7c);
+  });
 });
