@@ -2036,7 +2036,8 @@ function boot(): void {
     stagedProp: new URL('../assets/models/staged_prop.glb', import.meta.url).href,
     frameRail: new URL('../assets/models/machine_frame_rail.glb', import.meta.url).href,
     frameBackPlate: new URL('../assets/models/frame_back_plate.glb', import.meta.url).href,
-    frameTopCap: new URL('../assets/models/frame_top_cap.glb', import.meta.url).href
+    frameTopCap: new URL('../assets/models/frame_top_cap.glb', import.meta.url).href,
+    pendantLamp: new URL('../assets/models/pendant_lamp.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

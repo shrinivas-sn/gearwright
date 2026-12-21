@@ -1,0 +1,30 @@
+# Industrial Foundry Pendant Lamp Housing (Z-up in Sculta -> Y-up in glTF, seated at z = 0)
+# Hollow flared enamelled dome reflector cradling the emissive bulb core at the practical PointLight origin.
+# Bounding envelope: radius ~0.30 (diameter ~0.60 m), height 0.42 m (min.z = 0.00 at shade rim, max.z = 0.42 at canopy top).
+
+# 1. Outer flared reflector shade & rolled lower rim bead
+rim = torus(R=0.285, r=0.015, segs=32, rings=12) | move(0, 0, 0.015)
+shade_outer = cone(r0=0.295, r1=0.135, h=0.195, segs=32) | move(0, 0, 0.112)
+shade_step = cyl(r=0.145, h=0.032, segs=24) | move(0, 0, 0.206)
+
+# 2. Outer radial stiffening gusset brackets (strictly on exterior above hollow cavity)
+shoulder_ribs = box(0.095, 0.026, 0.046) | radial(4, r=0.152, axis=z) | move(0, 0, 0.190)
+
+# 3. Socket turret body with stepped cooling fins
+turret_body = cyl(r=0.102, h=0.098, segs=24) | move(0, 0, 0.268)
+fin_low = cyl(r=0.130, h=0.016, segs=24) | move(0, 0, 0.250)
+fin_high = cyl(r=0.126, h=0.016, segs=24) | move(0, 0, 0.286)
+
+# 4. Exposed hex tie-bolts around the shade mounting collar
+bolts = cyl(r=0.013, h=0.024, segs=6) | radial(6, r=0.118, axis=z) | move(0, 0, 0.228)
+
+# 5. Top tapered neck, conduit stem, and mounting canopy (flush at Z = 0.42)
+neck = cone(r0=0.094, r1=0.052, h=0.054, segs=20) | move(0, 0, 0.340)
+stem = cyl(r=0.034, h=0.058, segs=16) | move(0, 0, 0.382)
+canopy = cyl(r=0.082, h=0.022, segs=20) | move(0, 0, 0.409)
+
+# 6. Hollow underside reflector cavity (clears r = 0.095 emissive bulb with wide rim margin)
+cavity = cone(r0=0.256, r1=0.095, h=0.21, segs=32) | move(0, 0, 0.082)
+
+# Assemble and cut hollow bulb cavity
+pendant_lamp = rim | add(shade_outer) | add(shade_step) | add(shoulder_ribs) | add(turret_body) | add(fin_low) | add(fin_high) | add(bolts) | add(neck) | add(stem) | add(canopy) | cut(cavity) | mat("lamp_iron", color=(0.23, 0.25, 0.27), metallic=0.62, roughness=0.48)

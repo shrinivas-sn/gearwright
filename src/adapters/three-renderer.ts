@@ -292,6 +292,7 @@ export interface PropModelUrls {
   readonly frameRail?: string;
   readonly frameBackPlate?: string;
   readonly frameTopCap?: string;
+  readonly pendantLamp?: string;
 }
 
 export interface TiledWorldModelConfig {
@@ -588,6 +589,8 @@ export class ThreeRenderer implements RenderPort {
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
   private pressCrownGeometry: THREE.BufferGeometry | null = null;
   private pressPillarGeometry: THREE.BufferGeometry | null = null;
+  private pendantLampGeometry: THREE.BufferGeometry | null = null;
+  private pendantLampMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
   private readonly markerVisuals = new Map<string, MarkerVisual>();
@@ -1158,6 +1161,16 @@ export class ThreeRenderer implements RenderPort {
           this.forgeStationMesh = mesh;
         },
         { unitFit: true }
+      ),
+      trySwap(
+        urls.pendantLamp,
+        (g) => {
+          this.pendantLampGeometry = g;
+          for (const mesh of this.pendantLampMeshes) {
+            mesh.geometry = g;
+          }
+        },
+        { baseFitHeight: 0.42 }
       ),
       ...WORLD_MODEL_IDS.map((id) => {
         const spec = WORLD_MODEL_SPECS[id];
@@ -1930,6 +1943,8 @@ export class ThreeRenderer implements RenderPort {
     this.hazardBaseGeometry = null;
     this.pressCrownGeometry = null;
     this.pressPillarGeometry = null;
+    this.pendantLampGeometry = null;
+    this.pendantLampMeshes = [];
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.forgeStationMesh = null;
@@ -2060,6 +2075,7 @@ export class ThreeRenderer implements RenderPort {
       scene.add(point);
       this.lights.push(point);
     }
+    this.mountPracticalLampFixtures();
 
     // Soft studio reflections so metal reads as metal (no texture download).
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -2069,6 +2085,46 @@ export class ThreeRenderer implements RenderPort {
     scene.environmentIntensity = 0.35;
     room.dispose();
     pmrem.dispose();
+  }
+
+  private mountPracticalLampFixtures(): void {
+    if (!this.scene || this.disposed) return;
+    const scene = this.scene;
+    const fallbackGeom = new THREE.ConeGeometry(0.3, 0.42, 16);
+    fallbackGeom.translate(0, 0.21, 0);
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x3a3f46,
+      roughness: 0.48,
+      metalness: 0.62
+    });
+    const bulbGeom = new THREE.SphereGeometry(0.095, 12, 10);
+    this.disposables.push(fallbackGeom, housingMat, bulbGeom);
+
+    const geom = this.pendantLampGeometry ?? fallbackGeom;
+    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      const housing = new THREE.Mesh(geom, housingMat);
+      housing.name = `${spec.id}-lamp`;
+      housing.position.set(spec.position.x, spec.position.y + 0.02, spec.position.z);
+      housing.castShadow = false;
+      housing.receiveShadow = false;
+      scene.add(housing);
+      this.pendantLampMeshes.push(housing);
+
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: spec.color,
+        emissive: spec.color,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.0
+      });
+      this.disposables.push(bulbMat);
+      const bulb = new THREE.Mesh(bulbGeom, bulbMat);
+      bulb.name = `${spec.id}-bulb`;
+      bulb.position.set(spec.position.x, spec.position.y, spec.position.z);
+      bulb.castShadow = false;
+      bulb.receiveShadow = false;
+      scene.add(bulb);
+    }
   }
 
   /**

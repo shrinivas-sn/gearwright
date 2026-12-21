@@ -27,6 +27,8 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.worldModelSlots[id]');
     expect(body).toContain('slot.geometry = null');
     expect(body).toContain('slot.meshes = []');
+    expect(body).toContain('this.pendantLampGeometry = null');
+    expect(body).toContain('this.pendantLampMeshes = []');
     expect(body).toContain('this.surfaceTextures = null');
   });
 
@@ -55,6 +57,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('SHIPPED_PRACTICAL_LIGHTS');
     expect(body).toContain('new THREE.PointLight(');
     expect(body).toContain('castShadow = false');
+    expect(body).toContain('this.mountPracticalLampFixtures()');
   });
 
   it('builds a gantry frame (guide pillars and crown beam) and uses computeMovingPressHeadY for moving-press hazards', () => {

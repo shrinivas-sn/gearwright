@@ -1150,4 +1150,31 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(negXVerts.length).toBeGreaterThanOrEqual(8);
     expect(posXVerts.length).toBeGreaterThanOrEqual(8);
   });
+
+  it('keeps pendant_lamp.glb centered in XZ, seated at min.y = 0, flared wider at the shade rim than top canopy, and hollow inside the bulb cavity', () => {
+    const lamp = readGlbBounds('pendant_lamp.glb');
+    const centerX = (lamp.min[0] + lamp.max[0]) / 2;
+    const centerZ = (lamp.min[2] + lamp.max[2]) / 2;
+    expect(centerX).toBeCloseTo(0, 3);
+    expect(centerZ).toBeCloseTo(0, 3);
+    expect(lamp.min[1]).toBeCloseTo(0, 3);
+    // Proportions: ~0.60 m wide circular shade x ~0.46 m tall housing.
+    expect(lamp.size[0]).toBeCloseTo(lamp.size[2], 2);
+    expect(lamp.size[0]).toBeGreaterThan(0.5);
+    expect(lamp.size[1]).toBeGreaterThan(0.38);
+    expect(lamp.size[1]).toBeLessThan(0.56);
+
+    // Lower flared reflector rim is much wider than the top conduit canopy.
+    const rimVerts = lamp.vertices.filter(([, y]) => y >= lamp.min[1] && y <= lamp.min[1] + 0.08);
+    const topVerts = lamp.vertices.filter(([, y]) => y >= lamp.max[1] - 0.05);
+    const rimRadius = Math.max(...rimVerts.map(([x, , z]) => Math.hypot(x, z)));
+    const topRadius = Math.max(...topVerts.map(([x, , z]) => Math.hypot(x, z)));
+    expect(rimRadius).toBeGreaterThan(topRadius * 2);
+
+    // Hollow underside cavity near the shade mouth clears the glowing bulb core (r = 0.095).
+    const innerMouthVerts = lamp.vertices.filter(
+      ([x, y, z]) => y <= lamp.min[1] + 0.09 && Math.hypot(x, z) < 0.12
+    );
+    expect(innerMouthVerts).toHaveLength(0);
+  });
 });

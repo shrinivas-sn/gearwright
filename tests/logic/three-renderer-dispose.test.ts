@@ -3517,4 +3517,65 @@ describe('ThreeRenderer constructor resource disposal', () => {
     for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1);
     expect(internal.lights).toEqual([]);
   });
+
+  it('mounts 4 non-shadow-casting pendant lamp housings and emissive bulbs at SHIPPED_PRACTICAL_LIGHTS, upgrades them via pendantLamp GLB, and disposes once', async () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      pendantLampGeometry: THREE.BufferGeometry | null;
+      pendantLampMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      mountPracticalLampFixtures: () => void;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    internal.mountPracticalLampFixtures();
+    expect(internal.pendantLampMeshes).toHaveLength(SHIPPED_PRACTICAL_LIGHTS.length);
+    for (const [index, spec] of SHIPPED_PRACTICAL_LIGHTS.entries()) {
+      const mesh = internal.pendantLampMeshes[index]!;
+      expect(mesh.position.x).toBeCloseTo(spec.position.x, 4);
+      expect(mesh.position.z).toBeCloseTo(spec.position.z, 4);
+      expect(mesh.position.y).toBeCloseTo(spec.position.y + 0.02, 4);
+      expect(mesh.castShadow).toBe(false);
+      expect(mesh.receiveShadow).toBe(false);
+    }
+
+    const emissiveBulbs: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.emissiveIntensity > 1) {
+        emissiveBulbs.push(obj);
+      }
+    });
+    expect(emissiveBulbs).toHaveLength(SHIPPED_PRACTICAL_LIGHTS.length);
+    for (const [index, spec] of SHIPPED_PRACTICAL_LIGHTS.entries()) {
+      const bulb = emissiveBulbs[index]!;
+      expect(bulb.position.x).toBeCloseTo(spec.position.x, 4);
+      expect(bulb.position.y).toBeCloseTo(spec.position.y, 4);
+      expect(bulb.position.z).toBeCloseTo(spec.position.z, 4);
+      expect(bulb.material.color.getHex()).toBe(spec.color);
+      expect(bulb.material.emissive.getHex()).toBe(spec.color);
+      expect(bulb.castShadow).toBe(false);
+      expect(bulb.receiveShadow).toBe(false);
+    }
+
+    const lampGeom = new THREE.BufferGeometry();
+    const lampDisposeSpy = vi.spyOn(lampGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(lampGeom);
+
+    const loaded = await renderer.upgradePropModels({ pendantLamp: '/pendant_lamp.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/pendant_lamp.glb', { baseFitHeight: 0.42 });
+    expect(internal.pendantLampGeometry).toBe(lampGeom);
+    for (const mesh of internal.pendantLampMeshes) {
+      expect(mesh.geometry).toBe(lampGeom);
+    }
+
+    const bulbDisposes = emissiveBulbs.map((b) => vi.spyOn(b.material, 'dispose'));
+    renderer.dispose();
+    renderer.dispose();
+    expect(internal.pendantLampGeometry).toBeNull();
+    expect(internal.pendantLampMeshes).toEqual([]);
+    expect(lampDisposeSpy).toHaveBeenCalledTimes(1);
+    for (const spy of bulbDisposes) expect(spy).toHaveBeenCalledTimes(1);
+  });
 });
