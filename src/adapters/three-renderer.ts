@@ -552,6 +552,311 @@ export function computeWallPilasterBoxes(
   return boxes;
 }
 
+export interface CornerRiserSpec {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly dirX: 1 | -1;
+  readonly dirZ: 1 | -1;
+}
+
+export interface PerimeterPipeRunSpec {
+  readonly id: string;
+  readonly axis: 'x' | 'z';
+  readonly wallCoord: number;
+  readonly normal: WallPilasterNormal;
+  readonly start: number;
+  readonly end: number;
+  readonly capStart?: boolean;
+  readonly capEnd?: boolean;
+}
+
+/**
+ * Industrial corner vertical wall-pipe risers and overhead perimeter twin utility pipe runs
+ * across all 4 facility rooms. Pipes run in front of steel bay pilaster shafts (clamped by
+ * flush saddle plates) and connect cleanly into the corner risers while clearing doorways,
+ * beacons, signboards, lamp flanges, and wall coping in one merged draw call (`room-wall-pipes`).
+ */
+export const WALL_PIPE_SPECS = {
+  riserBottomY: 0.004,
+  riserBaseTopY: 0.1,
+  riserTopY: 3.998,
+  riserCapBottomY: 3.938,
+  riserBaseOffsetMin: 0.03,
+  riserBaseOffsetMax: 0.25,
+  riserShaftOffsetMin: 0.06,
+  riserShaftOffsetMax: 0.22,
+  riserBandOffsetMin: 0.045,
+  riserBandOffsetMax: 0.235,
+  riserBandYs: [
+    [0.98, 1.06],
+    [1.98, 2.06],
+    [2.98, 3.06]
+  ] as const,
+  mainPipeBottomY: 3.5,
+  mainPipeTopY: 3.6,
+  mainPipeDepthMin: 0.1,
+  mainPipeDepthMax: 0.2,
+  conduitBottomY: 3.63,
+  conduitTopY: 3.69,
+  conduitDepthMin: 0.1,
+  conduitDepthMax: 0.16,
+  clampBottomY: 3.49,
+  clampTopY: 3.7,
+  clampDepthMin: 0.09,
+  clampDepthMax: 0.1,
+  clampHalfWidth: 0.12,
+  capWidth: 0.08,
+  color: 0x3b424b,
+  roughness: 0.44,
+  metalness: 0.68
+} as const;
+
+export const SHIPPED_CORNER_RISERS: ReadonlyArray<CornerRiserSpec> = [
+  // Pressure Gallery interior corners.
+  { id: 'gallery-sw', x: -20, z: -20, dirX: 1, dirZ: 1 },
+  { id: 'gallery-se', x: 20, z: -20, dirX: -1, dirZ: 1 },
+  { id: 'gallery-nw', x: -20, z: 8.0, dirX: 1, dirZ: -1 },
+  { id: 'gallery-ne', x: 20, z: 8.0, dirX: -1, dirZ: -1 },
+  // Crucible Hall interior corners.
+  { id: 'hall-sw', x: -20, z: 8.5, dirX: 1, dirZ: 1 },
+  { id: 'hall-se', x: 20, z: 8.5, dirX: -1, dirZ: 1 },
+  { id: 'hall-nw', x: -20, z: 20, dirX: 1, dirZ: -1 },
+  { id: 'hall-ne', x: 20, z: 20, dirX: -1, dirZ: -1 },
+  // Branch B — Thermal Line interior corners.
+  { id: 'b-sw', x: -8, z: 21, dirX: 1, dirZ: 1 },
+  { id: 'b-se', x: 8, z: 21, dirX: -1, dirZ: 1 },
+  { id: 'b-nw', x: -8, z: 33, dirX: 1, dirZ: -1 },
+  { id: 'b-ne', x: 8, z: 33, dirX: -1, dirZ: -1 },
+  // Branch C — Great Crucible interior corners.
+  { id: 'c-sw', x: 9, z: 21, dirX: 1, dirZ: 1 },
+  { id: 'c-se', x: 24, z: 21, dirX: -1, dirZ: 1 },
+  { id: 'c-nw', x: 9, z: 33, dirX: 1, dirZ: -1 },
+  { id: 'c-ne', x: 24, z: 33, dirX: -1, dirZ: -1 }
+];
+
+export const SHIPPED_PERIMETER_PIPE_RUNS: ReadonlyArray<PerimeterPipeRunSpec> = [
+  // Pressure Gallery.
+  { id: 'gallery-south', axis: 'x', wallCoord: -20, normal: '+z', start: -19.78, end: 19.78 },
+  { id: 'gallery-west', axis: 'z', wallCoord: -20, normal: '+x', start: -19.78, end: 7.78 },
+  { id: 'gallery-east', axis: 'z', wallCoord: 20, normal: '-x', start: -19.78, end: 7.78 },
+  { id: 'gallery-north-w', axis: 'x', wallCoord: 8.0, normal: '-z', start: -19.78, end: -7.8, capEnd: true },
+  { id: 'gallery-north-e', axis: 'x', wallCoord: 8.0, normal: '-z', start: -4.2, end: 19.78, capStart: true },
+  // Crucible Hall.
+  { id: 'hall-west', axis: 'z', wallCoord: -20, normal: '+x', start: 8.72, end: 19.78 },
+  { id: 'hall-east', axis: 'z', wallCoord: 20, normal: '-x', start: 8.72, end: 19.78 },
+  { id: 'hall-south-w', axis: 'x', wallCoord: 8.5, normal: '+z', start: -19.78, end: -7.8, capEnd: true },
+  { id: 'hall-south-e', axis: 'x', wallCoord: 8.5, normal: '+z', start: -4.2, end: 19.78, capStart: true },
+  { id: 'hall-north-w', axis: 'x', wallCoord: 20, normal: '-z', start: -19.78, end: -1.8, capEnd: true },
+  { id: 'hall-north-m', axis: 'x', wallCoord: 20, normal: '-z', start: 1.8, end: 10.2, capStart: true, capEnd: true },
+  { id: 'hall-north-e', axis: 'x', wallCoord: 20, normal: '-z', start: 13.8, end: 19.78, capStart: true },
+  // Branch B — Thermal Line.
+  { id: 'b-west', axis: 'z', wallCoord: -8, normal: '+x', start: 21.22, end: 32.78 },
+  { id: 'b-east', axis: 'z', wallCoord: 8, normal: '-x', start: 21.22, end: 32.78 },
+  { id: 'b-north', axis: 'x', wallCoord: 33, normal: '-z', start: -7.78, end: 7.78 },
+  { id: 'b-south-w', axis: 'x', wallCoord: 21, normal: '+z', start: -7.78, end: -1.8, capEnd: true },
+  { id: 'b-south-e', axis: 'x', wallCoord: 21, normal: '+z', start: 1.8, end: 7.78, capStart: true },
+  // Branch C — Great Crucible.
+  { id: 'c-west', axis: 'z', wallCoord: 9, normal: '+x', start: 21.22, end: 32.78 },
+  { id: 'c-east', axis: 'z', wallCoord: 24, normal: '-x', start: 21.22, end: 32.78 },
+  { id: 'c-north', axis: 'x', wallCoord: 33, normal: '-z', start: 9.22, end: 23.78 },
+  { id: 'c-south-w', axis: 'x', wallCoord: 21, normal: '+z', start: 9.22, end: 10.2, capEnd: true },
+  { id: 'c-south-e', axis: 'x', wallCoord: 21, normal: '+z', start: 13.8, end: 23.78, capStart: true }
+];
+
+function cornerOffsetRange(
+  origin: number,
+  dir: 1 | -1,
+  offsetMin: number,
+  offsetMax: number
+): [number, number] {
+  return dir > 0 ? [origin + offsetMin, origin + offsetMax] : [origin - offsetMax, origin - offsetMin];
+}
+
+function wallDepthRange(
+  wallCoord: number,
+  normal: WallPilasterNormal,
+  depthMin: number,
+  depthMax: number
+): [number, number] {
+  return normal === '+x' || normal === '+z'
+    ? [wallCoord + depthMin, wallCoord + depthMax]
+    : [wallCoord - depthMax, wallCoord - depthMin];
+}
+
+function perimeterWallBox(
+  axis: 'x' | 'z',
+  wallCoord: number,
+  normal: WallPilasterNormal,
+  minAlong: number,
+  maxAlong: number,
+  depthMin: number,
+  depthMax: number,
+  minY: number,
+  maxY: number
+): WallTrimBox {
+  const [dMin, dMax] = wallDepthRange(wallCoord, normal, depthMin, depthMax);
+  if (axis === 'x') {
+    return {
+      min: { x: minAlong, y: minY, z: dMin },
+      max: { x: maxAlong, y: maxY, z: dMax }
+    };
+  }
+  return {
+    min: { x: dMin, y: minY, z: minAlong },
+    max: { x: dMax, y: maxY, z: maxAlong }
+  };
+}
+
+/**
+ * Pure helper generating non-overlapping corner vertical wall-pipe risers, horizontal twin
+ * perimeter utility pipe runs, pilaster saddle clamps, and doorway-end return riser stubs —
+ * emitted only when backed by real full-height 4 m room walls inside `meshes`.
+ */
+export function computeWallPipeBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  risers: ReadonlyArray<CornerRiserSpec> = SHIPPED_CORNER_RISERS,
+  runs: ReadonlyArray<PerimeterPipeRunSpec> = SHIPPED_PERIMETER_PIPE_RUNS,
+  pilasters: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
+): WallTrimBox[] {
+  const eps = 1e-4;
+  const fullWalls = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      Math.abs(mesh.min.y) <= eps &&
+      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+  );
+  if (fullWalls.length === 0) return [];
+
+  const wallBackedAt = (wallCoord: number, normal: WallPilasterNormal, minAlong: number, maxAlong: number): boolean =>
+    fullWalls.some((w) => {
+      if (normal === '+z') {
+        return Math.abs(wallCoord - w.max.z) <= eps && minAlong >= w.min.x - eps && maxAlong <= w.max.x + eps;
+      }
+      if (normal === '-z') {
+        return Math.abs(wallCoord - w.min.z) <= eps && minAlong >= w.min.x - eps && maxAlong <= w.max.x + eps;
+      }
+      if (normal === '+x') {
+        return Math.abs(wallCoord - w.max.x) <= eps && minAlong >= w.min.z - eps && maxAlong <= w.max.z + eps;
+      }
+      return Math.abs(wallCoord - w.min.x) <= eps && minAlong >= w.min.z - eps && maxAlong <= w.max.z + eps;
+    });
+
+  const s = WALL_PIPE_SPECS;
+  const boxes: WallTrimBox[] = [];
+
+  for (const r of risers) {
+    const normalX: WallPilasterNormal = r.dirX > 0 ? '+x' : '-x';
+    const normalZ: WallPilasterNormal = r.dirZ > 0 ? '+z' : '-z';
+    if (!wallBackedAt(r.x, normalX, r.z, r.z)) continue;
+    if (!wallBackedAt(r.z, normalZ, r.x, r.x)) continue;
+
+    const pushCornerTier = (offMin: number, offMax: number, minY: number, maxY: number) => {
+      const [xMin, xMax] = cornerOffsetRange(r.x, r.dirX, offMin, offMax);
+      const [zMin, zMax] = cornerOffsetRange(r.z, r.dirZ, offMin, offMax);
+      boxes.push({ min: { x: xMin, y: minY, z: zMin }, max: { x: xMax, y: maxY, z: zMax } });
+    };
+
+    pushCornerTier(s.riserBaseOffsetMin, s.riserBaseOffsetMax, s.riserBottomY, s.riserBaseTopY);
+    let cursorY: number = s.riserBaseTopY;
+    for (const [bandMinY, bandMaxY] of s.riserBandYs) {
+      pushCornerTier(s.riserShaftOffsetMin, s.riserShaftOffsetMax, cursorY, bandMinY);
+      pushCornerTier(s.riserBandOffsetMin, s.riserBandOffsetMax, bandMinY, bandMaxY);
+      cursorY = bandMaxY;
+    }
+    pushCornerTier(s.riserShaftOffsetMin, s.riserShaftOffsetMax, cursorY, s.riserCapBottomY);
+    pushCornerTier(s.riserBaseOffsetMin, s.riserBaseOffsetMax, s.riserCapBottomY, s.riserTopY);
+  }
+
+  for (const run of runs) {
+    if (run.end <= run.start) continue;
+    if (!wallBackedAt(run.wallCoord, run.normal, run.start, run.end)) continue;
+
+    boxes.push(
+      perimeterWallBox(
+        run.axis,
+        run.wallCoord,
+        run.normal,
+        run.start,
+        run.end,
+        s.mainPipeDepthMin,
+        s.mainPipeDepthMax,
+        s.mainPipeBottomY,
+        s.mainPipeTopY
+      ),
+      perimeterWallBox(
+        run.axis,
+        run.wallCoord,
+        run.normal,
+        run.start,
+        run.end,
+        s.conduitDepthMin,
+        s.conduitDepthMax,
+        s.conduitBottomY,
+        s.conduitTopY
+      )
+    );
+
+    if (run.capStart) {
+      boxes.push(
+        perimeterWallBox(
+          run.axis,
+          run.wallCoord,
+          run.normal,
+          run.start,
+          Math.min(run.end, run.start + s.capWidth),
+          s.conduitDepthMin,
+          s.conduitDepthMax,
+          s.conduitTopY,
+          s.riserTopY
+        )
+      );
+    }
+    if (run.capEnd) {
+      boxes.push(
+        perimeterWallBox(
+          run.axis,
+          run.wallCoord,
+          run.normal,
+          Math.max(run.start, run.end - s.capWidth),
+          run.end,
+          s.conduitDepthMin,
+          s.conduitDepthMax,
+          s.conduitTopY,
+          s.riserTopY
+        )
+      );
+    }
+
+    for (const pilaster of pilasters) {
+      if (pilaster.normal !== run.normal) continue;
+      const wallPos = run.axis === 'x' ? pilaster.z : pilaster.x;
+      if (Math.abs(wallPos - run.wallCoord) > eps) continue;
+      const alongPos = run.axis === 'x' ? pilaster.x : pilaster.z;
+      if (alongPos - s.clampHalfWidth < run.start - eps || alongPos + s.clampHalfWidth > run.end + eps) continue;
+      if (!wallBackedAt(run.wallCoord, run.normal, alongPos - s.clampHalfWidth, alongPos + s.clampHalfWidth)) continue;
+      boxes.push(
+        perimeterWallBox(
+          run.axis,
+          run.wallCoord,
+          run.normal,
+          alongPos - s.clampHalfWidth,
+          alongPos + s.clampHalfWidth,
+          s.clampDepthMin,
+          s.clampDepthMax,
+          s.clampBottomY,
+          s.clampTopY
+        )
+      );
+    }
+  }
+
+  return boxes;
+}
+
 export interface FloorConduitSegment {
   readonly start: { readonly x: number; readonly z: number };
   readonly end: { readonly x: number; readonly z: number };
@@ -1918,6 +2223,15 @@ export class ThreeRenderer implements RenderPort {
       CEILING_TRUSS_SPECS.color,
       CEILING_TRUSS_SPECS.roughness,
       CEILING_TRUSS_SPECS.metalness
+    );
+    const pipeGeoms: THREE.BufferGeometry[] = [];
+    for (const box of computeWallPipeBoxes(meshes)) pushTrimBox(pipeGeoms, box);
+    addMergedTrim(
+      'room-wall-pipes',
+      pipeGeoms,
+      WALL_PIPE_SPECS.color,
+      WALL_PIPE_SPECS.roughness,
+      WALL_PIPE_SPECS.metalness
     );
     const conduitGeomData = computeFloorConduitGeometry(meshes);
     if (conduitGeomData.trayBoxes.length > 0) {

@@ -18,6 +18,7 @@ import {
   computeFloorConduitGeometry,
   computeRoomWallTrim,
   computeWallPilasterBoxes,
+  computeWallPipeBoxes,
   DOOR_BEACON_BEZEL_SIZE,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
@@ -28,13 +29,16 @@ import {
   resolveRegulatorCoreState,
   SHIPPED_CEILING_PURLINS,
   SHIPPED_CEILING_TRUSSES,
+  SHIPPED_CORNER_RISERS,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_FLOOR_CONDUITS,
+  SHIPPED_PERIMETER_PIPE_RUNS,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_PILASTERS,
   SHIPPED_ZONE_SIGNAGE,
   ThreeRenderer,
   WALL_PILASTER_SPECS,
+  WALL_PIPE_SPECS,
   WALL_TRIM_SPECS
 } from '../../src/adapters/three-renderer.ts';
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
@@ -3421,11 +3425,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
-    // 3 surface groups (floor, wall, plain cylinder) + 3 merged wall-trim meshes (coping, baseboard, pilasters).
-    expect(internal.labGroup.children.length).toBe(6);
+    // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes).
+    expect(internal.labGroup.children.length).toBe(7);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-wall-pipes')).toBeInstanceOf(THREE.Mesh);
 
     const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
     const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
@@ -3721,17 +3726,20 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-    // Floor + wall + 3 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters).
-    expect(meshes).toHaveLength(5);
+    // Floor + wall + 4 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters, pipes).
+    expect(meshes).toHaveLength(6);
     const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
     const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
     const pilasters = meshes.find((m) => m.name === 'room-wall-pilasters')!;
+    const pipes = meshes.find((m) => m.name === 'room-wall-pipes')!;
     expect(coping.castShadow).toBe(false);
     expect(coping.receiveShadow).toBe(true);
     expect(baseboard.castShadow).toBe(false);
     expect(baseboard.receiveShadow).toBe(true);
     expect(pilasters.castShadow).toBe(false);
     expect(pilasters.receiveShadow).toBe(true);
+    expect(pipes.castShadow).toBe(false);
+    expect(pipes.receiveShadow).toBe(true);
     const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
     const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
     expect(floor.castShadow).toBe(false);
@@ -4893,6 +4901,163 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstMatDispose).toHaveBeenCalledTimes(1);
 
     const rebuiltMesh = internal.labGroup.getObjectByName('room-ceiling-trusses') as THREE.Mesh;
+    const rebuiltGeomDispose = vi.spyOn(rebuiltMesh.geometry, 'dispose');
+    const rebuiltMatDispose = vi.spyOn(rebuiltMesh.material as THREE.Material, 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(rebuiltGeomDispose).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged non-shadow-casting corner wall-pipe risers and perimeter utility pipe runs with zero overlaps', () => {
+    const eps = 1e-4;
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ): boolean =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    // 16 interior room corners (4 Gallery + 4 Hall + 4 Branch B + 4 Branch C).
+    expect(SHIPPED_CORNER_RISERS).toHaveLength(16);
+    expect(SHIPPED_PERIMETER_PIPE_RUNS.length).toBeGreaterThanOrEqual(16);
+
+    // Empty and unrelated single-wall worlds emit zero pipe boxes.
+    expect(computeWallPipeBoxes([])).toEqual([]);
+    expect(
+      computeWallPipeBoxes([
+        { kind: 'box', min: { x: -5, y: 0, z: 99 }, max: { x: 5, y: 4, z: 100 }, color: 0x2a2e33 }
+      ])
+    ).toEqual([]);
+    // A single backed south wall emits only its twin pipes + 4 pilaster clamps (no corner risers).
+    expect(
+      computeWallPipeBoxes([
+        { kind: 'box', min: { x: -21, y: 0, z: -21 }, max: { x: 21, y: 4, z: -20 }, color: 0x2a2e33 }
+      ])
+    ).toHaveLength(6);
+
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false)
+    ];
+
+    const boxes = computeWallPipeBoxes(worldMeshes);
+    expect(boxes.length).toBeGreaterThan(150);
+
+    // Build obstacle envelopes: full-height walls, coping/baseboards, pilasters, door/zone signboards,
+    // door beacons, lamp flanges, power-trunks, clue-plates, ceiling trusses, and room colliders.
+    const fullWalls = worldMeshes.filter(
+      (m) => m.model === undefined && m.kind === 'box' && Math.abs(m.min.y) <= eps && Math.abs(m.max.y - 4) <= eps
+    );
+    const trimObstacles = worldMeshes.flatMap((m) => {
+      if (m.model !== undefined || m.kind !== 'box') return [];
+      const trim = computeRoomWallTrim(m.min, m.max);
+      return [trim.copingLower, trim.copingUpper, trim.baseboard].filter(
+        (b): b is NonNullable<typeof b> => b !== null
+      );
+    });
+    const pilasterBoxes = computeWallPilasterBoxes(worldMeshes);
+    const trussBoxes = computeCeilingTrussBoxes(worldMeshes);
+    const modelObstacles = worldMeshes.filter(
+      (m) => m.model === 'power-trunk' || m.model === 'clue-plate' || m.model === 'door-post' || m.model === 'door-slab'
+    );
+    const machineColliders = [
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ].filter((c) => c.min.y >= -eps && c.max.y < 3.99 && !(c.max.x - c.min.x > 10 && c.max.y <= 0));
+
+    const signBoxOf = (s: {
+      position: { x: number; y: number; z: number };
+      width: number;
+      height: number;
+      rotationY: number;
+    }) => {
+      const halfW = s.width / 2;
+      const halfH = s.height / 2;
+      const depth = 0.08;
+      if (Math.abs(Math.sin(s.rotationY)) < 0.5) {
+        const dir = Math.cos(s.rotationY) >= 0 ? 1 : -1;
+        return {
+          min: { x: s.position.x - halfW, y: s.position.y - halfH, z: dir > 0 ? s.position.z : s.position.z - depth },
+          max: { x: s.position.x + halfW, y: s.position.y + halfH, z: dir > 0 ? s.position.z + depth : s.position.z }
+        };
+      }
+      const dir = Math.sin(s.rotationY) >= 0 ? 1 : -1;
+      return {
+        min: { x: dir > 0 ? s.position.x : s.position.x - depth, y: s.position.y - halfH, z: s.position.z - halfW },
+        max: { x: dir > 0 ? s.position.x + depth : s.position.x, y: s.position.y + halfH, z: s.position.z + halfW }
+      };
+    };
+
+    const doorBeaconBoxes = SHIPPED_DOOR_SIGNAGE.flatMap((s) => {
+      const dir = Math.cos(s.rotationY) >= 0 ? 1 : -1;
+      const half = DOOR_BEACON_BEZEL_SIZE / 2;
+      const depth = 0.1;
+      return [-DOOR_BEACON_OFFSET_X, DOOR_BEACON_OFFSET_X].map((dx) => ({
+        min: { x: s.position.x + dx - half, y: s.position.y - half, z: dir > 0 ? s.position.z : s.position.z - depth },
+        max: { x: s.position.x + dx + half, y: s.position.y + half, z: dir > 0 ? s.position.z + depth : s.position.z }
+      }));
+    });
+
+    const lampFlangeBoxes = SHIPPED_PRACTICAL_LIGHTS.map((spec) => ({
+      min: { x: spec.mount.anchor.x - 0.12, y: spec.mount.armY - 0.12, z: spec.mount.anchor.z - 0.12 },
+      max: { x: spec.mount.anchor.x + 0.12, y: spec.mount.armY + 0.12, z: spec.mount.anchor.z + 0.12 }
+    }));
+
+    for (const box of boxes) {
+      expect(box.min.y).toBeGreaterThanOrEqual(WALL_PIPE_SPECS.riserBottomY - eps);
+      expect(box.max.y).toBeLessThanOrEqual(WALL_PIPE_SPECS.riserTopY + eps);
+      for (const w of fullWalls) expect(boxesOverlap(box, w), 'pipe clears full wall').toBe(false);
+      for (const t of trimObstacles) expect(boxesOverlap(box, t), 'pipe clears wall trim').toBe(false);
+      for (const p of pilasterBoxes) expect(boxesOverlap(box, p), 'pipe clears wall pilaster').toBe(false);
+      for (const tr of trussBoxes) expect(boxesOverlap(box, tr), 'pipe clears ceiling truss').toBe(false);
+      for (const m of modelObstacles) expect(boxesOverlap(box, m), 'pipe clears hub model').toBe(false);
+      for (const c of machineColliders) expect(boxesOverlap(box, c), 'pipe clears machine collider').toBe(false);
+      for (const s of SHIPPED_DOOR_SIGNAGE) expect(boxesOverlap(box, signBoxOf(s)), `pipe clears ${s.doorId} sign`).toBe(false);
+      for (const z of SHIPPED_ZONE_SIGNAGE) expect(boxesOverlap(box, signBoxOf(z)), `pipe clears ${z.id} sign`).toBe(false);
+      for (const b of doorBeaconBoxes) expect(boxesOverlap(box, b), 'pipe clears door beacon').toBe(false);
+      for (const f of lampFlangeBoxes) expect(boxesOverlap(box, f), 'pipe clears lamp flange').toBe(false);
+    }
+
+    // Zero self-overlap between any two generated pipe / riser / clamp boxes.
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        expect(boxesOverlap(boxes[i]!, boxes[j]!), `wall pipe boxes ${i}/${j} must not overlap`).toBe(false);
+      }
+    }
+
+    // Verify live ThreeRenderer mounting, non-shadow-casting flags, rebuild disposal, and double-dispose.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('room-wall-pipes')).toBeUndefined();
+
+    renderer.setLabWorld(worldMeshes);
+    const pipeMesh = internal.labGroup.getObjectByName('room-wall-pipes') as THREE.Mesh | undefined;
+    expect(pipeMesh).toBeInstanceOf(THREE.Mesh);
+    expect(pipeMesh!.castShadow).toBe(false);
+    expect(pipeMesh!.receiveShadow).toBe(true);
+
+    const firstGeomDispose = vi.spyOn(pipeMesh!.geometry, 'dispose');
+    const firstMatDispose = vi.spyOn(pipeMesh!.material as THREE.Material, 'dispose');
+    renderer.setLabWorld(worldMeshes);
+    expect(firstGeomDispose).toHaveBeenCalledTimes(1);
+    expect(firstMatDispose).toHaveBeenCalledTimes(1);
+
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-wall-pipes') as THREE.Mesh;
     const rebuiltGeomDispose = vi.spyOn(rebuiltMesh.geometry, 'dispose');
     const rebuiltMatDispose = vi.spyOn(rebuiltMesh.material as THREE.Material, 'dispose');
     renderer.dispose();
