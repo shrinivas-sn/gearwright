@@ -13,15 +13,19 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 }));
 
 import {
+  computeFloorConduitGeometry,
   computeRoomWallTrim,
   computeWallPilasterBoxes,
   DOOR_BEACON_BEZEL_SIZE,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
+  FLOOR_CONDUIT_SPECS,
   REGULATOR_CORE_STAGE_STATES,
   resolveDoorBeaconStates,
+  resolveFloorConduitStates,
   resolveRegulatorCoreState,
   SHIPPED_DOOR_SIGNAGE,
+  SHIPPED_FLOOR_CONDUITS,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_PILASTERS,
   SHIPPED_ZONE_SIGNAGE,
@@ -4581,5 +4585,177 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.regulatorCoreState.stage).toBe(0);
     expect(coreGeomSpy).toHaveBeenCalledTimes(1);
     expect(coreMatSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged floor cable-tray conduit runs from the Regulator plinth to all 3 branch doorways, energises per branch trunk, and disposes once', () => {
+    const eps = 1e-4;
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ) =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    expect(SHIPPED_FLOOR_CONDUITS).toHaveLength(3);
+    expect(SHIPPED_FLOOR_CONDUITS.map((c) => c.doorId)).toEqual(
+      SHIPPED_DOOR_SIGNAGE.map((d) => d.doorId)
+    );
+
+    const hallWithHub = (branchState: (id: string) => 'Locked' | 'Available' | 'Complete', stage: number) => [
+      ...GAME_ROOM.meshes,
+      ...hubMeshes(branchState, stage, () => false)
+    ];
+
+    // Synthetic / empty worlds emit zero conduit boxes (never float without hall floor + plinth).
+    expect(computeFloorConduitGeometry([]).trayBoxes).toEqual([]);
+    expect(computeFloorConduitGeometry(GAME_ROOM.meshes).trayBoxes).toEqual([]);
+    expect(computeFloorConduitGeometry(hubMeshes(() => 'Complete', 3, () => false)).trayBoxes).toEqual([]);
+
+    const dormantWorld = hallWithHub((id) => (id === 'branch-a' ? 'Available' : 'Locked'), 0);
+    const geom = computeFloorConduitGeometry(dormantWorld);
+    expect(geom.trayBoxes.length).toBeGreaterThan(20);
+    expect(geom.busBoxesByDoor.size).toBe(3);
+
+    const allConduitBoxes = [
+      ...geom.trayBoxes,
+      ...[...geom.busBoxesByDoor.values()].flat()
+    ];
+
+    // Zero self-overlap across tray beds, outer rails, rungs, junctions, and conductor bus strips.
+    for (let i = 0; i < allConduitBoxes.length; i += 1) {
+      const a = allConduitBoxes[i]!;
+      expect(a.min.y).toBeGreaterThanOrEqual(FLOOR_CONDUIT_SPECS.baseBottomY - eps);
+      expect(a.max.y).toBeLessThanOrEqual(FLOOR_CONDUIT_SPECS.junctionTopY + 0.005 + eps);
+      for (let j = i + 1; j < allConduitBoxes.length; j += 1) {
+        expect(boxesOverlap(a, allConduitBoxes[j]!), `conduit box ${i} overlaps ${j}`).toBe(false);
+      }
+    }
+
+    // Clears static colliders, range bay targets/firing line, and floor doorway thresholds.
+    const staticColliders = [
+      ...GAME_ROOM.colliders,
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders,
+      ...hubColliders((id) => (id === 'branch-a' ? 'Available' : 'Locked'))
+    ].filter((c) => c.max.y > 0.001);
+
+    for (const box of allConduitBoxes) {
+      for (const c of staticColliders) {
+        expect(boxesOverlap(box, c), 'conduit clears static collider').toBe(false);
+      }
+      for (const target of SHIPPED_RANGE_TARGETS) {
+        expect(
+          boxesOverlap(box, {
+            min: { x: target.baseCenter.x - 0.5, y: 0, z: target.baseCenter.z - 0.5 },
+            max: { x: target.baseCenter.x + 0.5, y: 1, z: target.baseCenter.z + 0.5 }
+          }),
+          `conduit clears range target ${target.id}`
+        ).toBe(false);
+      }
+      for (const door of SHIPPED_DOOR_SIGNAGE) {
+        const th = door.threshold;
+        expect(
+          boxesOverlap(box, {
+            min: { x: th.x - th.width / 2, y: 0, z: th.z - th.depth / 2 },
+            max: { x: th.x + th.width / 2, y: 0.1, z: th.z + th.depth / 2 }
+          }),
+          `conduit clears door threshold ${door.doorId}`
+        ).toBe(false);
+      }
+      const rangeSign = SHIPPED_ZONE_SIGNAGE.find((s) => s.id === 'range/live-fire')!;
+      const rf = rangeSign.floorMarking;
+      expect(
+        boxesOverlap(box, {
+          min: { x: rf.x - rf.width / 2, y: 0, z: rf.z - rf.depth / 2 },
+          max: { x: rf.x + rf.width / 2, y: 0.1, z: rf.z + rf.depth / 2 }
+        }),
+        'conduit clears range firing line'
+      ).toBe(false);
+    }
+
+    // Live per-branch energisation follows each vertical power-trunk colour (never the shared bus).
+    const dormantStates = resolveFloorConduitStates(dormantWorld);
+    expect(dormantStates.get('door/branch-a')).toBe(false);
+    expect(dormantStates.get('door/branch-b')).toBe(false);
+    expect(dormantStates.get('door/branch-c')).toBe(false);
+
+    const aDoneWorld = hallWithHub((id) => (id === 'branch-a' ? 'Complete' : id === 'branch-b' ? 'Available' : 'Locked'), 1);
+    const aDoneStates = resolveFloorConduitStates(aDoneWorld);
+    expect(aDoneStates.get('door/branch-a')).toBe(true);
+    expect(aDoneStates.get('door/branch-b')).toBe(false);
+    expect(aDoneStates.get('door/branch-c')).toBe(false);
+
+    const allDoneWorld = hallWithHub(() => 'Complete', 3);
+    const allDoneStates = resolveFloorConduitStates(allDoneWorld);
+    expect(allDoneStates.get('door/branch-a')).toBe(true);
+    expect(allDoneStates.get('door/branch-b')).toBe(true);
+    expect(allDoneStates.get('door/branch-c')).toBe(true);
+
+    // Renderer mounts 1 tray mesh + 3 branch conductor meshes, all non-shadow-casting, disposed once.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as { scene: THREE.Scene | null; labGroup: THREE.Group };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('floor-conduit-tray')).toBeUndefined();
+
+    renderer.setLabWorld(aDoneWorld);
+    const trayMesh = internal.labGroup.getObjectByName('floor-conduit-tray') as THREE.Mesh | undefined;
+    const busA = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-a') as THREE.Mesh | undefined;
+    const busB = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-b') as THREE.Mesh | undefined;
+    const busC = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-c') as THREE.Mesh | undefined;
+    expect(trayMesh).toBeInstanceOf(THREE.Mesh);
+    expect(busA).toBeInstanceOf(THREE.Mesh);
+    expect(busB).toBeInstanceOf(THREE.Mesh);
+    expect(busC).toBeInstanceOf(THREE.Mesh);
+
+    for (const m of [trayMesh!, busA!, busB!, busC!]) {
+      expect(m.castShadow).toBe(false);
+      expect(m.receiveShadow).toBe(true);
+    }
+
+    const matA = busA!.material as THREE.MeshStandardMaterial;
+    const matB = busB!.material as THREE.MeshStandardMaterial;
+    const matC = busC!.material as THREE.MeshStandardMaterial;
+    expect(matA.color.getHex()).toBe(FLOOR_CONDUIT_SPECS.onColor);
+    expect(matA.emissive.getHex()).toBe(FLOOR_CONDUIT_SPECS.onColor);
+    expect(matA.emissiveIntensity).toBeCloseTo(FLOOR_CONDUIT_SPECS.onEmissiveIntensity, 6);
+    expect(matB.color.getHex()).toBe(FLOOR_CONDUIT_SPECS.offColor);
+    expect(matB.emissive.getHex()).toBe(0x000000);
+    expect(matB.emissiveIntensity).toBe(0);
+    expect(matC.color.getHex()).toBe(FLOOR_CONDUIT_SPECS.offColor);
+    expect(matC.emissiveIntensity).toBe(0);
+
+    const firstSpies = [trayMesh!, busA!, busB!, busC!].flatMap((m) => [
+      vi.spyOn(m.geometry, 'dispose'),
+      vi.spyOn(m.material as THREE.Material, 'dispose')
+    ]);
+    renderer.setLabWorld(allDoneWorld);
+    for (const spy of firstSpies) expect(spy).toHaveBeenCalledTimes(1);
+
+    const rebuiltMeshes = [
+      internal.labGroup.getObjectByName('floor-conduit-tray') as THREE.Mesh,
+      internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-a') as THREE.Mesh,
+      internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-b') as THREE.Mesh,
+      internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-c') as THREE.Mesh
+    ];
+    for (const bus of rebuiltMeshes.slice(1)) {
+      const m = bus.material as THREE.MeshStandardMaterial;
+      expect(m.color.getHex()).toBe(FLOOR_CONDUIT_SPECS.onColor);
+      expect(m.emissiveIntensity).toBeCloseTo(FLOOR_CONDUIT_SPECS.onEmissiveIntensity, 6);
+    }
+
+    const rebuiltSpies = rebuiltMeshes.flatMap((m) => [
+      vi.spyOn(m.geometry, 'dispose'),
+      vi.spyOn(m.material as THREE.Material, 'dispose')
+    ]);
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of rebuiltSpies) expect(spy).toHaveBeenCalledTimes(1);
   });
 });

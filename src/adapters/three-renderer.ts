@@ -552,6 +552,214 @@ export function computeWallPilasterBoxes(
   return boxes;
 }
 
+export interface FloorConduitSegment {
+  readonly start: { readonly x: number; readonly z: number };
+  readonly end: { readonly x: number; readonly z: number };
+}
+
+export interface FloorConduitRunSpec {
+  readonly doorId: string;
+  readonly trunkX: number;
+  readonly segments: ReadonlyArray<FloorConduitSegment>;
+  readonly junctions: ReadonlyArray<{ readonly x: number; readonly z: number }>;
+}
+
+/**
+ * Low-profile floor cable-tray conduit runs guiding the eye from the Great Regulator plinth
+ * to all 3 branch doorway thresholds. Outer trays share one merged steel draw call; center
+ * conductor rails energise per branch directly from each vertical `power-trunk` colour.
+ */
+export const FLOOR_CONDUIT_SPECS = {
+  baseBottomY: 0.004,
+  bedTopY: 0.011,
+  railTopY: 0.024,
+  busBottomY: 0.011,
+  busTopY: 0.021,
+  halfWidth: 0.22,
+  railWidth: 0.045,
+  busHalfWidth: 0.055,
+  rungSpacing: 0.72,
+  rungHalfLen: 0.035,
+  rungTopY: 0.015,
+  junctionHalfSize: 0.26,
+  junctionTopY: 0.028,
+  junctionCapHalfSize: 0.07,
+  junctionCapTopY: 0.032,
+  trayColor: 0x353b42,
+  trayRoughness: 0.56,
+  trayMetalness: 0.58,
+  offColor: 0x3a3f45,
+  onColor: 0xd2b04f,
+  onEmissiveIntensity: 0.55
+} as const;
+
+export const SHIPPED_FLOOR_CONDUITS: ReadonlyArray<FloorConduitRunSpec> = [
+  {
+    doorId: 'door/branch-a',
+    trunkX: -6,
+    segments: [
+      { start: { x: -3.0, z: 15.5 }, end: { x: -5.74, z: 15.5 } },
+      { start: { x: -6.0, z: 15.24 }, end: { x: -6.0, z: 8.98 } }
+    ],
+    junctions: [{ x: -6.0, z: 15.5 }]
+  },
+  {
+    doorId: 'door/branch-b',
+    trunkX: 0,
+    segments: [{ start: { x: 0, z: 17.0 }, end: { x: 0, z: 18.82 } }],
+    junctions: []
+  },
+  {
+    doorId: 'door/branch-c',
+    trunkX: 12,
+    segments: [
+      { start: { x: 3.0, z: 15.5 }, end: { x: 11.74, z: 15.5 } },
+      { start: { x: 12.0, z: 15.76 }, end: { x: 12.0, z: 18.82 } }
+    ],
+    junctions: [{ x: 12.0, z: 15.5 }]
+  }
+];
+
+/**
+ * Pure helper mapping each branch doorway's floor conduit run to `true` when its vertical
+ * `power-trunk` mesh is energised (`0xd2b04f`), ignoring the horizontal shared bus trunk.
+ */
+export function resolveFloorConduitStates(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<FloorConduitRunSpec> = SHIPPED_FLOOR_CONDUITS
+): Map<string, boolean> {
+  const states = new Map<string, boolean>();
+  for (const spec of specs) {
+    let energised = false;
+    for (const mesh of meshes) {
+      if (mesh.model !== 'power-trunk') continue;
+      if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
+      const sizeX = mesh.max.x - mesh.min.x;
+      const sizeZ = mesh.max.z - mesh.min.z;
+      if (sizeZ <= sizeX) continue;
+      const cx = (mesh.min.x + mesh.max.x) / 2;
+      if (Math.abs(cx - spec.trunkX) < 0.25 && mesh.color === FLOOR_CONDUIT_SPECS.onColor) {
+        energised = true;
+        break;
+      }
+    }
+    states.set(spec.doorId, energised);
+  }
+  return states;
+}
+
+/**
+ * Pure helper generating non-overlapping floor cable-tray beds, outer flange rails,
+ * transverse rungs, corner junction plates, and per-branch conductor strips — emitted only
+ * when both the Crucible Hall floor and `regulator-plinth` exist inside `meshes`.
+ */
+export function computeFloorConduitGeometry(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<FloorConduitRunSpec> = SHIPPED_FLOOR_CONDUITS
+): { trayBoxes: WallTrimBox[]; busBoxesByDoor: Map<string, WallTrimBox[]> } {
+  const eps = 1e-4;
+  const hasPlinth = meshes.some(
+    (mesh) => mesh.model === 'regulator-plinth' && isFinitePoint(mesh.min) && isFinitePoint(mesh.max)
+  );
+  const hasHallFloor = meshes.some(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      isFloorSurfaceBox(mesh.min, mesh.max) &&
+      mesh.min.x <= -12 + eps &&
+      mesh.max.x >= 13 - eps &&
+      mesh.min.z <= 8.5 + eps &&
+      mesh.max.z >= 19.5 - eps
+  );
+  if (!hasPlinth || !hasHallFloor) {
+    return { trayBoxes: [], busBoxesByDoor: new Map() };
+  }
+
+  const s = FLOOR_CONDUIT_SPECS;
+  const trayBoxes: WallTrimBox[] = [];
+  const busBoxesByDoor = new Map<string, WallTrimBox[]>();
+
+  for (const spec of specs) {
+    const busBoxes: WallTrimBox[] = [];
+    for (const seg of spec.segments) {
+      const dx = seg.end.x - seg.start.x;
+      const dz = seg.end.z - seg.start.z;
+      const alongX = Math.abs(dx) >= Math.abs(dz);
+      const minX = Math.min(seg.start.x, seg.end.x);
+      const maxX = Math.max(seg.start.x, seg.end.x);
+      const minZ = Math.min(seg.start.z, seg.end.z);
+      const maxZ = Math.max(seg.start.z, seg.end.z);
+      const span = alongX ? maxX - minX : maxZ - minZ;
+      if (span <= eps) continue;
+
+      if (alongX) {
+        const cz = (minZ + maxZ) / 2;
+        trayBoxes.push(
+          { min: { x: minX, y: s.baseBottomY, z: cz - s.halfWidth }, max: { x: maxX, y: s.bedTopY, z: cz + s.halfWidth } },
+          { min: { x: minX, y: s.bedTopY, z: cz - s.halfWidth }, max: { x: maxX, y: s.railTopY, z: cz - s.halfWidth + s.railWidth } },
+          { min: { x: minX, y: s.bedTopY, z: cz + s.halfWidth - s.railWidth }, max: { x: maxX, y: s.railTopY, z: cz + s.halfWidth } }
+        );
+        busBoxes.push({
+          min: { x: minX, y: s.busBottomY, z: cz - s.busHalfWidth },
+          max: { x: maxX, y: s.busTopY, z: cz + s.busHalfWidth }
+        });
+        const innerOuter = s.halfWidth - s.railWidth;
+        if (span > s.rungSpacing * 0.6) {
+          const count = Math.max(1, Math.floor(span / s.rungSpacing));
+          const step = span / (count + 1);
+          for (let i = 1; i <= count; i += 1) {
+            const rx = minX + i * step;
+            trayBoxes.push(
+              { min: { x: rx - s.rungHalfLen, y: s.bedTopY, z: cz - innerOuter }, max: { x: rx + s.rungHalfLen, y: s.rungTopY, z: cz - s.busHalfWidth } },
+              { min: { x: rx - s.rungHalfLen, y: s.bedTopY, z: cz + s.busHalfWidth }, max: { x: rx + s.rungHalfLen, y: s.rungTopY, z: cz + innerOuter } }
+            );
+          }
+        }
+      } else {
+        const cx = (minX + maxX) / 2;
+        trayBoxes.push(
+          { min: { x: cx - s.halfWidth, y: s.baseBottomY, z: minZ }, max: { x: cx + s.halfWidth, y: s.bedTopY, z: maxZ } },
+          { min: { x: cx - s.halfWidth, y: s.bedTopY, z: minZ }, max: { x: cx - s.halfWidth + s.railWidth, y: s.railTopY, z: maxZ } },
+          { min: { x: cx + s.halfWidth - s.railWidth, y: s.bedTopY, z: minZ }, max: { x: cx + s.halfWidth, y: s.railTopY, z: maxZ } }
+        );
+        busBoxes.push({
+          min: { x: cx - s.busHalfWidth, y: s.busBottomY, z: minZ },
+          max: { x: cx + s.busHalfWidth, y: s.busTopY, z: maxZ }
+        });
+        const innerOuter = s.halfWidth - s.railWidth;
+        if (span > s.rungSpacing * 0.6) {
+          const count = Math.max(1, Math.floor(span / s.rungSpacing));
+          const step = span / (count + 1);
+          for (let i = 1; i <= count; i += 1) {
+            const rz = minZ + i * step;
+            trayBoxes.push(
+              { min: { x: cx - innerOuter, y: s.bedTopY, z: rz - s.rungHalfLen }, max: { x: cx - s.busHalfWidth, y: s.rungTopY, z: rz + s.rungHalfLen } },
+              { min: { x: cx + s.busHalfWidth, y: s.bedTopY, z: rz - s.rungHalfLen }, max: { x: cx + innerOuter, y: s.rungTopY, z: rz + s.rungHalfLen } }
+            );
+          }
+        }
+      }
+    }
+
+    for (const j of spec.junctions) {
+      trayBoxes.push({
+        min: { x: j.x - s.junctionHalfSize, y: s.baseBottomY, z: j.z - s.junctionHalfSize },
+        max: { x: j.x + s.junctionHalfSize, y: s.junctionTopY, z: j.z + s.junctionHalfSize }
+      });
+      busBoxes.push({
+        min: { x: j.x - s.junctionCapHalfSize, y: s.junctionTopY, z: j.z - s.junctionCapHalfSize },
+        max: { x: j.x + s.junctionCapHalfSize, y: s.junctionCapTopY, z: j.z + s.junctionCapHalfSize }
+      });
+    }
+
+    busBoxesByDoor.set(spec.doorId, busBoxes);
+  }
+
+  return { trayBoxes, busBoxesByDoor };
+}
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -1459,10 +1667,18 @@ export class ThreeRenderer implements RenderPort {
       geometries: THREE.BufferGeometry[],
       color: number,
       roughness: number,
-      metalness: number
+      metalness: number,
+      emissive = 0x000000,
+      emissiveIntensity = 0
     ) => {
       if (geometries.length === 0) return;
-      const material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      const material = new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        emissive,
+        emissiveIntensity
+      });
       this.worldDisposables.push(material);
       const merged = geometries.length === 1 ? geometries[0] ?? null : mergeGeometries(geometries, false);
       if (merged === null) {
@@ -1495,6 +1711,33 @@ export class ThreeRenderer implements RenderPort {
       WALL_PILASTER_SPECS.roughness,
       WALL_PILASTER_SPECS.metalness
     );
+    const conduitGeomData = computeFloorConduitGeometry(meshes);
+    if (conduitGeomData.trayBoxes.length > 0) {
+      const trayGeoms: THREE.BufferGeometry[] = [];
+      for (const box of conduitGeomData.trayBoxes) pushTrimBox(trayGeoms, box);
+      addMergedTrim(
+        'floor-conduit-tray',
+        trayGeoms,
+        FLOOR_CONDUIT_SPECS.trayColor,
+        FLOOR_CONDUIT_SPECS.trayRoughness,
+        FLOOR_CONDUIT_SPECS.trayMetalness
+      );
+      const conduitStates = resolveFloorConduitStates(meshes);
+      for (const [doorId, busBoxes] of conduitGeomData.busBoxesByDoor) {
+        const busGeoms: THREE.BufferGeometry[] = [];
+        for (const box of busBoxes) pushTrimBox(busGeoms, box);
+        const on = conduitStates.get(doorId) === true;
+        addMergedTrim(
+          `floor-conduit-bus-${doorId}`,
+          busGeoms,
+          on ? FLOOR_CONDUIT_SPECS.onColor : FLOOR_CONDUIT_SPECS.offColor,
+          on ? 0.36 : 0.54,
+          on ? 0.68 : 0.5,
+          on ? FLOOR_CONDUIT_SPECS.onColor : 0x000000,
+          on ? FLOOR_CONDUIT_SPECS.onEmissiveIntensity : 0
+        );
+      }
+    }
     for (const { color, surface, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
       if (surface === 'floor' || surface === 'wall') {
