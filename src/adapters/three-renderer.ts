@@ -16,6 +16,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
 import {
   applyWorldBoxUVs,
+  createHazardStripeTexture,
+  createSignboardTexture,
   createSurfaceTextureSet,
   isFloorSurfaceBox,
   type SurfaceTextureSet
@@ -164,6 +166,59 @@ export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
     decay: 2,
     position: { x: 16, y: 3.3, z: 28.0 },
     mount: { anchor: { x: 16, z: 33.0 }, armY: 3.84 }
+  }
+];
+
+export interface DoorSignageSpec {
+  readonly doorId: string;
+  readonly label: string;
+  readonly accent: number;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly width: number;
+  readonly height: number;
+  readonly rotationY: number;
+  readonly threshold: {
+    readonly x: number;
+    readonly z: number;
+    readonly width: number;
+    readonly depth: number;
+  };
+}
+
+/**
+ * Overhead lintel stencil signboards and painted floor hazard thresholds for all 3 branch doors,
+ * mounted flush on Crucible Hall's doorway lintels above the 3.2 m opening and clear of trunks.
+ */
+export const SHIPPED_DOOR_SIGNAGE: ReadonlyArray<DoorSignageSpec> = [
+  {
+    doorId: 'door/branch-a',
+    label: 'A: PRESSURE GALLERY',
+    accent: 0xffbe73,
+    position: { x: -6, y: 3.6, z: 8.5 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: 0,
+    threshold: { x: -6, z: 8.75, width: 2.0, depth: 0.46 }
+  },
+  {
+    doorId: 'door/branch-b',
+    label: 'B: THERMAL LINE',
+    accent: 0x8fd0f0,
+    position: { x: 0, y: 3.6, z: 20.0 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: Math.PI,
+    threshold: { x: 0, z: 19.05, width: 2.0, depth: 0.46 }
+  },
+  {
+    doorId: 'door/branch-c',
+    label: 'C: GREAT CRUCIBLE',
+    accent: 0xff9248,
+    position: { x: 12, y: 3.6, z: 20.0 },
+    width: 2.24,
+    height: 0.56,
+    rotationY: Math.PI,
+    threshold: { x: 12, z: 19.05, width: 2.0, depth: 0.46 }
   }
 ];
 
@@ -2087,6 +2142,7 @@ export class ThreeRenderer implements RenderPort {
       this.lights.push(point);
     }
     this.mountPracticalLampFixtures();
+    this.mountDoorSignage();
 
     // Soft studio reflections so metal reads as metal (no texture download).
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -2201,6 +2257,81 @@ export class ThreeRenderer implements RenderPort {
         flange.receiveShadow = false;
         scene.add(flange);
       }
+    }
+  }
+
+  private mountDoorSignage(): void {
+    if (!this.scene || this.disposed) return;
+    const scene = this.scene;
+    const housingDepth = 0.09;
+    const housingGeom = new THREE.BoxGeometry(1, 1, housingDepth);
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x353b42,
+      roughness: 0.54,
+      metalness: 0.58
+    });
+    const faceGeom = new THREE.PlaneGeometry(1, 1);
+    const hazardTex = createHazardStripeTexture(128);
+    const thresholdMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      roughness: 0.86,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    this.disposables.push(housingGeom, housingMat, faceGeom, hazardTex, thresholdMat);
+
+    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+      const group = new THREE.Group();
+      group.name = `${spec.doorId}-sign`;
+      group.position.set(spec.position.x, spec.position.y, spec.position.z);
+      group.rotation.y = spec.rotationY;
+
+      const housing = new THREE.Mesh(housingGeom, housingMat);
+      housing.name = `${spec.doorId}-sign-housing`;
+      housing.scale.set(spec.width, spec.height, 1);
+      housing.position.set(0, 0, housingDepth / 2);
+      housing.castShadow = false;
+      housing.receiveShadow = false;
+      group.add(housing);
+
+      const signTex = createSignboardTexture(spec.label, spec.accent);
+      const faceMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissiveMap: signTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
+        metalness: 0.2
+      });
+      this.disposables.push(signTex, faceMat);
+      const face = new THREE.Mesh(faceGeom, faceMat);
+      face.name = `${spec.doorId}-sign-face`;
+      face.scale.set(Math.max(0.1, spec.width - 0.08), Math.max(0.1, spec.height - 0.08), 1);
+      face.position.set(0, 0, housingDepth + 0.002);
+      face.castShadow = false;
+      face.receiveShadow = false;
+      group.add(face);
+      scene.add(group);
+
+      const thresholdGeom = new THREE.PlaneGeometry(spec.threshold.width, spec.threshold.depth);
+      const uv = thresholdGeom.getAttribute('uv');
+      if (uv) {
+        const repeatX = spec.threshold.width / Math.max(0.1, spec.threshold.depth * 2);
+        for (let i = 0; i < uv.count; i += 1) {
+          uv.setXY(i, uv.getX(i) * repeatX, uv.getY(i));
+        }
+        uv.needsUpdate = true;
+      }
+      this.disposables.push(thresholdGeom);
+      const threshold = new THREE.Mesh(thresholdGeom, thresholdMat);
+      threshold.name = `${spec.doorId}-threshold`;
+      threshold.rotation.x = -Math.PI / 2;
+      threshold.position.set(spec.threshold.x, 0.006, spec.threshold.z);
+      threshold.castShadow = false;
+      threshold.receiveShadow = true;
+      scene.add(threshold);
     }
   }
 

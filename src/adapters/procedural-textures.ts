@@ -296,3 +296,211 @@ export function isFloorSurfaceBox(min: Point3, max: Point3): boolean {
   const sz = max.z - min.z;
   return max.y <= 0.01 && sy > 0 && sy < sx && sy < sz;
 }
+
+const FONT_5X7: Readonly<Record<string, ReadonlyArray<string>>> = {
+  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+  C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
+  G: ['01111', '10000', '10000', '10111', '10001', '10001', '01110'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+  I: ['11111', '00100', '00100', '00100', '00100', '00100', '11111'],
+  J: ['00111', '00010', '00010', '00010', '10010', '10010', '01100'],
+  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
+  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  V: ['10001', '10001', '10001', '10001', '10001', '01010', '00100'],
+  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
+  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
+  '0': ['01110', '10011', '10101', '10101', '11001', '10001', '01110'],
+  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  '5': ['11111', '10000', '10000', '11110', '00001', '00001', '11110'],
+  '6': ['01110', '10000', '10000', '11110', '10001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
+  ':': ['00', '00', '11', '00', '00', '11', '00'],
+  '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'],
+  '.': ['00', '00', '00', '00', '00', '11', '11'],
+  '/': ['00001', '00010', '00010', '00100', '01000', '01000', '10000'],
+  ' ': ['000', '000', '000', '000', '000', '000', '000']
+};
+
+function glyphWidth(ch: string): number {
+  const rows = FONT_5X7[ch] ?? FONT_5X7[' '];
+  return rows?.[0]?.length ?? 3;
+}
+
+/**
+ * Generates a crisp deterministic 512×128 enameled industrial steel wing signboard texture
+ * using a built-in 5×7 stencil bitmap font (pure `THREE.DataTexture`, no DOM/canvas needed).
+ */
+export function createSignboardTexture(label: string, accentHex: number): THREE.DataTexture {
+  const width = 512;
+  const height = 128;
+  const data = new Uint8Array(width * height * 4);
+
+  const ar = ((accentHex >> 16) & 0xff) / 255;
+  const ag = ((accentHex >> 8) & 0xff) / 255;
+  const ab = (accentHex & 0xff) / 255;
+
+  // Brushed dark enameled plate background, beveled steel rim, top/bottom accent stripes, corner rivets.
+  const border = 6;
+  const rivetPositions: ReadonlyArray<readonly [number, number]> = [
+    [16, 16],
+    [width - 17, 16],
+    [16, height - 17],
+    [width - 17, height - 17]
+  ];
+
+  for (let y = 0; y < height; y += 1) {
+    const brush = (hash2(0, y, 701) - 0.5) * 0.025;
+    for (let x = 0; x < width; x += 1) {
+      const idx = (y * width + x) * 4;
+      const inBorder = x < border || x >= width - border || y < border || y >= height - border;
+      if (inBorder) {
+        const edge = Math.min(x, width - 1 - x, y, height - 1 - y);
+        const shade = edge < 2 ? 0.36 : 0.24;
+        writePixel(data, idx, shade * 0.96, shade, shade * 1.04);
+        continue;
+      }
+
+      const inAccentBand = (y >= 11 && y <= 15) || (y >= height - 16 && y <= height - 12);
+      if (inAccentBand && x >= 14 && x < width - 14) {
+        writePixel(data, idx, ar * 0.92, ag * 0.92, ab * 0.92);
+        continue;
+      }
+
+      const micro = (hash2(x, y, 709) - 0.5) * 0.015;
+      const vGrad = (y / height - 0.5) * 0.03;
+      const base = 0.12 + brush + micro + vGrad;
+      writePixel(data, idx, base * 0.96, base * 1.0, base * 1.07);
+
+      for (const [rx, ry] of rivetPositions) {
+        const d = Math.hypot(x - rx, y - ry);
+        if (d < 4.5) {
+          const rShade = d < 2.5 ? 0.44 : 0.22;
+          writePixel(data, idx, rShade * 0.95, rShade, rShade * 1.05);
+        }
+      }
+    }
+  }
+
+  const text = label.toUpperCase();
+  const scaleX = 4;
+  const scaleY = 6;
+  const gap = 4;
+  let totalCols = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    totalCols += glyphWidth(text[i] ?? ' ') * scaleX;
+    if (i < text.length - 1) totalCols += gap;
+  }
+
+  const maxInnerW = width - 40;
+  const effectiveScaleX = totalCols > maxInnerW ? Math.max(1, Math.floor((scaleX * maxInnerW) / totalCols)) : scaleX;
+  const effectiveGap = totalCols > maxInnerW ? Math.max(1, Math.floor((gap * maxInnerW) / totalCols)) : gap;
+  let finalW = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    finalW += glyphWidth(text[i] ?? ' ') * effectiveScaleX;
+    if (i < text.length - 1) finalW += effectiveGap;
+  }
+
+  let cursorX = Math.floor((width - finalW) / 2);
+  const baseY = Math.floor((height - 7 * scaleY) / 2);
+
+  // Draw crisp shadow pass then bright ivory-steel stencil lettering pass.
+  // Because Three.js `DataTexture` defaults to `flipY = false`, bitmap row 0 (top) maps to higher y.
+  const drawPass = (offsetX: number, offsetY: number, r: number, g: number, b: number): void => {
+    let px = cursorX;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i] ?? ' ';
+      const rows = FONT_5X7[ch] ?? FONT_5X7[' '];
+      const gw = glyphWidth(ch);
+      if (rows) {
+        for (let row = 0; row < 7; row += 1) {
+          const line = rows[row] ?? '';
+          for (let col = 0; col < gw; col += 1) {
+            if (line[col] !== '1') continue;
+            const y0 = baseY + (6 - row) * scaleY + offsetY;
+            const x0 = px + col * effectiveScaleX + offsetX;
+            for (let dy = 0; dy < scaleY; dy += 1) {
+              const py = y0 + dy;
+              if (py < 0 || py >= height) continue;
+              for (let dx = 0; dx < effectiveScaleX; dx += 1) {
+                const xx = x0 + dx;
+                if (xx < 0 || xx >= width) continue;
+                writePixel(data, (py * width + xx) * 4, r, g, b);
+              }
+            }
+          }
+        }
+      }
+      px += gw * effectiveScaleX + effectiveGap;
+    }
+  };
+
+  drawPass(2, -2, 0.03, 0.035, 0.045);
+  drawPass(0, 0, 0.94, 0.93, 0.89);
+
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a tileable diagonal amber/slate industrial floor hazard chevron stripe texture.
+ */
+export function createHazardStripeTexture(size = 128): THREE.DataTexture {
+  const dim = Number.isInteger(size) && size > 0 ? size : 128;
+  const data = new Uint8Array(dim * dim * 4);
+  const stripeCount = 4;
+
+  for (let y = 0; y < dim; y += 1) {
+    const v = (y + 0.5) / dim;
+    for (let x = 0; x < dim; x += 1) {
+      const u = (x + 0.5) / dim;
+      const phase = ((u + v) * stripeCount) % 1;
+      // Crisp slight anti-aliased edge transition between yellow and worn charcoal bands.
+      const yellowMask =
+        smoothstep(0.0, 0.035, phase) * (1 - smoothstep(0.465, 0.5, phase));
+      const wear = (periodicFbm(u, v, 4, 809) - 0.5) * 0.16;
+      const micro = (periodicNoise(u, v, 32, 32, 821) - 0.5) * 0.05;
+
+      const yr = clamp01(0.83 + wear + micro);
+      const yg = clamp01(0.65 + wear * 0.85 + micro);
+      const yb = clamp01(0.22 + wear * 0.4 + micro);
+
+      const sr = clamp01(0.15 + wear * 0.35 + micro);
+      const sg = clamp01(0.165 + wear * 0.35 + micro);
+      const sb = clamp01(0.19 + wear * 0.35 + micro);
+
+      const r = sr + (yr - sr) * yellowMask;
+      const g = sg + (yg - sg) * yellowMask;
+      const b = sb + (yb - sb) * yellowMask;
+      writePixel(data, (y * dim + x) * 4, r, g, b);
+    }
+  }
+
+  return configureTexture(data, dim, THREE.SRGBColorSpace);
+}

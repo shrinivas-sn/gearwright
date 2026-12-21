@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   applyWorldBoxUVs,
+  createHazardStripeTexture,
+  createSignboardTexture,
   createSurfaceTextureSet,
   isFloorSurfaceBox
 } from '../../src/adapters/procedural-textures.ts';
@@ -210,5 +212,95 @@ describe('procedural PBR room shell textures', () => {
     for (const wall of walls) {
       expect(wall.max.y).toBe(4);
     }
+  });
+});
+
+describe('procedural doorway signboard and hazard stripe textures', () => {
+  it('creates deterministic power-of-two RGBA stencil signboards with right-side-up glyphs', () => {
+    const a = createSignboardTexture('A: PRESSURE GALLERY', 0xffbe73);
+    const b = createSignboardTexture('A: PRESSURE GALLERY', 0xffbe73);
+    const c = createSignboardTexture('B: THERMAL LINE', 0x8fd0f0);
+
+    for (const tex of [a, b, c]) {
+      expect(tex).toBeInstanceOf(THREE.DataTexture);
+      expect(tex.image.width).toBe(512);
+      expect(tex.image.height).toBe(128);
+      expect(isPowerOfTwo(tex.image.width)).toBe(true);
+      expect(isPowerOfTwo(tex.image.height)).toBe(true);
+      expect(tex.format).toBe(THREE.RGBAFormat);
+      expect(tex.colorSpace).toBe(THREE.SRGBColorSpace);
+      expect(tex.wrapS).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.wrapT).toBe(THREE.ClampToEdgeWrapping);
+      expect(tex.generateMipmaps).toBe(true);
+      expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(tex.magFilter).toBe(THREE.LinearFilter);
+      expect(tex.version).toBeGreaterThan(0);
+    }
+
+    expect(Buffer.from((a.image as { data: Uint8Array }).data)).toEqual(
+      Buffer.from((b.image as { data: Uint8Array }).data)
+    );
+    expect(Buffer.from((a.image as { data: Uint8Array }).data)).not.toEqual(
+      Buffer.from((c.image as { data: Uint8Array }).data)
+    );
+
+    // Orientation check for Three.js DataTexture (flipY=false -> higher y is TOP of plaque):
+    // In 'T', the wide crossbar sits strictly in the upper half and never in the lower half.
+    const tTex = createSignboardTexture('T', 0xffbe73);
+    const { data, width, height } = tTex.image as { data: Uint8Array; width: number; height: number };
+    const brightCount = (yMin: number, yMax: number): number => {
+      let count = 0;
+      for (let y = yMin; y < yMax; y += 1) {
+        for (let x = Math.floor(width * 0.35); x < Math.floor(width * 0.65); x += 1) {
+          const r = data[(y * width + x) * 4] ?? 0;
+          if (r > 180) count += 1;
+        }
+      }
+      return count;
+    };
+    const midY = Math.floor(height / 2);
+    // Sample inside the lettering band (excluding symmetric accent stripes at y=11..15 and 112..116).
+    expect(brightCount(midY, height - 24)).toBeGreaterThan(brightCount(24, midY) * 1.4);
+
+    // Empty/unsupported strings never throw.
+    const empty = createSignboardTexture('', 0xffffff);
+    const odd = createSignboardTexture('?', 0xffffff);
+    empty.dispose();
+    odd.dispose();
+
+    const disposeSpy = vi.spyOn(a, 'dispose');
+    a.dispose();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    b.dispose();
+    c.dispose();
+    tTex.dispose();
+  });
+
+  it('creates deterministic seamless diagonal amber/slate hazard stripe DataTextures', () => {
+    const a = createHazardStripeTexture(128);
+    const b = createHazardStripeTexture(128);
+    expect(a).toBeInstanceOf(THREE.DataTexture);
+    expect(a.image.width).toBe(128);
+    expect(a.image.height).toBe(128);
+    expect(a.format).toBe(THREE.RGBAFormat);
+    expect(a.colorSpace).toBe(THREE.SRGBColorSpace);
+    expect(a.wrapS).toBe(THREE.RepeatWrapping);
+    expect(a.wrapT).toBe(THREE.RepeatWrapping);
+    expect(a.generateMipmaps).toBe(true);
+    expect(a.version).toBeGreaterThan(0);
+
+    expect(Buffer.from((a.image as { data: Uint8Array }).data)).toEqual(
+      Buffer.from((b.image as { data: Uint8Array }).data)
+    );
+
+    const stats = statsOfChannel(a, 0);
+    expect(stats.max - stats.min).toBeGreaterThan(100);
+    expect(stats.edgeDeltaX).toBeLessThan(24);
+    expect(stats.edgeDeltaY).toBeLessThan(24);
+
+    const disposeSpy = vi.spyOn(a, 'dispose');
+    a.dispose();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    b.dispose();
   });
 });

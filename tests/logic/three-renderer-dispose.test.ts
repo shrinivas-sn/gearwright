@@ -13,6 +13,7 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 }));
 
 import {
+  SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
   ThreeRenderer
 } from '../../src/adapters/three-renderer.ts';
@@ -21,7 +22,7 @@ import { BRANCH_A_WORLD } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
 import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
 import { GAME_ROOM } from '../../src/levels/game-room.ts';
-import { hubColliders } from '../../src/levels/hub.ts';
+import { HUB_DOORS, hubColliders } from '../../src/levels/hub.ts';
 import type { PlayerBody } from '../../src/adapters/character-rig.ts';
 
 function deferred<T>() {
@@ -3703,5 +3704,118 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(wall.receiveShadow).toBe(true);
 
     renderer.dispose();
+  });
+
+  it('mounts overhead lintel stencil signboards and floor threshold hazard strips for all 3 branch doors', () => {
+    expect(SHIPPED_DOOR_SIGNAGE).toHaveLength(HUB_DOORS.length);
+    const allColliders = [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ];
+    const eps = 1e-4;
+
+    for (const door of HUB_DOORS) {
+      const spec = SHIPPED_DOOR_SIGNAGE.find((entry) => entry.doorId === door.id);
+      expect(spec, `missing door signage spec for ${door.id}`).toBeDefined();
+      expect(spec!.label.toUpperCase()).toContain(door.title.toUpperCase());
+      expect(spec!.position.x).toBeCloseTo(door.x, 4);
+
+      // Signboard must sit flush against a real lintel Z face above the 3.2 m doorway and <= 4.0 m wall top.
+      const signMinY = spec!.position.y - spec!.height / 2;
+      const signMaxY = spec!.position.y + spec!.height / 2;
+      expect(signMinY).toBeGreaterThanOrEqual(3.2);
+      expect(signMaxY).toBeLessThanOrEqual(4.0);
+
+      const onLintelFace = GAME_ROOM.colliders.some((c) => {
+        const xOk =
+          spec!.position.x - spec!.width / 2 >= c.min.x - eps &&
+          spec!.position.x + spec!.width / 2 <= c.max.x + eps;
+        const yOk = signMinY >= c.min.y - eps && signMaxY <= c.max.y + eps;
+        const zFace =
+          Math.abs(spec!.position.z - c.max.z) <= eps || Math.abs(spec!.position.z - c.min.z) <= eps;
+        return xOk && yOk && zFace;
+      });
+      expect(onLintelFace, `${spec!.doorId} signboard must mount flush on its lintel face`).toBe(true);
+
+      // Threshold strip must lie on the hall floor without clipping any static collider.
+      const tHalfW = spec!.threshold.width / 2;
+      const tHalfD = spec!.threshold.depth / 2;
+      const tx = spec!.threshold.x;
+      const tz = spec!.threshold.z;
+      const hitsCollider = allColliders.some(
+        (c) =>
+          tx + tHalfW > c.min.x + eps &&
+          tx - tHalfW < c.max.x - eps &&
+          0.01 > c.min.y + eps &&
+          0.002 < c.max.y - eps &&
+          tz + tHalfD > c.min.z + eps &&
+          tz - tHalfD < c.max.z - eps
+      );
+      expect(hitsCollider, `${spec!.doorId} threshold strip overlaps a collider`).toBe(false);
+    }
+
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      mountDoorSignage: () => void;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+    internal.mountDoorSignage();
+
+    const byName = new Map<string, THREE.Mesh>();
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name) byName.set(obj.name, obj);
+    });
+
+    const disposals: ReturnType<typeof vi.spyOn>[] = [];
+    const seenGeoms = new Set<THREE.BufferGeometry>();
+    const seenMats = new Set<THREE.Material>();
+    const seenTexs = new Set<THREE.Texture>();
+
+    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+      const housing = byName.get(`${spec.doorId}-sign-housing`);
+      const face = byName.get(`${spec.doorId}-sign-face`);
+      const threshold = byName.get(`${spec.doorId}-threshold`);
+      expect(housing, `missing ${spec.doorId}-sign-housing`).toBeDefined();
+      expect(face, `missing ${spec.doorId}-sign-face`).toBeDefined();
+      expect(threshold, `missing ${spec.doorId}-threshold`).toBeDefined();
+
+      expect(housing!.castShadow).toBe(false);
+      expect(housing!.receiveShadow).toBe(false);
+      expect(face!.castShadow).toBe(false);
+      expect(face!.receiveShadow).toBe(false);
+      expect(threshold!.castShadow).toBe(false);
+      expect(threshold!.receiveShadow).toBe(true);
+
+      const faceMat = face!.material as THREE.MeshStandardMaterial;
+      expect(faceMat.map).toBeInstanceOf(THREE.DataTexture);
+      const thresholdMat = threshold!.material as THREE.MeshStandardMaterial;
+      expect(thresholdMat.map).toBeInstanceOf(THREE.DataTexture);
+      expect(thresholdMat.polygonOffset).toBe(true);
+
+      for (const mesh of [housing!, face!, threshold!]) {
+        if (!seenGeoms.has(mesh.geometry)) {
+          seenGeoms.add(mesh.geometry);
+          disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
+        }
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!seenMats.has(mat)) {
+          seenMats.add(mat);
+          disposals.push(vi.spyOn(mat, 'dispose'));
+        }
+        if (mat.map && !seenTexs.has(mat.map)) {
+          seenTexs.add(mat.map);
+          disposals.push(vi.spyOn(mat.map, 'dispose'));
+        }
+      }
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of disposals) expect(spy).toHaveBeenCalledTimes(1);
   });
 });
