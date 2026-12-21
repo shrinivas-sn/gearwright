@@ -69,7 +69,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.surfaceTextures = null');
   });
 
-  it('uses computeKeyLightShadowConfig inside buildLights()', () => {
+  it('uses computeKeyLightShadowConfig and SHIPPED_PRACTICAL_LIGHTS inside buildLights()', () => {
     const start = source.indexOf('private buildLights(): void {');
     const end = source.indexOf('private buildPlaceholderScene()', start);
     expect(start).toBeGreaterThan(-1);
@@ -77,6 +77,9 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     const body = source.slice(start, end);
     expect(body).toContain('computeKeyLightShadowConfig(');
     expect(body).not.toContain('shadowCamera.left = -24');
+    expect(body).toContain('SHIPPED_PRACTICAL_LIGHTS');
+    expect(body).toContain('new THREE.PointLight(');
+    expect(body).toContain('castShadow = false');
   });
 
   it('builds a gantry frame (guide pillars and crown beam) and uses computeMovingPressHeadY for moving-press hazards', () => {

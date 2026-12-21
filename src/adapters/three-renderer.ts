@@ -107,6 +107,55 @@ export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
 /** Directional key light offset from the shadow bounds center. */
 export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
 
+export interface PracticalLightSpec {
+  readonly id: string;
+  readonly color: number;
+  readonly intensity: number;
+  readonly distance: number;
+  readonly decay: number;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+/**
+ * Four non-shadow-casting physical practical accent lights giving each wing a distinct
+ * warm/cool lighting read while keeping total active lights at 6 (<= 6 MVP budget,
+ * <= 8 ceiling in `DEFAULT_PERF_BUDGET`; 1 shadow caster).
+ */
+export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
+  {
+    id: 'hub-regulator-forge',
+    color: 0xffae5e,
+    intensity: 22,
+    distance: 20,
+    decay: 2,
+    position: { x: 0, y: 2.8, z: 12.6 }
+  },
+  {
+    id: 'branch-a-gallery',
+    color: 0xffbe73,
+    intensity: 24,
+    distance: 22,
+    decay: 2,
+    position: { x: 0, y: 3.3, z: -13.5 }
+  },
+  {
+    id: 'branch-b-thermal',
+    color: 0x8fd0f0,
+    intensity: 22,
+    distance: 18,
+    decay: 2,
+    position: { x: 0, y: 3.3, z: 27.5 }
+  },
+  {
+    id: 'branch-c-crucible',
+    color: 0xff9248,
+    intensity: 26,
+    distance: 20,
+    decay: 2,
+    position: { x: 16, y: 3.3, z: 28.0 }
+  }
+];
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -2482,6 +2531,15 @@ export class ThreeRenderer implements RenderPort {
     scene.add(key);
     scene.add(key.target);
     this.lights.push(key);
+
+    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      const point = new THREE.PointLight(spec.color, spec.intensity, spec.distance, spec.decay);
+      point.name = spec.id;
+      point.position.set(spec.position.x, spec.position.y, spec.position.z);
+      point.castShadow = false;
+      scene.add(point);
+      this.lights.push(point);
+    }
 
     // Soft studio reflections so metal reads as metal (no texture download).
     const pmrem = new THREE.PMREMGenerator(this.renderer);
