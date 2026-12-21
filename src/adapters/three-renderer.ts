@@ -1611,6 +1611,227 @@ export function computeCeilingTrussBoxes(
   return boxes;
 }
 
+export type OverheadCableBridgeAxis = 'x' | 'z';
+
+export interface OverheadCableBridgeSpec {
+  readonly id: string;
+  readonly axis: OverheadCableBridgeAxis;
+  readonly coord: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Suspended overhead industrial steel cable-bridge ladder spans and twin bundled
+ * power/data cable runs crossing all 4 facility rooms below the steel ceiling trusses
+ * (`3.74..3.88 m`, clearing player headroom and perimeter wall pipes). Each span anchors
+ * flush into full-height 4.0 m room walls at both ends and hangs mid-span from twin
+ * vertical steel drop-rods meeting perpendicular ceiling truss bottom chords (`4.09 m`).
+ */
+export const OVERHEAD_CABLE_BRIDGE_SPECS = {
+  bottomY: 3.74,
+  rungTopY: 3.77,
+  cableTopY: 3.815,
+  railTopY: 3.88,
+  halfWidth: 0.32,
+  railThickness: 0.05,
+  bracketHalfWidth: 0.38,
+  endBracketDepth: 0.08,
+  rungHalfThickness: 0.0275,
+  targetRungSpacing: 0.95,
+  cableOffset: 0.13,
+  cableHalfWidth: 0.045,
+  hangerHalfSize: 0.02,
+  steelColor: 0x3a424c,
+  steelRoughness: 0.48,
+  steelMetalness: 0.64,
+  cableColor: 0x1f2329,
+  cableRoughness: 0.78,
+  cableMetalness: 0.14
+} as const;
+
+export const SHIPPED_OVERHEAD_CABLE_BRIDGES: ReadonlyArray<OverheadCableBridgeSpec> = [
+  // Pressure Gallery (N-S spans flanking central lamp boom at x = 0, crossing all 4 E-W trusses).
+  { id: 'gallery-ns-w', axis: 'z', coord: -12, start: -20, end: 8.0 },
+  { id: 'gallery-ns-e', axis: 'z', coord: 12, start: -20, end: 8.0 },
+  // Crucible Hall (E-W spans clearing Great Regulator sky-well, crossing all 4 N-S trusses).
+  { id: 'hall-ew-south', axis: 'x', coord: 11.25, start: -20, end: 20 },
+  { id: 'hall-ew-north', axis: 'x', coord: 18.25, start: -20, end: 20 },
+  // Branch B — Thermal Line (N-S spans flanking central lamp boom, crossing all 3 E-W trusses).
+  { id: 'branch-b-ns-w', axis: 'z', coord: -4, start: 21, end: 33 },
+  { id: 'branch-b-ns-e', axis: 'z', coord: 4, start: 21, end: 33 },
+  // Branch C — Great Crucible (N-S spans clearing doorway C & lamp boom, crossing all 3 E-W trusses).
+  { id: 'branch-c-ns-w', axis: 'z', coord: 14.5, start: 21, end: 33 },
+  { id: 'branch-c-ns-e', axis: 'z', coord: 22, start: 21, end: 33 }
+];
+
+function cableBridgeBox(
+  axis: OverheadCableBridgeAxis,
+  minAlong: number,
+  maxAlong: number,
+  minAcross: number,
+  maxAcross: number,
+  minY: number,
+  maxY: number
+): WallTrimBox {
+  if (axis === 'x') {
+    return {
+      min: { x: minAlong, y: minY, z: minAcross },
+      max: { x: maxAlong, y: maxY, z: maxAcross }
+    };
+  }
+  return {
+    min: { x: minAcross, y: minY, z: minAlong },
+    max: { x: maxAcross, y: maxY, z: maxAlong }
+  };
+}
+
+/**
+ * Pure helper generating non-overlapping steel channel rails, ladder rungs, wall end
+ * mounting brackets, ceiling-truss hanger drop-rods, and bundled cable runs only for spans
+ * whose both endpoints rest on full-height 4.0 m room walls inside `meshes`.
+ */
+export function computeOverheadCableBridgeBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<OverheadCableBridgeSpec> = SHIPPED_OVERHEAD_CABLE_BRIDGES,
+  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES
+): { steelBoxes: WallTrimBox[]; cableBoxes: WallTrimBox[] } {
+  const eps = 1e-4;
+  const fullWalls = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      Math.abs(mesh.min.y) <= eps &&
+      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+  );
+  if (fullWalls.length === 0) return { steelBoxes: [], cableBoxes: [] };
+
+  const supported = (axis: OverheadCableBridgeAxis, coord: number, edge: number): boolean =>
+    fullWalls.some((w) =>
+      axis === 'x'
+        ? edge >= w.min.x - eps && edge <= w.max.x + eps && coord >= w.min.z - eps && coord <= w.max.z + eps
+        : edge >= w.min.z - eps && edge <= w.max.z + eps && coord >= w.min.x - eps && coord <= w.max.x + eps
+    );
+
+  const s = OVERHEAD_CABLE_BRIDGE_SPECS;
+  const innerAcrossHalf = s.halfWidth - s.railThickness;
+  const railCenterOffset = s.halfWidth - s.railThickness / 2;
+  const steelBoxes: WallTrimBox[] = [];
+  const cableBoxes: WallTrimBox[] = [];
+
+  for (const spec of specs) {
+    const innerStart = spec.start + s.endBracketDepth;
+    const innerEnd = spec.end - s.endBracketDepth;
+    if (innerEnd <= innerStart + eps) continue;
+    if (!supported(spec.axis, spec.coord, spec.start)) continue;
+    if (!supported(spec.axis, spec.coord, spec.end)) continue;
+
+    // Flush wall anchor brackets at both room-wall endpoints.
+    steelBoxes.push(
+      cableBridgeBox(
+        spec.axis,
+        spec.start,
+        innerStart,
+        spec.coord - s.bracketHalfWidth,
+        spec.coord + s.bracketHalfWidth,
+        s.bottomY,
+        s.railTopY
+      ),
+      cableBridgeBox(
+        spec.axis,
+        innerEnd,
+        spec.end,
+        spec.coord - s.bracketHalfWidth,
+        spec.coord + s.bracketHalfWidth,
+        s.bottomY,
+        s.railTopY
+      )
+    );
+
+    // Left and right outer side channel rails spanning cleanly between end brackets.
+    steelBoxes.push(
+      cableBridgeBox(
+        spec.axis,
+        innerStart,
+        innerEnd,
+        spec.coord - s.halfWidth,
+        spec.coord - innerAcrossHalf,
+        s.bottomY,
+        s.railTopY
+      ),
+      cableBridgeBox(
+        spec.axis,
+        innerStart,
+        innerEnd,
+        spec.coord + innerAcrossHalf,
+        spec.coord + s.halfWidth,
+        s.bottomY,
+        s.railTopY
+      )
+    );
+
+    // Transverse ladder rungs seated flush between the inner faces of the side rails.
+    const span = innerEnd - innerStart;
+    const rungCount = Math.max(2, Math.floor(span / s.targetRungSpacing));
+    const step = span / (rungCount + 1);
+    for (let i = 1; i <= rungCount; i += 1) {
+      const pos = innerStart + i * step;
+      steelBoxes.push(
+        cableBridgeBox(
+          spec.axis,
+          pos - s.rungHalfThickness,
+          pos + s.rungHalfThickness,
+          spec.coord - innerAcrossHalf,
+          spec.coord + innerAcrossHalf,
+          s.bottomY,
+          s.rungTopY
+        )
+      );
+    }
+
+    // Twin bundled power/data cable runs resting flush on top of the ladder rungs.
+    for (const side of [-1, 1] as const) {
+      const cableCenter = spec.coord + side * s.cableOffset;
+      cableBoxes.push(
+        cableBridgeBox(
+          spec.axis,
+          innerStart,
+          innerEnd,
+          cableCenter - s.cableHalfWidth,
+          cableCenter + s.cableHalfWidth,
+          s.rungTopY,
+          s.cableTopY
+        )
+      );
+    }
+
+    // Twin vertical steel hanger drop-rods rising from side rails to overhead ceiling trusses.
+    for (const truss of trusses) {
+      if (truss.axis === spec.axis) continue;
+      if (truss.coord < innerStart + 0.3 || truss.coord > innerEnd - 0.3) continue;
+      if (spec.coord < truss.start + 0.1 || spec.coord > truss.end - 0.1) continue;
+      for (const side of [-1, 1] as const) {
+        const rodCenter = spec.coord + side * railCenterOffset;
+        steelBoxes.push(
+          cableBridgeBox(
+            spec.axis,
+            truss.coord - s.hangerHalfSize,
+            truss.coord + s.hangerHalfSize,
+            rodCenter - s.hangerHalfSize,
+            rodCenter + s.hangerHalfSize,
+            s.railTopY,
+            CEILING_TRUSS_SPECS.bottomY
+          )
+        );
+      }
+    }
+  }
+
+  return { steelBoxes, cableBoxes };
+}
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -2590,6 +2811,29 @@ export class ThreeRenderer implements RenderPort {
       WALL_PIPE_SPECS.roughness,
       WALL_PIPE_SPECS.metalness
     );
+    const bridgeGeomData = computeOverheadCableBridgeBoxes(meshes);
+    if (bridgeGeomData.steelBoxes.length > 0) {
+      const bridgeSteelGeoms: THREE.BufferGeometry[] = [];
+      for (const box of bridgeGeomData.steelBoxes) pushTrimBox(bridgeSteelGeoms, box);
+      addMergedTrim(
+        'room-cable-bridge-steel',
+        bridgeSteelGeoms,
+        OVERHEAD_CABLE_BRIDGE_SPECS.steelColor,
+        OVERHEAD_CABLE_BRIDGE_SPECS.steelRoughness,
+        OVERHEAD_CABLE_BRIDGE_SPECS.steelMetalness
+      );
+    }
+    if (bridgeGeomData.cableBoxes.length > 0) {
+      const bridgeCableGeoms: THREE.BufferGeometry[] = [];
+      for (const box of bridgeGeomData.cableBoxes) pushTrimBox(bridgeCableGeoms, box);
+      addMergedTrim(
+        'room-cable-bridge-cables',
+        bridgeCableGeoms,
+        OVERHEAD_CABLE_BRIDGE_SPECS.cableColor,
+        OVERHEAD_CABLE_BRIDGE_SPECS.cableRoughness,
+        OVERHEAD_CABLE_BRIDGE_SPECS.cableMetalness
+      );
+    }
     const conduitGeomData = computeFloorConduitGeometry(meshes);
     if (conduitGeomData.trayBoxes.length > 0) {
       const trayGeoms: THREE.BufferGeometry[] = [];

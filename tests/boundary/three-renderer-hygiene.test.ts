@@ -54,6 +54,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labBody).toContain('computeFloorGrateBoxes(');
     expect(labBody).toContain('computeCeilingTrussBoxes(');
     expect(labBody).toContain('computeWallPipeBoxes(');
+    expect(labBody).toContain('computeOverheadCableBridgeBoxes(');
     expect(labBody).toContain('this.mountWallGaugeClusters(meshes)');
     expect(labBody).toContain('this.mountWallValveStations(meshes)');
     expect(labBody).toContain('this.updateDoorBeacons(meshes)');

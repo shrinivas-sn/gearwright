@@ -17,6 +17,7 @@ import {
   computeCeilingTrussBoxes,
   computeFloorConduitGeometry,
   computeFloorGrateBoxes,
+  computeOverheadCableBridgeBoxes,
   computeRoomWallTrim,
   computeWallPilasterBoxes,
   computeWallPipeBoxes,
@@ -25,6 +26,7 @@ import {
   DOOR_BEACON_OFFSET_X,
   FLOOR_CONDUIT_SPECS,
   FLOOR_GRATE_SPECS,
+  OVERHEAD_CABLE_BRIDGE_SPECS,
   REGULATOR_CORE_STAGE_STATES,
   resolveDoorBeaconStates,
   resolveFloorConduitStates,
@@ -35,6 +37,7 @@ import {
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_FLOOR_CONDUITS,
   SHIPPED_FLOOR_GRATES,
+  SHIPPED_OVERHEAD_CABLE_BRIDGES,
   SHIPPED_PERIMETER_PIPE_RUNS,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_GAUGE_CLUSTERS,
@@ -5655,5 +5658,267 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(geomDispose).toHaveBeenCalledTimes(1);
     expect(matDispose).toHaveBeenCalledTimes(1);
     expect(glbDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged non-shadow-casting overhead steel cable-bridge ladder spans and cable bundles with zero overlaps', () => {
+    const eps = 1e-4;
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ): boolean =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    // 8 wall-to-wall spans (2 Gallery + 2 Hall + 2 Branch B + 2 Branch C).
+    expect(SHIPPED_OVERHEAD_CABLE_BRIDGES).toHaveLength(8);
+
+    // Empty and unrelated single-wall worlds emit zero boxes.
+    expect(computeOverheadCableBridgeBoxes([])).toEqual({ steelBoxes: [], cableBoxes: [] });
+    expect(
+      computeOverheadCableBridgeBoxes([
+        { kind: 'box', min: { x: -5, y: 0, z: 99 }, max: { x: 5, y: 4, z: 100 }, color: 0x2a2e33 }
+      ])
+    ).toEqual({ steelBoxes: [], cableBoxes: [] });
+
+    // Branch B alone lacks the shared hall north wall (z = 20..21), so no span is half-supported.
+    expect(computeOverheadCableBridgeBoxes(BRANCH_B_WORLD.meshes)).toEqual({ steelBoxes: [], cableBoxes: [] });
+    // With the shared hall north wall present, Branch B emits only its 2 spans (4 cable runs).
+    const branchBWithSouth = computeOverheadCableBridgeBoxes([
+      ...BRANCH_B_WORLD.meshes,
+      { kind: 'box', min: { x: -20, y: 0, z: 20 }, max: { x: -1, y: 4, z: 21 }, color: 0x2a2e33 },
+      { kind: 'box', min: { x: 1, y: 0, z: 20 }, max: { x: 11, y: 4, z: 21 }, color: 0x2a2e33 }
+    ]);
+    expect(branchBWithSouth.cableBoxes).toHaveLength(4);
+    expect(branchBWithSouth.steelBoxes.length).toBeGreaterThan(20);
+
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false)
+    ];
+
+    const { steelBoxes, cableBoxes } = computeOverheadCableBridgeBoxes(worldMeshes);
+    expect(cableBoxes).toHaveLength(SHIPPED_OVERHEAD_CABLE_BRIDGES.length * 2);
+    expect(steelBoxes.length).toBeGreaterThan(150);
+
+    const allBridgeBoxes = [...steelBoxes, ...cableBoxes];
+    // Every box sits strictly inside [bottomY, trussBottomY] (clearing player headroom & trusses).
+    for (const box of allBridgeBoxes) {
+      expect(box.min.y).toBeGreaterThanOrEqual(OVERHEAD_CABLE_BRIDGE_SPECS.bottomY - eps);
+      expect(box.max.y).toBeLessThanOrEqual(CEILING_TRUSS_SPECS.bottomY + eps);
+      expect(box.min.y).toBeGreaterThanOrEqual(3.7 - eps);
+    }
+
+    // Zero self-overlap across all steel and cable boxes.
+    for (let i = 0; i < allBridgeBoxes.length; i += 1) {
+      for (let j = i + 1; j < allBridgeBoxes.length; j += 1) {
+        expect(
+          boxesOverlap(allBridgeBoxes[i]!, allBridgeBoxes[j]!),
+          `cable-bridge boxes ${i}/${j} must not overlap`
+        ).toBe(false);
+      }
+    }
+
+    // Every hanger drop-rod sits flush on a side-rail top and under a perpendicular ceiling truss.
+    const hangerRods = steelBoxes.filter(
+      (b) => Math.abs(b.max.y - CEILING_TRUSS_SPECS.bottomY) <= eps
+    );
+    expect(hangerRods).toHaveLength(56);
+    for (const rod of hangerRods) {
+      expect(rod.min.y).toBeCloseTo(OVERHEAD_CABLE_BRIDGE_SPECS.railTopY, 4);
+      const cx = (rod.min.x + rod.max.x) / 2;
+      const cz = (rod.min.z + rod.max.z) / 2;
+      const underTruss = SHIPPED_CEILING_TRUSSES.some((t) =>
+        t.axis === 'x'
+          ? Math.abs(cz - t.coord) <= eps && cx >= t.start - eps && cx <= t.end + eps
+          : Math.abs(cx - t.coord) <= eps && cz >= t.start - eps && cz <= t.end + eps
+      );
+      expect(underTruss, `hanger rod at (${cx}, ${cz}) meets a ceiling truss`).toBe(true);
+    }
+
+    // Every shipped bridge endpoint rests on a full-height 4.0 m wall (no lintel landings).
+    const fullWalls = worldMeshes.filter(
+      (m) => m.model === undefined && m.kind === 'box' && Math.abs(m.min.y) <= eps && Math.abs(m.max.y - 4) <= eps
+    );
+    const hasWallAt = (axis: 'x' | 'z', at: number, edge: number): boolean =>
+      fullWalls.some((w) =>
+        axis === 'x'
+          ? edge >= w.min.x - eps && edge <= w.max.x + eps && at >= w.min.z - eps && at <= w.max.z + eps
+          : edge >= w.min.z - eps && edge <= w.max.z + eps && at >= w.min.x - eps && at <= w.max.x + eps
+      );
+    for (const spec of SHIPPED_OVERHEAD_CABLE_BRIDGES) {
+      expect(hasWallAt(spec.axis, spec.coord, spec.start), `${spec.id} start wall`).toBe(true);
+      expect(hasWallAt(spec.axis, spec.coord, spec.end), `${spec.id} end wall`).toBe(true);
+    }
+
+    // Build obstacle envelopes across the entire facility.
+    const obstacles: Array<{
+      label: string;
+      min: { x: number; y: number; z: number };
+      max: { x: number; y: number; z: number };
+    }> = [];
+    for (const w of fullWalls) obstacles.push({ label: 'wall', min: w.min, max: w.max });
+    for (const m of worldMeshes) {
+      if (m.model !== undefined || m.kind !== 'box') continue;
+      const trim = computeRoomWallTrim(m.min, m.max);
+      for (const b of [trim.copingLower, trim.copingUpper, trim.baseboard]) {
+        if (b) obstacles.push({ label: 'trim', min: b.min, max: b.max });
+      }
+    }
+    for (const b of computeWallPilasterBoxes(worldMeshes)) obstacles.push({ label: 'pilaster', min: b.min, max: b.max });
+    for (const b of computeWallPipeBoxes(worldMeshes)) obstacles.push({ label: 'wall-pipe', min: b.min, max: b.max });
+    for (const b of computeCeilingTrussBoxes(worldMeshes)) obstacles.push({ label: 'truss', min: b.min, max: b.max });
+    for (const m of worldMeshes) {
+      if (m.model === 'power-trunk' || m.model === 'clue-plate' || m.model === 'door-post' || m.model === 'door-slab') {
+        obstacles.push({ label: m.model, min: m.min, max: m.max });
+      }
+    }
+    obstacles.push(
+      { label: 'reg-plinth', min: { x: -3, y: 0, z: 14 }, max: { x: 3, y: 1, z: 17 } },
+      { label: 'reg-col', min: { x: -1.2, y: 1, z: 15 }, max: { x: 1.2, y: 5, z: 16 } },
+      { label: 'reg-cap', min: { x: -2, y: 5, z: 14.6 }, max: { x: 2, y: 5.6, z: 16.4 } },
+      { label: 'reg-core', min: { x: -1.2, y: 5.6, z: 14.3 }, max: { x: 1.2, y: 7.6, z: 16.7 } }
+    );
+    for (const sign of [...SHIPPED_DOOR_SIGNAGE, ...SHIPPED_ZONE_SIGNAGE]) {
+      const halfW = sign.width / 2;
+      const halfH = sign.height / 2;
+      const depth = 0.08;
+      if (Math.abs(Math.sin(sign.rotationY)) < 0.5) {
+        const dir = Math.cos(sign.rotationY) >= 0 ? 1 : -1;
+        obstacles.push({
+          label: `sign:${sign.label}`,
+          min: {
+            x: sign.position.x - halfW,
+            y: sign.position.y - halfH,
+            z: dir > 0 ? sign.position.z : sign.position.z - depth
+          },
+          max: {
+            x: sign.position.x + halfW,
+            y: sign.position.y + halfH,
+            z: dir > 0 ? sign.position.z + depth : sign.position.z
+          }
+        });
+      } else {
+        const dir = Math.sin(sign.rotationY) >= 0 ? 1 : -1;
+        obstacles.push({
+          label: `sign:${sign.label}`,
+          min: {
+            x: dir > 0 ? sign.position.x : sign.position.x - depth,
+            y: sign.position.y - halfH,
+            z: sign.position.z - halfW
+          },
+          max: {
+            x: dir > 0 ? sign.position.x + depth : sign.position.x,
+            y: sign.position.y + halfH,
+            z: sign.position.z + halfW
+          }
+        });
+      }
+    }
+    for (const doorSign of SHIPPED_DOOR_SIGNAGE) {
+      const dir = Math.cos(doorSign.rotationY) >= 0 ? 1 : -1;
+      for (const side of [-1, 1] as const) {
+        const bx = doorSign.position.x + side * DOOR_BEACON_OFFSET_X;
+        const halfB = DOOR_BEACON_BEZEL_SIZE / 2;
+        obstacles.push({
+          label: `beacon:${doorSign.doorId}:${side}`,
+          min: { x: bx - halfB, y: doorSign.position.y - halfB, z: dir > 0 ? doorSign.position.z : doorSign.position.z - 0.1 },
+          max: { x: bx + halfB, y: doorSign.position.y + halfB, z: dir > 0 ? doorSign.position.z + 0.1 : doorSign.position.z }
+        });
+      }
+    }
+    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      // Flange + boom + pendant shade envelope.
+      obstacles.push({
+        label: `lamp-flange:${spec.id}`,
+        min: { x: spec.mount.anchor.x - 0.12, y: spec.mount.armY - 0.12, z: spec.mount.anchor.z - 0.12 },
+        max: { x: spec.mount.anchor.x + 0.12, y: spec.mount.armY + 0.12, z: spec.mount.anchor.z + 0.12 }
+      });
+      obstacles.push({
+        label: `lamp-boom:${spec.id}`,
+        min: {
+          x: Math.min(spec.position.x, spec.mount.anchor.x) - 0.06,
+          y: spec.mount.armY - 0.06,
+          z: Math.min(spec.position.z, spec.mount.anchor.z) - 0.06
+        },
+        max: {
+          x: Math.max(spec.position.x, spec.mount.anchor.x) + 0.06,
+          y: spec.mount.armY + 0.06,
+          z: Math.max(spec.position.z, spec.mount.anchor.z) + 0.06
+        }
+      });
+      obstacles.push({
+        label: `lamp-shade:${spec.id}`,
+        min: { x: spec.position.x - 0.3, y: spec.position.y + 0.02, z: spec.position.z - 0.3 },
+        max: { x: spec.position.x + 0.3, y: spec.position.y + 0.44, z: spec.position.z + 0.3 }
+      });
+    }
+    for (const c of [
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ]) {
+      obstacles.push({ label: 'collider', min: c.min, max: c.max });
+    }
+    for (const h of SHIPPED_HAZARDS) {
+      obstacles.push({ label: `hazard:${h.id}`, min: h.min, max: h.max });
+    }
+
+    for (const box of allBridgeBoxes) {
+      for (const obs of obstacles) {
+        expect(boxesOverlap(box, obs), `cable-bridge clears ${obs.label}`).toBe(false);
+      }
+    }
+
+    // Live ThreeRenderer mounting, non-shadow-casting flags, rebuild disposal, and double dispose().
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('room-cable-bridge-steel')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-cable-bridge-cables')).toBeUndefined();
+
+    renderer.setLabWorld(worldMeshes);
+    const steelMesh = internal.labGroup.getObjectByName('room-cable-bridge-steel') as THREE.Mesh | undefined;
+    const cableMesh = internal.labGroup.getObjectByName('room-cable-bridge-cables') as THREE.Mesh | undefined;
+    expect(steelMesh).toBeInstanceOf(THREE.Mesh);
+    expect(cableMesh).toBeInstanceOf(THREE.Mesh);
+    expect(steelMesh!.castShadow).toBe(false);
+    expect(steelMesh!.receiveShadow).toBe(true);
+    expect(cableMesh!.castShadow).toBe(false);
+    expect(cableMesh!.receiveShadow).toBe(true);
+
+    const firstSteelGeomDispose = vi.spyOn(steelMesh!.geometry, 'dispose');
+    const firstSteelMatDispose = vi.spyOn(steelMesh!.material as THREE.Material, 'dispose');
+    const firstCableGeomDispose = vi.spyOn(cableMesh!.geometry, 'dispose');
+    const firstCableMatDispose = vi.spyOn(cableMesh!.material as THREE.Material, 'dispose');
+    renderer.setLabWorld(worldMeshes);
+    expect(firstSteelGeomDispose).toHaveBeenCalledTimes(1);
+    expect(firstSteelMatDispose).toHaveBeenCalledTimes(1);
+    expect(firstCableGeomDispose).toHaveBeenCalledTimes(1);
+    expect(firstCableMatDispose).toHaveBeenCalledTimes(1);
+
+    const rebuiltSteel = internal.labGroup.getObjectByName('room-cable-bridge-steel') as THREE.Mesh;
+    const rebuiltCable = internal.labGroup.getObjectByName('room-cable-bridge-cables') as THREE.Mesh;
+    const rebuiltSteelGeomDispose = vi.spyOn(rebuiltSteel.geometry, 'dispose');
+    const rebuiltSteelMatDispose = vi.spyOn(rebuiltSteel.material as THREE.Material, 'dispose');
+    const rebuiltCableGeomDispose = vi.spyOn(rebuiltCable.geometry, 'dispose');
+    const rebuiltCableMatDispose = vi.spyOn(rebuiltCable.material as THREE.Material, 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(rebuiltSteelGeomDispose).toHaveBeenCalledTimes(1);
+    expect(rebuiltSteelMatDispose).toHaveBeenCalledTimes(1);
+    expect(rebuiltCableGeomDispose).toHaveBeenCalledTimes(1);
+    expect(rebuiltCableMatDispose).toHaveBeenCalledTimes(1);
   });
 });
