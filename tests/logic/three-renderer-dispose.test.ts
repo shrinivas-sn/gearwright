@@ -1361,8 +1361,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      cluePlateGeometry: THREE.BufferGeometry | null;
-      cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1383,8 +1382,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4a5057
       }
     ]);
-    expect(internal.cluePlateMeshes).toHaveLength(1);
-    const firstPlaque = internal.cluePlateMeshes[0]!;
+    expect(internal.worldModelSlots['clue-plate']!.meshes).toHaveLength(1);
+    const firstPlaque = internal.worldModelSlots['clue-plate']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstPlaque.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstPlaque.material, 'dispose');
     expect(firstPlaque.material.color.getHex()).toBe(0xb08a4a);
@@ -1402,7 +1401,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ cluePlate: '/clue_plate.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/clue_plate.glb', { unitFit: true });
-    expect(internal.cluePlateGeometry).toBe(plaqueGeom);
+    expect(internal.worldModelSlots['clue-plate']!.geometry).toBe(plaqueGeom);
     expect(firstPlaque.geometry).toBe(plaqueGeom);
 
     // 3. Rebuild world (e.g. clue becomes read/teal) -> frees old fallback & material once, keeps GLB alive.
@@ -1418,8 +1417,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plaqueDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.cluePlateMeshes).toHaveLength(1);
-    const secondPlaque = internal.cluePlateMeshes[0]!;
+    expect(internal.worldModelSlots['clue-plate']!.meshes).toHaveLength(1);
+    const secondPlaque = internal.worldModelSlots['clue-plate']!.meshes[0]!;
     expect(secondPlaque.geometry).toBe(plaqueGeom);
     expect(secondPlaque.material.color.getHex()).toBe(0x5fb8a6);
     const secondMatDisposeSpy = vi.spyOn(secondPlaque.material, 'dispose');
@@ -1432,8 +1431,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondPlaque.geometry).toBe(plaqueGeom2);
 
     renderer.dispose();
-    expect(internal.cluePlateGeometry).toBeNull();
-    expect(internal.cluePlateMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['clue-plate']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['clue-plate']!.meshes).toHaveLength(0);
     expect(plaqueDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plaque2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1444,8 +1443,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      doorSlabGeometry: THREE.BufferGeometry | null;
-      doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1466,8 +1464,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4a5057
       }
     ]);
-    expect(internal.doorSlabMeshes).toHaveLength(1);
-    const firstSlab = internal.doorSlabMeshes[0]!;
+    expect(internal.worldModelSlots['door-slab']!.meshes).toHaveLength(1);
+    const firstSlab = internal.worldModelSlots['door-slab']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstSlab.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstSlab.material, 'dispose');
     expect(firstSlab.material.color.getHex()).toBe(0x8a3b2f);
@@ -1485,7 +1483,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ doorSlab: '/door_slab.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/door_slab.glb', { unitFit: true });
-    expect(internal.doorSlabGeometry).toBe(slabGeom);
+    expect(internal.worldModelSlots['door-slab']!.geometry).toBe(slabGeom);
     expect(firstSlab.geometry).toBe(slabGeom);
 
     // 3. Rebuild world (e.g. Branch B opens, only Branch C remains) -> frees old fallback & material once, keeps GLB alive.
@@ -1501,8 +1499,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(slabDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.doorSlabMeshes).toHaveLength(1);
-    const secondSlab = internal.doorSlabMeshes[0]!;
+    expect(internal.worldModelSlots['door-slab']!.meshes).toHaveLength(1);
+    const secondSlab = internal.worldModelSlots['door-slab']!.meshes[0]!;
     expect(secondSlab.geometry).toBe(slabGeom);
     expect(secondSlab.position.x).toBeCloseTo(12, 5);
     const secondMatDisposeSpy = vi.spyOn(secondSlab.material, 'dispose');
@@ -1515,8 +1513,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondSlab.geometry).toBe(slabGeom2);
 
     renderer.dispose();
-    expect(internal.doorSlabGeometry).toBeNull();
-    expect(internal.doorSlabMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['door-slab']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['door-slab']!.meshes).toHaveLength(0);
     expect(slabDisposeSpy).toHaveBeenCalledTimes(1);
     expect(slab2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1527,8 +1525,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      regulatorColumnGeometry: THREE.BufferGeometry | null;
-      regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1549,8 +1546,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4a5057
       }
     ]);
-    expect(internal.regulatorColumnMeshes).toHaveLength(1);
-    const firstCol = internal.regulatorColumnMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-column']!.meshes).toHaveLength(1);
+    const firstCol = internal.worldModelSlots['regulator-column']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstCol.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstCol.material, 'dispose');
     expect(firstCol.material.color.getHex()).toBe(0x6f7b86);
@@ -1568,7 +1565,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ regulatorColumn: '/regulator_column.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_column.glb', { unitFit: true });
-    expect(internal.regulatorColumnGeometry).toBe(colGeom);
+    expect(internal.worldModelSlots['regulator-column']!.geometry).toBe(colGeom);
     expect(firstCol.geometry).toBe(colGeom);
 
     // 3. Rebuild world (stage warms from dormant 0x6f7b86 -> 0x6f9aa6) -> frees old fallback & material once, keeps GLB alive.
@@ -1584,8 +1581,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(colDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.regulatorColumnMeshes).toHaveLength(1);
-    const secondCol = internal.regulatorColumnMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-column']!.meshes).toHaveLength(1);
+    const secondCol = internal.worldModelSlots['regulator-column']!.meshes[0]!;
     expect(secondCol.geometry).toBe(colGeom);
     expect(secondCol.material.color.getHex()).toBe(0x6f9aa6);
     const secondMatDisposeSpy = vi.spyOn(secondCol.material, 'dispose');
@@ -1598,8 +1595,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondCol.geometry).toBe(colGeom2);
 
     renderer.dispose();
-    expect(internal.regulatorColumnGeometry).toBeNull();
-    expect(internal.regulatorColumnMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['regulator-column']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['regulator-column']!.meshes).toHaveLength(0);
     expect(colDisposeSpy).toHaveBeenCalledTimes(1);
     expect(col2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1610,8 +1607,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      regulatorCapGeometry: THREE.BufferGeometry | null;
-      regulatorCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1632,8 +1628,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4a5057
       }
     ]);
-    expect(internal.regulatorCapMeshes).toHaveLength(1);
-    const firstCap = internal.regulatorCapMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-cap']!.meshes).toHaveLength(1);
+    const firstCap = internal.worldModelSlots['regulator-cap']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstCap.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstCap.material, 'dispose');
     expect(firstCap.material.color.getHex()).toBe(0x4a5057);
@@ -1651,7 +1647,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ regulatorCap: '/regulator_cap.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_cap.glb', { unitFit: true });
-    expect(internal.regulatorCapGeometry).toBe(capGeom);
+    expect(internal.worldModelSlots['regulator-cap']!.geometry).toBe(capGeom);
     expect(firstCap.geometry).toBe(capGeom);
 
     // 3. Rebuild world -> frees old fallback & material once, keeps GLB alive.
@@ -1667,8 +1663,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(capDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.regulatorCapMeshes).toHaveLength(1);
-    const secondCap = internal.regulatorCapMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-cap']!.meshes).toHaveLength(1);
+    const secondCap = internal.worldModelSlots['regulator-cap']!.meshes[0]!;
     expect(secondCap.geometry).toBe(capGeom);
     const secondMatDisposeSpy = vi.spyOn(secondCap.material, 'dispose');
 
@@ -1680,8 +1676,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondCap.geometry).toBe(capGeom2);
 
     renderer.dispose();
-    expect(internal.regulatorCapGeometry).toBeNull();
-    expect(internal.regulatorCapMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['regulator-cap']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['regulator-cap']!.meshes).toHaveLength(0);
     expect(capDisposeSpy).toHaveBeenCalledTimes(1);
     expect(cap2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1692,8 +1688,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      regulatorPlinthGeometry: THREE.BufferGeometry | null;
-      regulatorPlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1714,8 +1709,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x3a3f45
       }
     ]);
-    expect(internal.regulatorPlinthMeshes).toHaveLength(1);
-    const firstPlinth = internal.regulatorPlinthMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-plinth']!.meshes).toHaveLength(1);
+    const firstPlinth = internal.worldModelSlots['regulator-plinth']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstPlinth.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstPlinth.material, 'dispose');
     expect(firstPlinth.material.color.getHex()).toBe(0x4a5057);
@@ -1733,7 +1728,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ regulatorPlinth: '/regulator_plinth.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/regulator_plinth.glb', { unitFit: true });
-    expect(internal.regulatorPlinthGeometry).toBe(plinthGeom);
+    expect(internal.worldModelSlots['regulator-plinth']!.geometry).toBe(plinthGeom);
     expect(firstPlinth.geometry).toBe(plinthGeom);
 
     // 3. Rebuild world -> frees old fallback & material once, keeps GLB alive.
@@ -1749,8 +1744,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plinthDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.regulatorPlinthMeshes).toHaveLength(1);
-    const secondPlinth = internal.regulatorPlinthMeshes[0]!;
+    expect(internal.worldModelSlots['regulator-plinth']!.meshes).toHaveLength(1);
+    const secondPlinth = internal.worldModelSlots['regulator-plinth']!.meshes[0]!;
     expect(secondPlinth.geometry).toBe(plinthGeom);
     const secondMatDisposeSpy = vi.spyOn(secondPlinth.material, 'dispose');
 
@@ -1762,8 +1757,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondPlinth.geometry).toBe(plinthGeom2);
 
     renderer.dispose();
-    expect(internal.regulatorPlinthGeometry).toBeNull();
-    expect(internal.regulatorPlinthMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['regulator-plinth']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['regulator-plinth']!.meshes).toHaveLength(0);
     expect(plinthDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plinth2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1774,8 +1769,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      doorPostGeometry: THREE.BufferGeometry | null;
-      doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1803,8 +1797,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x3a3f45
       }
     ]);
-    expect(internal.doorPostMeshes).toHaveLength(2);
-    const firstLeft = internal.doorPostMeshes[0]!;
+    expect(internal.worldModelSlots['door-post']!.meshes).toHaveLength(2);
+    const firstLeft = internal.worldModelSlots['door-post']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(firstLeft.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(firstLeft.material, 'dispose');
     expect(firstLeft.material.color.getHex()).toBe(0x4a5057);
@@ -1822,9 +1816,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ doorPost: '/door_post.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/door_post.glb', { unitFit: true });
-    expect(internal.doorPostGeometry).toBe(postGeom);
+    expect(internal.worldModelSlots['door-post']!.geometry).toBe(postGeom);
     expect(firstLeft.geometry).toBe(postGeom);
-    expect(internal.doorPostMeshes[1]!.geometry).toBe(postGeom);
+    expect(internal.worldModelSlots['door-post']!.meshes[1]!.geometry).toBe(postGeom);
 
     // 3. Rebuild world with open teal posts -> frees old fallback & material once, keeps GLB alive.
     renderer.setLabWorld([
@@ -1839,8 +1833,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(postDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.doorPostMeshes).toHaveLength(1);
-    const secondPost = internal.doorPostMeshes[0]!;
+    expect(internal.worldModelSlots['door-post']!.meshes).toHaveLength(1);
+    const secondPost = internal.worldModelSlots['door-post']!.meshes[0]!;
     expect(secondPost.geometry).toBe(postGeom);
     expect(secondPost.material.color.getHex()).toBe(0x5fb8a6);
     const secondMatDisposeSpy = vi.spyOn(secondPost.material, 'dispose');
@@ -1853,8 +1847,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(secondPost.geometry).toBe(postGeom2);
 
     renderer.dispose();
-    expect(internal.doorPostGeometry).toBeNull();
-    expect(internal.doorPostMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['door-post']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['door-post']!.meshes).toHaveLength(0);
     expect(postDisposeSpy).toHaveBeenCalledTimes(1);
     expect(post2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1865,8 +1859,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       labGroup: THREE.Group;
-      powerTrunkGeometry: THREE.BufferGeometry | null;
-      powerTrunkMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     const scene = new THREE.Scene();
     internal.scene = scene;
@@ -1888,11 +1881,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x3a3f45
       }
     ]);
-    expect(internal.powerTrunkMeshes).toHaveLength(11);
-    const zSeg0 = internal.powerTrunkMeshes[0]!;
-    const zSeg1 = internal.powerTrunkMeshes[1]!;
-    const xSeg0 = internal.powerTrunkMeshes[2]!;
-    const xSeg8 = internal.powerTrunkMeshes[10]!;
+    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(11);
+    const zSeg0 = internal.worldModelSlots['power-trunk']!.meshes[0]!;
+    const zSeg1 = internal.worldModelSlots['power-trunk']!.meshes[1]!;
+    const xSeg0 = internal.worldModelSlots['power-trunk']!.meshes[2]!;
+    const xSeg8 = internal.worldModelSlots['power-trunk']!.meshes[10]!;
     const fallbackDisposeSpy = vi.spyOn(zSeg0.geometry, 'dispose');
     const firstMatDisposeSpy = vi.spyOn(zSeg0.material, 'dispose');
     const busMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
@@ -1919,8 +1912,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ powerTrunk: '/power_trunk.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/power_trunk.glb', { unitFit: true });
-    expect(internal.powerTrunkGeometry).toBe(trunkGeom);
-    for (const seg of internal.powerTrunkMeshes) {
+    expect(internal.worldModelSlots['power-trunk']!.geometry).toBe(trunkGeom);
+    for (const seg of internal.worldModelSlots['power-trunk']!.meshes) {
       expect(seg.geometry).toBe(trunkGeom);
     }
 
@@ -1938,8 +1931,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(busMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(trunkDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.powerTrunkMeshes).toHaveLength(4);
-    const goldSeg = internal.powerTrunkMeshes[0]!;
+    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(4);
+    const goldSeg = internal.worldModelSlots['power-trunk']!.meshes[0]!;
     expect(goldSeg.geometry).toBe(trunkGeom);
     expect(goldSeg.material.color.getHex()).toBe(0xd2b04f);
     expect(goldSeg.scale.z).toBeCloseTo(2.05, 5);
@@ -1953,8 +1946,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(goldSeg.geometry).toBe(trunkGeom2);
 
     renderer.dispose();
-    expect(internal.powerTrunkGeometry).toBeNull();
-    expect(internal.powerTrunkMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['power-trunk']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(0);
     expect(trunkDisposeSpy).toHaveBeenCalledTimes(1);
     expect(trunk2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(secondMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -1964,8 +1957,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      boilerVesselGeometry: THREE.BufferGeometry | null;
-      boilerVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -1986,9 +1978,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xb8563c
       }
     ]);
-    expect(internal.boilerVesselMeshes).toHaveLength(2);
-    const boilerA = internal.boilerVesselMeshes[0]!;
-    const boilerC = internal.boilerVesselMeshes[1]!;
+    expect(internal.worldModelSlots['boiler-vessel']!.meshes).toHaveLength(2);
+    const boilerA = internal.worldModelSlots['boiler-vessel']!.meshes[0]!;
+    const boilerC = internal.worldModelSlots['boiler-vessel']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(boilerA.geometry, 'dispose');
     const matADisposeSpy = vi.spyOn(boilerA.material, 'dispose');
     const matCDisposeSpy = vi.spyOn(boilerC.material, 'dispose');
@@ -2009,7 +2001,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ boilerVessel: '/boiler_vessel.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/boiler_vessel.glb', { unitFit: true });
-    expect(internal.boilerVesselGeometry).toBe(boilerGeom);
+    expect(internal.worldModelSlots['boiler-vessel']!.geometry).toBe(boilerGeom);
     expect(boilerA.geometry).toBe(boilerGeom);
     expect(boilerC.geometry).toBe(boilerGeom);
 
@@ -2027,8 +2019,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matADisposeSpy).toHaveBeenCalledTimes(1);
     expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
     expect(boilerDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.boilerVesselMeshes).toHaveLength(1);
-    const rebuiltBoiler = internal.boilerVesselMeshes[0]!;
+    expect(internal.worldModelSlots['boiler-vessel']!.meshes).toHaveLength(1);
+    const rebuiltBoiler = internal.worldModelSlots['boiler-vessel']!.meshes[0]!;
     expect(rebuiltBoiler.geometry).toBe(boilerGeom);
     expect(rebuiltBoiler.material.color.getHex()).toBe(0xb8563c);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltBoiler.material, 'dispose');
@@ -2041,8 +2033,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltBoiler.geometry).toBe(boilerGeom2);
 
     renderer.dispose();
-    expect(internal.boilerVesselGeometry).toBeNull();
-    expect(internal.boilerVesselMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['boiler-vessel']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['boiler-vessel']!.meshes).toHaveLength(0);
     expect(boilerDisposeSpy).toHaveBeenCalledTimes(1);
     expect(boiler2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2052,8 +2044,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      pressureOutletGeometry: THREE.BufferGeometry | null;
-      pressureOutletMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2074,9 +2065,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xd2763f
       }
     ]);
-    expect(internal.pressureOutletMeshes).toHaveLength(2);
-    const outletA = internal.pressureOutletMeshes[0]!;
-    const outletC = internal.pressureOutletMeshes[1]!;
+    expect(internal.worldModelSlots['pressure-outlet']!.meshes).toHaveLength(2);
+    const outletA = internal.worldModelSlots['pressure-outlet']!.meshes[0]!;
+    const outletC = internal.worldModelSlots['pressure-outlet']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(outletA.geometry, 'dispose');
     const matADisposeSpy = vi.spyOn(outletA.material, 'dispose');
     const matCDisposeSpy = vi.spyOn(outletC.material, 'dispose');
@@ -2097,7 +2088,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ pressureOutlet: '/pressure_outlet.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/pressure_outlet.glb', { unitFit: true });
-    expect(internal.pressureOutletGeometry).toBe(outletGeom);
+    expect(internal.worldModelSlots['pressure-outlet']!.geometry).toBe(outletGeom);
     expect(outletA.geometry).toBe(outletGeom);
     expect(outletC.geometry).toBe(outletGeom);
 
@@ -2115,8 +2106,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matADisposeSpy).toHaveBeenCalledTimes(1);
     expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
     expect(outletDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.pressureOutletMeshes).toHaveLength(1);
-    const rebuiltOutlet = internal.pressureOutletMeshes[0]!;
+    expect(internal.worldModelSlots['pressure-outlet']!.meshes).toHaveLength(1);
+    const rebuiltOutlet = internal.worldModelSlots['pressure-outlet']!.meshes[0]!;
     expect(rebuiltOutlet.geometry).toBe(outletGeom);
     expect(rebuiltOutlet.material.color.getHex()).toBe(0xd2a04f);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltOutlet.material, 'dispose');
@@ -2129,8 +2120,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltOutlet.geometry).toBe(outletGeom2);
 
     renderer.dispose();
-    expect(internal.pressureOutletGeometry).toBeNull();
-    expect(internal.pressureOutletMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['pressure-outlet']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['pressure-outlet']!.meshes).toHaveLength(0);
     expect(outletDisposeSpy).toHaveBeenCalledTimes(1);
     expect(outlet2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2140,8 +2131,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      valveManifoldGeometry: THREE.BufferGeometry | null;
-      valveManifoldMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2162,9 +2152,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4b423c
       }
     ]);
-    expect(internal.valveManifoldMeshes).toHaveLength(2);
-    const manifoldA = internal.valveManifoldMeshes[0]!;
-    const manifoldC = internal.valveManifoldMeshes[1]!;
+    expect(internal.worldModelSlots['valve-manifold']!.meshes).toHaveLength(2);
+    const manifoldA = internal.worldModelSlots['valve-manifold']!.meshes[0]!;
+    const manifoldC = internal.worldModelSlots['valve-manifold']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(manifoldA.geometry, 'dispose');
     const matADisposeSpy = vi.spyOn(manifoldA.material, 'dispose');
     const matCDisposeSpy = vi.spyOn(manifoldC.material, 'dispose');
@@ -2185,7 +2175,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ valveManifold: '/valve_manifold.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/valve_manifold.glb', { unitFit: true });
-    expect(internal.valveManifoldGeometry).toBe(manifoldGeom);
+    expect(internal.worldModelSlots['valve-manifold']!.geometry).toBe(manifoldGeom);
     expect(manifoldA.geometry).toBe(manifoldGeom);
     expect(manifoldC.geometry).toBe(manifoldGeom);
 
@@ -2203,8 +2193,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matADisposeSpy).toHaveBeenCalledTimes(1);
     expect(matCDisposeSpy).toHaveBeenCalledTimes(1);
     expect(manifoldDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.valveManifoldMeshes).toHaveLength(1);
-    const rebuiltManifold = internal.valveManifoldMeshes[0]!;
+    expect(internal.worldModelSlots['valve-manifold']!.meshes).toHaveLength(1);
+    const rebuiltManifold = internal.worldModelSlots['valve-manifold']!.meshes[0]!;
     expect(rebuiltManifold.geometry).toBe(manifoldGeom);
     expect(rebuiltManifold.material.color.getHex()).toBe(0x7d8894);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltManifold.material, 'dispose');
@@ -2217,8 +2207,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltManifold.geometry).toBe(manifoldGeom2);
 
     renderer.dispose();
-    expect(internal.valveManifoldGeometry).toBeNull();
-    expect(internal.valveManifoldMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['valve-manifold']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['valve-manifold']!.meshes).toHaveLength(0);
     expect(manifoldDisposeSpy).toHaveBeenCalledTimes(1);
     expect(manifold2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2228,8 +2218,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      driveShaftGeometry: THREE.BufferGeometry | null;
-      driveShaftMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2250,9 +2239,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xd2a04f
       }
     ]);
-    expect(internal.driveShaftMeshes).toHaveLength(2);
-    const shaftSteel = internal.driveShaftMeshes[0]!;
-    const shaftBrass = internal.driveShaftMeshes[1]!;
+    expect(internal.worldModelSlots['drive-shaft']!.meshes).toHaveLength(2);
+    const shaftSteel = internal.worldModelSlots['drive-shaft']!.meshes[0]!;
+    const shaftBrass = internal.worldModelSlots['drive-shaft']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(shaftSteel.geometry, 'dispose');
     const matSteelDisposeSpy = vi.spyOn(shaftSteel.material, 'dispose');
     const matBrassDisposeSpy = vi.spyOn(shaftBrass.material, 'dispose');
@@ -2273,7 +2262,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ driveShaft: '/drive_shaft.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/drive_shaft.glb', { unitFit: true });
-    expect(internal.driveShaftGeometry).toBe(shaftGeom);
+    expect(internal.worldModelSlots['drive-shaft']!.geometry).toBe(shaftGeom);
     expect(shaftSteel.geometry).toBe(shaftGeom);
     expect(shaftBrass.geometry).toBe(shaftGeom);
 
@@ -2291,8 +2280,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matSteelDisposeSpy).toHaveBeenCalledTimes(1);
     expect(matBrassDisposeSpy).toHaveBeenCalledTimes(1);
     expect(shaftDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.driveShaftMeshes).toHaveLength(1);
-    const rebuiltShaft = internal.driveShaftMeshes[0]!;
+    expect(internal.worldModelSlots['drive-shaft']!.meshes).toHaveLength(1);
+    const rebuiltShaft = internal.worldModelSlots['drive-shaft']!.meshes[0]!;
     expect(rebuiltShaft.geometry).toBe(shaftGeom);
     expect(rebuiltShaft.material.color.getHex()).toBe(0x8d949c);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltShaft.material, 'dispose');
@@ -2305,8 +2294,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltShaft.geometry).toBe(shaftGeom2);
 
     renderer.dispose();
-    expect(internal.driveShaftGeometry).toBeNull();
-    expect(internal.driveShaftMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['drive-shaft']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['drive-shaft']!.meshes).toHaveLength(0);
     expect(shaftDisposeSpy).toHaveBeenCalledTimes(1);
     expect(shaft2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2316,8 +2305,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      crucibleVesselGeometry: THREE.BufferGeometry | null;
-      crucibleVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2338,9 +2326,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xa8b0b8
       }
     ]);
-    expect(internal.crucibleVesselMeshes).toHaveLength(2);
-    const vesselC2 = internal.crucibleVesselMeshes[0]!;
-    const vesselCm3 = internal.crucibleVesselMeshes[1]!;
+    expect(internal.worldModelSlots['crucible-vessel']!.meshes).toHaveLength(2);
+    const vesselC2 = internal.worldModelSlots['crucible-vessel']!.meshes[0]!;
+    const vesselCm3 = internal.worldModelSlots['crucible-vessel']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(vesselC2.geometry, 'dispose');
     const matC2DisposeSpy = vi.spyOn(vesselC2.material, 'dispose');
     const matCm3DisposeSpy = vi.spyOn(vesselCm3.material, 'dispose');
@@ -2361,7 +2349,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ crucibleVessel: '/crucible_vessel.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/crucible_vessel.glb', { unitFit: true });
-    expect(internal.crucibleVesselGeometry).toBe(vesselGeom);
+    expect(internal.worldModelSlots['crucible-vessel']!.geometry).toBe(vesselGeom);
     expect(vesselC2.geometry).toBe(vesselGeom);
     expect(vesselCm3.geometry).toBe(vesselGeom);
 
@@ -2379,8 +2367,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(matC2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(matCm3DisposeSpy).toHaveBeenCalledTimes(1);
     expect(vesselDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.crucibleVesselMeshes).toHaveLength(1);
-    const rebuiltVessel = internal.crucibleVesselMeshes[0]!;
+    expect(internal.worldModelSlots['crucible-vessel']!.meshes).toHaveLength(1);
+    const rebuiltVessel = internal.worldModelSlots['crucible-vessel']!.meshes[0]!;
     expect(rebuiltVessel.geometry).toBe(vesselGeom);
     expect(rebuiltVessel.material.color.getHex()).toBe(0x9aa2aa);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltVessel.material, 'dispose');
@@ -2393,8 +2381,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltVessel.geometry).toBe(vesselGeom2);
 
     renderer.dispose();
-    expect(internal.crucibleVesselGeometry).toBeNull();
-    expect(internal.crucibleVesselMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['crucible-vessel']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['crucible-vessel']!.meshes).toHaveLength(0);
     expect(vesselDisposeSpy).toHaveBeenCalledTimes(1);
     expect(vessel2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2404,8 +2392,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      bm1DynamoGeometry: THREE.BufferGeometry | null;
-      bm1DynamoMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2419,8 +2406,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xb08a4a
       }
     ]);
-    expect(internal.bm1DynamoMeshes).toHaveLength(1);
-    const dynamoMesh = internal.bm1DynamoMeshes[0]!;
+    expect(internal.worldModelSlots['bm1-dynamo']!.meshes).toHaveLength(1);
+    const dynamoMesh = internal.worldModelSlots['bm1-dynamo']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(dynamoMesh.geometry, 'dispose');
     const matDisposeSpy = vi.spyOn(dynamoMesh.material, 'dispose');
 
@@ -2439,7 +2426,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ bm1Dynamo: '/bm1_dynamo.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/bm1_dynamo.glb', { unitFit: true });
-    expect(internal.bm1DynamoGeometry).toBe(dynamoGeom);
+    expect(internal.worldModelSlots['bm1-dynamo']!.geometry).toBe(dynamoGeom);
     expect(dynamoMesh.geometry).toBe(dynamoGeom);
 
     // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + material.
@@ -2455,8 +2442,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
     expect(dynamoDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.bm1DynamoMeshes).toHaveLength(1);
-    const rebuiltDynamo = internal.bm1DynamoMeshes[0]!;
+    expect(internal.worldModelSlots['bm1-dynamo']!.meshes).toHaveLength(1);
+    const rebuiltDynamo = internal.worldModelSlots['bm1-dynamo']!.meshes[0]!;
     expect(rebuiltDynamo.geometry).toBe(dynamoGeom);
     expect(rebuiltDynamo.material.color.getHex()).toBe(0xc29c5c);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltDynamo.material, 'dispose');
@@ -2469,8 +2456,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltDynamo.geometry).toBe(dynamoGeom2);
 
     renderer.dispose();
-    expect(internal.bm1DynamoGeometry).toBeNull();
-    expect(internal.bm1DynamoMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['bm1-dynamo']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['bm1-dynamo']!.meshes).toHaveLength(0);
     expect(dynamoDisposeSpy).toHaveBeenCalledTimes(1);
     expect(dynamo2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2480,8 +2467,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      governorGeometry: THREE.BufferGeometry | null;
-      governorMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2495,8 +2481,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xb08a4a
       }
     ]);
-    expect(internal.governorMeshes).toHaveLength(1);
-    const governorMesh = internal.governorMeshes[0]!;
+    expect(internal.worldModelSlots['governor']!.meshes).toHaveLength(1);
+    const governorMesh = internal.worldModelSlots['governor']!.meshes[0]!;
     const fallbackDisposeSpy = vi.spyOn(governorMesh.geometry, 'dispose');
     const matDisposeSpy = vi.spyOn(governorMesh.material, 'dispose');
 
@@ -2515,7 +2501,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ governor: '/governor.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/governor.glb', { unitFit: true });
-    expect(internal.governorGeometry).toBe(governorGeom);
+    expect(internal.worldModelSlots['governor']!.geometry).toBe(governorGeom);
     expect(governorMesh.geometry).toBe(governorGeom);
 
     // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + material.
@@ -2531,8 +2517,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
     expect(governorDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.governorMeshes).toHaveLength(1);
-    const rebuiltGovernor = internal.governorMeshes[0]!;
+    expect(internal.worldModelSlots['governor']!.meshes).toHaveLength(1);
+    const rebuiltGovernor = internal.worldModelSlots['governor']!.meshes[0]!;
     expect(rebuiltGovernor.geometry).toBe(governorGeom);
     expect(rebuiltGovernor.material.color.getHex()).toBe(0xc29c5c);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltGovernor.material, 'dispose');
@@ -2545,8 +2531,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltGovernor.geometry).toBe(governorGeom2);
 
     renderer.dispose();
-    expect(internal.governorGeometry).toBeNull();
-    expect(internal.governorMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['governor']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['governor']!.meshes).toHaveLength(0);
     expect(governorDisposeSpy).toHaveBeenCalledTimes(1);
     expect(governor2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2556,8 +2542,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      machinePlinthGeometry: THREE.BufferGeometry | null;
-      machinePlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2578,9 +2563,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x7d8894
       }
     ]);
-    expect(internal.machinePlinthMeshes).toHaveLength(2);
-    const firstPlinth = internal.machinePlinthMeshes[0]!;
-    const secondPlinth = internal.machinePlinthMeshes[1]!;
+    expect(internal.worldModelSlots['machine-plinth']!.meshes).toHaveLength(2);
+    const firstPlinth = internal.worldModelSlots['machine-plinth']!.meshes[0]!;
+    const secondPlinth = internal.worldModelSlots['machine-plinth']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(firstPlinth.geometry, 'dispose');
     const matDisposeSpy = vi.spyOn(firstPlinth.material, 'dispose');
 
@@ -2600,7 +2585,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ machinePlinth: '/machine_plinth.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/machine_plinth.glb', { unitFit: true });
-    expect(internal.machinePlinthGeometry).toBe(plinthGeom);
+    expect(internal.worldModelSlots['machine-plinth']!.geometry).toBe(plinthGeom);
     expect(firstPlinth.geometry).toBe(plinthGeom);
     expect(secondPlinth.geometry).toBe(plinthGeom);
 
@@ -2617,8 +2602,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(fallbackDisposeSpy).toHaveBeenCalledTimes(1);
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plinthDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.machinePlinthMeshes).toHaveLength(1);
-    const rebuiltPlinth = internal.machinePlinthMeshes[0]!;
+    expect(internal.worldModelSlots['machine-plinth']!.meshes).toHaveLength(1);
+    const rebuiltPlinth = internal.worldModelSlots['machine-plinth']!.meshes[0]!;
     expect(rebuiltPlinth.geometry).toBe(plinthGeom);
     expect(rebuiltPlinth.material.color.getHex()).toBe(0x4b423c);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltPlinth.material, 'dispose');
@@ -2631,8 +2616,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltPlinth.geometry).toBe(plinthGeom2);
 
     renderer.dispose();
-    expect(internal.machinePlinthGeometry).toBeNull();
-    expect(internal.machinePlinthMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['machine-plinth']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['machine-plinth']!.meshes).toHaveLength(0);
     expect(plinthDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plinth2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2642,8 +2627,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      controlPanelGeometry: THREE.BufferGeometry | null;
-      controlPanelMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2664,11 +2648,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4b423c
       }
     ]);
-    expect(internal.controlPanelMeshes).toHaveLength(7);
-    const bm1Seg0 = internal.controlPanelMeshes[0]!;
-    const bm1Seg2 = internal.controlPanelMeshes[2]!;
-    const cm3Seg0 = internal.controlPanelMeshes[3]!;
-    const cm3Seg3 = internal.controlPanelMeshes[6]!;
+    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(7);
+    const bm1Seg0 = internal.worldModelSlots['control-panel']!.meshes[0]!;
+    const bm1Seg2 = internal.worldModelSlots['control-panel']!.meshes[2]!;
+    const cm3Seg0 = internal.worldModelSlots['control-panel']!.meshes[3]!;
+    const cm3Seg3 = internal.worldModelSlots['control-panel']!.meshes[6]!;
     const fallbackDisposeSpy = vi.spyOn(bm1Seg0.geometry, 'dispose');
     const bm1MatDisposeSpy = vi.spyOn(bm1Seg0.material, 'dispose');
     const cm3MatDisposeSpy = vi.spyOn(cm3Seg0.material, 'dispose');
@@ -2694,8 +2678,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ controlPanel: '/control_panel.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/control_panel.glb', { unitFit: true });
-    expect(internal.controlPanelGeometry).toBe(panelGeom);
-    for (const seg of internal.controlPanelMeshes) {
+    expect(internal.worldModelSlots['control-panel']!.geometry).toBe(panelGeom);
+    for (const seg of internal.worldModelSlots['control-panel']!.meshes) {
       expect(seg.geometry).toBe(panelGeom);
     }
 
@@ -2713,8 +2697,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(bm1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(cm3MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(panelDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.controlPanelMeshes).toHaveLength(2);
-    const zSeg0 = internal.controlPanelMeshes[0]!;
+    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(2);
+    const zSeg0 = internal.worldModelSlots['control-panel']!.meshes[0]!;
     expect(zSeg0.geometry).toBe(panelGeom);
     expect(zSeg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
     expect(zSeg0.scale.x).toBeCloseTo(1.7, 5);
@@ -2731,8 +2715,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(zSeg0.geometry).toBe(panelGeom2);
 
     renderer.dispose();
-    expect(internal.controlPanelGeometry).toBeNull();
-    expect(internal.controlPanelMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['control-panel']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(0);
     expect(panelDisposeSpy).toHaveBeenCalledTimes(1);
     expect(panel2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(zMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2742,8 +2726,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      bearingBlockGeometry: THREE.BufferGeometry | null;
-      bearingBlockMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2764,9 +2747,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.bearingBlockMeshes).toHaveLength(2);
-    const p1Block = internal.bearingBlockMeshes[0]!;
-    const p2Block = internal.bearingBlockMeshes[1]!;
+    expect(internal.worldModelSlots['bearing-block']!.meshes).toHaveLength(2);
+    const p1Block = internal.worldModelSlots['bearing-block']!.meshes[0]!;
+    const p2Block = internal.worldModelSlots['bearing-block']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(p1Block.geometry, 'dispose');
     const p1MatDisposeSpy = vi.spyOn(p1Block.material, 'dispose');
     const p2MatDisposeSpy = vi.spyOn(p2Block.material, 'dispose');
@@ -2784,7 +2767,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ bearingBlock: '/bearing_block.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/bearing_block.glb', { unitFit: true });
-    expect(internal.bearingBlockGeometry).toBe(blockGeom);
+    expect(internal.worldModelSlots['bearing-block']!.geometry).toBe(blockGeom);
     expect(p1Block.geometry).toBe(blockGeom);
     expect(p2Block.geometry).toBe(blockGeom);
 
@@ -2802,8 +2785,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(blockDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.bearingBlockMeshes).toHaveLength(1);
-    const rebuiltBlock = internal.bearingBlockMeshes[0]!;
+    expect(internal.worldModelSlots['bearing-block']!.meshes).toHaveLength(1);
+    const rebuiltBlock = internal.worldModelSlots['bearing-block']!.meshes[0]!;
     expect(rebuiltBlock.geometry).toBe(blockGeom);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltBlock.material, 'dispose');
 
@@ -2815,8 +2798,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltBlock.geometry).toBe(blockGeom2);
 
     renderer.dispose();
-    expect(internal.bearingBlockGeometry).toBeNull();
-    expect(internal.bearingBlockMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['bearing-block']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['bearing-block']!.meshes).toHaveLength(0);
     expect(blockDisposeSpy).toHaveBeenCalledTimes(1);
     expect(block2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2826,8 +2809,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      stagedPropGeometry: THREE.BufferGeometry | null;
-      stagedPropMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2848,9 +2830,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xd2b04f
       }
     ]);
-    expect(internal.stagedPropMeshes).toHaveLength(2);
-    const dormantProp = internal.stagedPropMeshes[0]!;
-    const litProp = internal.stagedPropMeshes[1]!;
+    expect(internal.worldModelSlots['staged-prop']!.meshes).toHaveLength(2);
+    const dormantProp = internal.worldModelSlots['staged-prop']!.meshes[0]!;
+    const litProp = internal.worldModelSlots['staged-prop']!.meshes[1]!;
     const fallbackDisposeSpy = vi.spyOn(dormantProp.geometry, 'dispose');
     const dormantMatDisposeSpy = vi.spyOn(dormantProp.material, 'dispose');
     const litMatDisposeSpy = vi.spyOn(litProp.material, 'dispose');
@@ -2868,7 +2850,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ stagedProp: '/staged_prop.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/staged_prop.glb', { unitFit: true });
-    expect(internal.stagedPropGeometry).toBe(propGeom);
+    expect(internal.worldModelSlots['staged-prop']!.geometry).toBe(propGeom);
     expect(dormantProp.geometry).toBe(propGeom);
     expect(litProp.geometry).toBe(propGeom);
 
@@ -2886,8 +2868,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(dormantMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(litMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(propDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.stagedPropMeshes).toHaveLength(1);
-    const rebuiltProp = internal.stagedPropMeshes[0]!;
+    expect(internal.worldModelSlots['staged-prop']!.meshes).toHaveLength(1);
+    const rebuiltProp = internal.worldModelSlots['staged-prop']!.meshes[0]!;
     expect(rebuiltProp.geometry).toBe(propGeom);
     expect(rebuiltProp.material.color.getHex()).toBe(0x5fb8a6);
     const rebuiltMatDisposeSpy = vi.spyOn(rebuiltProp.material, 'dispose');
@@ -2900,8 +2882,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltProp.geometry).toBe(propGeom2);
 
     renderer.dispose();
-    expect(internal.stagedPropGeometry).toBeNull();
-    expect(internal.stagedPropMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['staged-prop']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['staged-prop']!.meshes).toHaveLength(0);
     expect(propDisposeSpy).toHaveBeenCalledTimes(1);
     expect(prop2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -2911,8 +2893,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      frameRailGeometry: THREE.BufferGeometry | null;
-      frameRailMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -2933,11 +2914,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.frameRailMeshes).toHaveLength(5);
-    const p1Seg0 = internal.frameRailMeshes[0]!;
-    const p1Seg1 = internal.frameRailMeshes[1]!;
-    const p2Seg0 = internal.frameRailMeshes[2]!;
-    const p2Seg2 = internal.frameRailMeshes[4]!;
+    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(5);
+    const p1Seg0 = internal.worldModelSlots['frame-rail']!.meshes[0]!;
+    const p1Seg1 = internal.worldModelSlots['frame-rail']!.meshes[1]!;
+    const p2Seg0 = internal.worldModelSlots['frame-rail']!.meshes[2]!;
+    const p2Seg2 = internal.worldModelSlots['frame-rail']!.meshes[4]!;
     const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
     const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
     const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
@@ -2964,8 +2945,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ frameRail: '/machine_frame_rail.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/machine_frame_rail.glb', { unitFit: true });
-    expect(internal.frameRailGeometry).toBe(railGeom);
-    for (const seg of internal.frameRailMeshes) {
+    expect(internal.worldModelSlots['frame-rail']!.geometry).toBe(railGeom);
+    for (const seg of internal.worldModelSlots['frame-rail']!.meshes) {
       expect(seg.geometry).toBe(railGeom);
     }
 
@@ -2983,8 +2964,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(railDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.frameRailMeshes).toHaveLength(2);
-    const xSeg0 = internal.frameRailMeshes[0]!;
+    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(2);
+    const xSeg0 = internal.worldModelSlots['frame-rail']!.meshes[0]!;
     expect(xSeg0.geometry).toBe(railGeom);
     expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
     expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
@@ -3000,8 +2981,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(xSeg0.geometry).toBe(railGeom2);
 
     renderer.dispose();
-    expect(internal.frameRailGeometry).toBeNull();
-    expect(internal.frameRailMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['frame-rail']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(0);
     expect(railDisposeSpy).toHaveBeenCalledTimes(1);
     expect(rail2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -3011,8 +2992,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      frameBackPlateGeometry: THREE.BufferGeometry | null;
-      frameBackPlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -3033,11 +3013,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.frameBackPlateMeshes).toHaveLength(5);
-    const p1Seg0 = internal.frameBackPlateMeshes[0]!;
-    const p1Seg1 = internal.frameBackPlateMeshes[1]!;
-    const p2Seg0 = internal.frameBackPlateMeshes[2]!;
-    const p2Seg2 = internal.frameBackPlateMeshes[4]!;
+    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(5);
+    const p1Seg0 = internal.worldModelSlots['frame-back-plate']!.meshes[0]!;
+    const p1Seg1 = internal.worldModelSlots['frame-back-plate']!.meshes[1]!;
+    const p2Seg0 = internal.worldModelSlots['frame-back-plate']!.meshes[2]!;
+    const p2Seg2 = internal.worldModelSlots['frame-back-plate']!.meshes[4]!;
     const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
     const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
     const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
@@ -3064,8 +3044,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ frameBackPlate: '/frame_back_plate.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/frame_back_plate.glb', { unitFit: true });
-    expect(internal.frameBackPlateGeometry).toBe(plateGeom);
-    for (const seg of internal.frameBackPlateMeshes) {
+    expect(internal.worldModelSlots['frame-back-plate']!.geometry).toBe(plateGeom);
+    for (const seg of internal.worldModelSlots['frame-back-plate']!.meshes) {
       expect(seg.geometry).toBe(plateGeom);
     }
 
@@ -3083,8 +3063,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plateDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.frameBackPlateMeshes).toHaveLength(2);
-    const xSeg0 = internal.frameBackPlateMeshes[0]!;
+    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(2);
+    const xSeg0 = internal.worldModelSlots['frame-back-plate']!.meshes[0]!;
     expect(xSeg0.geometry).toBe(plateGeom);
     expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
     expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
@@ -3100,8 +3080,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(xSeg0.geometry).toBe(plateGeom2);
 
     renderer.dispose();
-    expect(internal.frameBackPlateGeometry).toBeNull();
-    expect(internal.frameBackPlateMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['frame-back-plate']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(0);
     expect(plateDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plate2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);
@@ -3111,8 +3091,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
-      frameTopCapGeometry: THREE.BufferGeometry | null;
-      frameTopCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      worldModelSlots: Record<string, { geometry: THREE.BufferGeometry | null; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] }>;
     };
     internal.scene = new THREE.Scene();
 
@@ -3133,11 +3112,11 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.frameTopCapMeshes).toHaveLength(5);
-    const p1Seg0 = internal.frameTopCapMeshes[0]!;
-    const p1Seg1 = internal.frameTopCapMeshes[1]!;
-    const p2Seg0 = internal.frameTopCapMeshes[2]!;
-    const p2Seg2 = internal.frameTopCapMeshes[4]!;
+    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(5);
+    const p1Seg0 = internal.worldModelSlots['frame-top-cap']!.meshes[0]!;
+    const p1Seg1 = internal.worldModelSlots['frame-top-cap']!.meshes[1]!;
+    const p2Seg0 = internal.worldModelSlots['frame-top-cap']!.meshes[2]!;
+    const p2Seg2 = internal.worldModelSlots['frame-top-cap']!.meshes[4]!;
     const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
     const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
     const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
@@ -3164,8 +3143,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const loaded = await renderer.upgradePropModels({ frameTopCap: '/frame_top_cap.glb' });
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/frame_top_cap.glb', { unitFit: true });
-    expect(internal.frameTopCapGeometry).toBe(capGeom);
-    for (const seg of internal.frameTopCapMeshes) {
+    expect(internal.worldModelSlots['frame-top-cap']!.geometry).toBe(capGeom);
+    for (const seg of internal.worldModelSlots['frame-top-cap']!.meshes) {
       expect(seg.geometry).toBe(capGeom);
     }
 
@@ -3183,8 +3162,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(capDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.frameTopCapMeshes).toHaveLength(2);
-    const xSeg0 = internal.frameTopCapMeshes[0]!;
+    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(2);
+    const xSeg0 = internal.worldModelSlots['frame-top-cap']!.meshes[0]!;
     expect(xSeg0.geometry).toBe(capGeom);
     expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
     expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
@@ -3200,8 +3179,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(xSeg0.geometry).toBe(capGeom2);
 
     renderer.dispose();
-    expect(internal.frameTopCapGeometry).toBeNull();
-    expect(internal.frameTopCapMeshes).toHaveLength(0);
+    expect(internal.worldModelSlots['frame-top-cap']!.geometry).toBeNull();
+    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(0);
     expect(capDisposeSpy).toHaveBeenCalledTimes(1);
     expect(cap2DisposeSpy).toHaveBeenCalledTimes(1);
     expect(xMatDisposeSpy).toHaveBeenCalledTimes(1);

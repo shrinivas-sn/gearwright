@@ -253,6 +253,153 @@ export function computeMovingPressHeadY(
   const clampedIntensity = clamp01Finite(intensity);
   return Math.min(Math.max(sy * 0.78 - clampedIntensity * 0.25, activeY), maxY);
 }
+
+export type WorldModelId = NonNullable<LabWorldMesh['model']>;
+
+export interface PropModelUrls {
+  readonly gear?: string;
+  readonly valve?: string;
+  readonly pipe?: string;
+  readonly plate?: string;
+  readonly crate?: string;
+  readonly rifle?: string;
+  readonly regulator?: string;
+  readonly target?: string;
+  readonly steamNozzle?: string;
+  readonly pressHead?: string;
+  readonly hazardBase?: string;
+  readonly pressCrown?: string;
+  readonly pressPillar?: string;
+  readonly forgeStation?: string;
+  readonly cluePlate?: string;
+  readonly doorSlab?: string;
+  readonly doorPost?: string;
+  readonly powerTrunk?: string;
+  readonly regulatorColumn?: string;
+  readonly regulatorCap?: string;
+  readonly regulatorPlinth?: string;
+  readonly boilerVessel?: string;
+  readonly pressureOutlet?: string;
+  readonly valveManifold?: string;
+  readonly driveShaft?: string;
+  readonly crucibleVessel?: string;
+  readonly bm1Dynamo?: string;
+  readonly governor?: string;
+  readonly machinePlinth?: string;
+  readonly controlPanel?: string;
+  readonly bearingBlock?: string;
+  readonly stagedProp?: string;
+  readonly frameRail?: string;
+  readonly frameBackPlate?: string;
+  readonly frameTopCap?: string;
+}
+
+export interface TiledWorldModelConfig {
+  readonly maxBayLength: number;
+  readonly nativeAxis: 'x' | 'z';
+}
+
+export interface WorldModelSpec {
+  readonly urlKey: keyof PropModelUrls;
+  readonly roughness: number;
+  readonly metalness: number;
+  readonly tiled?: TiledWorldModelConfig;
+}
+
+export interface TiledBayTransform {
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly scale: { readonly x: number; readonly y: number; readonly z: number };
+  readonly rotationY: number;
+}
+
+/**
+ * Single source of truth for all 21 authored Sculta world models: PBR finish, GLB URL key,
+ * and optional axis-aligned bay tiling rules shared by `setLabWorld()`, `upgradePropModels()`,
+ * and `dispose()`.
+ */
+export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> = {
+  'power-trunk': { urlKey: 'powerTrunk', roughness: 0.42, metalness: 0.55, tiled: { maxBayLength: 2.1, nativeAxis: 'z' } },
+  'control-panel': { urlKey: 'controlPanel', roughness: 0.52, metalness: 0.46, tiled: { maxBayLength: 1.8, nativeAxis: 'x' } },
+  'frame-rail': { urlKey: 'frameRail', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
+  'frame-back-plate': { urlKey: 'frameBackPlate', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
+  'frame-top-cap': { urlKey: 'frameTopCap', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
+  'boiler-vessel': { urlKey: 'boilerVessel', roughness: 0.52, metalness: 0.45 },
+  'pressure-outlet': { urlKey: 'pressureOutlet', roughness: 0.48, metalness: 0.45 },
+  'valve-manifold': { urlKey: 'valveManifold', roughness: 0.52, metalness: 0.52 },
+  'drive-shaft': { urlKey: 'driveShaft', roughness: 0.38, metalness: 0.68 },
+  'crucible-vessel': { urlKey: 'crucibleVessel', roughness: 0.44, metalness: 0.58 },
+  'bm1-dynamo': { urlKey: 'bm1Dynamo', roughness: 0.44, metalness: 0.58 },
+  governor: { urlKey: 'governor', roughness: 0.44, metalness: 0.58 },
+  'machine-plinth': { urlKey: 'machinePlinth', roughness: 0.58, metalness: 0.42 },
+  'bearing-block': { urlKey: 'bearingBlock', roughness: 0.48, metalness: 0.52 },
+  'staged-prop': { urlKey: 'stagedProp', roughness: 0.44, metalness: 0.48 },
+  'door-slab': { urlKey: 'doorSlab', roughness: 0.58, metalness: 0.42 },
+  'door-post': { urlKey: 'doorPost', roughness: 0.58, metalness: 0.38 },
+  'regulator-column': { urlKey: 'regulatorColumn', roughness: 0.56, metalness: 0.38 },
+  'regulator-cap': { urlKey: 'regulatorCap', roughness: 0.62, metalness: 0.35 },
+  'regulator-plinth': { urlKey: 'regulatorPlinth', roughness: 0.68, metalness: 0.35 },
+  'clue-plate': { urlKey: 'cluePlate', roughness: 0.45, metalness: 0.52 }
+};
+
+const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
+
+interface WorldModelSlot {
+  geometry: THREE.BufferGeometry | null;
+  meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+}
+
+function createWorldModelSlots(): Record<WorldModelId, WorldModelSlot> {
+  const slots = {} as Record<WorldModelId, WorldModelSlot>;
+  for (const id of WORLD_MODEL_IDS) {
+    slots[id] = { geometry: null, meshes: [] };
+  }
+  return slots;
+}
+
+/**
+ * Compute seamless equal-length bay transforms along a box's major horizontal axis.
+ * Z-native assets (`power-trunk`) keep `scale.z = segLen` and rotate PI/2 when spanning X;
+ * X-native assets (`control-panel`, `frame-*`) keep `scale.x = segLen` and rotate PI/2 when spanning Z.
+ */
+export function computeTiledBayTransforms(
+  min: { readonly x: number; readonly y: number; readonly z: number },
+  max: { readonly x: number; readonly y: number; readonly z: number },
+  config: TiledWorldModelConfig
+): TiledBayTransform[] {
+  const sizeX = Math.max(0.001, max.x - min.x);
+  const sizeY = Math.max(0.001, max.y - min.y);
+  const sizeZ = Math.max(0.001, max.z - min.z);
+  const alongX = config.nativeAxis === 'z' ? sizeX > sizeZ : sizeX >= sizeZ;
+  const span = alongX ? sizeX : sizeZ;
+  const crossDepth = alongX ? sizeZ : sizeX;
+  const count = Math.max(1, Math.ceil(span / config.maxBayLength));
+  const segLen = span / count;
+  const centerX = min.x + sizeX / 2;
+  const centerY = min.y + sizeY / 2;
+  const centerZ = min.z + sizeZ / 2;
+  const transforms: TiledBayTransform[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const offset = (i + 0.5) * segLen;
+    if (config.nativeAxis === 'z') {
+      transforms.push({
+        position: alongX
+          ? { x: min.x + offset, y: centerY, z: centerZ }
+          : { x: centerX, y: centerY, z: min.z + offset },
+        scale: { x: crossDepth, y: sizeY, z: segLen },
+        rotationY: alongX ? Math.PI / 2 : 0
+      });
+    } else {
+      transforms.push({
+        position: alongX
+          ? { x: min.x + offset, y: centerY, z: centerZ }
+          : { x: centerX, y: centerY, z: min.z + offset },
+        scale: { x: segLen, y: sizeY, z: crossDepth },
+        rotationY: alongX ? 0 : Math.PI / 2
+      });
+    }
+  }
+  return transforms;
+}
 /** Pools, not growth: a sustained fight costs what a single shot costs (the plan's budget rule). */
 const TRACER_CAPACITY = 24;
 const IMPACT_CAPACITY = 16;
@@ -435,48 +582,7 @@ export class ThreeRenderer implements RenderPort {
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
-  private cluePlateGeometry: THREE.BufferGeometry | null = null;
-  private cluePlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private doorSlabGeometry: THREE.BufferGeometry | null = null;
-  private doorSlabMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private doorPostGeometry: THREE.BufferGeometry | null = null;
-  private doorPostMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private powerTrunkGeometry: THREE.BufferGeometry | null = null;
-  private powerTrunkMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private boilerVesselGeometry: THREE.BufferGeometry | null = null;
-  private boilerVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private pressureOutletGeometry: THREE.BufferGeometry | null = null;
-  private pressureOutletMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private valveManifoldGeometry: THREE.BufferGeometry | null = null;
-  private valveManifoldMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private driveShaftGeometry: THREE.BufferGeometry | null = null;
-  private driveShaftMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private crucibleVesselGeometry: THREE.BufferGeometry | null = null;
-  private crucibleVesselMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private bm1DynamoGeometry: THREE.BufferGeometry | null = null;
-  private bm1DynamoMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private governorGeometry: THREE.BufferGeometry | null = null;
-  private governorMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private machinePlinthGeometry: THREE.BufferGeometry | null = null;
-  private machinePlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private controlPanelGeometry: THREE.BufferGeometry | null = null;
-  private controlPanelMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private bearingBlockGeometry: THREE.BufferGeometry | null = null;
-  private bearingBlockMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private stagedPropGeometry: THREE.BufferGeometry | null = null;
-  private stagedPropMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private frameRailGeometry: THREE.BufferGeometry | null = null;
-  private frameRailMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private frameBackPlateGeometry: THREE.BufferGeometry | null = null;
-  private frameBackPlateMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private frameTopCapGeometry: THREE.BufferGeometry | null = null;
-  private frameTopCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private regulatorColumnGeometry: THREE.BufferGeometry | null = null;
-  private regulatorColumnMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private regulatorCapGeometry: THREE.BufferGeometry | null = null;
-  private regulatorCapMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-  private regulatorPlinthGeometry: THREE.BufferGeometry | null = null;
-  private regulatorPlinthMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private readonly worldModelSlots: Record<WorldModelId, WorldModelSlot> = createWorldModelSlots();
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
   private pressHeadGeometry: THREE.BufferGeometry | null = null;
   private hazardBaseGeometry: THREE.BufferGeometry | null = null;
@@ -765,27 +871,9 @@ export class ThreeRenderer implements RenderPort {
     // Free the previous build first: this runs on every hub stage and staged press.
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
-    this.cluePlateMeshes = [];
-    this.doorSlabMeshes = [];
-    this.doorPostMeshes = [];
-    this.powerTrunkMeshes = [];
-    this.boilerVesselMeshes = [];
-    this.pressureOutletMeshes = [];
-    this.valveManifoldMeshes = [];
-    this.driveShaftMeshes = [];
-    this.crucibleVesselMeshes = [];
-    this.bm1DynamoMeshes = [];
-    this.governorMeshes = [];
-    this.machinePlinthMeshes = [];
-    this.controlPanelMeshes = [];
-    this.bearingBlockMeshes = [];
-    this.stagedPropMeshes = [];
-    this.frameRailMeshes = [];
-    this.frameBackPlateMeshes = [];
-    this.frameTopCapMeshes = [];
-    this.regulatorColumnMeshes = [];
-    this.regulatorCapMeshes = [];
-    this.regulatorPlinthMeshes = [];
+    for (const id of WORLD_MODEL_IDS) {
+      this.worldModelSlots[id].meshes = [];
+    }
     this.labGroup.clear();
 
     // One merged mesh per surface + colour: same look, a fraction of the draw calls.
@@ -793,352 +881,13 @@ export class ThreeRenderer implements RenderPort {
     const byKey = new Map<string, { color: number; surface: ShellSurface; geometries: THREE.BufferGeometry[] }>();
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
+      if (mesh.model !== undefined) {
+        this.placeWorldModel(mesh, mesh.model);
+        continue;
+      }
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
       const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
       const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
-      if (mesh.model === 'power-trunk') {
-        const alongX = sizeX > sizeZ;
-        const span = alongX ? sizeX : sizeZ;
-        const crossX = alongX ? sizeZ : sizeX;
-        const count = Math.max(1, Math.ceil(span / 2.1));
-        const segLen = span / count;
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: 0.42,
-          metalness: 0.55
-        });
-        this.worldDisposables.push(material);
-        let geometry = this.powerTrunkGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const centerX = mesh.min.x + sizeX / 2;
-        const centerY = mesh.min.y + sizeY / 2;
-        const centerZ = mesh.min.z + sizeZ / 2;
-        for (let i = 0; i < count; i += 1) {
-          const offset = (i + 0.5) * segLen;
-          const segMesh = new THREE.Mesh(geometry, material);
-          if (alongX) {
-            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
-            segMesh.rotation.y = Math.PI / 2;
-          } else {
-            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
-          }
-          segMesh.scale.set(crossX, sizeY, segLen);
-          segMesh.castShadow = true;
-          segMesh.receiveShadow = true;
-          this.labGroup.add(segMesh);
-          this.powerTrunkMeshes.push(segMesh);
-        }
-        continue;
-      }
-      if (mesh.model === 'control-panel') {
-        const alongX = sizeX >= sizeZ;
-        const span = alongX ? sizeX : sizeZ;
-        const crossDepth = alongX ? sizeZ : sizeX;
-        const count = Math.max(1, Math.ceil(span / 1.8));
-        const segLen = span / count;
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: 0.52,
-          metalness: 0.46
-        });
-        this.worldDisposables.push(material);
-        let geometry = this.controlPanelGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const centerX = mesh.min.x + sizeX / 2;
-        const centerY = mesh.min.y + sizeY / 2;
-        const centerZ = mesh.min.z + sizeZ / 2;
-        for (let i = 0; i < count; i += 1) {
-          const offset = (i + 0.5) * segLen;
-          const segMesh = new THREE.Mesh(geometry, material);
-          if (alongX) {
-            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
-          } else {
-            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
-            segMesh.rotation.y = Math.PI / 2;
-          }
-          segMesh.scale.set(segLen, sizeY, crossDepth);
-          segMesh.castShadow = true;
-          segMesh.receiveShadow = true;
-          this.labGroup.add(segMesh);
-          this.controlPanelMeshes.push(segMesh);
-        }
-        continue;
-      }
-      if (mesh.model === 'frame-rail') {
-        const alongX = sizeX >= sizeZ;
-        const span = alongX ? sizeX : sizeZ;
-        const crossDepth = alongX ? sizeZ : sizeX;
-        const count = Math.max(1, Math.ceil(span / 1.2));
-        const segLen = span / count;
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: 0.56,
-          metalness: 0.45
-        });
-        this.worldDisposables.push(material);
-        let geometry = this.frameRailGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const centerX = mesh.min.x + sizeX / 2;
-        const centerY = mesh.min.y + sizeY / 2;
-        const centerZ = mesh.min.z + sizeZ / 2;
-        for (let i = 0; i < count; i += 1) {
-          const offset = (i + 0.5) * segLen;
-          const segMesh = new THREE.Mesh(geometry, material);
-          if (alongX) {
-            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
-          } else {
-            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
-            segMesh.rotation.y = Math.PI / 2;
-          }
-          segMesh.scale.set(segLen, sizeY, crossDepth);
-          segMesh.castShadow = true;
-          segMesh.receiveShadow = true;
-          this.labGroup.add(segMesh);
-          this.frameRailMeshes.push(segMesh);
-        }
-        continue;
-      }
-      if (mesh.model === 'frame-back-plate') {
-        const alongX = sizeX >= sizeZ;
-        const span = alongX ? sizeX : sizeZ;
-        const crossDepth = alongX ? sizeZ : sizeX;
-        const count = Math.max(1, Math.ceil(span / 1.2));
-        const segLen = span / count;
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: 0.56,
-          metalness: 0.45
-        });
-        this.worldDisposables.push(material);
-        let geometry = this.frameBackPlateGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const centerX = mesh.min.x + sizeX / 2;
-        const centerY = mesh.min.y + sizeY / 2;
-        const centerZ = mesh.min.z + sizeZ / 2;
-        for (let i = 0; i < count; i += 1) {
-          const offset = (i + 0.5) * segLen;
-          const segMesh = new THREE.Mesh(geometry, material);
-          if (alongX) {
-            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
-          } else {
-            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
-            segMesh.rotation.y = Math.PI / 2;
-          }
-          segMesh.scale.set(segLen, sizeY, crossDepth);
-          segMesh.castShadow = true;
-          segMesh.receiveShadow = true;
-          this.labGroup.add(segMesh);
-          this.frameBackPlateMeshes.push(segMesh);
-        }
-        continue;
-      }
-      if (mesh.model === 'frame-top-cap') {
-        const alongX = sizeX >= sizeZ;
-        const span = alongX ? sizeX : sizeZ;
-        const crossDepth = alongX ? sizeZ : sizeX;
-        const count = Math.max(1, Math.ceil(span / 1.2));
-        const segLen = span / count;
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: 0.56,
-          metalness: 0.45
-        });
-        this.worldDisposables.push(material);
-        let geometry = this.frameTopCapGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const centerX = mesh.min.x + sizeX / 2;
-        const centerY = mesh.min.y + sizeY / 2;
-        const centerZ = mesh.min.z + sizeZ / 2;
-        for (let i = 0; i < count; i += 1) {
-          const offset = (i + 0.5) * segLen;
-          const segMesh = new THREE.Mesh(geometry, material);
-          if (alongX) {
-            segMesh.position.set(mesh.min.x + offset, centerY, centerZ);
-          } else {
-            segMesh.position.set(centerX, centerY, mesh.min.z + offset);
-            segMesh.rotation.y = Math.PI / 2;
-          }
-          segMesh.scale.set(segLen, sizeY, crossDepth);
-          segMesh.castShadow = true;
-          segMesh.receiveShadow = true;
-          this.labGroup.add(segMesh);
-          this.frameTopCapMeshes.push(segMesh);
-        }
-        continue;
-      }
-      if (
-        mesh.model === 'boiler-vessel' ||
-        mesh.model === 'pressure-outlet' ||
-        mesh.model === 'valve-manifold' ||
-        mesh.model === 'drive-shaft' ||
-        mesh.model === 'crucible-vessel' ||
-        mesh.model === 'bm1-dynamo' ||
-        mesh.model === 'governor' ||
-        mesh.model === 'machine-plinth' ||
-        mesh.model === 'bearing-block' ||
-        mesh.model === 'staged-prop' ||
-        mesh.model === 'clue-plate' ||
-        mesh.model === 'door-slab' ||
-        mesh.model === 'door-post' ||
-        mesh.model === 'regulator-column' ||
-        mesh.model === 'regulator-cap' ||
-        mesh.model === 'regulator-plinth'
-      ) {
-        const isBoiler = mesh.model === 'boiler-vessel';
-        const isOutlet = mesh.model === 'pressure-outlet';
-        const isManifold = mesh.model === 'valve-manifold';
-        const isDriveShaft = mesh.model === 'drive-shaft';
-        const isCrucibleVessel = mesh.model === 'crucible-vessel';
-        const isBm1Dynamo = mesh.model === 'bm1-dynamo';
-        const isGovernor = mesh.model === 'governor';
-        const isMachinePlinth = mesh.model === 'machine-plinth';
-        const isBearingBlock = mesh.model === 'bearing-block';
-        const isStagedProp = mesh.model === 'staged-prop';
-        const isDoorSlab = mesh.model === 'door-slab';
-        const isDoorPost = mesh.model === 'door-post';
-        const isColumn = mesh.model === 'regulator-column';
-        const isCap = mesh.model === 'regulator-cap';
-        const isPlinth = mesh.model === 'regulator-plinth';
-        const material = new THREE.MeshStandardMaterial({
-          color: mesh.color,
-          roughness: isBoiler
-            ? 0.52
-            : isOutlet
-              ? 0.48
-              : isManifold
-                ? 0.52
-                : isDriveShaft
-                  ? 0.38
-                  : isCrucibleVessel
-                    ? 0.44
-                    : isBm1Dynamo
-                      ? 0.44
-                      : isGovernor
-                        ? 0.44
-                        : isMachinePlinth
-                          ? 0.58
-                          : isBearingBlock
-                            ? 0.48
-                            : isStagedProp
-                              ? 0.44
-                              : isDoorSlab
-                              ? 0.58
-                              : isDoorPost
-                                ? 0.58
-                                : isColumn
-                                  ? 0.56
-                                  : isCap
-                                    ? 0.62
-                                    : isPlinth
-                                      ? 0.68
-                                      : 0.45,
-          metalness: isBoiler
-            ? 0.45
-            : isOutlet
-              ? 0.45
-              : isManifold
-                ? 0.52
-                : isDriveShaft
-                  ? 0.68
-                  : isCrucibleVessel
-                    ? 0.58
-                    : isBm1Dynamo
-                      ? 0.58
-                      : isGovernor
-                        ? 0.58
-                        : isMachinePlinth
-                          ? 0.42
-                          : isBearingBlock
-                            ? 0.52
-                            : isStagedProp
-                              ? 0.48
-                              : isDoorSlab
-                              ? 0.42
-                              : isDoorPost
-                                ? 0.38
-                                : isColumn
-                                  ? 0.38
-                                  : isCap
-                                    ? 0.35
-                                    : isPlinth
-                                      ? 0.35
-                                      : 0.52
-        });
-        this.worldDisposables.push(material);
-        let geometry = isBoiler
-          ? this.boilerVesselGeometry
-          : isOutlet
-            ? this.pressureOutletGeometry
-            : isManifold
-              ? this.valveManifoldGeometry
-              : isDriveShaft
-                ? this.driveShaftGeometry
-                : isCrucibleVessel
-                  ? this.crucibleVesselGeometry
-                  : isBm1Dynamo
-                    ? this.bm1DynamoGeometry
-                    : isGovernor
-                      ? this.governorGeometry
-                      : isMachinePlinth
-                        ? this.machinePlinthGeometry
-                        : isBearingBlock
-                          ? this.bearingBlockGeometry
-                          : isStagedProp
-                            ? this.stagedPropGeometry
-                            : isDoorSlab
-                            ? this.doorSlabGeometry
-                            : isDoorPost
-                              ? this.doorPostGeometry
-                              : isColumn
-                                ? this.regulatorColumnGeometry
-                                : isCap
-                                  ? this.regulatorCapGeometry
-                                  : isPlinth
-                                    ? this.regulatorPlinthGeometry
-                                    : this.cluePlateGeometry;
-        if (geometry === null) {
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          this.worldDisposables.push(geometry);
-        }
-        const propMesh = new THREE.Mesh(geometry, material);
-        propMesh.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
-        propMesh.scale.set(sizeX, sizeY, sizeZ);
-        propMesh.castShadow = true;
-        propMesh.receiveShadow = true;
-        this.labGroup.add(propMesh);
-        if (isBoiler) this.boilerVesselMeshes.push(propMesh);
-        else if (isOutlet) this.pressureOutletMeshes.push(propMesh);
-        else if (isManifold) this.valveManifoldMeshes.push(propMesh);
-        else if (isDriveShaft) this.driveShaftMeshes.push(propMesh);
-        else if (isCrucibleVessel) this.crucibleVesselMeshes.push(propMesh);
-        else if (isBm1Dynamo) this.bm1DynamoMeshes.push(propMesh);
-        else if (isGovernor) this.governorMeshes.push(propMesh);
-        else if (isMachinePlinth) this.machinePlinthMeshes.push(propMesh);
-        else if (isBearingBlock) this.bearingBlockMeshes.push(propMesh);
-        else if (isStagedProp) this.stagedPropMeshes.push(propMesh);
-        else if (isDoorSlab) this.doorSlabMeshes.push(propMesh);
-        else if (isDoorPost) this.doorPostMeshes.push(propMesh);
-        else if (isColumn) this.regulatorColumnMeshes.push(propMesh);
-        else if (isCap) this.regulatorCapMeshes.push(propMesh);
-        else if (isPlinth) this.regulatorPlinthMeshes.push(propMesh);
-        else this.cluePlateMeshes.push(propMesh);
-        continue;
-      }
       let geometry: THREE.BufferGeometry;
       let surface: ShellSurface = 'plain';
       if (mesh.kind === 'cylinder-z') {
@@ -1239,43 +988,7 @@ export class ThreeRenderer implements RenderPort {
    * models loaded lazily in the background. Any failed load leaves its procedural fallback
    * untouched.
    */
-  async upgradePropModels(urls: {
-    readonly gear?: string;
-    readonly valve?: string;
-    readonly pipe?: string;
-    readonly plate?: string;
-    readonly crate?: string;
-    readonly rifle?: string;
-    readonly regulator?: string;
-    readonly target?: string;
-    readonly steamNozzle?: string;
-    readonly pressHead?: string;
-    readonly hazardBase?: string;
-    readonly pressCrown?: string;
-    readonly pressPillar?: string;
-    readonly forgeStation?: string;
-    readonly cluePlate?: string;
-    readonly doorSlab?: string;
-    readonly doorPost?: string;
-    readonly powerTrunk?: string;
-    readonly regulatorColumn?: string;
-    readonly regulatorCap?: string;
-    readonly regulatorPlinth?: string;
-    readonly boilerVessel?: string;
-    readonly pressureOutlet?: string;
-    readonly valveManifold?: string;
-    readonly driveShaft?: string;
-    readonly crucibleVessel?: string;
-    readonly bm1Dynamo?: string;
-    readonly governor?: string;
-    readonly machinePlinth?: string;
-    readonly controlPanel?: string;
-    readonly bearingBlock?: string;
-    readonly stagedProp?: string;
-    readonly frameRail?: string;
-    readonly frameBackPlate?: string;
-    readonly frameTopCap?: string;
-  }): Promise<number> {
+  async upgradePropModels(urls: PropModelUrls): Promise<number> {
     if (this.disposed || this.scene === null) return 0;
     const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
     if (this.disposed || this.scene === null) return 0;
@@ -1446,216 +1159,20 @@ export class ThreeRenderer implements RenderPort {
         },
         { unitFit: true }
       ),
-      trySwap(
-        urls.cluePlate,
-        (g) => {
-          this.cluePlateGeometry = g;
-          for (const plaque of this.cluePlateMeshes) {
-            plaque.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.doorSlab,
-        (g) => {
-          this.doorSlabGeometry = g;
-          for (const slab of this.doorSlabMeshes) {
-            slab.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.regulatorColumn,
-        (g) => {
-          this.regulatorColumnGeometry = g;
-          for (const column of this.regulatorColumnMeshes) {
-            column.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.regulatorCap,
-        (g) => {
-          this.regulatorCapGeometry = g;
-          for (const cap of this.regulatorCapMeshes) {
-            cap.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.regulatorPlinth,
-        (g) => {
-          this.regulatorPlinthGeometry = g;
-          for (const plinth of this.regulatorPlinthMeshes) {
-            plinth.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.doorPost,
-        (g) => {
-          this.doorPostGeometry = g;
-          for (const post of this.doorPostMeshes) {
-            post.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.powerTrunk,
-        (g) => {
-          this.powerTrunkGeometry = g;
-          for (const seg of this.powerTrunkMeshes) {
-            seg.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.boilerVessel,
-        (g) => {
-          this.boilerVesselGeometry = g;
-          for (const boiler of this.boilerVesselMeshes) {
-            boiler.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.pressureOutlet,
-        (g) => {
-          this.pressureOutletGeometry = g;
-          for (const outlet of this.pressureOutletMeshes) {
-            outlet.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.valveManifold,
-        (g) => {
-          this.valveManifoldGeometry = g;
-          for (const manifold of this.valveManifoldMeshes) {
-            manifold.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.driveShaft,
-        (g) => {
-          this.driveShaftGeometry = g;
-          for (const shaft of this.driveShaftMeshes) {
-            shaft.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.crucibleVessel,
-        (g) => {
-          this.crucibleVesselGeometry = g;
-          for (const vessel of this.crucibleVesselMeshes) {
-            vessel.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.bm1Dynamo,
-        (g) => {
-          this.bm1DynamoGeometry = g;
-          for (const dynamo of this.bm1DynamoMeshes) {
-            dynamo.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.governor,
-        (g) => {
-          this.governorGeometry = g;
-          for (const governor of this.governorMeshes) {
-            governor.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.machinePlinth,
-        (g) => {
-          this.machinePlinthGeometry = g;
-          for (const plinth of this.machinePlinthMeshes) {
-            plinth.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.controlPanel,
-        (g) => {
-          this.controlPanelGeometry = g;
-          for (const panel of this.controlPanelMeshes) {
-            panel.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.bearingBlock,
-        (g) => {
-          this.bearingBlockGeometry = g;
-          for (const block of this.bearingBlockMeshes) {
-            block.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.stagedProp,
-        (g) => {
-          this.stagedPropGeometry = g;
-          for (const prop of this.stagedPropMeshes) {
-            prop.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.frameRail,
-        (g) => {
-          this.frameRailGeometry = g;
-          for (const rail of this.frameRailMeshes) {
-            rail.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.frameBackPlate,
-        (g) => {
-          this.frameBackPlateGeometry = g;
-          for (const plate of this.frameBackPlateMeshes) {
-            plate.geometry = g;
-          }
-        },
-        { unitFit: true }
-      ),
-      trySwap(
-        urls.frameTopCap,
-        (g) => {
-          this.frameTopCapGeometry = g;
-          for (const cap of this.frameTopCapMeshes) {
-            cap.geometry = g;
-          }
-        },
-        { unitFit: true }
-      )
+      ...WORLD_MODEL_IDS.map((id) => {
+        const spec = WORLD_MODEL_SPECS[id];
+        return trySwap(
+          urls[spec.urlKey],
+          (g) => {
+            const slot = this.worldModelSlots[id];
+            slot.geometry = g;
+            for (const mesh of slot.meshes) {
+              mesh.geometry = g;
+            }
+          },
+          { unitFit: true }
+        );
+      })
     ]);
     return loaded;
   }
@@ -2416,48 +1933,11 @@ export class ThreeRenderer implements RenderPort {
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.forgeStationMesh = null;
-    this.cluePlateGeometry = null;
-    this.cluePlateMeshes = [];
-    this.doorSlabGeometry = null;
-    this.doorSlabMeshes = [];
-    this.doorPostGeometry = null;
-    this.doorPostMeshes = [];
-    this.powerTrunkGeometry = null;
-    this.powerTrunkMeshes = [];
-    this.boilerVesselGeometry = null;
-    this.boilerVesselMeshes = [];
-    this.pressureOutletGeometry = null;
-    this.pressureOutletMeshes = [];
-    this.valveManifoldGeometry = null;
-    this.valveManifoldMeshes = [];
-    this.driveShaftGeometry = null;
-    this.driveShaftMeshes = [];
-    this.crucibleVesselGeometry = null;
-    this.crucibleVesselMeshes = [];
-    this.bm1DynamoGeometry = null;
-    this.bm1DynamoMeshes = [];
-    this.governorGeometry = null;
-    this.governorMeshes = [];
-    this.machinePlinthGeometry = null;
-    this.machinePlinthMeshes = [];
-    this.controlPanelGeometry = null;
-    this.controlPanelMeshes = [];
-    this.bearingBlockGeometry = null;
-    this.bearingBlockMeshes = [];
-    this.stagedPropGeometry = null;
-    this.stagedPropMeshes = [];
-    this.frameRailGeometry = null;
-    this.frameRailMeshes = [];
-    this.frameBackPlateGeometry = null;
-    this.frameBackPlateMeshes = [];
-    this.frameTopCapGeometry = null;
-    this.frameTopCapMeshes = [];
-    this.regulatorColumnGeometry = null;
-    this.regulatorColumnMeshes = [];
-    this.regulatorCapGeometry = null;
-    this.regulatorCapMeshes = [];
-    this.regulatorPlinthGeometry = null;
-    this.regulatorPlinthMeshes = [];
+    for (const id of WORLD_MODEL_IDS) {
+      const slot = this.worldModelSlots[id];
+      slot.geometry = null;
+      slot.meshes = [];
+    }
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();
@@ -2488,6 +1968,46 @@ export class ThreeRenderer implements RenderPort {
     this.lastRenderAt = 0;
     this.frameEmaMs = 16.7;
     this.lastMarkerAt = 0;
+  }
+
+  private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
+    const spec = WORLD_MODEL_SPECS[modelId];
+    const slot = this.worldModelSlots[modelId];
+    const material = new THREE.MeshStandardMaterial({
+      color: mesh.color,
+      roughness: spec.roughness,
+      metalness: spec.metalness
+    });
+    this.worldDisposables.push(material);
+    let geometry = slot.geometry;
+    if (geometry === null) {
+      geometry = new THREE.BoxGeometry(1, 1, 1);
+      this.worldDisposables.push(geometry);
+    }
+    if (spec.tiled !== undefined) {
+      const transforms = computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled);
+      for (const transform of transforms) {
+        const segMesh = new THREE.Mesh(geometry, material);
+        segMesh.position.set(transform.position.x, transform.position.y, transform.position.z);
+        segMesh.rotation.y = transform.rotationY;
+        segMesh.scale.set(transform.scale.x, transform.scale.y, transform.scale.z);
+        segMesh.castShadow = true;
+        segMesh.receiveShadow = true;
+        this.labGroup.add(segMesh);
+        slot.meshes.push(segMesh);
+      }
+      return;
+    }
+    const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
+    const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
+    const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+    const propMesh = new THREE.Mesh(geometry, material);
+    propMesh.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
+    propMesh.scale.set(sizeX, sizeY, sizeZ);
+    propMesh.castShadow = true;
+    propMesh.receiveShadow = true;
+    this.labGroup.add(propMesh);
+    slot.meshes.push(propMesh);
   }
 
   private ensureSurfaceTextures(): { floor: SurfaceTextureSet; wall: SurfaceTextureSet } {

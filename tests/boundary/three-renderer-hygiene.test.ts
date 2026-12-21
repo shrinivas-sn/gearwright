@@ -24,49 +24,24 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.targetVisuals.clear()');
     expect(body).toContain('this.regulatorCoreMesh = null');
     expect(body).toContain('this.forgeStationMesh = null');
-    expect(body).toContain('this.cluePlateGeometry = null');
-    expect(body).toContain('this.cluePlateMeshes = []');
-    expect(body).toContain('this.doorSlabGeometry = null');
-    expect(body).toContain('this.doorSlabMeshes = []');
-    expect(body).toContain('this.regulatorColumnGeometry = null');
-    expect(body).toContain('this.regulatorColumnMeshes = []');
-    expect(body).toContain('this.regulatorCapGeometry = null');
-    expect(body).toContain('this.regulatorCapMeshes = []');
-    expect(body).toContain('this.regulatorPlinthGeometry = null');
-    expect(body).toContain('this.regulatorPlinthMeshes = []');
-    expect(body).toContain('this.doorPostGeometry = null');
-    expect(body).toContain('this.doorPostMeshes = []');
-    expect(body).toContain('this.powerTrunkGeometry = null');
-    expect(body).toContain('this.powerTrunkMeshes = []');
-    expect(body).toContain('this.boilerVesselGeometry = null');
-    expect(body).toContain('this.boilerVesselMeshes = []');
-    expect(body).toContain('this.pressureOutletGeometry = null');
-    expect(body).toContain('this.pressureOutletMeshes = []');
-    expect(body).toContain('this.valveManifoldGeometry = null');
-    expect(body).toContain('this.valveManifoldMeshes = []');
-    expect(body).toContain('this.driveShaftGeometry = null');
-    expect(body).toContain('this.driveShaftMeshes = []');
-    expect(body).toContain('this.crucibleVesselGeometry = null');
-    expect(body).toContain('this.crucibleVesselMeshes = []');
-    expect(body).toContain('this.bm1DynamoGeometry = null');
-    expect(body).toContain('this.bm1DynamoMeshes = []');
-    expect(body).toContain('this.governorGeometry = null');
-    expect(body).toContain('this.governorMeshes = []');
-    expect(body).toContain('this.machinePlinthGeometry = null');
-    expect(body).toContain('this.machinePlinthMeshes = []');
-    expect(body).toContain('this.controlPanelGeometry = null');
-    expect(body).toContain('this.controlPanelMeshes = []');
-    expect(body).toContain('this.bearingBlockGeometry = null');
-    expect(body).toContain('this.bearingBlockMeshes = []');
-    expect(body).toContain('this.stagedPropGeometry = null');
-    expect(body).toContain('this.stagedPropMeshes = []');
-    expect(body).toContain('this.frameRailGeometry = null');
-    expect(body).toContain('this.frameRailMeshes = []');
-    expect(body).toContain('this.frameBackPlateGeometry = null');
-    expect(body).toContain('this.frameBackPlateMeshes = []');
-    expect(body).toContain('this.frameTopCapGeometry = null');
-    expect(body).toContain('this.frameTopCapMeshes = []');
+    expect(body).toContain('this.worldModelSlots[id]');
+    expect(body).toContain('slot.geometry = null');
+    expect(body).toContain('slot.meshes = []');
     expect(body).toContain('this.surfaceTextures = null');
+  });
+
+  it('deduplicates tiled and single world-model placement via WORLD_MODEL_SPECS', () => {
+    const ceilMatches = source.match(/Math\.ceil\(span\s*\//g) ?? [];
+    expect(ceilMatches).toHaveLength(1);
+
+    const labStart = source.indexOf('setLabWorld(meshes: ReadonlyArray<LabWorldMesh>): void {');
+    const labEnd = source.indexOf('characterFacts(): CharacterFacts {', labStart);
+    expect(labStart).toBeGreaterThan(-1);
+    expect(labEnd).toBeGreaterThan(labStart);
+    const labBody = source.slice(labStart, labEnd);
+    expect(labBody).toContain('this.placeWorldModel(mesh, mesh.model)');
+    expect(labBody).not.toContain("mesh.model === 'power-trunk'");
+    expect(labBody).not.toContain("mesh.model === 'boiler-vessel'");
   });
 
   it('uses computeKeyLightShadowConfig and SHIPPED_PRACTICAL_LIGHTS inside buildLights()', () => {
