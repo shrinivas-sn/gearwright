@@ -787,6 +787,80 @@ export function resolveWorldModelEmissive(
   return { emissive: color, emissiveIntensity: cfg.intensity };
 }
 
+export interface RegulatorCoreStageState {
+  readonly stage: 0 | 1 | 2 | 3;
+  readonly color: number;
+  readonly emissive: number;
+  readonly emissiveIntensity: number;
+  readonly spinSpeed: number;
+  readonly tiltAmplitude: number;
+  readonly pulseAmplitude: number;
+}
+
+const DEFAULT_REGULATOR_CORE_STATE: RegulatorCoreStageState = {
+  stage: 0,
+  color: 0x74808c,
+  emissive: 0x000000,
+  emissiveIntensity: 0,
+  spinSpeed: 0.00008,
+  tiltAmplitude: 0.04,
+  pulseAmplitude: 0
+};
+
+/**
+ * Visual appearance and motion profile for the floating Great Regulator core keyed by the
+ * shipped `regulator-column` stage colours in `levels/hub.ts` (dormant cold iron through
+ * radiant brass-gold when all three branches are restored).
+ */
+export const REGULATOR_CORE_STAGE_STATES: Readonly<Record<number, RegulatorCoreStageState>> = {
+  0x6f7b86: DEFAULT_REGULATOR_CORE_STATE,
+  0x6f9aa6: {
+    stage: 1,
+    color: 0x8fbcc9,
+    emissive: 0x2f5f6d,
+    emissiveIntensity: 0.35,
+    spinSpeed: 0.00022,
+    tiltAmplitude: 0.1,
+    pulseAmplitude: 0.08
+  },
+  0xb08a4a: {
+    stage: 2,
+    color: 0xc9a15a,
+    emissive: 0x6b4712,
+    emissiveIntensity: 0.55,
+    spinSpeed: 0.00038,
+    tiltAmplitude: 0.14,
+    pulseAmplitude: 0.12
+  },
+  0xd2b04f: {
+    stage: 3,
+    color: 0xe8c45e,
+    emissive: 0x9c6e18,
+    emissiveIntensity: 0.85,
+    spinSpeed: 0.00055,
+    tiltAmplitude: 0.18,
+    pulseAmplitude: 0.18
+  }
+};
+
+/**
+ * Resolve the floating Great Regulator core's visual state directly from the `regulator-column`
+ * colour in `meshes`, keeping core glow and rotation synchronized with hub progression without
+ * extra draw calls or `RenderPort` changes.
+ */
+export function resolveRegulatorCoreState(
+  meshes: ReadonlyArray<LabWorldMesh>
+): RegulatorCoreStageState {
+  for (const mesh of meshes) {
+    if (mesh.model !== 'regulator-column') continue;
+    if (Object.hasOwn(REGULATOR_CORE_STAGE_STATES, mesh.color)) {
+      const matched = REGULATOR_CORE_STAGE_STATES[mesh.color];
+      if (matched !== undefined) return matched;
+    }
+  }
+  return DEFAULT_REGULATOR_CORE_STATE;
+}
+
 const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
 
 interface WorldModelSlot {
@@ -1027,6 +1101,8 @@ export class ThreeRenderer implements RenderPort {
   private valveGeometry: THREE.BufferGeometry;
   private plateGeometry: THREE.BufferGeometry;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private regulatorCoreState: RegulatorCoreStageState = DEFAULT_REGULATOR_CORE_STATE;
+  private regulatorCoreAngle = 0;
   private forgeStationMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private readonly worldModelSlots: Record<WorldModelId, WorldModelSlot> = createWorldModelSlots();
   private steamNozzleGeometry: THREE.BufferGeometry | null = null;
@@ -1458,6 +1534,7 @@ export class ThreeRenderer implements RenderPort {
     }
     this.labGroup.visible = this.labGroup.children.length > 0;
     this.updateDoorBeacons(meshes);
+    this.updateRegulatorCore(meshes);
   }
 
   /** Player-body facts for tooling (the harness asserts the body is built, drawn and placed). */
@@ -1549,12 +1626,13 @@ export class ThreeRenderer implements RenderPort {
             this.regulatorCoreMesh.geometry = g;
             return;
           }
+          const coreState = this.regulatorCoreState;
           const mat = new THREE.MeshStandardMaterial({
-            color: 0xd2b04f,
+            color: coreState.color,
             metalness: 0.78,
             roughness: 0.32,
-            emissive: 0x3a2c0a,
-            emissiveIntensity: 0.45
+            emissive: coreState.emissive,
+            emissiveIntensity: coreState.emissiveIntensity
           });
           this.disposables.push(mat);
           const mesh = new THREE.Mesh(g, mat);
@@ -2244,8 +2322,12 @@ export class ThreeRenderer implements RenderPort {
     // PLAN T5.4: if frames stay slow (EMA > 24 ms after 3 s of play), drop to pixel ratio 1 and
     // a 1024 shadow map once. Presentation only; never touches the simulation.
     const now = performance.now();
+    let frameDtMs = 0;
     if (this.lastRenderAt > 0) {
       const frameMs = now - this.lastRenderAt;
+      if (Number.isFinite(frameMs) && frameMs > 0) {
+        frameDtMs = Math.min(frameMs, 250);
+      }
       if (frameMs < 250) this.frameEmaMs = this.frameEmaMs * 0.95 + frameMs * 0.05;
     }
     this.lastRenderAt = now;
@@ -2281,8 +2363,15 @@ export class ThreeRenderer implements RenderPort {
       }
     }
     if (this.regulatorCoreMesh !== null) {
-      this.regulatorCoreMesh.rotation.y = now * 0.00035;
-      this.regulatorCoreMesh.rotation.x = Math.sin(now * 0.0005) * 0.15;
+      const coreState = this.regulatorCoreState;
+      this.regulatorCoreAngle += frameDtMs * coreState.spinSpeed;
+      this.regulatorCoreMesh.rotation.y = this.regulatorCoreAngle;
+      this.regulatorCoreMesh.rotation.x = Math.sin(now * 0.0005) * coreState.tiltAmplitude;
+      const pulse =
+        coreState.pulseAmplitude > 0
+          ? 1 + Math.sin(now * 0.0018) * coreState.pulseAmplitude
+          : 1;
+      this.regulatorCoreMesh.material.emissiveIntensity = coreState.emissiveIntensity * pulse;
     }
 
     renderer.render(scene, camera);
@@ -2452,6 +2541,8 @@ export class ThreeRenderer implements RenderPort {
     this.doorBeaconMaterials.clear();
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
+    this.regulatorCoreState = DEFAULT_REGULATOR_CORE_STATE;
+    this.regulatorCoreAngle = 0;
     this.forgeStationMesh = null;
     for (const id of WORLD_MODEL_IDS) {
       const slot = this.worldModelSlots[id];
@@ -2866,6 +2957,15 @@ export class ThreeRenderer implements RenderPort {
       mat.emissive.setHex(color);
       mat.emissiveIntensity = open ? 1.4 : 1.6;
     }
+  }
+
+  private updateRegulatorCore(meshes: ReadonlyArray<LabWorldMesh>): void {
+    this.regulatorCoreState = resolveRegulatorCoreState(meshes);
+    if (this.regulatorCoreMesh === null) return;
+    const mat = this.regulatorCoreMesh.material;
+    mat.color.setHex(this.regulatorCoreState.color);
+    mat.emissive.setHex(this.regulatorCoreState.emissive);
+    mat.emissiveIntensity = this.regulatorCoreState.emissiveIntensity;
   }
 
   /**

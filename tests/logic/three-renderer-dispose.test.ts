@@ -18,7 +18,9 @@ import {
   DOOR_BEACON_BEZEL_SIZE,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
+  REGULATOR_CORE_STAGE_STATES,
   resolveDoorBeaconStates,
+  resolveRegulatorCoreState,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_PILASTERS,
@@ -4464,5 +4466,120 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     expect(rebuiltGeomSpy).toHaveBeenCalledTimes(1);
     expect(rebuiltMatSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs the floating Great Regulator core material, glow, and spin speed across hub stages 0-3', async () => {
+    const stateAt = (stage: 0 | 1 | 2 | 3) =>
+      hubMeshes(
+        (id) => {
+          if (id === 'branch-a') return stage >= 1 ? 'Complete' : 'Available';
+          if (id === 'branch-b') return stage >= 2 ? 'Complete' : stage === 1 ? 'Available' : 'Locked';
+          return stage >= 3 ? 'Complete' : stage === 2 ? 'Available' : 'Locked';
+        },
+        stage,
+        () => false
+      );
+    const s0 = resolveRegulatorCoreState(stateAt(0));
+    const s1 = resolveRegulatorCoreState(stateAt(1));
+    const s2 = resolveRegulatorCoreState(stateAt(2));
+    const s3 = resolveRegulatorCoreState(stateAt(3));
+
+    expect(s0.stage).toBe(0);
+    expect(s1.stage).toBe(1);
+    expect(s2.stage).toBe(2);
+    expect(s3.stage).toBe(3);
+    expect(s0.emissiveIntensity).toBe(0);
+    expect(s0.pulseAmplitude).toBe(0);
+    expect(s1.emissiveIntensity).toBeGreaterThan(s0.emissiveIntensity);
+    expect(s2.emissiveIntensity).toBeGreaterThan(s1.emissiveIntensity);
+    expect(s3.emissiveIntensity).toBeGreaterThan(s2.emissiveIntensity);
+    expect(s1.spinSpeed).toBeGreaterThan(s0.spinSpeed);
+    expect(s2.spinSpeed).toBeGreaterThan(s1.spinSpeed);
+    expect(s3.spinSpeed).toBeGreaterThan(s2.spinSpeed);
+    expect(Object.keys(REGULATOR_CORE_STAGE_STATES)).toHaveLength(4);
+
+    // Empty world and unknown column colour fall back safely to dormant stage 0.
+    expect(resolveRegulatorCoreState([])).toEqual(s0);
+    expect(
+      resolveRegulatorCoreState([
+        { kind: 'box', model: 'regulator-column', min: { x: -1, y: 1, z: 15 }, max: { x: 1, y: 5, z: 16 }, color: 0x123456 }
+      ])
+    ).toEqual(s0);
+
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      renderer: { render: () => void; dispose: () => void } | null;
+      lastRenderAt: number;
+      regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null;
+      regulatorCoreAngle: number;
+      regulatorCoreState: typeof s0;
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera();
+    internal.renderer = { render: vi.fn(), dispose: vi.fn() };
+
+    // Set stage 3 BEFORE upgradePropModels({ regulator }) resolves: core must spawn already lit.
+    renderer.setLabWorld(stateAt(3));
+    const coreGeom = new THREE.BoxGeometry(1, 1, 1);
+    const coreGeomSpy = vi.spyOn(coreGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(coreGeom);
+    expect(await renderer.upgradePropModels({ regulator: '/regulator_core.glb' })).toBe(1);
+    const core = internal.regulatorCoreMesh!;
+    const coreMatSpy = vi.spyOn(core.material, 'dispose');
+    expect(core.material.color.getHex()).toBe(s3.color);
+    expect(core.material.emissive.getHex()).toBe(s3.emissive);
+    expect(core.material.emissiveIntensity).toBeCloseTo(s3.emissiveIntensity, 5);
+
+    // Mock clock so render() verifies smooth accumulated angle and zero rewind on backwards jump.
+    let nowMs = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+    try {
+      renderer.render(1);
+      const angleStart = internal.regulatorCoreAngle;
+      nowMs = 1100;
+      renderer.render(1);
+      const deltaStage3 = internal.regulatorCoreAngle - angleStart;
+      expect(deltaStage3).toBeCloseTo(100 * s3.spinSpeed, 6);
+      expect(core.rotation.y).toBeCloseTo(internal.regulatorCoreAngle, 6);
+
+      // Backwards clock jump must not rewind rotation angle.
+      const beforeBackwards = internal.regulatorCoreAngle;
+      nowMs = 1050;
+      renderer.render(1);
+      expect(internal.regulatorCoreAngle).toBe(beforeBackwards);
+
+      // Live drop to stage 0 turns core dormant and spins slower without swapping geometry.
+      renderer.setLabWorld(stateAt(0));
+      expect(core.material.color.getHex()).toBe(s0.color);
+      expect(core.material.emissive.getHex()).toBe(s0.emissive);
+      expect(core.material.emissiveIntensity).toBe(0);
+      expect(core.geometry).toBe(coreGeom);
+
+      const angleBeforeStage0 = internal.regulatorCoreAngle;
+      nowMs = 1150;
+      renderer.render(1);
+      const deltaStage0 = internal.regulatorCoreAngle - angleBeforeStage0;
+      expect(deltaStage0).toBeCloseTo(100 * s0.spinSpeed, 6);
+      expect(deltaStage0).toBeLessThan(deltaStage3);
+      expect(core.material.emissiveIntensity).toBe(0);
+
+      // Stage 2 warms the core to bronze-amber and resumes pulse.
+      renderer.setLabWorld(stateAt(2));
+      expect(core.material.color.getHex()).toBe(s2.color);
+      expect(core.material.emissive.getHex()).toBe(s2.emissive);
+      expect(core.material.emissiveIntensity).toBeCloseTo(s2.emissiveIntensity, 5);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    expect(internal.regulatorCoreMesh).toBeNull();
+    expect(internal.regulatorCoreAngle).toBe(0);
+    expect(internal.regulatorCoreState.stage).toBe(0);
+    expect(coreGeomSpy).toHaveBeenCalledTimes(1);
+    expect(coreMatSpy).toHaveBeenCalledTimes(1);
   });
 });

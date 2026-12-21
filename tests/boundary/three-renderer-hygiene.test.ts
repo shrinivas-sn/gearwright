@@ -23,6 +23,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(body).toContain('this.hazardVisuals.clear()');
     expect(body).toContain('this.targetVisuals.clear()');
     expect(body).toContain('this.regulatorCoreMesh = null');
+    expect(body).toContain('this.regulatorCoreAngle = 0');
     expect(body).toContain('this.forgeStationMesh = null');
     expect(body).toContain('this.worldModelSlots[id]');
     expect(body).toContain('slot.geometry = null');
@@ -46,6 +47,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labBody).toContain('computeRoomWallTrim(');
     expect(labBody).toContain('computeWallPilasterBoxes(');
     expect(labBody).toContain('this.updateDoorBeacons(meshes)');
+    expect(labBody).toContain('this.updateRegulatorCore(meshes)');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");
     expect(labBody).not.toContain("mesh.model === 'boiler-vessel'");
 
