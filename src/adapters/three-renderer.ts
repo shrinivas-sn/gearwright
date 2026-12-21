@@ -276,6 +276,86 @@ export const SHIPPED_ZONE_SIGNAGE: ReadonlyArray<ZoneSignageSpec> = [
   }
 ];
 
+export interface RoomWallTrim {
+  readonly copingLower: WallTrimBox | null;
+  readonly copingUpper: WallTrimBox | null;
+  readonly baseboard: WallTrimBox | null;
+}
+
+export interface WallTrimBox {
+  readonly min: { readonly x: number; readonly y: number; readonly z: number };
+  readonly max: { readonly x: number; readonly y: number; readonly z: number };
+}
+
+/**
+ * Architectural room-shell trim dimensions for 4.0 m walls and 3.2..4.0 m doorway lintels:
+ * a two-tier machined steel parapet cap on top (zero overlap at wall corners) and a
+ * ground-level steel kick-plate baseboard (2 mm E-W vs N-S height step avoids corner Z-fighting).
+ */
+export const WALL_TRIM_SPECS = {
+  wallHeight: 4.0,
+  lintelBottomY: 3.2,
+  copingLowerTopY: 4.04,
+  copingUpperTopY: 4.09,
+  copingUpperInset: 0.06,
+  baseboardBottomY: 0.004,
+  baseboardHeightEW: 0.16,
+  baseboardHeightNS: 0.158,
+  baseboardProtrude: 0.02,
+  copingColor: 0x4b535c,
+  baseboardColor: 0x1e2226
+} as const;
+
+export function computeRoomWallTrim(
+  min: { readonly x: number; readonly y: number; readonly z: number },
+  max: { readonly x: number; readonly y: number; readonly z: number }
+): RoomWallTrim {
+  const eps = 1e-4;
+  const isWallTop = Math.abs(max.y - WALL_TRIM_SPECS.wallHeight) <= eps;
+  const isFullWall = isWallTop && Math.abs(min.y) <= eps;
+  const isLintel = isWallTop && Math.abs(min.y - WALL_TRIM_SPECS.lintelBottomY) <= eps;
+  if (!isFullWall && !isLintel) {
+    return { copingLower: null, copingUpper: null, baseboard: null };
+  }
+  const sizeX = max.x - min.x;
+  const sizeZ = max.z - min.z;
+  if (sizeX <= eps || sizeZ <= eps) {
+    return { copingLower: null, copingUpper: null, baseboard: null };
+  }
+  const alongX = sizeX >= sizeZ;
+  const inset = Math.min(WALL_TRIM_SPECS.copingUpperInset, (alongX ? sizeZ : sizeX) * 0.25);
+
+  const copingLower: WallTrimBox = {
+    min: { x: min.x, y: max.y, z: min.z },
+    max: { x: max.x, y: WALL_TRIM_SPECS.copingLowerTopY, z: max.z }
+  };
+  const copingUpper: WallTrimBox = alongX
+    ? {
+        min: { x: min.x, y: WALL_TRIM_SPECS.copingLowerTopY, z: min.z + inset },
+        max: { x: max.x, y: WALL_TRIM_SPECS.copingUpperTopY, z: max.z - inset }
+      }
+    : {
+        min: { x: min.x + inset, y: WALL_TRIM_SPECS.copingLowerTopY, z: min.z },
+        max: { x: max.x - inset, y: WALL_TRIM_SPECS.copingUpperTopY, z: max.z }
+      };
+
+  if (!isFullWall) {
+    return { copingLower, copingUpper, baseboard: null };
+  }
+
+  const p = WALL_TRIM_SPECS.baseboardProtrude;
+  const baseboard: WallTrimBox = alongX
+    ? {
+        min: { x: min.x, y: WALL_TRIM_SPECS.baseboardBottomY, z: min.z - p },
+        max: { x: max.x, y: WALL_TRIM_SPECS.baseboardHeightEW, z: max.z + p }
+      }
+    : {
+        min: { x: min.x - p, y: WALL_TRIM_SPECS.baseboardBottomY, z: min.z },
+        max: { x: max.x + p, y: WALL_TRIM_SPECS.baseboardHeightNS, z: max.z }
+      };
+  return { copingLower, copingUpper, baseboard };
+}
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -1002,6 +1082,16 @@ export class ThreeRenderer implements RenderPort {
     // One merged mesh per surface + colour: same look, a fraction of the draw calls.
     type ShellSurface = 'floor' | 'wall' | 'plain';
     const byKey = new Map<string, { color: number; surface: ShellSurface; geometries: THREE.BufferGeometry[] }>();
+    const copingGeoms: THREE.BufferGeometry[] = [];
+    const baseboardGeoms: THREE.BufferGeometry[] = [];
+    const pushTrimBox = (target: THREE.BufferGeometry[], box: WallTrimBox) => {
+      const sx = Math.max(0.001, box.max.x - box.min.x);
+      const sy = Math.max(0.001, box.max.y - box.min.y);
+      const sz = Math.max(0.001, box.max.z - box.min.z);
+      const geom = new THREE.BoxGeometry(sx, sy, sz);
+      geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
+      target.push(geom);
+    };
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
       if (mesh.model !== undefined) {
@@ -1027,6 +1117,12 @@ export class ThreeRenderer implements RenderPort {
         geometry.translate(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
         applyWorldBoxUVs(geometry, 2.0);
         surface = isFloorSurfaceBox(mesh.min, mesh.max) ? 'floor' : 'wall';
+        if (surface === 'wall') {
+          const trim = computeRoomWallTrim(mesh.min, mesh.max);
+          if (trim.copingLower !== null) pushTrimBox(copingGeoms, trim.copingLower);
+          if (trim.copingUpper !== null) pushTrimBox(copingGeoms, trim.copingUpper);
+          if (trim.baseboard !== null) pushTrimBox(baseboardGeoms, trim.baseboard);
+        }
       }
       const key = `${surface}:${mesh.color}`;
       const entry = byKey.get(key);
@@ -1036,6 +1132,38 @@ export class ThreeRenderer implements RenderPort {
         byKey.set(key, { color: mesh.color, surface, geometries: [geometry] });
       }
     }
+    const addMergedTrim = (
+      name: string,
+      geometries: THREE.BufferGeometry[],
+      color: number,
+      roughness: number,
+      metalness: number
+    ) => {
+      if (geometries.length === 0) return;
+      const material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      this.worldDisposables.push(material);
+      const merged = geometries.length === 1 ? geometries[0] ?? null : mergeGeometries(geometries, false);
+      if (merged === null) {
+        for (const geometry of geometries) {
+          this.worldDisposables.push(geometry);
+          const trimMesh = new THREE.Mesh(geometry, material);
+          trimMesh.name = name;
+          trimMesh.castShadow = false;
+          trimMesh.receiveShadow = true;
+          this.labGroup.add(trimMesh);
+        }
+        return;
+      }
+      if (geometries.length > 1) for (const geometry of geometries) geometry.dispose();
+      this.worldDisposables.push(merged);
+      const trimMesh = new THREE.Mesh(merged, material);
+      trimMesh.name = name;
+      trimMesh.castShadow = false;
+      trimMesh.receiveShadow = true;
+      this.labGroup.add(trimMesh);
+    };
+    addMergedTrim('room-wall-coping', copingGeoms, WALL_TRIM_SPECS.copingColor, 0.44, 0.62);
+    addMergedTrim('room-wall-baseboard', baseboardGeoms, WALL_TRIM_SPECS.baseboardColor, 0.56, 0.52);
     for (const { color, surface, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
       if (surface === 'floor' || surface === 'wall') {

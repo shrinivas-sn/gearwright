@@ -42,6 +42,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labEnd).toBeGreaterThan(labStart);
     const labBody = source.slice(labStart, labEnd);
     expect(labBody).toContain('this.placeWorldModel(mesh, mesh.model)');
+    expect(labBody).toContain('computeRoomWallTrim(');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");
     expect(labBody).not.toContain("mesh.model === 'boiler-vessel'");
   });

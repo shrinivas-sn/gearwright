@@ -13,10 +13,12 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 }));
 
 import {
+  computeRoomWallTrim,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_ZONE_SIGNAGE,
-  ThreeRenderer
+  ThreeRenderer,
+  WALL_TRIM_SPECS
 } from '../../src/adapters/three-renderer.ts';
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
 import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
@@ -3402,7 +3404,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
-    expect(internal.labGroup.children.length).toBe(3);
+    // 3 surface groups (floor, wall, plain cylinder) + 2 merged wall-trim meshes (coping, baseboard).
+    expect(internal.labGroup.children.length).toBe(5);
+    expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
 
     const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
     const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
@@ -3698,7 +3703,14 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-    expect(meshes).toHaveLength(2);
+    // Floor + wall + 2 merged non-shadow-casting wall-trim meshes (coping, baseboard).
+    expect(meshes).toHaveLength(4);
+    const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
+    const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
+    expect(coping.castShadow).toBe(false);
+    expect(coping.receiveShadow).toBe(true);
+    expect(baseboard.castShadow).toBe(false);
+    expect(baseboard.receiveShadow).toBe(true);
     const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
     const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
     expect(floor.castShadow).toBe(false);
@@ -3976,5 +3988,118 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     renderer.dispose();
     for (const spy of disposals) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds merged non-shadow-casting wall-top coping caps and baseboards for room-shell walls and lintels', () => {
+    const shellMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes
+    ].filter((mesh) => mesh.model === undefined && mesh.kind === 'box');
+
+    const copingLowers: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> = [];
+    const copingUppers: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> = [];
+    const baseboards: Array<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> = [];
+    let fullWalls = 0;
+    let lintels = 0;
+    const eps = 1e-4;
+
+    for (const mesh of shellMeshes) {
+      const trim = computeRoomWallTrim(mesh.min, mesh.max);
+      if (Math.abs(mesh.max.y - 4) <= eps && Math.abs(mesh.min.y) <= eps) {
+        fullWalls += 1;
+        expect(trim.copingLower).not.toBeNull();
+        expect(trim.copingUpper).not.toBeNull();
+        expect(trim.baseboard).not.toBeNull();
+        copingLowers.push(trim.copingLower!);
+        copingUppers.push(trim.copingUpper!);
+        baseboards.push(trim.baseboard!);
+      } else if (Math.abs(mesh.max.y - 4) <= eps && Math.abs(mesh.min.y - 3.2) <= eps) {
+        lintels += 1;
+        expect(trim.copingLower).not.toBeNull();
+        expect(trim.copingUpper).not.toBeNull();
+        expect(trim.baseboard).toBeNull();
+        copingLowers.push(trim.copingLower!);
+        copingUppers.push(trim.copingUpper!);
+      } else {
+        expect(trim.copingLower).toBeNull();
+        expect(trim.copingUpper).toBeNull();
+        expect(trim.baseboard).toBeNull();
+      }
+    }
+
+    expect(fullWalls).toBe(13);
+    expect(lintels).toBe(3);
+    expect(copingLowers).toHaveLength(16);
+    expect(copingUppers).toHaveLength(16);
+    expect(baseboards).toHaveLength(13);
+
+    // Zero volume overlap between any pair of lower or upper coping caps.
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ) =>
+      a.max.x > b.min.x + eps &&
+      a.min.x < b.max.x - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.z > b.min.z + eps &&
+      a.min.z < b.max.z - eps;
+
+    for (let i = 0; i < copingLowers.length; i += 1) {
+      for (let j = i + 1; j < copingLowers.length; j += 1) {
+        expect(boxesOverlap(copingLowers[i]!, copingLowers[j]!)).toBe(false);
+        expect(boxesOverlap(copingUppers[i]!, copingUppers[j]!)).toBe(false);
+      }
+    }
+
+    // Orthogonal baseboards step top height to avoid coplanar corner Z-fighting.
+    expect(WALL_TRIM_SPECS.baseboardHeightEW).not.toBe(WALL_TRIM_SPECS.baseboardHeightNS);
+    for (const box of baseboards) {
+      expect(box.min.y).toBeGreaterThan(0);
+    }
+
+    // Coping clears every practical-light wall flange and every signboard.
+    for (const light of SHIPPED_PRACTICAL_LIGHTS) {
+      expect(light.mount.armY + 0.12).toBeLessThanOrEqual(WALL_TRIM_SPECS.wallHeight + eps);
+    }
+    for (const sign of [...SHIPPED_DOOR_SIGNAGE, ...SHIPPED_ZONE_SIGNAGE]) {
+      expect(sign.position.y + sign.height / 2).toBeLessThanOrEqual(WALL_TRIM_SPECS.wallHeight + eps);
+      expect(sign.position.y - sign.height / 2).toBeGreaterThan(WALL_TRIM_SPECS.baseboardHeightEW);
+    }
+
+    // Render test: one merged coping mesh and one merged baseboard mesh, non-shadow-casting, disposed once.
+    const renderer = new ThreeRenderer();
+    renderer.setLabWorld(shellMeshes);
+    const labGroup = (renderer as unknown as { labGroup: THREE.Group }).labGroup;
+    const copingMesh = labGroup.getObjectByName('room-wall-coping') as THREE.Mesh | undefined;
+    const baseboardMesh = labGroup.getObjectByName('room-wall-baseboard') as THREE.Mesh | undefined;
+    expect(copingMesh).toBeInstanceOf(THREE.Mesh);
+    expect(baseboardMesh).toBeInstanceOf(THREE.Mesh);
+    expect(copingMesh!.castShadow).toBe(false);
+    expect(copingMesh!.receiveShadow).toBe(true);
+    expect(baseboardMesh!.castShadow).toBe(false);
+    expect(baseboardMesh!.receiveShadow).toBe(true);
+
+    const copingGeomSpy = vi.spyOn(copingMesh!.geometry, 'dispose');
+    const copingMatSpy = vi.spyOn(copingMesh!.material as THREE.Material, 'dispose');
+    const baseboardGeomSpy = vi.spyOn(baseboardMesh!.geometry, 'dispose');
+    const baseboardMatSpy = vi.spyOn(baseboardMesh!.material as THREE.Material, 'dispose');
+
+    // Rebuilding disposes the previous trim meshes exactly once.
+    renderer.setLabWorld([]);
+    expect(copingGeomSpy).toHaveBeenCalledTimes(1);
+    expect(copingMatSpy).toHaveBeenCalledTimes(1);
+    expect(baseboardGeomSpy).toHaveBeenCalledTimes(1);
+    expect(baseboardMatSpy).toHaveBeenCalledTimes(1);
+    expect(labGroup.getObjectByName('room-wall-coping')).toBeUndefined();
+    expect(labGroup.getObjectByName('room-wall-baseboard')).toBeUndefined();
+
+    renderer.dispose();
+    renderer.dispose();
+    expect(copingGeomSpy).toHaveBeenCalledTimes(1);
+    expect(copingMatSpy).toHaveBeenCalledTimes(1);
+    expect(baseboardGeomSpy).toHaveBeenCalledTimes(1);
+    expect(baseboardMatSpy).toHaveBeenCalledTimes(1);
   });
 });
