@@ -47,6 +47,13 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labBody).toContain('this.updateDoorBeacons(meshes)');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");
     expect(labBody).not.toContain("mesh.model === 'boiler-vessel'");
+
+    const placeStart = source.indexOf('private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {');
+    const placeEnd = source.indexOf('private ensureSurfaceTextures()', placeStart);
+    expect(placeStart).toBeGreaterThan(-1);
+    expect(placeEnd).toBeGreaterThan(placeStart);
+    const placeBody = source.slice(placeStart, placeEnd);
+    expect(placeBody).toContain('resolveWorldModelEmissive(modelId, mesh.color)');
   });
 
   it('uses computeKeyLightShadowConfig and SHIPPED_PRACTICAL_LIGHTS inside buildLights()', () => {

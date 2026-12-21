@@ -27,7 +27,7 @@ import {
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
 import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
 import { SHIPPED_RANGE_TARGETS } from '../../src/data/targets.ts';
-import { BRANCH_A_WORLD } from '../../src/levels/branch-a.ts';
+import { BRANCH_A_WORLD, bm1PropMeshes } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
 import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
 import { GAME_ROOM } from '../../src/levels/game-room.ts';
@@ -4232,5 +4232,79 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     for (const spy of disposals) expect(spy).toHaveBeenCalledTimes(1);
     expect((renderer as unknown as { doorBeaconMaterials: Map<string, THREE.Material> }).doorBeaconMaterials.size).toBe(0);
+  });
+
+  it('applies emissive glow to active staged-prop, clue-plate, power-trunk, and regulator-column meshes and disposes once', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      worldModelSlots: Record<
+        string,
+        {
+          geometry: THREE.BufferGeometry | null;
+          meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+        }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    // Dormant build: zero emissive on all stateful world models.
+    const dormantHub = hubMeshes((id) => (id === 'branch-a' ? 'Available' : 'Locked'), 0, () => false);
+    const dormantProps = bm1PropMeshes(() => false);
+    renderer.setLabWorld([...dormantHub, ...dormantProps]);
+
+    for (const id of ['staged-prop', 'clue-plate', 'power-trunk', 'regulator-column']) {
+      const meshes = internal.worldModelSlots[id]!.meshes;
+      expect(meshes.length).toBeGreaterThan(0);
+      for (const mesh of meshes) {
+        expect(mesh.material.emissive.getHex()).toBe(0x000000);
+        expect(mesh.material.emissiveIntensity).toBe(0);
+      }
+    }
+
+    const dormantMatDisposes = [
+      ...internal.worldModelSlots['staged-prop']!.meshes,
+      ...internal.worldModelSlots['clue-plate']!.meshes,
+      ...internal.worldModelSlots['regulator-column']!.meshes
+    ].map((mesh) => vi.spyOn(mesh.material, 'dispose'));
+
+    // Lit build: all completed/performed stateful world models glow in their authored accent colour.
+    const litHub = hubMeshes(() => 'Complete', 3, () => true);
+    const litProps = bm1PropMeshes(() => true);
+    renderer.setLabWorld([...litHub, ...litProps]);
+
+    for (const spy of dormantMatDisposes) expect(spy).toHaveBeenCalledTimes(1);
+
+    const litPropMeshes = internal.worldModelSlots['staged-prop']!.meshes;
+    expect(litPropMeshes).toHaveLength(litProps.length);
+    for (let i = 0; i < litProps.length; i += 1) {
+      expect(litPropMeshes[i]!.material.emissive.getHex()).toBe(litProps[i]!.color);
+      expect(litPropMeshes[i]!.material.emissiveIntensity).toBeCloseTo(0.72, 6);
+    }
+
+    for (const mesh of internal.worldModelSlots['clue-plate']!.meshes) {
+      expect(mesh.material.emissive.getHex()).toBe(0x5fb8a6);
+      expect(mesh.material.emissiveIntensity).toBeCloseTo(0.5, 6);
+    }
+    for (const mesh of internal.worldModelSlots['power-trunk']!.meshes) {
+      expect(mesh.material.emissive.getHex()).toBe(0xd2b04f);
+      expect(mesh.material.emissiveIntensity).toBeCloseTo(0.65, 6);
+    }
+    const litColumn = internal.worldModelSlots['regulator-column']!.meshes[0]!;
+    expect(litColumn.material.emissive.getHex()).toBe(0xd2b04f);
+    expect(litColumn.material.emissiveIntensity).toBeCloseTo(0.25, 6);
+
+    const litMatDisposes = [
+      ...new Set([
+        ...internal.worldModelSlots['staged-prop']!.meshes.map((m) => m.material),
+        ...internal.worldModelSlots['clue-plate']!.meshes.map((m) => m.material),
+        ...internal.worldModelSlots['power-trunk']!.meshes.map((m) => m.material),
+        ...internal.worldModelSlots['regulator-column']!.meshes.map((m) => m.material)
+      ])
+    ].map((mat) => vi.spyOn(mat, 'dispose'));
+
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of litMatDisposes) expect(spy).toHaveBeenCalledTimes(1);
   });
 });

@@ -536,11 +536,22 @@ export interface TiledWorldModelConfig {
   readonly nativeAxis: 'x' | 'z';
 }
 
+export interface WorldModelEmissiveConfig {
+  readonly dormantColors: ReadonlyArray<number>;
+  readonly intensity: number;
+}
+
+export interface WorldModelEmissiveState {
+  readonly emissive: number;
+  readonly emissiveIntensity: number;
+}
+
 export interface WorldModelSpec {
   readonly urlKey: keyof PropModelUrls;
   readonly roughness: number;
   readonly metalness: number;
   readonly tiled?: TiledWorldModelConfig;
+  readonly emissive?: WorldModelEmissiveConfig;
 }
 
 export interface TiledBayTransform {
@@ -555,7 +566,13 @@ export interface TiledBayTransform {
  * and `dispose()`.
  */
 export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> = {
-  'power-trunk': { urlKey: 'powerTrunk', roughness: 0.42, metalness: 0.55, tiled: { maxBayLength: 2.1, nativeAxis: 'z' } },
+  'power-trunk': {
+    urlKey: 'powerTrunk',
+    roughness: 0.42,
+    metalness: 0.55,
+    tiled: { maxBayLength: 2.1, nativeAxis: 'z' },
+    emissive: { dormantColors: [0x3a3f45], intensity: 0.65 }
+  },
   'control-panel': { urlKey: 'controlPanel', roughness: 0.52, metalness: 0.46, tiled: { maxBayLength: 1.8, nativeAxis: 'x' } },
   'frame-rail': { urlKey: 'frameRail', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
   'frame-back-plate': { urlKey: 'frameBackPlate', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
@@ -569,14 +586,46 @@ export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> =
   governor: { urlKey: 'governor', roughness: 0.44, metalness: 0.58 },
   'machine-plinth': { urlKey: 'machinePlinth', roughness: 0.58, metalness: 0.42 },
   'bearing-block': { urlKey: 'bearingBlock', roughness: 0.48, metalness: 0.52 },
-  'staged-prop': { urlKey: 'stagedProp', roughness: 0.44, metalness: 0.48 },
+  'staged-prop': {
+    urlKey: 'stagedProp',
+    roughness: 0.44,
+    metalness: 0.48,
+    emissive: { dormantColors: [0x2f3439], intensity: 0.72 }
+  },
   'door-slab': { urlKey: 'doorSlab', roughness: 0.58, metalness: 0.42 },
   'door-post': { urlKey: 'doorPost', roughness: 0.58, metalness: 0.38 },
-  'regulator-column': { urlKey: 'regulatorColumn', roughness: 0.56, metalness: 0.38 },
+  'regulator-column': {
+    urlKey: 'regulatorColumn',
+    roughness: 0.56,
+    metalness: 0.38,
+    emissive: { dormantColors: [0x6f7b86], intensity: 0.25 }
+  },
   'regulator-cap': { urlKey: 'regulatorCap', roughness: 0.62, metalness: 0.35 },
   'regulator-plinth': { urlKey: 'regulatorPlinth', roughness: 0.68, metalness: 0.35 },
-  'clue-plate': { urlKey: 'cluePlate', roughness: 0.45, metalness: 0.52 }
+  'clue-plate': {
+    urlKey: 'cluePlate',
+    roughness: 0.45,
+    metalness: 0.52,
+    emissive: { dormantColors: [0x2f3439], intensity: 0.5 }
+  }
 };
+
+/**
+ * Resolve diegetic emissive glow for stateful Sculta world models (`staged-prop`, `clue-plate`,
+ * `power-trunk`, `regulator-column`) directly from the model's authored colour so lit consoles,
+ * energised power trunks, awake/read clue plaques, and warming Regulator stages glow in sync with
+ * level state with zero extra draw calls.
+ */
+export function resolveWorldModelEmissive(
+  modelId: WorldModelId,
+  color: number
+): WorldModelEmissiveState {
+  const cfg = WORLD_MODEL_SPECS[modelId].emissive;
+  if (cfg === undefined || !Number.isFinite(color) || cfg.dormantColors.includes(color)) {
+    return { emissive: 0x000000, emissiveIntensity: 0 };
+  }
+  return { emissive: color, emissiveIntensity: cfg.intensity };
+}
 
 const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
 
@@ -2275,10 +2324,13 @@ export class ThreeRenderer implements RenderPort {
   private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
     const spec = WORLD_MODEL_SPECS[modelId];
     const slot = this.worldModelSlots[modelId];
+    const glow = resolveWorldModelEmissive(modelId, mesh.color);
     const material = new THREE.MeshStandardMaterial({
       color: mesh.color,
       roughness: spec.roughness,
-      metalness: spec.metalness
+      metalness: spec.metalness,
+      emissive: glow.emissive,
+      emissiveIntensity: glow.emissiveIntensity
     });
     this.worldDisposables.push(material);
     let geometry = slot.geometry;
