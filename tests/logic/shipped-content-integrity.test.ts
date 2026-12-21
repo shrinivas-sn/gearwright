@@ -824,4 +824,42 @@ describe('shipped level — PLAN T4.4', () => {
     expect(sorted[1]!.max.z - sorted[1]!.min.z).toBeCloseTo(3.2, 5);
     expect(sorted[1]!.color).toBe(0x9a8f7c);
   });
+
+  it('has zero overlapping shipped room-shell walls (no corner Z-fighting or duplicate wall colliders) while keeping all Branch B/C corners sealed', () => {
+    const walls = SHIPPED_WORLD.meshes.filter((mesh) => mesh.min.y === 0 && mesh.max.y === 4);
+    expect(walls.length).toBe(13);
+
+    const overlaps: string[] = [];
+    for (let i = 0; i < walls.length; i += 1) {
+      for (let j = i + 1; j < walls.length; j += 1) {
+        const a = walls[i]!;
+        const b = walls[j]!;
+        const ox = Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x);
+        const oy = Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y);
+        const oz = Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z);
+        if (ox > 1e-6 && oy > 1e-6 && oz > 1e-6) {
+          overlaps.push(
+            `(${a.min.x},${a.min.z})..(${a.max.x},${a.max.z}) <-> (${b.min.x},${b.min.z})..(${b.max.x},${b.max.z}) [${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}]`
+          );
+        }
+      }
+    }
+    expect(overlaps).toEqual([]);
+
+    // Confirm all six trimmed Branch B/C perimeter corners stay enclosed by solid wall colliders.
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([...SHIPPED_WORLD.colliders, ...hubColliders(branchState)]);
+    const capsule = DEFAULT_PLAYER_TUNING.capsule;
+    const cornerCenters = [
+      { x: -8.5, z: 20.5 },
+      { x: 8.5, z: 20.5 },
+      { x: -8.5, z: 33.5 },
+      { x: 8.5, z: 33.5 },
+      { x: 24.5, z: 20.5 },
+      { x: 24.5, z: 33.5 }
+    ];
+    for (const c of cornerCenters) {
+      expect(physics.isPoseValid(vec3(c.x, 0.01, c.z), capsule), `corner (${c.x}, ${c.z}) open`).toBe(false);
+    }
+  });
 });

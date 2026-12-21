@@ -163,7 +163,8 @@ const CRUCIBLE_CAST = 0x8d949c;
  */
 const ROOM_BOXES: ReadonlyArray<StructureBox> = [
   { min: [9, -1, 20], max: [24, 0, 34], color: ROOM_FLOOR, solid: true },
-  { min: [24, 0, 20], max: [25, 4, 34], color: ROOM_WALL, solid: true },
+  // East wall butts flush against the hall's north wall at z = 21 and north wall at z = 33.
+  { min: [24, 0, 21], max: [25, 4, 33], color: ROOM_WALL, solid: true },
   { min: [9, 0, 33], max: [25, 4, 34], color: ROOM_WALL, solid: true }
 ];
 

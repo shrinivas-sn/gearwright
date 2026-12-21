@@ -156,9 +156,9 @@ const THERMAL_OUTLET = 0xd2a04f;
 const ROOM_BOXES: ReadonlyArray<StructureBox> = [
   // Floor: 16 x 1 x 14, top surface at y = 0, meeting the hall's floor at z = 20.
   { min: [-8, -1, 20], max: [8, 0, 34], color: ROOM_FLOOR, solid: true },
-  // West and east walls.
-  { min: [-9, 0, 20], max: [-8, 4, 34], color: ROOM_WALL, solid: true },
-  { min: [8, 0, 20], max: [9, 4, 34], color: ROOM_WALL, solid: true },
+  // West and east walls (butt flush against the hall's north wall at z = 21 and north wall at z = 33).
+  { min: [-9, 0, 21], max: [-8, 4, 33], color: ROOM_WALL, solid: true },
+  { min: [8, 0, 21], max: [9, 4, 33], color: ROOM_WALL, solid: true },
   // North wall.
   { min: [-9, 0, 33], max: [9, 4, 34], color: ROOM_WALL, solid: true }
 ];
