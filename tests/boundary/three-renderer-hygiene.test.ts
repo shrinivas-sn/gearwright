@@ -47,6 +47,7 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
     expect(labBody).toContain('computeRoomWallTrim(');
     expect(labBody).toContain('computeWallPilasterBoxes(');
     expect(labBody).toContain('computeFloorConduitGeometry(');
+    expect(labBody).toContain('computeCeilingTrussBoxes(');
     expect(labBody).toContain('this.updateDoorBeacons(meshes)');
     expect(labBody).toContain('this.updateRegulatorCore(meshes)');
     expect(labBody).not.toContain("mesh.model === 'power-trunk'");

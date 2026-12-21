@@ -760,6 +760,205 @@ export function computeFloorConduitGeometry(
   return { trayBoxes, busBoxesByDoor };
 }
 
+export type CeilingTrussAxis = 'x' | 'z';
+
+export interface CeilingTrussSpec {
+  readonly id: string;
+  readonly axis: CeilingTrussAxis;
+  /** Perpendicular coordinate (Z when spanning X, X when spanning Z). */
+  readonly coord: number;
+  /** Inner wall face start coordinate along `axis`. */
+  readonly start: number;
+  /** Inner wall face end coordinate along `axis`. */
+  readonly end: number;
+}
+
+export interface CeilingPurlinSpec {
+  readonly id: string;
+  readonly axis: CeilingTrussAxis;
+  /** Perpendicular coordinate (Z when spanning X, X when spanning Z). */
+  readonly coord: number;
+  /** Inner wall face start coordinate along `axis`. */
+  readonly start: number;
+  /** Inner wall face end coordinate along `axis`. */
+  readonly end: number;
+}
+
+/**
+ * Overhead open-bay structural steel ceiling trusses and roof purlins spanning full-height
+ * room walls across Pressure Gallery, Crucible Hall, Branch B, and Branch C. Mounted above
+ * the upper wall coping (`4.09 m`) and rendered as one merged non-shadow-casting mesh
+ * (`room-ceiling-trusses`) so the key directional light and open sky-well over the Great
+ * Regulator remain unobstructed.
+ */
+export const CEILING_TRUSS_SPECS = {
+  bottomY: WALL_TRIM_SPECS.copingUpperTopY,
+  bottomChordTopY: 4.23,
+  topChordBottomY: 4.71,
+  topChordTopY: 4.87,
+  purlinBottomY: 4.87,
+  purlinTopY: 4.97,
+  bottomChordHalfWidth: 0.1,
+  topChordHalfWidth: 0.12,
+  postHalfWidth: 0.07,
+  postHalfThickness: 0.05,
+  purlinHalfWidth: 0.07,
+  wallBearing: 0.25,
+  targetBayLength: 3.0,
+  color: 0x383f47,
+  roughness: 0.5,
+  metalness: 0.62
+} as const;
+
+export const SHIPPED_CEILING_TRUSSES: ReadonlyArray<CeilingTrussSpec> = [
+  // Pressure Gallery (E-W trusses seated directly above paired west/east wall pilasters).
+  { id: 'gallery-ew-s3', axis: 'x', coord: -16, start: -20, end: 20 },
+  { id: 'gallery-ew-s2', axis: 'x', coord: -10, start: -20, end: 20 },
+  { id: 'gallery-ew-s1', axis: 'x', coord: -4, start: -20, end: 20 },
+  { id: 'gallery-ew-s0', axis: 'x', coord: 2, start: -20, end: 20 },
+  // Crucible Hall (N-S trusses flanking the Great Regulator sky-well atrium).
+  { id: 'hall-ns-w2', axis: 'z', coord: -14, start: 8.5, end: 20 },
+  { id: 'hall-ns-w1', axis: 'z', coord: -10, start: 8.5, end: 20 },
+  { id: 'hall-ns-e1', axis: 'z', coord: 6, start: 8.5, end: 20 },
+  { id: 'hall-ns-e2', axis: 'z', coord: 16, start: 8.5, end: 20 },
+  // Branch B — Thermal Line (E-W trusses seated above west/east pilasters).
+  { id: 'branch-b-ew-1', axis: 'x', coord: 24, start: -8, end: 8 },
+  { id: 'branch-b-ew-2', axis: 'x', coord: 27, start: -8, end: 8 },
+  { id: 'branch-b-ew-3', axis: 'x', coord: 30, start: -8, end: 8 },
+  // Branch C — Great Crucible (E-W trusses clearing lamp mounts and doorways).
+  { id: 'branch-c-ew-1', axis: 'x', coord: 24, start: 9, end: 24 },
+  { id: 'branch-c-ew-2', axis: 'x', coord: 27, start: 9, end: 24 },
+  { id: 'branch-c-ew-3', axis: 'x', coord: 30, start: 9, end: 24 }
+];
+
+export const SHIPPED_CEILING_PURLINS: ReadonlyArray<CeilingPurlinSpec> = [
+  // Pressure Gallery longitudinal tie-purlins.
+  { id: 'gallery-purlin-w', axis: 'z', coord: -12, start: -20, end: 8 },
+  { id: 'gallery-purlin-c', axis: 'z', coord: 0, start: -20, end: 8 },
+  { id: 'gallery-purlin-e', axis: 'z', coord: 12, start: -20, end: 8 },
+  // Branch B purlins framing the central thermal pendant lamp.
+  { id: 'branch-b-purlin-w', axis: 'z', coord: -4, start: 21, end: 33 },
+  { id: 'branch-b-purlin-e', axis: 'z', coord: 4, start: 21, end: 33 },
+  // Branch C purlins clearing Branch C doorway lintel (x = 10.7..13.3) and flanking lamp (x = 16).
+  { id: 'branch-c-purlin-w', axis: 'z', coord: 14, start: 21, end: 33 },
+  { id: 'branch-c-purlin-e', axis: 'z', coord: 20, start: 21, end: 33 }
+];
+
+function ceilingBeamBox(
+  axis: CeilingTrussAxis,
+  coord: number,
+  minAlong: number,
+  maxAlong: number,
+  halfWidth: number,
+  minY: number,
+  maxY: number
+): WallTrimBox {
+  if (axis === 'x') {
+    return {
+      min: { x: minAlong, y: minY, z: coord - halfWidth },
+      max: { x: maxAlong, y: maxY, z: coord + halfWidth }
+    };
+  }
+  return {
+    min: { x: coord - halfWidth, y: minY, z: minAlong },
+    max: { x: coord + halfWidth, y: maxY, z: maxAlong }
+  };
+}
+
+/**
+ * Pure helper emitting non-overlapping steel chord, vertical web-post, and roof-purlin
+ * boxes only for spans whose both endpoints rest on full-height 4 m room walls in `meshes`.
+ */
+export function computeCeilingTrussBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES,
+  purlins: ReadonlyArray<CeilingPurlinSpec> = SHIPPED_CEILING_PURLINS
+): WallTrimBox[] {
+  const eps = 1e-4;
+  const fullWalls = meshes.filter(
+    (mesh) =>
+      mesh.model === undefined &&
+      mesh.kind === 'box' &&
+      isFinitePoint(mesh.min) &&
+      isFinitePoint(mesh.max) &&
+      Math.abs(mesh.min.y) <= eps &&
+      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
+  );
+  if (fullWalls.length === 0) return [];
+
+  const supported = (axis: CeilingTrussAxis, coord: number, edge: number): boolean =>
+    fullWalls.some((w) => {
+      if (axis === 'x') {
+        return (
+          edge >= w.min.x - eps &&
+          edge <= w.max.x + eps &&
+          coord >= w.min.z - eps &&
+          coord <= w.max.z + eps
+        );
+      }
+      return (
+        edge >= w.min.z - eps &&
+        edge <= w.max.z + eps &&
+        coord >= w.min.x - eps &&
+        coord <= w.max.x + eps
+      );
+    });
+
+  const s = CEILING_TRUSS_SPECS;
+  const boxes: WallTrimBox[] = [];
+
+  for (const truss of trusses) {
+    if (truss.end <= truss.start) continue;
+    if (!supported(truss.axis, truss.coord, truss.start)) continue;
+    if (!supported(truss.axis, truss.coord, truss.end)) continue;
+
+    const minAlong = truss.start - s.wallBearing;
+    const maxAlong = truss.end + s.wallBearing;
+    boxes.push(
+      ceilingBeamBox(truss.axis, truss.coord, minAlong, maxAlong, s.bottomChordHalfWidth, s.bottomY, s.bottomChordTopY),
+      ceilingBeamBox(truss.axis, truss.coord, minAlong, maxAlong, s.topChordHalfWidth, s.topChordBottomY, s.topChordTopY)
+    );
+
+    const span = truss.end - truss.start;
+    const bays = Math.max(2, Math.round(span / s.targetBayLength));
+    const step = span / bays;
+    for (let i = 0; i <= bays; i += 1) {
+      const pos = truss.start + i * step;
+      boxes.push(
+        ceilingBeamBox(
+          truss.axis,
+          truss.coord,
+          pos - s.postHalfThickness,
+          pos + s.postHalfThickness,
+          s.postHalfWidth,
+          s.bottomChordTopY,
+          s.topChordBottomY
+        )
+      );
+    }
+  }
+
+  for (const purlin of purlins) {
+    if (purlin.end <= purlin.start) continue;
+    if (!supported(purlin.axis, purlin.coord, purlin.start)) continue;
+    if (!supported(purlin.axis, purlin.coord, purlin.end)) continue;
+
+    boxes.push(
+      ceilingBeamBox(
+        purlin.axis,
+        purlin.coord,
+        purlin.start - s.wallBearing,
+        purlin.end + s.wallBearing,
+        s.purlinHalfWidth,
+        s.purlinBottomY,
+        s.purlinTopY
+      )
+    );
+  }
+
+  return boxes;
+}
+
 /**
  * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
  * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
@@ -1710,6 +1909,15 @@ export class ThreeRenderer implements RenderPort {
       WALL_PILASTER_SPECS.color,
       WALL_PILASTER_SPECS.roughness,
       WALL_PILASTER_SPECS.metalness
+    );
+    const trussGeoms: THREE.BufferGeometry[] = [];
+    for (const box of computeCeilingTrussBoxes(meshes)) pushTrimBox(trussGeoms, box);
+    addMergedTrim(
+      'room-ceiling-trusses',
+      trussGeoms,
+      CEILING_TRUSS_SPECS.color,
+      CEILING_TRUSS_SPECS.roughness,
+      CEILING_TRUSS_SPECS.metalness
     );
     const conduitGeomData = computeFloorConduitGeometry(meshes);
     if (conduitGeomData.trayBoxes.length > 0) {

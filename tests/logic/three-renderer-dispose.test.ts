@@ -13,6 +13,8 @@ vi.mock('../../src/adapters/gltf-character.ts', () => ({
 }));
 
 import {
+  CEILING_TRUSS_SPECS,
+  computeCeilingTrussBoxes,
   computeFloorConduitGeometry,
   computeRoomWallTrim,
   computeWallPilasterBoxes,
@@ -24,6 +26,8 @@ import {
   resolveDoorBeaconStates,
   resolveFloorConduitStates,
   resolveRegulatorCoreState,
+  SHIPPED_CEILING_PURLINS,
+  SHIPPED_CEILING_TRUSSES,
   SHIPPED_DOOR_SIGNAGE,
   SHIPPED_FLOOR_CONDUITS,
   SHIPPED_PRACTICAL_LIGHTS,
@@ -4757,5 +4761,143 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     renderer.dispose();
     for (const spy of rebuiltSpies) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts merged non-shadow-casting overhead steel ceiling trusses and purlins clearing the Great Regulator and pendant lamps', () => {
+    const eps = 1e-4;
+    const boxesOverlap = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ): boolean =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    // 14 trusses (4 Gallery + 4 Hall + 3 Branch B + 3 Branch C) and 7 longitudinal purlins.
+    expect(SHIPPED_CEILING_TRUSSES).toHaveLength(14);
+    expect(SHIPPED_CEILING_PURLINS).toHaveLength(7);
+
+    // Empty and synthetic single-wall worlds emit zero truss boxes.
+    expect(computeCeilingTrussBoxes([])).toEqual([]);
+    expect(
+      computeCeilingTrussBoxes([
+        { kind: 'box', min: { x: -21, y: 0, z: -21 }, max: { x: 21, y: 4, z: -20 }, color: 0x2a2e33 }
+      ])
+    ).toEqual([]);
+
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false)
+    ];
+
+    const boxes = computeCeilingTrussBoxes(worldMeshes);
+    expect(boxes.length).toBeGreaterThan(100);
+
+    // Every truss/purlin box rests strictly above the upper wall coping cap (4.09 m) and has
+    // zero overlap with any full-height wall, coping cap, Great Regulator box, or lamp mount.
+    const regulatorBoxes = [
+      { min: { x: -3, y: 0, z: 14 }, max: { x: 3, y: 1, z: 17 } },
+      { min: { x: -1.2, y: 1, z: 15 }, max: { x: 1.2, y: 5, z: 16 } },
+      { min: { x: -2, y: 5, z: 14.6 }, max: { x: 2, y: 5.6, z: 16.4 } },
+      { min: { x: -1.2, y: 5.6, z: 14.3 }, max: { x: 1.2, y: 7.6, z: 16.7 } } // core envelope
+    ];
+
+    for (const box of boxes) {
+      expect(box.min.y).toBeGreaterThanOrEqual(WALL_TRIM_SPECS.copingUpperTopY - eps);
+      expect(box.max.y).toBeLessThanOrEqual(CEILING_TRUSS_SPECS.purlinTopY + eps);
+      for (const reg of regulatorBoxes) {
+        expect(boxesOverlap(box, reg), 'truss clears Great Regulator atrium').toBe(false);
+      }
+      for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+        const flangeHalf = 0.12;
+        const flangeBox = {
+          min: {
+            x: spec.mount.anchor.x - flangeHalf,
+            y: spec.mount.armY - flangeHalf,
+            z: spec.mount.anchor.z - flangeHalf
+          },
+          max: {
+            x: spec.mount.anchor.x + flangeHalf,
+            y: spec.mount.armY + flangeHalf,
+            z: spec.mount.anchor.z + flangeHalf
+          }
+        };
+        expect(boxesOverlap(box, flangeBox), `truss clears lamp flange ${spec.id}`).toBe(false);
+      }
+    }
+
+    // Zero self-overlap between any two generated ceiling truss / purlin boxes.
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        expect(boxesOverlap(boxes[i]!, boxes[j]!), `ceiling truss boxes ${i}/${j} must not overlap`).toBe(false);
+      }
+    }
+
+    // Verify zero lintel-only landings: every truss and purlin endpoint sits on a full 4 m wall.
+    const fullWalls = worldMeshes.filter(
+      (m) => m.model === undefined && m.kind === 'box' && Math.abs(m.min.y) <= eps && Math.abs(m.max.y - 4) <= eps
+    );
+    const hasWallAt = (axis: 'x' | 'z', at: number, spanEdge: number): boolean =>
+      fullWalls.some((w) => {
+        if (axis === 'x') {
+          return (
+            spanEdge >= w.min.x - eps &&
+            spanEdge <= w.max.x + eps &&
+            at >= w.min.z - eps &&
+            at <= w.max.z + eps
+          );
+        }
+        return (
+          spanEdge >= w.min.z - eps &&
+          spanEdge <= w.max.z + eps &&
+          at >= w.min.x - eps &&
+          at <= w.max.x + eps
+        );
+      });
+
+    for (const truss of SHIPPED_CEILING_TRUSSES) {
+      expect(hasWallAt(truss.axis, truss.coord, truss.start), `truss ${truss.id} start wall`).toBe(true);
+      expect(hasWallAt(truss.axis, truss.coord, truss.end), `truss ${truss.id} end wall`).toBe(true);
+    }
+    for (const purlin of SHIPPED_CEILING_PURLINS) {
+      expect(hasWallAt(purlin.axis, purlin.coord, purlin.start), `purlin ${purlin.id} start wall`).toBe(true);
+      expect(hasWallAt(purlin.axis, purlin.coord, purlin.end), `purlin ${purlin.id} end wall`).toBe(true);
+    }
+
+    // Verify live ThreeRenderer mounting, non-shadow-casting flags, rebuild disposal, and double-dispose.
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.labGroup.getObjectByName('room-ceiling-trusses')).toBeUndefined();
+
+    renderer.setLabWorld(worldMeshes);
+    const trussMesh = internal.labGroup.getObjectByName('room-ceiling-trusses') as THREE.Mesh | undefined;
+    expect(trussMesh).toBeInstanceOf(THREE.Mesh);
+    expect(trussMesh!.castShadow).toBe(false);
+    expect(trussMesh!.receiveShadow).toBe(true);
+
+    const firstGeomDispose = vi.spyOn(trussMesh!.geometry, 'dispose');
+    const firstMatDispose = vi.spyOn(trussMesh!.material as THREE.Material, 'dispose');
+    renderer.setLabWorld(worldMeshes);
+    expect(firstGeomDispose).toHaveBeenCalledTimes(1);
+    expect(firstMatDispose).toHaveBeenCalledTimes(1);
+
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-ceiling-trusses') as THREE.Mesh;
+    const rebuiltGeomDispose = vi.spyOn(rebuiltMesh.geometry, 'dispose');
+    const rebuiltMatDispose = vi.spyOn(rebuiltMesh.material as THREE.Material, 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(rebuiltGeomDispose).toHaveBeenCalledTimes(1);
+    expect(rebuiltMatDispose).toHaveBeenCalledTimes(1);
   });
 });
