@@ -1198,4 +1198,25 @@ describe('Sculta GLB prop model orientation and normalization', () => {
     expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.308);
     expect(frontVerts.length).toBeGreaterThan(backVerts.length * 4);
   });
+
+  it('keeps wall_valve_station.glb centered, proportioned 0.52x0.88x0.24, flat-backed at min.z, and detailed with standpipe/valve/handwheel on +Z', () => {
+    const station = readGlbBounds('wall_valve_station.glb');
+    expect((station.min[0] + station.max[0]) / 2).toBeCloseTo(0, 3);
+    expect((station.min[1] + station.max[1]) / 2).toBeCloseTo(0, 3);
+    expect((station.min[2] + station.max[2]) / 2).toBeCloseTo(0, 3);
+    expect(station.size[0]).toBeCloseTo(0.52, 2);
+    expect(station.size[1]).toBeCloseTo(0.88, 2);
+    expect(station.size[2]).toBeCloseTo(0.24, 2);
+
+    // Flat rectangular mounting backplate spans full width & height at min.z while the flanged
+    // standpipe, gate valve body, rising stem, and 6-spoke handwheel protrude toward +Z.
+    const backVerts = station.vertices.filter(([, , z]) => z <= station.min[2] + 0.01);
+    const frontVerts = station.vertices.filter(([, , z]) => z > 0);
+    expect(backVerts.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...backVerts.map(([x]) => x))).toBeLessThanOrEqual(-0.258);
+    expect(Math.max(...backVerts.map(([x]) => x))).toBeGreaterThanOrEqual(0.258);
+    expect(Math.min(...backVerts.map(([, y]) => y))).toBeLessThanOrEqual(-0.438);
+    expect(Math.max(...backVerts.map(([, y]) => y))).toBeGreaterThanOrEqual(0.438);
+    expect(frontVerts.length).toBeGreaterThan(backVerts.length * 4);
+  });
 });

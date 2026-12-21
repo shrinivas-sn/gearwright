@@ -598,10 +598,11 @@ export const SHIPPED_WALL_GAUGE_CLUSTERS: ReadonlyArray<WallGaugeClusterSpec> = 
  * Pure helper returning only the wall gauge clusters whose full backplate width is backed
  * flush by a real full-height 4.0 m room wall inside `meshes`.
  */
-export function computeWallGaugeClusterPlacements(
+function filterWallBackedSpecs<T extends WallGaugeClusterSpec>(
   meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS
-): WallGaugeClusterSpec[] {
+  specs: ReadonlyArray<T>,
+  width: number
+): T[] {
   const eps = 1e-4;
   const fullWalls = meshes.filter(
     (mesh) =>
@@ -614,8 +615,8 @@ export function computeWallGaugeClusterPlacements(
   );
   if (fullWalls.length === 0) return [];
 
-  const halfW = WALL_GAUGE_CLUSTER_SPECS.width / 2;
-  const placements: WallGaugeClusterSpec[] = [];
+  const halfW = width / 2;
+  const placements: T[] = [];
   for (const spec of specs) {
     const backed = fullWalls.some((w) => {
       if (spec.normal === '+z') {
@@ -632,6 +633,58 @@ export function computeWallGaugeClusterPlacements(
     if (backed) placements.push(spec);
   }
   return placements;
+}
+
+export function computeWallGaugeClusterPlacements(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS
+): WallGaugeClusterSpec[] {
+  return filterWallBackedSpecs(meshes, specs, WALL_GAUGE_CLUSTER_SPECS.width);
+}
+
+/**
+ * Dimensions and material finish for Sculta 3D `wall_valve_station.glb` shutoff gate-valve
+ * stations mounted flush on full-height perimeter walls across all 4 facility rooms
+ * (`castShadow = false`, `receiveShadow = true`).
+ */
+export const WALL_VALVE_STATION_SPECS = {
+  width: 0.52,
+  height: 0.88,
+  depth: 0.24,
+  defaultY: 1.65,
+  color: 0x6b4b38,
+  roughness: 0.42,
+  metalness: 0.58
+} as const;
+
+export const SHIPPED_WALL_VALVE_STATIONS: ReadonlyArray<WallGaugeClusterSpec> = [
+  // Pressure Gallery / Branch A (4).
+  { id: 'gallery-south-w', x: -17, y: WALL_VALVE_STATION_SPECS.defaultY, z: -20, normal: '+z' },
+  { id: 'gallery-south-e', x: 17, y: WALL_VALVE_STATION_SPECS.defaultY, z: -20, normal: '+z' },
+  { id: 'gallery-west-s', x: -20, y: WALL_VALVE_STATION_SPECS.defaultY, z: -13, normal: '+x' },
+  { id: 'gallery-east-s', x: 20, y: WALL_VALVE_STATION_SPECS.defaultY, z: -13, normal: '-x' },
+  // Crucible Hall (4).
+  { id: 'hall-west-s', x: -20, y: WALL_VALVE_STATION_SPECS.defaultY, z: 11.25, normal: '+x' },
+  { id: 'hall-east-s', x: 20, y: WALL_VALVE_STATION_SPECS.defaultY, z: 11.25, normal: '-x' },
+  { id: 'hall-south-e', x: 14, y: WALL_VALVE_STATION_SPECS.defaultY, z: 8.5, normal: '+z' },
+  { id: 'hall-north-m', x: 4, y: WALL_VALVE_STATION_SPECS.defaultY, z: 20, normal: '-z' },
+  // Branch B — Thermal Line (2).
+  { id: 'branch-b-west-n', x: -8, y: WALL_VALVE_STATION_SPECS.defaultY, z: 28.5, normal: '+x' },
+  { id: 'branch-b-east-n', x: 8, y: WALL_VALVE_STATION_SPECS.defaultY, z: 31.5, normal: '-x' },
+  // Branch C — Great Crucible (2).
+  { id: 'branch-c-west-n', x: 9, y: WALL_VALVE_STATION_SPECS.defaultY, z: 28.5, normal: '+x' },
+  { id: 'branch-c-east-n', x: 24, y: WALL_VALVE_STATION_SPECS.defaultY, z: 31.5, normal: '-x' }
+];
+
+/**
+ * Pure helper returning only the wall valve stations whose full backplate width is backed
+ * flush by a real full-height 4.0 m room wall inside `meshes`.
+ */
+export function computeWallValveStationPlacements(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_VALVE_STATIONS
+): WallGaugeClusterSpec[] {
+  return filterWallBackedSpecs(meshes, specs, WALL_VALVE_STATION_SPECS.width);
 }
 
 export interface CornerRiserSpec {
@@ -1696,6 +1749,7 @@ export interface PropModelUrls {
   readonly frameTopCap?: string;
   readonly pendantLamp?: string;
   readonly wallGaugeCluster?: string;
+  readonly wallValveStation?: string;
 }
 
 export interface TiledWorldModelConfig {
@@ -2123,6 +2177,10 @@ export class ThreeRenderer implements RenderPort {
   private wallGaugeClusterFallbackGeometry: THREE.BufferGeometry | null = null;
   private wallGaugeClusterMaterial: THREE.MeshStandardMaterial | null = null;
   private wallGaugeClusterMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  private wallValveStationGeometry: THREE.BufferGeometry | null = null;
+  private wallValveStationFallbackGeometry: THREE.BufferGeometry | null = null;
+  private wallValveStationMaterial: THREE.MeshStandardMaterial | null = null;
+  private wallValveStationMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly doorBeaconMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
   private readonly markerGeometry: THREE.BoxGeometry;
@@ -2621,6 +2679,7 @@ export class ThreeRenderer implements RenderPort {
     }
     this.labGroup.visible = this.labGroup.children.length > 0;
     this.mountWallGaugeClusters(meshes);
+    this.mountWallValveStations(meshes);
     this.updateDoorBeacons(meshes);
     this.updateRegulatorCore(meshes);
   }
@@ -2847,6 +2906,16 @@ export class ThreeRenderer implements RenderPort {
         (g) => {
           this.wallGaugeClusterGeometry = g;
           for (const mesh of this.wallGaugeClusterMeshes) {
+            mesh.geometry = g;
+          }
+        },
+        { unitFit: true }
+      ),
+      trySwap(
+        urls.wallValveStation,
+        (g) => {
+          this.wallValveStationGeometry = g;
+          for (const mesh of this.wallValveStationMeshes) {
             mesh.geometry = g;
           }
         },
@@ -3640,6 +3709,10 @@ export class ThreeRenderer implements RenderPort {
     this.wallGaugeClusterFallbackGeometry = null;
     this.wallGaugeClusterMaterial = null;
     this.wallGaugeClusterMeshes = [];
+    this.wallValveStationGeometry = null;
+    this.wallValveStationFallbackGeometry = null;
+    this.wallValveStationMaterial = null;
+    this.wallValveStationMeshes = [];
     this.doorBeaconMaterials.clear();
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
@@ -3834,6 +3907,55 @@ export class ThreeRenderer implements RenderPort {
 
       this.labGroup.add(group);
       this.wallGaugeClusterMeshes.push(mesh);
+    }
+    this.labGroup.visible = true;
+  }
+
+  private mountWallValveStations(meshes: ReadonlyArray<LabWorldMesh>): void {
+    this.wallValveStationMeshes = [];
+    const placements = computeWallValveStationPlacements(meshes);
+    if (placements.length === 0) return;
+
+    if (this.wallValveStationFallbackGeometry === null) {
+      this.wallValveStationFallbackGeometry = new THREE.BoxGeometry(1, 1, 1);
+      this.disposables.push(this.wallValveStationFallbackGeometry);
+    }
+    if (this.wallValveStationMaterial === null) {
+      this.wallValveStationMaterial = new THREE.MeshStandardMaterial({
+        color: WALL_VALVE_STATION_SPECS.color,
+        roughness: WALL_VALVE_STATION_SPECS.roughness,
+        metalness: WALL_VALVE_STATION_SPECS.metalness
+      });
+      this.disposables.push(this.wallValveStationMaterial);
+    }
+
+    const geometry = this.wallValveStationGeometry ?? this.wallValveStationFallbackGeometry;
+    const material = this.wallValveStationMaterial;
+    const { width, height, depth } = WALL_VALVE_STATION_SPECS;
+
+    for (const spec of placements) {
+      const group = new THREE.Group();
+      group.name = `wall-valve-${spec.id}-group`;
+      group.position.set(spec.x, spec.y, spec.z);
+      group.rotation.y =
+        spec.normal === '+z'
+          ? 0
+          : spec.normal === '-z'
+            ? Math.PI
+            : spec.normal === '+x'
+              ? Math.PI / 2
+              : -Math.PI / 2;
+
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `wall-valve-${spec.id}`;
+      mesh.scale.set(width, height, depth);
+      mesh.position.set(0, 0, depth / 2);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      this.labGroup.add(group);
+      this.wallValveStationMeshes.push(mesh);
     }
     this.labGroup.visible = true;
   }

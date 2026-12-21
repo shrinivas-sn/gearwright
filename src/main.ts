@@ -2038,7 +2038,8 @@ function boot(): void {
     frameBackPlate: new URL('../assets/models/frame_back_plate.glb', import.meta.url).href,
     frameTopCap: new URL('../assets/models/frame_top_cap.glb', import.meta.url).href,
     pendantLamp: new URL('../assets/models/pendant_lamp.glb', import.meta.url).href,
-    wallGaugeCluster: new URL('../assets/models/wall_gauge_cluster.glb', import.meta.url).href
+    wallGaugeCluster: new URL('../assets/models/wall_gauge_cluster.glb', import.meta.url).href,
+    wallValveStation: new URL('../assets/models/wall_valve_station.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {

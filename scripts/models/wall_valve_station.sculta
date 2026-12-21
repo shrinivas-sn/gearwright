@@ -1,0 +1,48 @@
+# Industrial Wall-Mounted Pipe Shutoff Gate-Valve Station (Z-up in Sculta -> Y-up in glTF)
+# Oriented so the mounting backplate sits at +Y (glTF -Z) and pipe/valve/handwheel protrude toward -Y (glTF +Z).
+# Mounted with { unitFit: true } scaled to 0.52 x 0.88 x 0.24 m along facility perimeter walls.
+
+# 1. Heavy cast-iron wall mounting backplate, raised inner spine frame & 4 corner hex anchor bolts
+plate_back = box(0.52, 0.032, 0.88) | move(0, 0.104, 0)
+plate_frame = box(0.42, 0.022, 0.78) | move(0, 0.079, 0)
+bolt_tl = cyl(r=0.022, h=0.028, segs=6) | rot(90, 0, 0) | move(-0.215, 0.076, 0.390)
+bolt_tr = cyl(r=0.022, h=0.028, segs=6) | rot(90, 0, 0) | move(0.215, 0.076, 0.390)
+bolt_bl = cyl(r=0.022, h=0.028, segs=6) | rot(90, 0, 0) | move(-0.215, 0.076, -0.390)
+bolt_br = cyl(r=0.022, h=0.028, segs=6) | rot(90, 0, 0) | move(0.215, 0.076, -0.390)
+
+# 2. Vertical flanged standpipe run & upper/lower pipe saddle brackets clasping the mounting frame
+pipe_run = cyl(r=0.048, h=0.84, segs=20) | move(0, 0.012, 0)
+cap_top = cyl(r=0.092, h=0.032, segs=20) | move(0, 0.012, 0.424)
+cap_bot = cyl(r=0.092, h=0.032, segs=20) | move(0, 0.012, -0.424)
+saddle_up = box(0.156, 0.092, 0.068) | move(0, 0.040, 0.265)
+saddle_lo = box(0.156, 0.092, 0.068) | move(0, 0.040, -0.265)
+
+# 3. Side bolted identification plaques flanking the upper saddle clamp
+tag_l = box(0.088, 0.020, 0.056) | move(-0.145, 0.064, 0.265)
+tag_l_rv1 = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(-0.172, 0.052, 0.265)
+tag_l_rv2 = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(-0.118, 0.052, 0.265)
+tag_r = box(0.088, 0.020, 0.056) | move(0.145, 0.064, 0.265)
+tag_r_rv1 = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(0.118, 0.052, 0.265)
+tag_r_rv2 = cyl(r=0.008, h=0.014, segs=6) | rot(90, 0, 0) | move(0.172, 0.052, 0.265)
+
+# 4. Mid-height flanged cast-iron gate valve body, stiffener ribs, bolted bonnet, packing gland & rising stem
+valve_flange_up = cyl(r=0.088, h=0.026, segs=20) | move(0, 0.012, 0.125)
+valve_flange_lo = cyl(r=0.088, h=0.026, segs=20) | move(0, 0.012, -0.125)
+valve_body = cyl(r=0.078, h=0.23, segs=20) | move(0, 0.012, 0)
+rib_l = box(0.048, 0.044, 0.16) | move(-0.082, 0.035, 0)
+rib_r = box(0.048, 0.044, 0.16) | move(0.082, 0.035, 0)
+bonnet_box = box(0.140, 0.078, 0.140) | move(0, -0.022, 0)
+bonnet_flange = cyl(r=0.082, h=0.024, segs=16) | rot(90, 0, 0) | move(0, -0.056, 0)
+bonnet_bolts = cyl(r=0.010, h=0.020, segs=6) | rot(90, 0, 0) | radial(6, r=0.066, axis=y) | move(0, -0.066, 0)
+gland_nut = cyl(r=0.038, h=0.032, segs=6) | rot(90, 0, 0) | move(0, -0.076, 0)
+valve_stem = cyl(r=0.018, h=0.056, segs=12) | rot(90, 0, 0) | move(0, -0.092, 0)
+
+# 5. Chunky 6-spoke industrial shutoff handwheel (reaches front Y = -0.120 -> glTF +Z = +0.120)
+wheel_rim = torus(R=0.145, r=0.018, segs=28, rings=12) | rot(90, 0, 0) | move(0, -0.102, 0)
+spoke_0 = box(0.285, 0.018, 0.022) | move(0, -0.102, 0)
+spoke_60 = box(0.285, 0.018, 0.022) | rot(0, 60, 0) | move(0, -0.102, 0)
+spoke_120 = box(0.285, 0.018, 0.022) | rot(0, 120, 0) | move(0, -0.102, 0)
+wheel_cap = cyl(r=0.032, h=0.034, segs=12) | rot(90, 0, 0) | move(0, -0.102, 0)
+
+# Assemble watertight manifold shutoff valve station
+wall_valve_station = plate_back | add(plate_frame) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(pipe_run) | add(cap_top) | add(cap_bot) | add(saddle_up) | add(saddle_lo) | add(tag_l) | add(tag_l_rv1) | add(tag_l_rv2) | add(tag_r) | add(tag_r_rv1) | add(tag_r_rv2) | add(valve_flange_up) | add(valve_flange_lo) | add(valve_body) | add(rib_l) | add(rib_r) | add(bonnet_box) | add(bonnet_flange) | add(bonnet_bolts) | add(gland_nut) | add(valve_stem) | add(wheel_rim) | add(spoke_0) | add(spoke_60) | add(spoke_120) | add(wheel_cap) | mat("wall_valve_bronze", color=(0.48, 0.34, 0.25), metallic=0.58, roughness=0.42)

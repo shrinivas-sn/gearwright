@@ -39,13 +39,16 @@ import {
   SHIPPED_PRACTICAL_LIGHTS,
   SHIPPED_WALL_GAUGE_CLUSTERS,
   SHIPPED_WALL_PILASTERS,
+  SHIPPED_WALL_VALVE_STATIONS,
   SHIPPED_ZONE_SIGNAGE,
   ThreeRenderer,
   computeWallGaugeClusterPlacements,
+  computeWallValveStationPlacements,
   WALL_GAUGE_CLUSTER_SPECS,
   WALL_PILASTER_SPECS,
   WALL_PIPE_SPECS,
-  WALL_TRIM_SPECS
+  WALL_TRIM_SPECS,
+  WALL_VALVE_STATION_SPECS
 } from '../../src/adapters/three-renderer.ts';
 import { DEFAULT_PERF_BUDGET } from '../../src/core/perf.ts';
 import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
@@ -3432,10 +3435,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
     // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged floor grate/hatch meshes (recess, steel) + 2 wall gauge clusters backed by the south wall.
-    expect(internal.labGroup.children.length).toBe(11);
+    // + 2 merged floor grate/hatch meshes (recess, steel) + 2 wall gauge clusters + 2 wall valve stations backed by the south wall.
+    expect(internal.labGroup.children.length).toBe(13);
     expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-w-group')).toBeInstanceOf(THREE.Group);
     expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-e-group')).toBeInstanceOf(THREE.Group);
+    expect(internal.labGroup.getObjectByName('wall-valve-gallery-south-w-group')).toBeInstanceOf(THREE.Group);
+    expect(internal.labGroup.getObjectByName('wall-valve-gallery-south-e-group')).toBeInstanceOf(THREE.Group);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
@@ -5455,6 +5460,198 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     expect(internal.wallGaugeClusterGeometry).toBeNull();
     expect(internal.wallGaugeClusterMeshes).toEqual([]);
+    expect(geomDispose).toHaveBeenCalledTimes(1);
+    expect(matDispose).toHaveBeenCalledTimes(1);
+    expect(glbDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts 12 wall-backed wall_valve_station.glb shutoff stations across all 4 rooms with zero overlaps, reuse across rebuilds, and single disposal', async () => {
+    const eps = 1e-4;
+    const worldMeshes = [
+      ...GAME_ROOM.meshes,
+      ...hubMeshes(() => 'Available', 0, () => false),
+      ...BRANCH_A_WORLD.meshes,
+      ...BRANCH_B_WORLD.meshes,
+      ...BRANCH_C_WORLD.meshes
+    ];
+
+    expect(SHIPPED_WALL_VALVE_STATIONS).toHaveLength(12);
+    expect(computeWallValveStationPlacements([])).toEqual([]);
+    expect(
+      computeWallValveStationPlacements([
+        { kind: 'box', min: { x: 100, y: 0, z: 100 }, max: { x: 105, y: 4, z: 101 }, color: 0x555555 }
+      ])
+    ).toEqual([]);
+    // Branch B owns the shared x = 8..9 divider wall, so its +X face also backs branch-c-west-n.
+    expect(computeWallValveStationPlacements(BRANCH_B_WORLD.meshes).map((c) => c.id).sort()).toEqual([
+      'branch-b-east-n',
+      'branch-b-west-n',
+      'branch-c-west-n'
+    ]);
+
+    const placements = computeWallValveStationPlacements(worldMeshes);
+    expect(placements).toHaveLength(SHIPPED_WALL_VALVE_STATIONS.length);
+
+    const w = WALL_VALVE_STATION_SPECS.width;
+    const h = WALL_VALVE_STATION_SPECS.height;
+    const d = WALL_VALVE_STATION_SPECS.depth;
+    const halfW = w / 2;
+    const halfH = h / 2;
+
+    const toWorldBox = (spec: (typeof SHIPPED_WALL_VALVE_STATIONS)[number]) => {
+      const minY = spec.y - halfH;
+      const maxY = spec.y + halfH;
+      if (spec.normal === '+z') {
+        return { min: { x: spec.x - halfW, y: minY, z: spec.z }, max: { x: spec.x + halfW, y: maxY, z: spec.z + d } };
+      }
+      if (spec.normal === '-z') {
+        return { min: { x: spec.x - halfW, y: minY, z: spec.z - d }, max: { x: spec.x + halfW, y: maxY, z: spec.z } };
+      }
+      if (spec.normal === '+x') {
+        return { min: { x: spec.x, y: minY, z: spec.z - halfW }, max: { x: spec.x + d, y: maxY, z: spec.z + halfW } };
+      }
+      return { min: { x: spec.x - d, y: minY, z: spec.z - halfW }, max: { x: spec.x, y: maxY, z: spec.z + halfW } };
+    };
+
+    const toGaugeBox = (spec: (typeof SHIPPED_WALL_GAUGE_CLUSTERS)[number]) => {
+      const gw = WALL_GAUGE_CLUSTER_SPECS.width / 2;
+      const gh = WALL_GAUGE_CLUSTER_SPECS.height / 2;
+      const gd = WALL_GAUGE_CLUSTER_SPECS.depth;
+      const minY = spec.y - gh;
+      const maxY = spec.y + gh;
+      if (spec.normal === '+z') {
+        return { min: { x: spec.x - gw, y: minY, z: spec.z }, max: { x: spec.x + gw, y: maxY, z: spec.z + gd } };
+      }
+      if (spec.normal === '-z') {
+        return { min: { x: spec.x - gw, y: minY, z: spec.z - gd }, max: { x: spec.x + gw, y: maxY, z: spec.z } };
+      }
+      if (spec.normal === '+x') {
+        return { min: { x: spec.x, y: minY, z: spec.z - gw }, max: { x: spec.x + gd, y: maxY, z: spec.z + gw } };
+      }
+      return { min: { x: spec.x - gd, y: minY, z: spec.z - gw }, max: { x: spec.x, y: maxY, z: spec.z + gw } };
+    };
+
+    const overlaps3D = (
+      a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+      b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
+    ) =>
+      a.min.x < b.max.x - eps &&
+      a.max.x > b.min.x + eps &&
+      a.min.y < b.max.y - eps &&
+      a.max.y > b.min.y + eps &&
+      a.min.z < b.max.z - eps &&
+      a.max.z > b.min.z + eps;
+
+    const obstacles: Array<{
+      label: string;
+      min: { x: number; y: number; z: number };
+      max: { x: number; y: number; z: number };
+    }> = [];
+    for (const b of computeWallPilasterBoxes(worldMeshes)) obstacles.push({ label: 'pilaster', min: b.min, max: b.max });
+    for (const b of computeWallPipeBoxes(worldMeshes)) obstacles.push({ label: 'wall-pipe', min: b.min, max: b.max });
+    for (const g of computeWallGaugeClusterPlacements(worldMeshes)) {
+      const gb = toGaugeBox(g);
+      obstacles.push({ label: `wall-gauge:${g.id}`, min: gb.min, max: gb.max });
+    }
+    for (const m of worldMeshes) {
+      if (!Number.isFinite(m.min.x)) continue;
+      obstacles.push({ label: `world:${m.model ?? m.kind}`, min: m.min, max: m.max });
+    }
+    for (const c of [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ]) {
+      obstacles.push({ label: 'collider', min: c.min, max: c.max });
+    }
+    for (const dSign of SHIPPED_DOOR_SIGNAGE) {
+      const alongX = Math.abs(Math.sin(dSign.rotationY)) < 0.5;
+      const sx = alongX ? dSign.width / 2 : 0.09;
+      const sz = alongX ? 0.09 : dSign.width / 2;
+      obstacles.push({
+        label: `door-sign:${dSign.doorId}`,
+        min: { x: dSign.position.x - sx, y: dSign.position.y - dSign.height / 2, z: dSign.position.z - sz },
+        max: { x: dSign.position.x + sx, y: dSign.position.y + dSign.height / 2, z: dSign.position.z + sz }
+      });
+    }
+    for (const zSign of SHIPPED_ZONE_SIGNAGE) {
+      const alongX = Math.abs(Math.sin(zSign.rotationY)) < 0.5;
+      const sx = alongX ? zSign.width / 2 : 0.09;
+      const sz = alongX ? 0.09 : zSign.width / 2;
+      obstacles.push({
+        label: `zone-sign:${zSign.id}`,
+        min: { x: zSign.position.x - sx, y: zSign.position.y - zSign.height / 2, z: zSign.position.z - sz },
+        max: { x: zSign.position.x + sx, y: zSign.position.y + zSign.height / 2, z: zSign.position.z + sz }
+      });
+    }
+
+    const stationBoxes = placements.map((spec) => ({ id: spec.id, box: toWorldBox(spec), spec }));
+    for (const { id, box } of stationBoxes) {
+      expect(box.min.y, `${id} above baseboard`).toBeGreaterThan(WALL_TRIM_SPECS.baseboardHeightEW);
+      expect(box.max.y, `${id} below pipes`).toBeLessThan(WALL_PIPE_SPECS.mainPipeBottomY);
+      for (const obs of obstacles) {
+        expect(overlaps3D(box, obs), `${id} clears ${obs.label}`).toBe(false);
+      }
+    }
+    for (let i = 0; i < stationBoxes.length; i += 1) {
+      for (let j = i + 1; j < stationBoxes.length; j += 1) {
+        expect(
+          overlaps3D(stationBoxes[i]!.box, stationBoxes[j]!.box),
+          `${stationBoxes[i]!.id} vs ${stationBoxes[j]!.id}`
+        ).toBe(false);
+      }
+    }
+
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      wallValveStationGeometry: THREE.BufferGeometry | null;
+      wallValveStationMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([]);
+    expect(internal.wallValveStationMeshes).toHaveLength(0);
+
+    renderer.setLabWorld(worldMeshes);
+    expect(internal.wallValveStationMeshes).toHaveLength(12);
+    for (const mesh of internal.wallValveStationMeshes) {
+      expect(mesh.castShadow).toBe(false);
+      expect(mesh.receiveShadow).toBe(true);
+      expect(mesh.scale.x).toBeCloseTo(w, 5);
+      expect(mesh.scale.y).toBeCloseTo(h, 5);
+      expect(mesh.scale.z).toBeCloseTo(d, 5);
+      expect(mesh.position.z).toBeCloseTo(d / 2, 5);
+    }
+    const firstSharedGeom = internal.wallValveStationMeshes[0]!.geometry;
+    const firstSharedMat = internal.wallValveStationMeshes[0]!.material;
+    const geomDispose = vi.spyOn(firstSharedGeom, 'dispose');
+    const matDispose = vi.spyOn(firstSharedMat, 'dispose');
+
+    // Rebuild reuses shared fallback geometry & material without disposing them mid-session.
+    renderer.setLabWorld(worldMeshes);
+    expect(internal.wallValveStationMeshes).toHaveLength(12);
+    expect(geomDispose).toHaveBeenCalledTimes(0);
+    expect(matDispose).toHaveBeenCalledTimes(0);
+
+    const glbGeom = new THREE.BoxGeometry(1, 1, 1);
+    const glbDispose = vi.spyOn(glbGeom, 'dispose');
+    loadNormalizedPropGeometryMock.mockResolvedValueOnce(glbGeom);
+    const loaded = await renderer.upgradePropModels({ wallValveStation: '/wall_valve_station.glb' });
+    expect(loaded).toBe(1);
+    expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/wall_valve_station.glb', { unitFit: true });
+    expect(internal.wallValveStationGeometry).toBe(glbGeom);
+    for (const mesh of internal.wallValveStationMeshes) {
+      expect(mesh.geometry).toBe(glbGeom);
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    expect(internal.wallValveStationGeometry).toBeNull();
+    expect(internal.wallValveStationMeshes).toEqual([]);
     expect(geomDispose).toHaveBeenCalledTimes(1);
     expect(matDispose).toHaveBeenCalledTimes(1);
     expect(glbDispose).toHaveBeenCalledTimes(1);
