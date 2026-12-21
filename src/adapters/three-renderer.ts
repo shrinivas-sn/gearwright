@@ -107,6 +107,11 @@ export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
 /** Directional key light offset from the shadow bounds center. */
 export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
 
+export interface PracticalLightMount {
+  readonly anchor: { readonly x: number; readonly z: number };
+  readonly armY: number;
+}
+
 export interface PracticalLightSpec {
   readonly id: string;
   readonly color: number;
@@ -114,12 +119,14 @@ export interface PracticalLightSpec {
   readonly distance: number;
   readonly decay: number;
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly mount: PracticalLightMount;
 }
 
 /**
  * Four non-shadow-casting physical practical accent lights giving each wing a distinct
  * warm/cool lighting read while keeping total active lights at 6 (<= 6 MVP budget,
- * <= 8 ceiling in `DEFAULT_PERF_BUDGET`; 1 shadow caster).
+ * <= 8 ceiling in `DEFAULT_PERF_BUDGET`; 1 shadow caster). Each declares a wall or
+ * column `mount` anchor so its pendant fixture connects physically to real architecture.
  */
 export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
   {
@@ -128,7 +135,8 @@ export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
     intensity: 22,
     distance: 20,
     decay: 2,
-    position: { x: 0, y: 2.8, z: 12.6 }
+    position: { x: 0, y: 2.8, z: 12.6 },
+    mount: { anchor: { x: 0, z: 15.0 }, armY: 3.34 }
   },
   {
     id: 'branch-a-gallery',
@@ -136,7 +144,8 @@ export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
     intensity: 24,
     distance: 22,
     decay: 2,
-    position: { x: 0, y: 3.3, z: -13.5 }
+    position: { x: 0, y: 3.3, z: -13.5 },
+    mount: { anchor: { x: 0, z: -20.0 }, armY: 3.84 }
   },
   {
     id: 'branch-b-thermal',
@@ -144,7 +153,8 @@ export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
     intensity: 22,
     distance: 18,
     decay: 2,
-    position: { x: 0, y: 3.3, z: 27.5 }
+    position: { x: 0, y: 3.3, z: 27.5 },
+    mount: { anchor: { x: 0, z: 33.0 }, armY: 3.84 }
   },
   {
     id: 'branch-c-crucible',
@@ -152,7 +162,8 @@ export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
     intensity: 26,
     distance: 20,
     decay: 2,
-    position: { x: 16, y: 3.3, z: 28.0 }
+    position: { x: 16, y: 3.3, z: 28.0 },
+    mount: { anchor: { x: 16, z: 33.0 }, armY: 3.84 }
   }
 ];
 
@@ -940,7 +951,7 @@ export class ThreeRenderer implements RenderPort {
         for (const geometry of geometries) {
           this.worldDisposables.push(geometry);
           const mesh = new THREE.Mesh(geometry, material);
-          mesh.castShadow = true;
+          mesh.castShadow = surface !== 'floor';
           mesh.receiveShadow = true;
           this.labGroup.add(mesh);
         }
@@ -949,7 +960,7 @@ export class ThreeRenderer implements RenderPort {
       if (geometries.length > 1) for (const geometry of geometries) geometry.dispose();
       this.worldDisposables.push(merged);
       const mesh = new THREE.Mesh(merged, material);
-      mesh.castShadow = true;
+      mesh.castShadow = surface !== 'floor';
       mesh.receiveShadow = true;
       this.labGroup.add(mesh);
     }
@@ -2098,13 +2109,25 @@ export class ThreeRenderer implements RenderPort {
       metalness: 0.62
     });
     const bulbGeom = new THREE.SphereGeometry(0.095, 12, 10);
-    this.disposables.push(fallbackGeom, housingMat, bulbGeom);
+    const riserGeom = new THREE.CylinderGeometry(0.022, 0.022, 1, 10);
+    const elbowGeom = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    const armGeom = new THREE.CylinderGeometry(0.028, 0.028, 1, 10);
+    const flangeGeom = new THREE.BoxGeometry(0.24, 0.24, 0.04);
+    this.disposables.push(fallbackGeom, housingMat, bulbGeom, riserGeom, elbowGeom, armGeom, flangeGeom);
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const fwd = new THREE.Vector3(0, 0, 1);
+    const dir = new THREE.Vector3();
+    const negDir = new THREE.Vector3();
+    const flangeThickness = 0.04;
+    const lampHeight = 0.42;
 
     const geom = this.pendantLampGeometry ?? fallbackGeom;
     for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      const housingY = spec.position.y + 0.02;
       const housing = new THREE.Mesh(geom, housingMat);
       housing.name = `${spec.id}-lamp`;
-      housing.position.set(spec.position.x, spec.position.y + 0.02, spec.position.z);
+      housing.position.set(spec.position.x, housingY, spec.position.z);
       housing.castShadow = false;
       housing.receiveShadow = false;
       scene.add(housing);
@@ -2124,6 +2147,60 @@ export class ThreeRenderer implements RenderPort {
       bulb.castShadow = false;
       bulb.receiveShadow = false;
       scene.add(bulb);
+
+      const { anchor, armY } = spec.mount;
+      const canopyTopY = housingY + lampHeight;
+      const dropLen = Math.max(0.01, armY - canopyTopY);
+      const riser = new THREE.Mesh(riserGeom, housingMat);
+      riser.name = `${spec.id}-riser`;
+      riser.position.set(spec.position.x, canopyTopY + dropLen / 2, spec.position.z);
+      riser.scale.set(1, dropLen, 1);
+      riser.castShadow = false;
+      riser.receiveShadow = false;
+      scene.add(riser);
+
+      const elbow = new THREE.Mesh(elbowGeom, housingMat);
+      elbow.name = `${spec.id}-elbow`;
+      elbow.position.set(spec.position.x, armY, spec.position.z);
+      elbow.castShadow = false;
+      elbow.receiveShadow = false;
+      scene.add(elbow);
+
+      const dx = anchor.x - spec.position.x;
+      const dz = anchor.z - spec.position.z;
+      const armLen = Math.hypot(dx, dz);
+      if (armLen > 0.04) {
+        const ux = dx / armLen;
+        const uz = dz / armLen;
+        dir.set(ux, 0, uz);
+        negDir.set(-ux, 0, -uz);
+
+        const tubeLen = Math.max(0.01, armLen - flangeThickness);
+        const arm = new THREE.Mesh(armGeom, housingMat);
+        arm.name = `${spec.id}-arm`;
+        arm.position.set(
+          spec.position.x + ux * (tubeLen / 2),
+          armY,
+          spec.position.z + uz * (tubeLen / 2)
+        );
+        arm.scale.set(1, tubeLen, 1);
+        arm.quaternion.setFromUnitVectors(up, dir);
+        arm.castShadow = false;
+        arm.receiveShadow = false;
+        scene.add(arm);
+
+        const flange = new THREE.Mesh(flangeGeom, housingMat);
+        flange.name = `${spec.id}-flange`;
+        flange.position.set(
+          anchor.x - ux * (flangeThickness / 2),
+          armY,
+          anchor.z - uz * (flangeThickness / 2)
+        );
+        flange.quaternion.setFromUnitVectors(fwd, negDir);
+        flange.castShadow = false;
+        flange.receiveShadow = false;
+        scene.add(flange);
+      }
     }
   }
 

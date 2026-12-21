@@ -3578,4 +3578,130 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(lampDisposeSpy).toHaveBeenCalledTimes(1);
     for (const spy of bulbDisposes) expect(spy).toHaveBeenCalledTimes(1);
   });
+
+  it('anchors every practical lamp fixture to a real wall or column with conduit arm, riser, elbow, and flange', () => {
+    const allColliders = [
+      ...GAME_ROOM.colliders,
+      ...hubColliders(() => 'Locked'),
+      ...BRANCH_A_WORLD.colliders,
+      ...BRANCH_B_WORLD.colliders,
+      ...BRANCH_C_WORLD.colliders
+    ];
+
+    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      const { anchor, armY } = spec.mount;
+      expect(Number.isFinite(anchor.x) && Number.isFinite(anchor.z) && Number.isFinite(armY)).toBe(true);
+      const canopyTopY = spec.position.y + 0.02 + 0.42;
+      expect(armY).toBeGreaterThan(canopyTopY + 0.02);
+      expect(armY + 0.12).toBeLessThanOrEqual(4.0 + 1e-6);
+      if (spec.id === 'hub-regulator-forge') {
+        // Regulator clue plate spans y = 2.0..2.55 on the front face of the column.
+        expect(armY - 0.12).toBeGreaterThan(2.55);
+      }
+
+      const armLen = Math.hypot(anchor.x - spec.position.x, anchor.z - spec.position.z);
+      expect(armLen).toBeGreaterThan(0.2);
+
+      // Anchor must lie flush on a vertical face of a real static collider containing armY.
+      const eps = 1e-4;
+      const touchesFace = allColliders.some((c) => {
+        const yInside = armY >= c.min.y - eps && armY <= c.max.y + eps;
+        const onZFace =
+          yInside &&
+          anchor.x >= c.min.x - eps &&
+          anchor.x <= c.max.x + eps &&
+          (Math.abs(anchor.z - c.min.z) <= eps || Math.abs(anchor.z - c.max.z) <= eps);
+        const onXFace =
+          yInside &&
+          anchor.z >= c.min.z - eps &&
+          anchor.z <= c.max.z + eps &&
+          (Math.abs(anchor.x - c.min.x) <= eps || Math.abs(anchor.x - c.max.x) <= eps);
+        return onZFace || onXFace;
+      });
+      expect(touchesFace, `${spec.id} mount anchor (${anchor.x}, ${armY}, ${anchor.z}) must touch a collider face`).toBe(true);
+
+      // No interior sample along the conduit arm may pierce a static collider.
+      for (let i = 1; i < 20; i += 1) {
+        const t = i / 20;
+        const sx = spec.position.x + (anchor.x - spec.position.x) * t;
+        const sz = spec.position.z + (anchor.z - spec.position.z) * t;
+        const hit = allColliders.some(
+          (c) => sx > c.min.x + eps && sx < c.max.x - eps && armY > c.min.y + eps && armY < c.max.y - eps && sz > c.min.z + eps && sz < c.max.z - eps
+        );
+        expect(hit, `${spec.id} conduit arm clipped a collider at t=${t}`).toBe(false);
+      }
+    }
+
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      mountPracticalLampFixtures: () => void;
+    };
+    const scene = new THREE.Scene();
+    internal.scene = scene;
+
+    internal.mountPracticalLampFixtures();
+    const byName = new Map<string, THREE.Mesh>();
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name) byName.set(obj.name, obj);
+    });
+
+    const disposalSpies: ReturnType<typeof vi.spyOn>[] = [];
+    const seenGeoms = new Set<THREE.BufferGeometry>();
+    const seenMats = new Set<THREE.Material>();
+
+    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
+      const { mount } = spec;
+      for (const suffix of ['riser', 'elbow', 'arm', 'flange'] as const) {
+        const part = byName.get(`${spec.id}-${suffix}`);
+        expect(part, `missing ${spec.id}-${suffix}`).toBeDefined();
+        expect(part!.castShadow).toBe(false);
+        expect(part!.receiveShadow).toBe(false);
+        if (!seenGeoms.has(part!.geometry)) {
+          seenGeoms.add(part!.geometry);
+          disposalSpies.push(vi.spyOn(part!.geometry, 'dispose'));
+        }
+        const mat = part!.material as THREE.Material;
+        if (!seenMats.has(mat)) {
+          seenMats.add(mat);
+          disposalSpies.push(vi.spyOn(mat, 'dispose'));
+        }
+      }
+      const arm = byName.get(`${spec.id}-arm`)!;
+      expect(arm.position.y).toBeCloseTo(mount.armY, 4);
+      const flange = byName.get(`${spec.id}-flange`)!;
+      expect(flange.position.y).toBeCloseTo(mount.armY, 4);
+    }
+
+    renderer.dispose();
+    renderer.dispose();
+    for (const spy of disposalSpies) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables shadow casting on floor slabs while keeping walls and lintels shadow-casting in setLabWorld()', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setLabWorld([
+      // Floor slab (min.y = -1, max.y = 0)
+      { kind: 'box', min: { x: -20, y: -1, z: -20 }, max: { x: 20, y: 0, z: 20 }, color: 0x3a3f45 },
+      // Wall (min.y = 0, max.y = 4)
+      { kind: 'box', min: { x: -21, y: 0, z: -21 }, max: { x: 21, y: 4, z: -20 }, color: 0x2a2e33 }
+    ]);
+
+    const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
+    expect(meshes).toHaveLength(2);
+    const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
+    const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
+    expect(floor.castShadow).toBe(false);
+    expect(floor.receiveShadow).toBe(true);
+    expect(wall.castShadow).toBe(true);
+    expect(wall.receiveShadow).toBe(true);
+
+    renderer.dispose();
+  });
 });
