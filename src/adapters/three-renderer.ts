@@ -2463,6 +2463,7 @@ export class ThreeRenderer implements RenderPort {
   private readonly scannerRouteMaterial: THREE.LineBasicMaterial;
   private readonly pulseMesh: THREE.Mesh<THREE.IcosahedronGeometry, THREE.MeshBasicMaterial>;
   private readonly pulseMaterial: THREE.MeshBasicMaterial;
+  private reduceMotion = false;
   /**
    * Weapons pass: the drawn weapon (one merged mesh), a fixed tracer segment buffer (one
    * `LineSegments`, drawn as far as its draw range reaches), one muzzle flash, and the impact
@@ -3353,10 +3354,14 @@ export class ThreeRenderer implements RenderPort {
     }
   }
 
+  setReduceMotion(enabled: boolean): void {
+    this.reduceMotion = enabled;
+  }
+
   setSnapMarkers(states: ReadonlyArray<SnapMarkerState>): void {
     if (!this.scene) return;
     const seen = new Set<string>();
-    const pulse = 1 + 0.05 * Math.sin(performance.now() * 0.008);
+    const pulse = this.reduceMotion ? 1 : 1 + 0.05 * Math.sin(performance.now() * 0.008);
     for (const state of states) {
       if (!isFinitePoint(state.center) || !isFinitePoint(state.halfExtents)) continue;
       seen.add(state.socketId);

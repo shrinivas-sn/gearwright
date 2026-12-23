@@ -411,6 +411,9 @@ export interface RenderPort {
   /** Draw animated power-flow beads along live machine lines. Optional. */
   setPowerFlow?(segments: ReadonlyArray<PowerSegmentState>): void;
 
+  /** Stop decorative motion (such as socket pulses) when reduced motion is enabled. Optional. */
+  setReduceMotion?(enabled: boolean): void;
+
   stats(): RenderStats;
 
   dispose(): void;

@@ -550,4 +550,17 @@ describe('CameraRig — non-finite input hardening', () => {
     expect(Number.isFinite(previewed.eye.y)).toBe(true);
     expect(Number.isFinite(previewed.eye.z)).toBe(true);
   });
+
+  it('setFov overrides the base field of view and scales cleanly with ADS', () => {
+    const rig = new CameraRig(new FakePhysics());
+    rig.setFov(75);
+    expect(rig.currentFov()).toBeCloseTo(75, 5);
+    step(rig, { ads: { blend: 1, fovScale: 0.8 } });
+    expect(rig.currentFov()).toBeCloseTo(60, 5);
+    rig.setFov(120);
+    step(rig, { ads: { blend: 0, fovScale: 1 } });
+    expect(rig.currentFov()).toBeCloseTo(90, 5);
+    rig.setFov(20);
+    expect(rig.currentFov()).toBeCloseTo(50, 5);
+  });
 });

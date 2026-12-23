@@ -27,36 +27,81 @@ describe('settings-store', () => {
   it('loads valid settings, clamps numeric bounds, and falls back on non-finite/wrong types', () => {
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 1.75, invertY: true, volume: 0.35 })
+      JSON.stringify({ sensitivity: 1.75, invertY: true, volume: 0.35, fov: 75, reduceMotion: true, uiScale: 1.5, effectsVolume: 0.6, ambienceVolume: 0.4 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 1.75, invertY: true, volume: 0.35, tutorialDone: false });
+    expect(loadSettings()).toEqual({
+      sensitivity: 1.75,
+      invertY: true,
+      volume: 0.35,
+      tutorialDone: false,
+      fov: 75,
+      reduceMotion: true,
+      uiScale: 1.5,
+      effectsVolume: 0.6,
+      ambienceVolume: 0.4
+    });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 99, invertY: 'yes', volume: -2 })
+      JSON.stringify({ sensitivity: 99, invertY: 'yes', volume: -2, fov: 120, reduceMotion: 'yes', uiScale: 1.7, effectsVolume: -1, ambienceVolume: 2 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 3, invertY: false, volume: 0, tutorialDone: false });
+    expect(loadSettings()).toEqual({
+      sensitivity: 3,
+      invertY: false,
+      volume: 0,
+      tutorialDone: false,
+      fov: 90,
+      reduceMotion: false,
+      uiScale: 1,
+      effectsVolume: 0,
+      ambienceVolume: 1
+    });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 0.01, invertY: false, volume: 5 })
+      JSON.stringify({ sensitivity: 0.01, invertY: false, volume: 5, fov: 20 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 0.25, invertY: false, volume: 1, tutorialDone: false });
+    expect(loadSettings()).toEqual({
+      sensitivity: 0.25,
+      invertY: false,
+      volume: 1,
+      tutorialDone: false,
+      fov: 50,
+      reduceMotion: false,
+      uiScale: 1,
+      effectsVolume: 1,
+      ambienceVolume: 1
+    });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 'fast', invertY: 1, volume: null })
+      JSON.stringify({ sensitivity: 'fast', invertY: 1, volume: null, fov: 'wide', uiScale: 'big', effectsVolume: null, ambienceVolume: 'loud' })
     );
     expect(loadSettings()).toEqual({
       sensitivity: DEFAULT_SETTINGS.sensitivity,
       invertY: false,
       volume: DEFAULT_SETTINGS.volume,
-      tutorialDone: false
+      tutorialDone: false,
+      fov: DEFAULT_SETTINGS.fov,
+      reduceMotion: false,
+      uiScale: DEFAULT_SETTINGS.uiScale,
+      effectsVolume: DEFAULT_SETTINGS.effectsVolume,
+      ambienceVolume: DEFAULT_SETTINGS.ambienceVolume
     });
   });
 
   it('persists settings via saveSettings and ignores storage errors gracefully', () => {
-    const custom = { sensitivity: 2.25, invertY: true, volume: 0.5, tutorialDone: true };
+    const custom = {
+      sensitivity: 2.25,
+      invertY: true,
+      volume: 0.5,
+      tutorialDone: true,
+      fov: 80,
+      reduceMotion: true,
+      uiScale: 2 as const,
+      effectsVolume: 0.7,
+      ambienceVolume: 0.3
+    };
     saveSettings(custom);
     expect(loadSettings()).toEqual(custom);
 

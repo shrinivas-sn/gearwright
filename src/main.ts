@@ -77,7 +77,7 @@ import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
-import { loadSettings, saveSettings } from './adapters/settings-store.ts';
+import { defaultReduceMotion, defaultUiScale, hasStoredSettings, loadSettings, saveSettings } from './adapters/settings-store.ts';
 import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
 import { UpgradeSystem } from './game-state/upgrade-system.ts';
@@ -1296,11 +1296,22 @@ function boot(): void {
     console.warn('[audio] unavailable in this browser — running silent (EC-BRN-08)');
   }
 
-  // PLAN T6.4: settings persisted in localStorage, applied to input and audio
+  // PLAN T6.4: settings persisted in localStorage, applied to input, camera, audio and CSS
   let settings = loadSettings();
+  if (!hasStoredSettings()) {
+    settings = { ...settings, reduceMotion: defaultReduceMotion(), uiScale: defaultUiScale() };
+  }
+  let worldReduceMotionSink: ((enabled: boolean) => void) | null = null;
   const applySettings = (): void => {
     input.setLookScale(settings.sensitivity, settings.invertY);
     audio.setBusVolume('master', settings.volume);
+    audio.setBusVolume('sfx', settings.effectsVolume);
+    audio.setBusVolume('ui', settings.effectsVolume);
+    audio.setBusVolume('ambience', settings.ambienceVolume);
+    camera.setFov(settings.fov);
+    worldReduceMotionSink?.(settings.reduceMotion);
+    renderPort.setReduceMotion?.(settings.reduceMotion);
+    document.documentElement.style.setProperty('--gw-ui-scale', String(settings.uiScale));
   };
   applySettings();
 
@@ -1716,6 +1727,8 @@ function boot(): void {
     // so `UpgradeSystem.valueOf` lifts it before clamping at 1.0 instead of clamping 1.12 -> 1.
     carrySpeedScale: (base) => upgrades.valueOf('carrySpeedScale', base)
   });
+  worldReduceMotionSink = (enabled) => world.setReduceMotion(enabled);
+  world.setReduceMotion(settings.reduceMotion);
 
   /**
    * PLAN T2.2 render interpolation memory (presentation only): the player pose and the

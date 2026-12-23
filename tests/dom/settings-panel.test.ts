@@ -1,17 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildSettingsPanel } from '../../src/presentation/settings-panel.ts';
 
+const BASE = {
+  sensitivity: 1,
+  invertY: false,
+  volume: 0.8,
+  fov: 60,
+  reduceMotion: false,
+  uiScale: 1 as const,
+  effectsVolume: 1,
+  ambienceVolume: 1
+};
+
 describe('buildSettingsPanel — PLAN T6.4', () => {
   it('renders initial values and fires onChange on sensitivity input', () => {
     const onChange = vi.fn();
-    const panel = buildSettingsPanel(
-      document,
-      { sensitivity: 1, invertY: false, volume: 0.8 },
-      onChange
-    );
+    const panel = buildSettingsPanel(document, BASE, onChange);
 
     const inputs = panel.querySelectorAll('input');
-    expect(inputs.length).toBe(3);
+    expect(inputs.length).toBe(7);
 
     const sensInput = inputs[0] as HTMLInputElement;
     expect(sensInput.type).toBe('range');
@@ -22,9 +29,8 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({
-      sensitivity: 1.75,
-      invertY: false,
-      volume: 0.8
+      ...BASE,
+      sensitivity: 1.75
     });
   });
 
@@ -32,7 +38,7 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     const onChange = vi.fn();
     const panel = buildSettingsPanel(
       document,
-      { sensitivity: 1.5, invertY: false, volume: 0.5 },
+      { ...BASE, sensitivity: 1.5, invertY: false, volume: 0.5 },
       onChange
     );
 
@@ -45,6 +51,7 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({
+      ...BASE,
       sensitivity: 1.5,
       invertY: true,
       volume: 0.5
@@ -55,7 +62,7 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     const onChange = vi.fn();
     const panel = buildSettingsPanel(
       document,
-      { sensitivity: 1, invertY: true, volume: 0.8 },
+      { ...BASE, sensitivity: 1, invertY: true, volume: 0.8 },
       onChange
     );
 
@@ -68,17 +75,50 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({
+      ...BASE,
       sensitivity: 1,
       invertY: true,
       volume: 0.2
     });
   });
 
+  it('emits fov, effectsVolume, ambienceVolume, reduceMotion, and uiScale changes', () => {
+    const onChange = vi.fn();
+    const panel = buildSettingsPanel(document, BASE, onChange);
+
+    const inputs = panel.querySelectorAll('input');
+    const fovInput = inputs[3] as HTMLInputElement;
+    const sfxInput = inputs[4] as HTMLInputElement;
+    const ambInput = inputs[5] as HTMLInputElement;
+    const motionInput = inputs[6] as HTMLInputElement;
+    const scaleSelect = panel.querySelector('select') as HTMLSelectElement;
+
+    fovInput.value = '75';
+    fovInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75 });
+
+    sfxInput.value = '0.4';
+    sfxInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75, effectsVolume: 0.4 });
+
+    ambInput.value = '0.3';
+    ambInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75, effectsVolume: 0.4, ambienceVolume: 0.3 });
+
+    motionInput.checked = true;
+    motionInput.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75, effectsVolume: 0.4, ambienceVolume: 0.3, reduceMotion: true });
+
+    scaleSelect.value = '1.5';
+    scaleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75, effectsVolume: 0.4, ambienceVolume: 0.3, reduceMotion: true, uiScale: 1.5 });
+  });
+
   it('sanitises non-finite and out-of-range initial values and clamps/ignores invalid input events', () => {
     const onChange = vi.fn();
     const panel = buildSettingsPanel(
       document,
-      { sensitivity: Number.NaN, invertY: false, volume: 2.5 },
+      { ...BASE, sensitivity: Number.NaN, invertY: false, volume: 2.5 },
       onChange
     );
 
@@ -89,24 +129,23 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     expect(sensInput.value).toBe('1');
     expect(volInput.value).toBe('1');
 
-    // Toggling invertY must emit the sanitised sensitivity/volume rather than NaN or 2.5.
     invertInput.checked = true;
     invertInput.dispatchEvent(new Event('change', { bubbles: true }));
     expect(onChange).toHaveBeenLastCalledWith({
+      ...BASE,
       sensitivity: 1,
       invertY: true,
       volume: 1
     });
 
-    // Blank input string must be ignored instead of coercing to 0.
     Object.defineProperty(sensInput, 'value', { configurable: true, value: '' });
     sensInput.dispatchEvent(new Event('input', { bubbles: true }));
     expect(onChange).toHaveBeenCalledTimes(1);
 
-    // Out-of-range values must be clamped to each control's declared bounds.
     Object.defineProperty(sensInput, 'value', { configurable: true, value: '99' });
     sensInput.dispatchEvent(new Event('input', { bubbles: true }));
     expect(onChange).toHaveBeenLastCalledWith({
+      ...BASE,
       sensitivity: 3,
       invertY: true,
       volume: 1
@@ -115,6 +154,7 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     Object.defineProperty(volInput, 'value', { configurable: true, value: '-0.5' });
     volInput.dispatchEvent(new Event('input', { bubbles: true }));
     expect(onChange).toHaveBeenLastCalledWith({
+      ...BASE,
       sensitivity: 3,
       invertY: true,
       volume: 0

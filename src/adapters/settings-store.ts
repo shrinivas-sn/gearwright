@@ -2,18 +2,66 @@
  * L4 — player settings persisted in localStorage (PLAN T6.4), separate from save slots.
  */
 
+export type UiScaleOption = 1 | 1.25 | 1.5 | 2;
+
+export const UI_SCALE_OPTIONS: ReadonlyArray<UiScaleOption> = [1, 1.25, 1.5, 2];
+
 export interface PlayerSettings {
   readonly sensitivity: number;
   readonly invertY: boolean;
   readonly volume: number;
   readonly tutorialDone: boolean;
+  readonly fov: number;
+  readonly reduceMotion: boolean;
+  readonly uiScale: UiScaleOption;
+  readonly effectsVolume: number;
+  readonly ambienceVolume: number;
 }
 
-export const DEFAULT_SETTINGS: PlayerSettings = { sensitivity: 1, invertY: false, volume: 0.8, tutorialDone: false };
+export const DEFAULT_SETTINGS: PlayerSettings = {
+  sensitivity: 1,
+  invertY: false,
+  volume: 0.8,
+  tutorialDone: false,
+  fov: 60,
+  reduceMotion: false,
+  uiScale: 1,
+  effectsVolume: 1,
+  ambienceVolume: 1
+};
+
 const KEY = 'gearwright:settings';
+
+export function hasStoredSettings(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(KEY) != null;
+  } catch {
+    return false;
+  }
+}
+
+export function defaultReduceMotion(): boolean {
+  try {
+    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  } catch {
+    return false;
+  }
+}
+
+export function defaultUiScale(): UiScaleOption {
+  try {
+    return typeof globalThis.innerHeight === 'number' && globalThis.innerHeight >= 1000 ? 1.25 : 1;
+  } catch {
+    return 1;
+  }
+}
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
+}
+
+function parseUiScale(value: unknown, fallback: UiScaleOption): UiScaleOption {
+  return value === 1 || value === 1.25 || value === 1.5 || value === 2 ? value : fallback;
 }
 
 export function loadSettings(): PlayerSettings {
@@ -29,7 +77,12 @@ export function loadSettings(): PlayerSettings {
       sensitivity: clampNumber(record.sensitivity, 0.25, 3, DEFAULT_SETTINGS.sensitivity),
       invertY: record.invertY === true,
       volume: clampNumber(record.volume, 0, 1, DEFAULT_SETTINGS.volume),
-      tutorialDone: record.tutorialDone === true
+      tutorialDone: record.tutorialDone === true,
+      fov: clampNumber(record.fov, 50, 90, DEFAULT_SETTINGS.fov),
+      reduceMotion: record.reduceMotion === true,
+      uiScale: parseUiScale(record.uiScale, DEFAULT_SETTINGS.uiScale),
+      effectsVolume: clampNumber(record.effectsVolume, 0, 1, DEFAULT_SETTINGS.effectsVolume),
+      ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume)
     };
   } catch {
     return DEFAULT_SETTINGS;

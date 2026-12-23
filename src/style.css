@@ -52,7 +52,7 @@ body {
 
 #debug-root {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.45;
 }
 
@@ -60,7 +60,7 @@ body {
   position: fixed;
   inset: auto 0 22px 0;
   text-align: center;
-  font-size: 13px;
+  font-size: 14px;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
   pointer-events: none;
@@ -105,7 +105,7 @@ body {
 .gw-hud {
   position: absolute;
   inset: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
   color: var(--gw-interactive);
   pointer-events: none;
@@ -114,6 +114,7 @@ body {
 .gw-hud-surface {
   position: absolute;
   padding: 6px 10px;
+  zoom: var(--gw-ui-scale, 1);
   /* 0.86, not the previous 0.72: over bright geometry (the lab step #8b939c, a teal
      carryable, a green feedback pulse) the lighter panel left muted/invalid/unpowered
      below the WCAG AA floor at their 10–12px sizes. Audited by
@@ -125,7 +126,7 @@ body {
 
 .gw-hud-key {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 11px;
+  font-size: 14px;
   padding: 0 4px;
   border: 1px solid var(--gw-muted);
   border-radius: 3px;
@@ -190,14 +191,14 @@ body {
 }
 
 .gw-hud-focus-verb {
-  font-size: 11px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--gw-muted);
 }
 
 .gw-hud-focus-validity {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -248,7 +249,7 @@ body {
 }
 
 .gw-hud-objective-state {
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
@@ -261,7 +262,7 @@ body {
   margin-top: 3px;
   padding-left: 6px;
   border-left: 2px solid var(--gw-hazardous);
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-hazardous);
 }
 
@@ -270,7 +271,7 @@ body {
    renderer ("— over ceiling") as well as the hazard colour, so it never rides on colour. */
 .gw-hud-objective-meter {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   color: var(--gw-muted);
@@ -285,7 +286,7 @@ body {
 
 .gw-hud-log-heading {
   display: block;
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
@@ -314,7 +315,7 @@ body {
 
 .gw-hud-log-text {
   display: block;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -343,7 +344,7 @@ body {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .gw-hud-socket--none {
@@ -377,7 +378,7 @@ body {
 .gw-hud-bindings {
   display: inline-flex;
   gap: 10px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -415,7 +416,7 @@ body {
 
 .gw-hud-weapon-class {
   justify-self: end;
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
@@ -432,14 +433,14 @@ body {
 .gw-hud-weapon-mode {
   justify-self: end;
   align-self: end;
-  font-size: 11px;
+  font-size: 14px;
   color: var(--gw-muted);
   white-space: nowrap;
 }
 
 .gw-hud-weapon-state {
   grid-column: 1 / -1;
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--gw-muted);
@@ -471,7 +472,7 @@ body {
   padding: 1px 5px;
   border: 1px solid var(--gw-concrete);
   border-radius: 3px;
-  font-size: 10px;
+  font-size: 14px;
   line-height: 1.5;
   color: var(--gw-muted);
   white-space: nowrap;
@@ -518,7 +519,7 @@ body {
 .gw-hud-resources-label {
   display: block;
   margin-top: 6px;
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
@@ -532,7 +533,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 /* --- hint + scanner affordances (§33.1 row 5, §29) ----------------------- */
@@ -549,7 +550,7 @@ body {
 }
 
 .gw-hud-hint-level {
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--gw-muted);
@@ -563,7 +564,7 @@ body {
   align-items: center;
   gap: 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   padding: 4px 10px;
   color: var(--gw-interactive);
   background: rgb(42 46 51 / 92%);
@@ -585,7 +586,7 @@ body {
 
 .gw-hud-hint-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-interactive);
 }
 
@@ -612,7 +613,7 @@ body {
 .gw-hud-scanner-text {
   margin: 0;
   max-width: min(38ch, 30vw);
-  font-size: 12px;
+  font-size: 14px;
   text-align: right;
   color: var(--gw-unpowered);
 }
@@ -624,6 +625,7 @@ body {
   right: 16px;
   top: 170px;
   width: min(36ch, 30vw);
+  zoom: var(--gw-ui-scale, 1);
 }
 
 .gw-onboarding {
@@ -660,7 +662,7 @@ body {
   border: 1px solid var(--gw-concrete);
   border-left-width: 3px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .gw-hud-toast-icon {
@@ -668,7 +670,7 @@ body {
 }
 
 .gw-hud-toast-kind {
-  font-size: 10px;
+  font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 0.1em;
 }
@@ -707,7 +709,7 @@ body {
   background: rgb(12 14 16 / 86%);
   border: 1px solid var(--gw-concrete);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-complete);
 }
 
@@ -727,7 +729,7 @@ body {
   background: rgb(12 14 16 / 86%);
   border: 1px solid var(--gw-concrete);
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--gw-interactive);
 }
 
@@ -781,8 +783,9 @@ body {
 .gw-pause-panel {
   min-width: 280px;
   max-width: min(460px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
+  max-height: calc(100vh / var(--gw-ui-scale, 1) - 40px);
+  overflow: auto;
+  zoom: var(--gw-ui-scale, 1);
   padding: 20px 24px;
   background: rgb(12 14 16 / 86%);
   border: 1px solid var(--gw-concrete);
@@ -800,7 +803,7 @@ body {
 
 .gw-pause-detail {
   margin: 0 0 16px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -822,7 +825,7 @@ body {
 
 .gw-pause-keys {
   margin: 12px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -841,7 +844,7 @@ body {
   margin-top: 12px;
   display: grid;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .gw-settings-row {
@@ -854,7 +857,7 @@ body {
 .gw-controls {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .gw-controls td {
@@ -887,8 +890,9 @@ body {
 .gw-title-panel {
   min-width: 280px;
   max-width: min(520px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
+  max-height: calc(100vh / var(--gw-ui-scale, 1) - 40px);
+  overflow: auto;
+  zoom: var(--gw-ui-scale, 1);
   padding: 20px 24px;
   background: rgb(12 14 16 / 86%);
   border: 1px solid var(--gw-concrete);
@@ -996,7 +1000,7 @@ body {
 
 .gw-ending-credits {
   margin: 0 0 18px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
 }
 
@@ -1052,7 +1056,7 @@ body {
 .gw-rig-preview-panel {
   padding: 8px 10px 10px;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gw-muted);
   background: rgb(12 14 16 / 88%);
 }

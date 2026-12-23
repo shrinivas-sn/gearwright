@@ -179,11 +179,13 @@ export class CameraRig {
   /** Weapons pass: 0…1 ADS blend and the lens multiplier it applies at full aim. */
   private adsBlend = 0;
   private adsFovScale = 1;
+  private baseFov: number;
   private initialised = false;
 
   constructor(physics: PhysicsPort, tuning: Partial<CameraTuning> = {}) {
     this.physics = physics;
     this.tuning = { ...DEFAULT_CAMERA_TUNING, ...tuning };
+    this.baseFov = this.tuning.fov;
     this.distance = this.tuning.distance;
     this.armLength = this.tuning.distance;
     this.eye = vec3();
@@ -261,8 +263,13 @@ export class CameraRig {
    * `previewPose()` and by the renderer, so the drawn frame and the simulation cannot
    * disagree about how far in the player is aimed.
    */
+  setFov(degrees: number): void {
+    if (!Number.isFinite(degrees)) return;
+    this.baseFov = clamp(degrees, 50, 90);
+  }
+
   currentFov(): number {
-    return this.tuning.fov * (1 + (this.adsFovScale - 1) * this.adsBlend);
+    return this.baseFov * (1 + (this.adsFovScale - 1) * this.adsBlend);
   }
 
   /**

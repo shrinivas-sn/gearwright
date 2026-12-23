@@ -1,12 +1,19 @@
 /**
- * L4 — presentation settings panel (PLAN T6.4).
+ * L4 — presentation settings panel (PLAN T6.4, extended for 1.0.0 accessibility).
  * Pure presentation; structural typing to avoid adapter dependency.
  */
+
+export type SettingsUiScale = 1 | 1.25 | 1.5 | 2;
 
 export interface SettingsViewData {
   readonly sensitivity: number;
   readonly invertY: boolean;
   readonly volume: number;
+  readonly fov: number;
+  readonly reduceMotion: boolean;
+  readonly uiScale: SettingsUiScale;
+  readonly effectsVolume: number;
+  readonly ambienceVolume: number;
 }
 
 const SENSITIVITY_MIN = 0.25;
@@ -15,6 +22,10 @@ const DEFAULT_SENSITIVITY = 1;
 const VOLUME_MIN = 0;
 const VOLUME_MAX = 1;
 const DEFAULT_VOLUME = 0.8;
+const FOV_MIN = 50;
+const FOV_MAX = 90;
+const DEFAULT_FOV = 60;
+const SCALE_OPTIONS: ReadonlyArray<SettingsUiScale> = [1, 1.25, 1.5, 2];
 
 function clampRange(value: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
@@ -26,6 +37,55 @@ function parseRangeInput(raw: string, min: number, max: number): number | null {
   return Number.isFinite(parsed) ? Math.min(Math.max(parsed, min), max) : null;
 }
 
+function parseUiScale(value: unknown): SettingsUiScale {
+  return value === 1 || value === 1.25 || value === 1.5 || value === 2 ? value : 1;
+}
+
+function makeRangeRow(
+  doc: Document,
+  label: string,
+  min: number,
+  max: number,
+  step: string,
+  value: number,
+  onInput: (val: number) => void
+): HTMLLabelElement {
+  const row = doc.createElement('label');
+  row.className = 'gw-settings-row';
+  const span = doc.createElement('span');
+  span.textContent = label;
+  const input = doc.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = step;
+  input.value = String(value);
+  input.addEventListener('input', () => {
+    const val = parseRangeInput(input.value, min, max);
+    if (val !== null) onInput(val);
+  });
+  row.append(span, input);
+  return row;
+}
+
+function makeCheckboxRow(
+  doc: Document,
+  label: string,
+  checked: boolean,
+  onChange: (val: boolean) => void
+): HTMLLabelElement {
+  const row = doc.createElement('label');
+  row.className = 'gw-settings-row';
+  const span = doc.createElement('span');
+  span.textContent = label;
+  const input = doc.createElement('input');
+  input.type = 'checkbox';
+  input.checked = checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  row.append(span, input);
+  return row;
+}
+
 export function buildSettingsPanel(
   doc: Document,
   initial: SettingsViewData,
@@ -34,74 +94,87 @@ export function buildSettingsPanel(
   const panel = doc.createElement('div');
   panel.className = 'gw-settings';
 
-  const current = {
+  const current: {
+    sensitivity: number;
+    invertY: boolean;
+    volume: number;
+    fov: number;
+    reduceMotion: boolean;
+    uiScale: SettingsUiScale;
+    effectsVolume: number;
+    ambienceVolume: number;
+  } = {
     sensitivity: clampRange(initial.sensitivity, SENSITIVITY_MIN, SENSITIVITY_MAX, DEFAULT_SENSITIVITY),
     invertY: initial.invertY === true,
-    volume: clampRange(initial.volume, VOLUME_MIN, VOLUME_MAX, DEFAULT_VOLUME)
+    volume: clampRange(initial.volume, VOLUME_MIN, VOLUME_MAX, DEFAULT_VOLUME),
+    fov: clampRange(initial.fov, FOV_MIN, FOV_MAX, DEFAULT_FOV),
+    reduceMotion: initial.reduceMotion === true,
+    uiScale: parseUiScale(initial.uiScale),
+    effectsVolume: clampRange(initial.effectsVolume, VOLUME_MIN, VOLUME_MAX, 1),
+    ambienceVolume: clampRange(initial.ambienceVolume, VOLUME_MIN, VOLUME_MAX, 1)
   };
 
   const emit = (): void => {
     onChange({
       sensitivity: current.sensitivity,
       invertY: current.invertY,
-      volume: current.volume
+      volume: current.volume,
+      fov: current.fov,
+      reduceMotion: current.reduceMotion,
+      uiScale: current.uiScale,
+      effectsVolume: current.effectsVolume,
+      ambienceVolume: current.ambienceVolume
     });
   };
 
-  // Row 1: Mouse sensitivity
-  const sensRow = doc.createElement('label');
-  sensRow.className = 'gw-settings-row';
-  const sensLabel = doc.createElement('span');
-  sensLabel.textContent = 'Mouse sensitivity';
-  const sensInput = doc.createElement('input');
-  sensInput.type = 'range';
-  sensInput.min = String(SENSITIVITY_MIN);
-  sensInput.max = String(SENSITIVITY_MAX);
-  sensInput.step = '0.05';
-  sensInput.value = String(current.sensitivity);
-  sensInput.addEventListener('input', () => {
-    const val = parseRangeInput(sensInput.value, SENSITIVITY_MIN, SENSITIVITY_MAX);
-    if (val !== null) {
-      current.sensitivity = val;
-      emit();
-    }
-  });
-  sensRow.append(sensLabel, sensInput);
-
-  // Row 2: Invert vertical look
-  const invertRow = doc.createElement('label');
-  invertRow.className = 'gw-settings-row';
-  const invertLabel = doc.createElement('span');
-  invertLabel.textContent = 'Invert vertical look';
-  const invertInput = doc.createElement('input');
-  invertInput.type = 'checkbox';
-  invertInput.checked = current.invertY;
-  invertInput.addEventListener('change', () => {
-    current.invertY = invertInput.checked;
+  const sensRow = makeRangeRow(doc, 'Mouse sensitivity', SENSITIVITY_MIN, SENSITIVITY_MAX, '0.05', current.sensitivity, (v) => {
+    current.sensitivity = v;
     emit();
   });
-  invertRow.append(invertLabel, invertInput);
-
-  // Row 3: Volume
-  const volRow = doc.createElement('label');
-  volRow.className = 'gw-settings-row';
-  const volLabel = doc.createElement('span');
-  volLabel.textContent = 'Volume';
-  const volInput = doc.createElement('input');
-  volInput.type = 'range';
-  volInput.min = String(VOLUME_MIN);
-  volInput.max = String(VOLUME_MAX);
-  volInput.step = '0.05';
-  volInput.value = String(current.volume);
-  volInput.addEventListener('input', () => {
-    const val = parseRangeInput(volInput.value, VOLUME_MIN, VOLUME_MAX);
-    if (val !== null) {
-      current.volume = val;
-      emit();
-    }
+  const invertRow = makeCheckboxRow(doc, 'Invert vertical look', current.invertY, (v) => {
+    current.invertY = v;
+    emit();
   });
-  volRow.append(volLabel, volInput);
+  const volRow = makeRangeRow(doc, 'Volume', VOLUME_MIN, VOLUME_MAX, '0.05', current.volume, (v) => {
+    current.volume = v;
+    emit();
+  });
+  const fovRow = makeRangeRow(doc, 'Field of view', FOV_MIN, FOV_MAX, '1', current.fov, (v) => {
+    current.fov = v;
+    emit();
+  });
+  const sfxRow = makeRangeRow(doc, 'Effects volume', VOLUME_MIN, VOLUME_MAX, '0.05', current.effectsVolume, (v) => {
+    current.effectsVolume = v;
+    emit();
+  });
+  const ambRow = makeRangeRow(doc, 'Ambience volume', VOLUME_MIN, VOLUME_MAX, '0.05', current.ambienceVolume, (v) => {
+    current.ambienceVolume = v;
+    emit();
+  });
+  const motionRow = makeCheckboxRow(doc, 'Reduced motion', current.reduceMotion, (v) => {
+    current.reduceMotion = v;
+    emit();
+  });
 
-  panel.append(sensRow, invertRow, volRow);
+  const scaleRow = doc.createElement('label');
+  scaleRow.className = 'gw-settings-row';
+  const scaleLabel = doc.createElement('span');
+  scaleLabel.textContent = 'Interface size';
+  const scaleSelect = doc.createElement('select');
+  for (const option of SCALE_OPTIONS) {
+    const el = doc.createElement('option');
+    el.value = String(option);
+    el.textContent = `${Math.round(option * 100)}%`;
+    if (option === current.uiScale) el.selected = true;
+    scaleSelect.appendChild(el);
+  }
+  scaleSelect.addEventListener('change', () => {
+    const parsed = Number(scaleSelect.value);
+    current.uiScale = parseUiScale(parsed);
+    emit();
+  });
+  scaleRow.append(scaleLabel, scaleSelect);
+
+  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, scaleRow);
   return panel;
 }

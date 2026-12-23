@@ -163,6 +163,7 @@ export class PhaseWorld {
    * latency at a fixed 30 Hz, which is exactly what "a one-step impulse" means).
    */
   private readonly pendingRecoil = { pitch: 0, yaw: 0 };
+  private reduceMotion = false;
   private readonly cameraAds = { blend: 0, fovScale: 1 };
   /** The weapon's ADS locomotion scale, applied to the player on the following step. */
   private weaponMoveScale = 1;
@@ -181,6 +182,10 @@ export class PhaseWorld {
 
   constructor(systems: WorldSystems) {
     this.systems = systems;
+  }
+
+  setReduceMotion(enabled: boolean): void {
+    this.reduceMotion = enabled;
   }
 
   get input(): InputSystem {
@@ -274,7 +279,7 @@ export class PhaseWorld {
       playerMoving: Math.hypot(player.velocity.x, player.velocity.z) > 0.4,
       // The previous shot's kick and the aim blend, in the shape the rig's single answer
       // for "what is my own pose" takes: a request plus a blend, never a pose write.
-      recoil: this.pendingRecoil,
+      recoil: this.reduceMotion ? { pitch: 0, yaw: 0 } : this.pendingRecoil,
       ads: this.cameraAds
     });
 
