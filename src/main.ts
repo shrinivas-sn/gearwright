@@ -90,6 +90,8 @@ import type { Vec3 } from './core/vec3.ts';
 import { pickObjective } from './presentation/objective-picker.ts';
 import { buildPowerSegments } from './presentation/power-view.ts';
 import { lampMeshes } from './levels/lamps.ts';
+import { leverColliders, leverInteractables, leverMeshes } from './levels/levers.ts';
+import { WORKS_LEVERS } from './levels/works.ts';
 import { lostPartIds, recallIds } from './gameplay/recovery.ts';
 import {
   createWeaponMount,
@@ -1055,7 +1057,12 @@ function boot(): void {
     }
   };
   // Replace once at boot with the authored level + hub targets; later updates use upsert.
-  interaction.setInteractables([...SHIPPED_INTERACTABLES, ...hubTargets()]);
+  const allLevers = [...WORKS_LEVERS];
+  interaction.setInteractables([
+    ...SHIPPED_INTERACTABLES,
+    ...leverInteractables(allLevers),
+    ...hubTargets()
+  ]);
   lastForgeVerb = forgeVerb();
   // --- ADR-018: the staged props (BM-1's priming lines + engage lever) ------------
   // Their `enabled` state is a function of the machine's *derived* state, installed
@@ -1532,6 +1539,7 @@ function boot(): void {
     // hub's own geometry so a stage change cannot leave the machine looking forge-less.
     ...forgeMeshes(),
     ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId))),
+    ...leverMeshes(allLevers, (id) => switches.isOn(id)),
     ...lampMeshes(lampSpots, isPuzzleDone)
   ];
   /**
@@ -1550,13 +1558,17 @@ function boot(): void {
       progression.hubStageIndex,
       actions.version,
       (clueId) => progression.hasClue(clueId)
-    )}|${completed}`;
+    )}|${completed}|sw:${switches.version}`;
     if (renderedVisualKey === key) return;
     renderedVisualKey = key;
     renderPort.setLabWorld(worldMeshes());
     // Re-derive the blockers too: `hubColliders` is the AccessGate in collider form, and
     // a door that opened must stop blocking in the same breath it stops being drawn.
-    physics.setStaticColliders([...SHIPPED_WORLD.colliders, ...hubColliders(branchStateOf)]);
+    physics.setStaticColliders([
+      ...SHIPPED_WORLD.colliders,
+      ...hubColliders(branchStateOf),
+      ...leverColliders(allLevers)
+    ]);
   };
 
   const appRef: { current: App | null } = { current: null };
@@ -1792,6 +1804,12 @@ function boot(): void {
           if (actions.append(pressTarget.id)) {
             stagedNote(pressTarget.id);
           }
+        }
+        if (pressed && pressTarget?.kind === 'prop' && pressTarget.id.startsWith('gate/')) {
+          const on = switches.toggle(pressTarget.id);
+          graph.setOpenGates(switches.onIds);
+          refreshHubVisuals();
+          gameLog(`[lever] ${pressTarget.id} -> ${on ? 'open' : 'closed'}`);
         }
         // The staged gates are edge-triggered on derived state, like the hub: a newly
         // completed structure installs the props (and syncStagedProps's own latch makes

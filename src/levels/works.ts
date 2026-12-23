@@ -21,6 +21,7 @@ import type { Interactable } from '../gameplay/interaction-system.ts';
 import type { StaticCollider } from '../ports/physics-port.ts';
 import type { LabWorldMesh } from '../ports/render-port.ts';
 import type { PlacedWorld } from './lab-world.ts';
+import type { LeverSpec } from './levers.ts';
 
 interface Anchor {
   readonly id: string;
@@ -190,3 +191,4 @@ export const WORKS_SOCKETS: ReadonlyArray<SocketInstance> = [...W1_SOCKETS];
 export const WORKS_CARRYABLES: ReadonlyArray<CarryableBinding> = [...W1_CARRYABLES];
 export const WORKS_INTERACTABLES: ReadonlyArray<Interactable> = [...W1_INTERACTABLES];
 export const WORKS_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [...W1_INITIAL_ATTACHMENTS];
+export const WORKS_LEVERS: ReadonlyArray<LeverSpec> = [];
