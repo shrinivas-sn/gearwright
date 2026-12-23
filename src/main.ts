@@ -89,7 +89,7 @@ import type { Vec3 } from './core/vec3.ts';
 import { pickObjective } from './presentation/objective-picker.ts';
 import { buildPowerSegments } from './presentation/power-view.ts';
 import { lampMeshes } from './levels/lamps.ts';
-import { lostPartIds } from './gameplay/recovery.ts';
+import { lostPartIds, recallIds } from './gameplay/recovery.ts';
 import {
   createWeaponMount,
   resolveWeaponMount as resolveWeaponMountCore
@@ -1967,6 +1967,7 @@ function boot(): void {
         lastPauseAt = performance.now();
         // 'menu' pauses belong to the title screen (PLAN T6.2), which draws its own panel.
         if (transition.reason !== 'menu') {
+          pauseRecall.disabled = manipulation.isHolding;
           pauseOverlay.show(transition.reason === 'focus-loss' ? 'focus-loss' : pendingPauseCause);
         }
         pendingPauseCause = 'user';
@@ -2045,7 +2046,27 @@ function boot(): void {
     startNewGame();
   };
   pauseNewGame.addEventListener('click', handlePauseNewGameClick);
-  pauseExtras.append(pauseNewGame);
+  const pauseRecall = document.createElement('button');
+  pauseRecall.type = 'button';
+  pauseRecall.className = 'gw-pause-resume gw-pause-noresume';
+  pauseRecall.textContent = 'Recall loose parts';
+  const handlePauseRecallClick = (): void => {
+    if (manipulation.isHolding) return;
+    const candidates = manipulation.snapshots().map((snapEntry) => ({
+      id: snapEntry.id,
+      center: snapEntry.center,
+      held: snapEntry.held,
+      attached: graph.attachmentOf(snapEntry.id) !== null
+    }));
+    let returned = 0;
+    for (const id of recallIds(candidates)) {
+      const spawn = spawnById.get(id);
+      if (spawn !== undefined && manipulation.restorePose(id, spawn)) returned += 1;
+    }
+    hud.toast(`${returned} ${returned === 1 ? 'part' : 'parts'} returned.`, 'info');
+  };
+  pauseRecall.addEventListener('click', handlePauseRecallClick);
+  pauseExtras.append(pauseRecall, pauseNewGame);
   pauseExtras.prepend(
     buildSettingsPanel(document, settings, (next) => {
       settings = next;
@@ -2306,6 +2327,7 @@ function boot(): void {
     window.removeEventListener('error', handleWindowError);
     window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
+    pauseRecall.removeEventListener('click', handlePauseRecallClick);
     canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();
