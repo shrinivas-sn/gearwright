@@ -1,6 +1,6 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-23 | **Phase:** Post-Overhaul · Sculta 3D models, Snap Assist bands, Forge 3rd upgrade, Hazards, Range targets, Interactable preservation
+**Branch:** `main` | **Date:** 2026-12-23 | **Phase:** 1.0.0 planned, execution not started (game at `v0.1.109`)
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; full history `DOCS/WORK/archive.md`; logs `DOCS/WORK/2026-12-17/WORK.md`, `DOCS/WORK/2026-10-27/WORK.md`; research `DOCS/CONTEXT/PHYSICS-MECHANICS.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
@@ -14,15 +14,14 @@
 
 ## Verification
 
+- **23/12/2026 at `2a20afd` (run this session; no game code changed since):** `tsc --noEmit` exit 0 · vitest 91 files, 1219 passed, 1 timed out at 5 s in `tests/logic/three-renderer-dispose.test.ts` (that file alone: 59 passed; `PLAN-foundation.md` task 1.1 fixes it) · `npm run build` built · browser checks not re-run.
+- **Plan set:** all six files pass `plan-check.js --paths --anchors` (structure, paths and search texts only). No task has been run; the new puzzle positions have not been walked in the game.
 - **21/12/2026 at `v0.1.109` (recorded by the loop, not re-run on 23/12):** `tsc --noEmit` clean · **91 test files / 1220 tests** passing · build clean · live Chrome `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible` → `problems: []`.
 - **Gates:** `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs <scenario>`.
 - **Limits:** the harness route planner treats every door as open (a room tool, never a gate check); carry scenarios (`dock`, `branch`, `crucible`) need the dev server; `crucible` does not prove C1 completes on a fresh save.
 
 ## Next up (start here)
 
-1. **Ask the owner for the new work** they said on 23/12 they would give; it comes before everything below.
-2. **Finish `wall_breaker_panel`:** wire the model into the facility rooms, test first.
-3. **Human eye check on the Great Crucible** (`?log=1`): do the three machines' frames read clearly, and the third plate's row on the Regulator plinth?
-4. **Owner sign-off on `DOCS/CONTEXT/SNAP-ASSIST.md`:** band edges 0.45 m / 20° / 60°, punish feedback-only or not, ramp threshold to 0.35 or not, reward pulse presentation-only or not.
-5. **Next upgrade (§28):** owner decides what it does in gameplay.
-6. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).
+1. **Execute the 1.0.0 plan set, once the owner says go** (written 23/12, not started): `PLAN.md` task 1.1, then `PLAN-foundation.md` → `PLAN-readability.md` → `PLAN-mechanics.md` → `PLAN-finale.md` → `PLAN-release.md`, one at a time. Research: `E:/research/reports/Gearwright version one design research.md`.
+2. **Outside that plan, still open:** wire in `wall_breaker_panel`; decide what the next upgrade (§28) does; sign off `DOCS/CONTEXT/SNAP-ASSIST.md`; eye check on the Great Crucible.
+3. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).
