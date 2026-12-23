@@ -1521,10 +1521,12 @@ async function grabPart(cdp, part) {
   await tapKey(cdp, 'KeyE');
   await sleep(600);
   const hud = await evaluate(cdp, 'window.__probe.hud()');
+  const heldId = await evaluate(cdp, 'window.__gearwrightDev.manipulation.heldId ?? null');
   return {
     id: part.id,
     focus: `${found.focus.verb} @ ${found.focus.distance.toFixed(2)} m`,
-    held: hud.held?.text ?? null
+    held: heldId,
+    heldLabel: hud.held?.text ?? null
   };
 }
 

@@ -240,8 +240,8 @@ A new session may start here.
 **Why:** Grey on black hides the puzzle.
 **Where:** `src/adapters/three-renderer.ts` (search text: `const hemisphere = new THREE.HemisphereLight(0xbfc6cf, 0x2a2e33, 0.7);`, search text: `renderer.toneMappingExposure = 1.0;`, search text: `scene.background = new THREE.Color(0x1b1d20);`, search text: `scene.fog = new THREE.Fog(0x1b1d20, 25, 70);`)
 **Do:**
-- [ ] Hemisphere intensity 0.7 to 1.15; exposure 1.0 to 1.25; background colour to 0x24272c; fog to colour 0x24272c, near 32, far 90.
-- [ ] Add no light.
+- [x] Hemisphere intensity 0.7 to 1.15; exposure 1.0 to 1.25; background colour to 0x24272c; fog to colour 0x24272c, near 32, far 90.
+- [x] Add no light.
 **Test first:** n/a — visual values only.
 **Verify:** `npx vitest run tests/logic/three-renderer-dispose.test.ts` → passes. Manual: the owner compares the hall, gallery and both branch rooms before and after.
 **Don't touch:** practical lights, shadows, materials.
@@ -254,10 +254,10 @@ A new session may start here.
 **Why:** Sound confirms success from across the room.
 **Where:** `src/ports/audio-port.ts` (search text: `export interface AudioPort {`), `src/adapters/web-audio-bus.ts` (search text: `export class WebAudioBus implements AudioPort {`), `src/main.ts` (search text: `const rangeStep = range.step(dt, result.weapon?.impacts ?? []);`), `tests/logic/web-audio-bus.test.ts` (search text: `WebAudioBus`)
 **Do:**
-- [ ] Add the optional method `setLoops?(loops: ReadonlyArray<{ id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint }>): void;`.
-- [ ] Hum: a 55 Hz sawtooth and a 110 Hz sine through a 220 Hz low-pass, gain 0.05. Hiss: a looping one-second white-noise buffer through a 4000 Hz band-pass, gain 0.025. Both through a panner into the `ambience` bus.
-- [ ] Fade in and out over 0.5 s; stop and disconnect removed loops; at most 8 loops, nearest the listener first; do nothing unless the context is running.
-- [ ] In `src/main.ts`, once per step, list machines whose state is `running` (kind `hiss` if any output is `pressure`, else `hum`; emitter at the machine's socket position) and call `setLoops` only when the list of ids changes.
+- [x] Add the optional method `setLoops?(loops: ReadonlyArray<{ id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint }>): void;`.
+- [x] Hum: a 55 Hz sawtooth and a 110 Hz sine through a 220 Hz low-pass, gain 0.05. Hiss: a looping one-second white-noise buffer through a 4000 Hz band-pass, gain 0.025. Both through a panner into the `ambience` bus.
+- [x] Fade in and out over 0.5 s; stop and disconnect removed loops; at most 8 loops, nearest the listener first; do nothing unless the context is running.
+- [x] In `src/main.ts`, once per step, list machines whose state is `running` (kind `hiss` if any output is `pressure`, else `hum`; emitter at the machine's socket position) and call `setLoops` only when the list of ids changes.
 **Test first:** in `tests/logic/web-audio-bus.test.ts`, with that file's fake context: `setLoops` with one hum creates and starts sources; `setLoops([])` stops them; `dispose` leaves none running.
 **Verify:** `npx vitest run tests/logic/web-audio-bus.test.ts` → passes. Manual: solve a machine and walk away; the hum fades with distance.
 **Don't touch:** existing cue recipes and bus levels.
@@ -266,10 +266,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 3
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: light and sound in; owner eye and ear check pending.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: light and sound in; owner eye and ear check pending.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -287,10 +287,10 @@ A new session may start here.
 **Why:** A part behind a wall or under the floor makes a puzzle unwinnable.
 **Where:** new `src/gameplay/recovery.ts`, `src/main.ts` (search text: `const rangeStep = range.step(dt, result.weapon?.impacts ?? []);`), new `tests/logic/recovery.test.ts`
 **Do:**
-- [ ] Export `PLAY_BOUNDS = { minX: -20.5, maxX: 24.5, minY: -0.5, maxY: 8, minZ: -20.5, maxZ: 33.5 }`.
-- [ ] Export `isLost(center: Vec3): boolean` (true outside the bounds or not finite).
-- [ ] Export `lostPartIds(parts: ReadonlyArray<{ id: string; center: Vec3; held: boolean; attached: boolean }>): ReadonlyArray<string>` — lost, not held and not attached.
-- [ ] In `src/main.ts`, every 30 fixed steps, feed it from `manipulation.snapshots()` (attached means `graph.attachmentOf(id) !== null`) and call `manipulation.restorePose(id, spawn)` with the part's `spawn` pose from `SHIPPED_CARRYABLES`; log each return. A refusal while holding is retried next time.
+- [x] Export `PLAY_BOUNDS = { minX: -20.5, maxX: 24.5, minY: -0.5, maxY: 8, minZ: -20.5, maxZ: 33.5 }`.
+- [x] Export `isLost(center: Vec3): boolean` (true outside the bounds or not finite).
+- [x] Export `lostPartIds(parts: ReadonlyArray<{ id: string; center: Vec3; held: boolean; attached: boolean }>): ReadonlyArray<string>` — lost, not held and not attached.
+- [x] In `src/main.ts`, every 30 fixed steps, feed it from `manipulation.snapshots()` (attached means `graph.attachmentOf(id) !== null`) and call `manipulation.restorePose(id, spawn)` with the part's `spawn` pose from `SHIPPED_CARRYABLES`; log each return. A refusal while holding is retried next time.
 **Test first:** `tests/logic/recovery.test.ts` — below the floor is lost; inside is not; a held or attached lost part is not listed.
 **Verify:** `npx vitest run tests/logic/recovery.test.ts` → passes.
 **Don't touch:** the manipulation system.
@@ -303,10 +303,10 @@ A new session may start here.
 **Why:** A part can be somewhere legal but unreachable or simply forgotten.
 **Where:** `src/main.ts` (search text: `pauseNewGame.className = 'gw-pause-resume gw-pause-noresume';`), `src/gameplay/recovery.ts` (new), `tests/logic/recovery.test.ts` (new)
 **Do:**
-- [ ] Export `recallIds(parts)` with the same input as `lostPartIds`: every part that is not held and not attached.
-- [ ] Beside the New game button add a button "Recall loose parts" with the same classes.
-- [ ] On click, restore each listed part to its spawn pose and show the toast `N parts returned.` with the real number. Disable the button while something is held.
-- [ ] Remove its listener wherever the New game listener is removed.
+- [x] Export `recallIds(parts)` with the same input as `lostPartIds`: every part that is not held and not attached.
+- [x] Beside the New game button add a button "Recall loose parts" with the same classes.
+- [x] On click, restore each listed part to its spawn pose and show the toast `N parts returned.` with the real number. Disable the button while something is held.
+- [x] Remove its listener wherever the New game listener is removed.
 **Test first:** `recallIds` lists a loose part, and skips held and attached parts.
 **Verify:** `npx vitest run tests/logic/recovery.test.ts tests/boundary/main-hygiene.test.ts` → passes. Manual: move a gear to another room, recall, find it at its start.
 **Don't touch:** mounted parts.
@@ -315,10 +315,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 4
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs dock` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: readability closed; next is release 0.2.0 in `PLAN.md`.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs dock` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: readability closed; next is release 0.2.0 in `PLAN.md`.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -329,6 +329,7 @@ A new session may start here.
 | # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
 |---|---|---|---|---|---|---|---|
 | 1 | 2026-12-23 | 1.1 / 1.5 | `scenarioGuns` unchanged except drawing a weapon | `scenarioGuns` `grabSplit` checked `held.text.includes('gear-a')`, which broke once Task 1.1 showed `'Gear'` | `guns` falsely flagged `grabSplit` | Updated `grabSplit` check in `scripts/browser-check.mjs` to test non-empty and not `/empty-handed/i` | fixed already |
+| 2 | 2026-12-23 | 1.1 / Phase 4 | `dock` scenario unchanged | `grabPart()` read `hud.held?.text` (`'Pipe valve'`) and callers compared against instance id (`'valve-b2'`) | `dock`/`crucible`/`decoy`/`b2audit`/`press`/`branch` falsely flagged grabs | Updated `grabPart()` in `scripts/browser-check.mjs` to return `manipulation.heldId` as `held` (and `heldLabel` for HUD text) | fixed already |
 
 ---
 
@@ -364,3 +365,9 @@ A new session may start here.
   - Task 2.3 (`a4e5e24`): non-wireframe ghost socket markers using shared gear/pipe/plate/crate geometries, hidden when occupied, pulsing on preview.
   - Task 2.4 (`d17e713`): `lampMeshes` + `LabWorldMesh.glow` + `refreshHubVisuals()` on `PuzzleCompleted` (`lamps.test.ts` 1/1).
   - Checkpoint gates: `vitest`, `build`, `boot --production`, and live `bm1` all exit 0 with `problems: []`.
+- **2026-12-23 — Phases 3 & 4 closed (`PLAN-readability.md`):**
+  - Task 3.1 (`3533bc9`): hemisphere 1.15, exposure 1.25, bg/fog 0x24272c (fog 32–90).
+  - Task 3.2 (`c890845`): `WebAudioBus.setLoops` (hum + hiss, 0.5 s fades, max 8 nearest) + running-machine sync in `main.ts` (`web-audio-bus.test.ts` 18/18).
+  - Task 4.1 (`11c4358`): `recovery.ts` + auto-return every 30 steps in `main.ts` (`recovery.test.ts` + `main-hygiene.test.ts` 14/14).
+  - Task 4.2 (`0da58e0`): `Recall loose parts` button in pause menu with toast + disabled while holding + cleanup.
+  - Checkpoint gates: `vitest`, `build`, `boot --production`, `dock`, `perf` all pass (`problems: []`). Perf (loaded): `hall` 321/563046, `gallery` 292/535134, `thermal` 390/643778, `crucible` 377/638616.

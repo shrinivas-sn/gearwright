@@ -22,6 +22,6 @@
 
 ## Next up (start here)
 
-1. **Execute `PLAN.md`, current sub-plan `PLAN-readability.md` (Phase 3)** (`PLAN-foundation.md` closed; `PLAN-readability.md` Phases 1 & 2 closed 23/12/2026: power-flow beads, ghost sockets, glowing lamps, brighter lighting in; order: `PLAN-readability.md` → `v0.2.0` → `PLAN-mechanics.md` → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
+1. **Execute `PLAN.md`, release `0.2.0` (`PLAN-foundation.md` + `PLAN-readability.md` closed 23/12/2026)** — next: tag `v0.2.0`, then `PLAN-mechanics.md` → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`. Research: `E:/research/reports/Gearwright version one design research.md`.
 2. **Outside that plan, still open:** wire in `wall_breaker_panel`; decide what the next upgrade (§28) does; sign off `DOCS/CONTEXT/SNAP-ASSIST.md`; eye check on the Great Crucible.
 3. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).
