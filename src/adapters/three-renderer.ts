@@ -2642,7 +2642,7 @@ export class ThreeRenderer implements RenderPort {
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.25;
     // PLAN T5.1: one shadow map. PCFSoftShadowMap was removed in r186 (it warns and falls back),
     // so PCFShadowMap is the correct soft-ish filter here.
     renderer.shadowMap.enabled = true;
@@ -2652,8 +2652,8 @@ export class ThreeRenderer implements RenderPort {
     this.disposed = false;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1b1d20);
-    scene.fog = new THREE.Fog(0x1b1d20, 25, 70);
+    scene.background = new THREE.Color(0x24272c);
+    scene.fog = new THREE.Fog(0x24272c, 32, 90);
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(60, this.width / this.height, 0.1, 400);
@@ -4101,7 +4101,7 @@ export class ThreeRenderer implements RenderPort {
   private buildLights(): void {
     if (!this.scene || !this.renderer) return;
     const scene = this.scene;
-    const hemisphere = new THREE.HemisphereLight(0xbfc6cf, 0x2a2e33, 0.7);
+    const hemisphere = new THREE.HemisphereLight(0xbfc6cf, 0x2a2e33, 1.15);
     scene.add(hemisphere);
     this.lights.push(hemisphere);
 
