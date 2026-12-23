@@ -62,9 +62,9 @@ For the executor.
 **Why:** Internal ids are unreadable.
 **Where:** `src/game-state/component-model.ts` (search text: `export interface ComponentDefinition {`), `src/data/components.ts` (search text: `export const COMPONENT_DEFINITIONS`), `src/main.ts` (search text: `const nameOfComponent = (instanceId: string): string | null =>`), new `tests/logic/component-titles.test.ts`
 **Do:**
-- [ ] Add `readonly title?: string | undefined;` to `ComponentDefinition`.
-- [ ] Give every definition listed in `COMPONENT_DEFINITIONS` a title in plain English. These are fixed: `def/gear` "Gear", `def/idler-gear` "Idler gear", `def/valve` "Pipe valve", `def/shut-off-valve` "Shut-off valve", `def/blanking-plate` "Blanking plate", `def/shaft` "Drive shaft", `def/driven-shaft` "Output shaft", `def/boiler` "Boiler", `def/outlet` "Pressure outlet", `def/manifold` "Manifold".
-- [ ] Make `nameOfComponent` return the definition title first, then the id.
+- [x] Add `readonly title?: string | undefined;` to `ComponentDefinition`.
+- [x] Give every definition listed in `COMPONENT_DEFINITIONS` a title in plain English. These are fixed: `def/gear` "Gear", `def/idler-gear` "Idler gear", `def/valve` "Pipe valve", `def/shut-off-valve` "Shut-off valve", `def/blanking-plate` "Blanking plate", `def/shaft` "Drive shaft", `def/driven-shaft` "Output shaft", `def/boiler` "Boiler", `def/outlet` "Pressure outlet", `def/manifold` "Manifold".
+- [x] Make `nameOfComponent` return the definition title first, then the id.
 **Test first:** `tests/logic/component-titles.test.ts` — every entry of `COMPONENT_DEFINITIONS` has a non-empty title; `def/gear` and `def/idler-gear` titles differ.
 **Verify:** `npx vitest run tests/logic/component-titles.test.ts` → passes.
 **Don't touch:** ids, tags, ports.
@@ -77,7 +77,7 @@ For the executor.
 **Why:** The hide threshold is below the camera's closest distance, so it never triggers.
 **Where:** `src/adapters/gltf-character.ts` (search text: `const HIDE_BELOW_CAMERA_DISTANCE = 0.75;`), `src/adapters/character-rig.ts` (search text: `const HIDE_BELOW_CAMERA_DISTANCE = 0.75;`), `tests/dom/character-rig.test.ts` (search text: `cameraDistance: 0.5`)
 **Do:**
-- [ ] Set both constants to `1.1`.
+- [x] Set both constants to `1.1`.
 **Test first:** in `tests/dom/character-rig.test.ts`, next to the case that uses 0.5, add: camera distance 0.8 leaves the body not visible. The existing case at 1.2 stays visible.
 **Verify:** `npx vitest run tests/dom/character-rig.test.ts` → passes. Manual: walk backwards into a wall; the character disappears instead of covering the view.
 **Don't touch:** camera tuning.
@@ -90,10 +90,10 @@ For the executor.
 **Why:** Today it keeps naming the first puzzle even in another room.
 **Where:** new `src/presentation/objective-picker.ts`, `src/main.ts` (search text: `const activePuzzle = focusedPuzzle ?? inProgressPuzzle;`, search text: `const machineOfSocket = new Map<string, string>();`), new `tests/logic/objective-picker.test.ts`
 **Do:**
-- [ ] Export `pickObjective<T>(focused: T | null, player: { x: number; z: number }, candidates: ReadonlyArray<{ puzzle: T; state: string; x: number; z: number }>): T | null`.
-- [ ] Rules: a focused puzzle wins; else the candidate with state `InProgress` with the smallest squared horizontal distance; a tie keeps the earlier entry; none gives `null`.
-- [ ] In `src/main.ts`, once at boot, compute for each puzzle the mean x and z of the sockets belonging to its activation machine.
-- [ ] Replace the line above with a call to `pickObjective`, using `player.snapshot().position`.
+- [x] Export `pickObjective<T>(focused: T | null, player: { x: number; z: number }, candidates: ReadonlyArray<{ puzzle: T; state: string; x: number; z: number }>): T | null`.
+- [x] Rules: a focused puzzle wins; else the candidate with state `InProgress` with the smallest squared horizontal distance; a tie keeps the earlier entry; none gives `null`.
+- [x] In `src/main.ts`, once at boot, compute for each puzzle the mean x and z of the sockets belonging to its activation machine.
+- [x] Replace the line above with a call to `pickObjective`, using `player.snapshot().position`.
 **Test first:** `tests/logic/objective-picker.test.ts` — focused wins; nearest in-progress wins; `Complete` and `Locked` are skipped; empty list gives `null`.
 **Verify:** `npx vitest run tests/logic/objective-picker.test.ts` → passes. Manual: walk from the gallery to the hall; the objective title changes to the nearer puzzle.
 **Don't touch:** which puzzle the hint and scanner keys use.
@@ -106,9 +106,9 @@ For the executor.
 **Why:** The empty-hand chip sits on the intro text and warnings cover the weapon panel.
 **Where:** `src/presentation/hud.ts` (search text: `const carrying = view.heldName !== null;`, search text: `this.weaponSurface = requireChild(this.host, '.gw-hud-weapon');`), `src/style.css` (search text: `.gw-hud-toasts {`), `tests/dom/hud.test.ts` (search text: `Held is never hidden`)
 **Do:**
-- [ ] Keep a reference to the `.gw-hud-manipulation` element like the weapon surface.
-- [ ] In `renderManipulation`, add the class `gw-hud-hidden` to it when `heldName` is `null` and `socketState` is `none`; remove it otherwise.
-- [ ] In `.gw-hud-toasts`, change `top: 16px` to `top: 170px`.
+- [x] Keep a reference to the `.gw-hud-manipulation` element like the weapon surface.
+- [x] In `renderManipulation`, add the class `gw-hud-hidden` to it when `heldName` is `null` and `socketState` is `none`; remove it otherwise.
+- [x] In `.gw-hud-toasts`, change `top: 16px` to `top: 170px`.
 **Test first:** in `tests/dom/hud.test.ts`: rendering with empty hands and socket state `none` leaves `.gw-hud-manipulation` with class `gw-hud-hidden`; carrying removes it.
 **Verify:** `npx vitest run tests/dom/hud.test.ts` → passes. Manual: at 1600 by 900 the intro text, part strip, warnings and weapon panel do not overlap.
 **Don't touch:** may change only the comment and expectation about the held label being visible; the text `Empty-handed` stays in the element.
@@ -121,11 +121,11 @@ For the executor.
 **Why:** The game is about machines; a raised rifle from the first frame says otherwise.
 **Where:** `src/gameplay/weapon-system.ts` (search text: `selectSlot(index: number): boolean {`, search text: `step(dt: number, input: WeaponStepInput): WeaponStepResult {`), `src/main.ts` (search text: `const weapons = GUNS_ENABLED ? new WeaponSystem(`, search text: `const weaponReadModel = (): HudWeaponView | null => {`, search text: `weaponEffects.present();`), new `tests/logic/weapon-holster.test.ts`
 **Do:**
-- [ ] Add a fifth constructor argument `options: { canHolster?: boolean } = {}`. When `canHolster` is `true`, the system starts holstered; the default keeps today's behaviour.
-- [ ] Expose `get holstered(): boolean`.
-- [ ] With `canHolster`: `selectSlot` while holstered draws that slot and returns `true`; `selectSlot` of the active slot while drawn holsters, cancels a reload and returns `true`.
-- [ ] While holstered, `step` ignores trigger, sights, reload and fire-mode input; bullets already in flight keep flying; the next-weapon key draws the current slot.
-- [ ] In `src/main.ts`: construct with `canHolster` true; `weaponReadModel` returns `null` while holstered; while holstered do not call `weaponEffects.aim` or `present`, call `renderPort.setWeaponView?.(null)`.
+- [x] Add a fifth constructor argument `options: { canHolster?: boolean } = {}`. When `canHolster` is `true`, the system starts holstered; the default keeps today's behaviour.
+- [x] Expose `get holstered(): boolean`.
+- [x] With `canHolster`: `selectSlot` while holstered draws that slot and returns `true`; `selectSlot` of the active slot while drawn holsters, cancels a reload and returns `true`.
+- [x] While holstered, `step` ignores trigger, sights, reload and fire-mode input; bullets already in flight keep flying; the next-weapon key draws the current slot.
+- [x] In `src/main.ts`: construct with `canHolster` true; `weaponReadModel` returns `null` while holstered; while holstered do not call `weaponEffects.aim` or `present`, call `renderPort.setWeaponView?.(null)`.
 **Test first:** `tests/logic/weapon-holster.test.ts` — built with `canHolster` true: `holstered` is true and a held trigger spends no ammunition; `selectSlot(0)` draws; `selectSlot(0)` again holsters. Built without it: `selectSlot` of the active slot returns `false` as before.
 **Verify:** `npx vitest run tests/logic/weapon-holster.test.ts` then `npx vitest run` → all pass. `node scripts/browser-check.mjs guns` → no problems.
 **Don't touch:** weapon numbers, the range, `?guns=0`. May change only harness steps in `scripts/browser-check.mjs` that need to draw a weapon first (press the slot key).
@@ -134,10 +134,10 @@ For the executor.
 
 ### Checkpoint — Phase 1
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: readability phase 1 done, next is phase 2.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: readability phase 1 done, next is phase 2.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -328,6 +328,7 @@ A new session may start here.
 
 | # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
 |---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.1 / 1.5 | `scenarioGuns` unchanged except drawing a weapon | `scenarioGuns` `grabSplit` checked `held.text.includes('gear-a')`, which broke once Task 1.1 showed `'Gear'` | `guns` falsely flagged `grabSplit` | Updated `grabSplit` check in `scripts/browser-check.mjs` to test non-empty and not `/empty-handed/i` | fixed already |
 
 ---
 
@@ -349,3 +350,11 @@ A new session may start here.
 ---
 
 ## Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-readability.md`):**
+  - Task 1.1 (`cdb8dca`): plain English `title` on all 17 `COMPONENT_DEFINITIONS`, used by `nameOfComponent`.
+  - Task 1.2 (`f5b153d`): `HIDE_BELOW_CAMERA_DISTANCE` 0.75 → 1.1 in both body adapters (`character-rig.test.ts` 15/15).
+  - Task 1.3 (`3852bd3`): `pickObjective` + `puzzleMachineCenters` wired via `buildHudRenderer({ playerPosition })`; hint key keeps old puzzle (`objective-picker.test.ts` 5/5).
+  - Task 1.4 (`0dcf2cc`): hide `.gw-hud-manipulation` when empty-handed + socket `none`; toasts `top: 170px` (`hud.test.ts` 30/30).
+  - Task 1.5: `WeaponSystem` `canHolster` option (holstered start, same-slot toggle, bullets keep flying), `main.ts` wires it; fixed `scenarioGuns` `grabSplit` for plain title `'Gear'` (Plan issue #1).
+  - Checkpoint gates: `vitest` 96/96 files (1235/1235), `build` clean, `boot --production` & `guns` both `problems: []`.

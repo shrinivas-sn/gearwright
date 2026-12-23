@@ -22,6 +22,6 @@
 
 ## Next up (start here)
 
-1. **Execute `PLAN.md`, current sub-plan `PLAN-readability.md`** (`PLAN-foundation.md` closed 23/12/2026: vitest 20s timeout, `perf` scenario, damaged save backup + warn toast, 0.1.x save fixture; order: `PLAN-readability.md` → `v0.2.0` → `PLAN-mechanics.md` → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
+1. **Execute `PLAN.md`, current sub-plan `PLAN-readability.md` (Phase 2)** (`PLAN-foundation.md` closed; `PLAN-readability.md` Phase 1 closed 23/12/2026: plain part names, camera hide 1.1m, nearest objective, non-overlapping HUD, holstered weapon start; order: `PLAN-readability.md` → `v0.2.0` → `PLAN-mechanics.md` → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
 2. **Outside that plan, still open:** wire in `wall_breaker_panel`; decide what the next upgrade (§28) does; sign off `DOCS/CONTEXT/SNAP-ASSIST.md`; eye check on the Great Crucible.
 3. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).
