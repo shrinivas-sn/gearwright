@@ -597,6 +597,7 @@ export class MachineGraph {
       if (!nodeId.startsWith('component:')) continue;
       const definition = this.content.registry.definitionFor(nodeId.slice('component:'.length));
       for (const port of definition?.ports ?? []) if (port.role === 'source') carriers.add(port.carrier);
+      if (definition?.converter) carriers.add(definition.converter.to);
     }
 
     const warnings = new Set<MachineWarning>();
@@ -609,6 +610,17 @@ export class MachineGraph {
         const definition = this.content.registry.definitionFor(nodeId.slice('component:'.length));
         const source = portFor(definition, carrier, (port) => port.role === 'source');
         if (source) seeds.push({ node: nodeId, value: quantise(source.value ?? 1), spin: source.spin ?? null });
+        const converter = definition?.converter;
+        if (converter && converter.to === carrier) {
+          const inputState = nodeStates.get(nodeId);
+          if (inputState && inputState.phase === 'powered' && inputState.carrier === converter.from) {
+            seeds.push({
+              node: nodeId,
+              value: quantise(inputState.value * converter.factor),
+              spin: converter.spin
+            });
+          }
+        }
       }
       if (seeds.length === 0) continue;
 

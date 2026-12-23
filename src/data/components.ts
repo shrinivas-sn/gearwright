@@ -364,6 +364,34 @@ export const CRUCIBLE_VESSEL_DEF: ComponentDefinition = {
   grabbable: false
 };
 
+/** Turbine (Act 3): turns incoming pressure into clockwise rotation (factor 1). */
+export const TURBINE_DEF: ComponentDefinition = {
+  id: 'def/turbine',
+  title: 'Turbine',
+  kind: 'fixed',
+  tags: [],
+  massClass: 'heavy',
+  allowedAxes: [],
+  halfExtents: { x: 0.45, y: 0.45, z: 0.45 },
+  grabbable: false,
+  ports: [{ id: 'steam-in', carrier: 'pressure', direction: 'in', role: 'sink' }],
+  converter: { from: 'pressure', to: 'rotation', factor: 1, spin: 'cw' }
+};
+
+/** Drive turbine (Finale): turns incoming pressure into clockwise rotation (factor 0.5). */
+export const DRIVE_TURBINE_DEF: ComponentDefinition = {
+  id: 'def/drive-turbine',
+  title: 'Drive turbine',
+  kind: 'fixed',
+  tags: [],
+  massClass: 'heavy',
+  allowedAxes: [],
+  halfExtents: { x: 0.45, y: 0.45, z: 0.45 },
+  grabbable: false,
+  ports: [{ id: 'steam-in', carrier: 'pressure', direction: 'in', role: 'sink' }],
+  converter: { from: 'pressure', to: 'rotation', factor: 0.5, spin: 'cw' }
+};
+
 export const COMPONENT_DEFINITIONS: ReadonlyArray<ComponentDefinition> = [
   CRATE_DEF,
   PLATE_DEF,
@@ -387,7 +415,10 @@ export const COMPONENT_DEFINITIONS: ReadonlyArray<ComponentDefinition> = [
   // Branch B — B2's governor (the thermal branch's combining machine).
   GOVERNOR_DEF,
   // Branch C — the Crucible's vessel.
-  CRUCIBLE_VESSEL_DEF
+  CRUCIBLE_VESSEL_DEF,
+  // Act 3 / Finale — steam turbines.
+  TURBINE_DEF,
+  DRIVE_TURBINE_DEF
 ];
 
 export function componentDefinitionOf(defId: string): ComponentDefinition | null {

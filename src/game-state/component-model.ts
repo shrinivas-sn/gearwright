@@ -168,6 +168,13 @@ export interface ComponentDefinition {
   readonly grabbable: boolean;
   /** Connection points for machine propagation (ARCH §23). Absent = conducts nothing. */
   readonly ports?: ReadonlyArray<PortDefinition>;
+  /** Optional carrier converter (e.g. steam turbine: pressure → rotation). */
+  readonly converter?: {
+    readonly from: PortCarrier;
+    readonly to: PortCarrier;
+    readonly factor: number;
+    readonly spin: SpinDirection;
+  } | undefined;
 }
 
 export interface SocketDefinition {
