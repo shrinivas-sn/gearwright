@@ -83,7 +83,8 @@ export const CONCEPTUAL_HINTS: Readonly<Record<string, string>> = {
   c3: 'One source, two consumers, and more than one honest arrangement. What matters is that each consumer is reached and that none is fed twice — one part may legitimately serve both runs.',
   cm3: 'The biggest machine asks for everything at once: a drive turning the right way, a feed that conducts, and the whole thing brought up in order. Build it, prime every line it names, then pour.',
   w1: 'Two things change along a train of wheels: how fast it turns and which way. Check each one separately.',
-  w2: 'Each line carries a different amount and the gauge wants one exact total. Add the lines before you open them.'
+  w2: 'Each line carries a different amount and the gauge wants one exact total. Add the lines before you open them.',
+  w3: 'Steam can turn a wheel if something stands between them. What you need may be locked away, and not every lock needs a hand.'
 };
 
 /** `p1`, `bm1` … — the lookup form of a puzzle id, so `P1`, `BM1` and `BM-1` all resolve. */

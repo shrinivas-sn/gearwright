@@ -720,6 +720,39 @@ export const W2_STOPCOCKS_MACHINE: MachineDefinition = {
   maxOutput: 4
 };
 
+export const W3_TURBINE_MACHINE: MachineDefinition = {
+  id: 'W3-turbine',
+  title: 'Turbine',
+  rootNodes: [
+    { kind: 'component', id: 'w3-boiler' },
+    { kind: 'component', id: 'w3-turbine' },
+    { kind: 'component', id: 'w3-wheel' }
+  ],
+  links: [
+    {
+      id: 'link-w3-steam',
+      viaSocketId: 'socket-w3-steam',
+      viaTags: ['pipe'],
+      carrier: 'pressure',
+      from: { kind: 'component', id: 'w3-boiler' },
+      to: { kind: 'component', id: 'w3-turbine' }
+    },
+    {
+      id: 'link-w3-drive',
+      viaSocketId: 'socket-w3-drive',
+      viaTags: ['gear'],
+      carrier: 'rotation',
+      from: { kind: 'component', id: 'w3-turbine' },
+      to: { kind: 'component', id: 'w3-wheel' }
+    }
+  ],
+  outputs: [
+    { node: { kind: 'component', id: 'w3-turbine' }, kind: 'pressure' },
+    { node: { kind: 'component', id: 'w3-wheel' }, kind: 'rotation' }
+  ],
+  maxOutput: 4
+};
+
 export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   P1_MESH_MACHINE,
   // M8 — Branch A's second and third machines.
@@ -740,7 +773,8 @@ export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   CM3_GREAT_CRUCIBLE,
   // Act 3 — Regulator Works.
   W1_TRAIN_MACHINE,
-  W2_STOPCOCKS_MACHINE
+  W2_STOPCOCKS_MACHINE,
+  W3_TURBINE_MACHINE
 ];
 
 export function machineDefinitionOf(machineId: string): MachineDefinition | null {

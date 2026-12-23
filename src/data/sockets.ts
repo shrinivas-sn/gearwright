@@ -481,6 +481,28 @@ export const W2_OUT_DEF: SocketDefinition = {
   snapYaw: 0
 };
 
+export const W3_STEAM_DEF: SocketDefinition = {
+  id: 'def/w3-steam',
+  machineId: 'W3-turbine',
+  ownerComponentId: 'w3-turbine',
+  socketKind: 'pipe-port',
+  accepts: ['pipe'],
+  portDirection: 'in',
+  carrier: 'pressure',
+  snapYaw: 0
+};
+
+export const W3_DRIVE_DEF: SocketDefinition = {
+  id: 'def/w3-drive',
+  machineId: 'W3-turbine',
+  ownerComponentId: 'w3-wheel',
+  socketKind: 'gear-mount',
+  accepts: ['gear', 'plate'],
+  portDirection: 'in',
+  carrier: 'rotation',
+  snapYaw: 0
+};
+
 export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   DOCK_A_DEF,
   MOUNT_A_DEF,
@@ -528,7 +550,9 @@ export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   W2_FEED_1_DEF,
   W2_FEED_2_DEF,
   W2_FEED_3_DEF,
-  W2_OUT_DEF
+  W2_OUT_DEF,
+  W3_STEAM_DEF,
+  W3_DRIVE_DEF
 ];
 
 export function socketDefinitionOf(defId: string): SocketDefinition | null {

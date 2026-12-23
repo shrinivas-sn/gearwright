@@ -16,6 +16,7 @@ import {
   OUTLET_DEF,
   SHAFT_DEF,
   SMALL_GEAR_DEF,
+  TURBINE_DEF,
   VALVE_DEF
 } from '../data/components.ts';
 import {
@@ -24,7 +25,9 @@ import {
   W2_FEED_1_DEF,
   W2_FEED_2_DEF,
   W2_FEED_3_DEF,
-  W2_OUT_DEF
+  W2_OUT_DEF,
+  W3_DRIVE_DEF,
+  W3_STEAM_DEF
 } from '../data/sockets.ts';
 import type { Attachment } from '../game-state/machine-graph.ts';
 import type { Pose, SocketInstance } from '../game-state/component-model.ts';
@@ -266,15 +269,96 @@ export const W2_LEVERS: ReadonlyArray<LeverSpec> = [
   { id: 'gate/w2-3', title: 'Stopcock 3', x: 18, z: 11.2 }
 ];
 
+/* --- W3 "Turbine" (gallery east bay) -------------------------------------- */
+
+export const W3_ANCHORS: ReadonlyArray<Anchor> = [
+  { id: 'anchor/w3-boiler', pose: poseAt(12, 1.1, -8) },
+  { id: 'anchor/w3-steam', pose: poseAt(13.4, 1, -8) },
+  { id: 'anchor/w3-turbine', pose: poseAt(14.8, 1, -8) },
+  { id: 'anchor/w3-drive', pose: poseAt(16.2, 1, -8) },
+  { id: 'anchor/w3-wheel', pose: poseAt(17.6, 1, -8) },
+  { id: 'anchor/w3-valve', pose: poseAt(12.5, 0.12, -5) },
+  { id: 'anchor/w3-gear-std', pose: poseAt(14, 0.07, -5) },
+  { id: 'anchor/w3-gear-small', pose: poseAt(16.5, 0.07, -4.6) }
+];
+
+export const w3AnchorPose = anchorLookup(W3_ANCHORS, 'W3');
+
+export const W3_FIXED: ReadonlyArray<ComponentInstance> = [
+  { id: 'w3-boiler', defId: BOILER_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w3-boiler', flags: {} },
+  { id: 'w3-turbine', defId: TURBINE_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w3-turbine', flags: {} },
+  { id: 'w3-wheel', defId: DRIVEN_SHAFT_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w3-wheel', flags: {} }
+];
+
+export const W3_LOOSE_PARTS: ReadonlyArray<ComponentInstance> = [
+  { id: 'valve-w3', defId: VALVE_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w3-valve', flags: { required: 'W3', unique: true } },
+  { id: 'gear-w3-std', defId: GEAR_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w3-gear-std', flags: { unique: true } },
+  { id: 'gear-w3-small', defId: SMALL_GEAR_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w3-gear-small', flags: { required: 'W3', unique: true } }
+];
+
+export const W3_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W3_FIXED, ...W3_LOOSE_PARTS];
+export const W3_CARRYABLES: ReadonlyArray<CarryableBinding> = carryablesOf(W3_LOOSE_PARTS, w3AnchorPose);
+
+export const W3_SOCKETS: ReadonlyArray<SocketInstance> = [
+  { id: 'socket-w3-steam', defId: W3_STEAM_DEF.id, pose: w3AnchorPose('anchor/w3-steam'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } },
+  { id: 'socket-w3-drive', defId: W3_DRIVE_DEF.id, pose: w3AnchorPose('anchor/w3-drive'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } }
+];
+
+const W3_BOXES: ReadonlyArray<StructureBox> = [
+  { min: [11.5, 0, -8.5], max: [12.5, 0.5, -7.5], color: WORKS_IRON, solid: true },
+  { min: [14.35, 0, -8.45], max: [15.25, 0.55, -7.55], color: WORKS_IRON, solid: true },
+  { min: [17.3, 0, -8.4], max: [17.9, 0.84, -7.6], color: WORKS_IRON, solid: true }
+];
+
+export const W3_WORLD: PlacedWorld = {
+  colliders: structureColliders(W3_BOXES),
+  meshes: [
+    ...structureMeshes(W3_BOXES),
+    componentMesh(w3AnchorPose('anchor/w3-boiler'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
+    componentMesh(w3AnchorPose('anchor/w3-turbine'), TURBINE_DEF.halfExtents, 0x8a97a6, 'cylinder-y'),
+    componentMesh(w3AnchorPose('anchor/w3-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z')
+  ]
+};
+
+export const W3_INTERACTABLES: ReadonlyArray<Interactable> = interactablesOf(W3_CARRYABLES);
+export const W3_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [];
+
+/** Shot-latched cage over `gear-w3-small` (empty once opened or with `?guns=0`). */
+export function w3CageBoxes(open: boolean): { colliders: StaticCollider[]; meshes: LabWorldMesh[] } {
+  if (open) return { colliders: [], meshes: [] };
+  const bars: ReadonlyArray<StructureBox> = [
+    { min: [15.85, 0, -5.25], max: [15.95, 1.6, -3.95], color: 0x454b52, solid: true },
+    { min: [17.05, 0, -5.25], max: [17.15, 1.6, -3.95], color: 0x454b52, solid: true },
+    { min: [15.95, 0, -4.05], max: [17.05, 1.6, -3.95], color: 0x454b52, solid: true },
+    { min: [15.95, 0, -5.25], max: [17.05, 1.6, -5.15], color: 0x454b52, solid: true },
+    { min: [15.85, 1.6, -5.25], max: [17.15, 1.7, -3.95], color: 0x454b52, solid: true },
+    // Latch post on roof (distinct red-orange target plate sits above it).
+    { min: [16.4, 1.7, -4.7], max: [16.6, 1.95, -4.5], color: 0xd06a3a, solid: true }
+  ];
+  return {
+    colliders: structureColliders(bars),
+    meshes: [
+      ...structureMeshes(bars),
+      {
+        kind: 'box',
+        min: { x: 16.25, y: 1.95, z: -4.75 },
+        max: { x: 16.75, y: 2.45, z: -4.45 },
+        color: 0xe8b23a,
+        glow: 0.8
+      }
+    ]
+  };
+}
+
 /* --- Combined Regulator Works exports ------------------------------------- */
 
 export const WORKS_WORLD: PlacedWorld = {
-  colliders: [...W1_WORLD.colliders, ...W2_WORLD.colliders],
-  meshes: [...W1_WORLD.meshes, ...W2_WORLD.meshes]
+  colliders: [...W1_WORLD.colliders, ...W2_WORLD.colliders, ...W3_WORLD.colliders],
+  meshes: [...W1_WORLD.meshes, ...W2_WORLD.meshes, ...W3_WORLD.meshes]
 };
-export const WORKS_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W1_COMPONENTS, ...W2_COMPONENTS];
-export const WORKS_SOCKETS: ReadonlyArray<SocketInstance> = [...W1_SOCKETS, ...W2_SOCKETS];
-export const WORKS_CARRYABLES: ReadonlyArray<CarryableBinding> = [...W1_CARRYABLES, ...W2_CARRYABLES];
-export const WORKS_INTERACTABLES: ReadonlyArray<Interactable> = [...W1_INTERACTABLES, ...W2_INTERACTABLES];
-export const WORKS_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [...W1_INITIAL_ATTACHMENTS, ...W2_INITIAL_ATTACHMENTS];
+export const WORKS_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W1_COMPONENTS, ...W2_COMPONENTS, ...W3_COMPONENTS];
+export const WORKS_SOCKETS: ReadonlyArray<SocketInstance> = [...W1_SOCKETS, ...W2_SOCKETS, ...W3_SOCKETS];
+export const WORKS_CARRYABLES: ReadonlyArray<CarryableBinding> = [...W1_CARRYABLES, ...W2_CARRYABLES, ...W3_CARRYABLES];
+export const WORKS_INTERACTABLES: ReadonlyArray<Interactable> = [...W1_INTERACTABLES, ...W2_INTERACTABLES, ...W3_INTERACTABLES];
+export const WORKS_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [...W1_INITIAL_ATTACHMENTS, ...W2_INITIAL_ATTACHMENTS, ...W3_INITIAL_ATTACHMENTS];
 export const WORKS_LEVERS: ReadonlyArray<LeverSpec> = [...W2_LEVERS];

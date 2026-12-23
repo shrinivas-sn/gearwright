@@ -91,7 +91,9 @@ import { pickObjective } from './presentation/objective-picker.ts';
 import { buildPowerSegments } from './presentation/power-view.ts';
 import { lampMeshes } from './levels/lamps.ts';
 import { leverColliders, leverInteractables, leverMeshes } from './levels/levers.ts';
-import { WORKS_LEVERS } from './levels/works.ts';
+import { WORKS_LEVERS, w3CageBoxes } from './levels/works.ts';
+import { LATCH_W3, SHIPPED_LATCHES } from './data/latches.ts';
+import { latchesHit } from './gameplay/latch.ts';
 import { lostPartIds, recallIds } from './gameplay/recovery.ts';
 import {
   createWeaponMount,
@@ -700,6 +702,8 @@ function boot(): void {
 
   // --- Level composition (ARCH §40: this file is a composition root) ---
   const physics = new KinematicPhysics();
+  const GUNS_ENABLED = new URLSearchParams(window.location.search).get('guns') !== '0';
+  const w3CageOpen = (): boolean => !GUNS_ENABLED || actions.has(LATCH_W3);
   physics.setStaticColliders([...SHIPPED_WORLD.colliders]);
 
   const player = new PlayerController(physics, { ...SHIPPED_WORLD.spawn });
@@ -1024,7 +1028,9 @@ function boot(): void {
   const branchStateOf = (branchId: string): BranchState => progression.branchState(branchId);
   physics.setStaticColliders([
     ...SHIPPED_WORLD.colliders,
-    ...hubColliders(branchStateOf)
+    ...hubColliders(branchStateOf),
+    ...leverColliders(WORKS_LEVERS),
+    ...w3CageBoxes(w3CageOpen()).colliders
   ]);
 
   // --- Clue plates (ARCH §6 beats 5/8) -----------------------------------------
@@ -1402,7 +1408,6 @@ function boot(): void {
   // The weapon system is L2 *runtime* state: nothing it holds is saved, and nothing it does
   // can reach the machine graph (SHOOTING-MECHANIC §5.1 — a shot produces an impact event and
   // no progression).
-  const GUNS_ENABLED = new URLSearchParams(window.location.search).get('guns') !== '0';
   const weapons = GUNS_ENABLED
     ? new WeaponSystem(physics, WEAPON_DEFINITIONS, [...LOADOUT], {}, { canHolster: true })
     : null;
@@ -1540,6 +1545,7 @@ function boot(): void {
     ...forgeMeshes(),
     ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId))),
     ...leverMeshes(allLevers, (id) => switches.isOn(id)),
+    ...w3CageBoxes(w3CageOpen()).meshes,
     ...lampMeshes(lampSpots, isPuzzleDone)
   ];
   /**
@@ -1567,7 +1573,8 @@ function boot(): void {
     physics.setStaticColliders([
       ...SHIPPED_WORLD.colliders,
       ...hubColliders(branchStateOf),
-      ...leverColliders(allLevers)
+      ...leverColliders(allLevers),
+      ...w3CageBoxes(w3CageOpen()).colliders
     ]);
   };
 
@@ -1627,7 +1634,10 @@ function boot(): void {
     // result (`weapon: null`) and the pre-pass camera behaviour byte for byte.
     weapons: weapons ?? undefined,
     weaponMount: resolveWeaponMount,
-    rangeTargets: weapons === null ? undefined : SHIPPED_RANGE_HIT_VOLUMES,
+    rangeTargets:
+      weapons === null
+        ? undefined
+        : [...SHIPPED_RANGE_HIT_VOLUMES, ...SHIPPED_LATCHES.map((latch) => latch.hitVolume)],
     // §28: a carried part moves at the upgraded rate. Pass the base carry scale (0.6 / 0.85)
     // so `UpgradeSystem.valueOf` lifts it before clamping at 1.0 instead of clamping 1.12 -> 1.
     carrySpeedScale: (base) => upgrades.valueOf('carrySpeedScale', base)
@@ -1716,6 +1726,17 @@ function boot(): void {
           });
         }
         const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
+        for (const latchId of latchesHit(
+          result.weapon?.impacts ?? [],
+          SHIPPED_LATCHES,
+          (id) => actions.has(id)
+        )) {
+          if (actions.append(latchId)) {
+            refreshHubVisuals();
+            hud.toast('Cage released.', 'info');
+            gameLog(`[latch] ${latchId} released`);
+          }
+        }
         if (audio.state === 'running') {
           const runningLoops: Array<{ id: string; kind: 'hum' | 'hiss'; emitter: Vec3 }> = [];
           for (const machine of graph.derived.machines) {

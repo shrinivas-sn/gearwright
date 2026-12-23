@@ -22,6 +22,7 @@ import { P2_PUZZLE } from './p2.ts';
 import { P3_PUZZLE } from './p3.ts';
 import { W1_PUZZLE } from './w1.ts';
 import { W2_PUZZLE } from './w2.ts';
+import { W3_PUZZLE } from './w3.ts';
 
 export {
   B1_PUZZLE,
@@ -37,7 +38,8 @@ export {
   P2_PUZZLE,
   P3_PUZZLE,
   W1_PUZZLE,
-  W2_PUZZLE
+  W2_PUZZLE,
+  W3_PUZZLE
 };
 
 export const PUZZLE_DEFINITIONS: ReadonlyArray<PuzzleDefinition> = [
@@ -60,5 +62,6 @@ export const PUZZLE_DEFINITIONS: ReadonlyArray<PuzzleDefinition> = [
   CM3_PUZZLE,
   // Act 3 — Regulator Works.
   W1_PUZZLE,
-  W2_PUZZLE
+  W2_PUZZLE,
+  W3_PUZZLE
 ];
