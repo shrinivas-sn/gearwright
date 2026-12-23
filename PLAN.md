@@ -138,10 +138,10 @@ Shared files: all five edit `src/main.ts`; readability, mechanics, finale and re
 **Why:** Every later "it got worse" question needs this comparison.
 **Where:** `PLAN.md` (search text: `## Progress Log`), `DOCS/STATUS.md` (search text: `## Next up (start here)`)
 **Do:**
-- [ ] Run `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`.
-- [ ] Write the three results in the Progress Log below.
-- [ ] In `DOCS/STATUS.md`, set the first item under "Next up (start here)" to: execute `PLAN.md`, current sub-plan `PLAN-foundation.md`.
-- [ ] Commit this file and the status file.
+- [x] Run `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`.
+- [x] Write the three results in the Progress Log below.
+- [x] In `DOCS/STATUS.md`, set the first item under "Next up (start here)" to: execute `PLAN.md`, current sub-plan `PLAN-foundation.md`.
+- [x] Commit this file and the status file.
 **Test first:** n/a — records a measurement, changes no behaviour.
 **Verify:** `git log -1 --stat` → shows `PLAN.md` and, if it changed, `DOCS/STATUS.md`, nothing else.
 **Don't touch:** `src`, `tests`, and the four pre-existing working-tree changes named in the rules.
@@ -150,10 +150,10 @@ Shared files: all five edit `src/main.ts`; readability, mechanics, finale and re
 
 ### Checkpoint — Phase 1
 
-- [ ] Full verification: `npx tsc --noEmit` → clean; `npm run build` → built.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: executing the plan set, next is `PLAN-foundation.md`.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit` → clean; `npm run build` → built.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: executing the plan set, next is `PLAN-foundation.md`.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -312,3 +312,5 @@ A new session may start here.
 ---
 
 ## Progress Log
+
+- **2026-12-23 — Phase 1, Task 1.1 (baseline):** `node v22.23.2`, newest tag `v0.1.109`. `npx tsc --noEmit` exit 0. `npx vitest run --reporter=dot`: 90/91 files, 1219/1220 passed, 1 timed out at 5000 ms (`tests/logic/three-renderer-dispose.test.ts` — drainage grates test; fixed in `PLAN-foundation.md` task 1.1). `npm run build`: exit 0 (`built in 5.95s`).
