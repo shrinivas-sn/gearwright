@@ -731,7 +731,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.carryableVisuals.get('part/a')?.mesh.visible).toBe(false);
     expect(internal.carryableVisuals.get('part/b')?.mesh.visible).toBe(true);
     expect(internal.markerVisuals.get('sock/a')?.mesh.visible).toBe(false);
-    expect(internal.markerVisuals.get('sock/b')?.mesh.visible).toBe(true);
+    expect(internal.markerVisuals.get('sock/b')?.mesh.visible).toBe(false);
     expect(internal.scannerVisuals.get('scan/candidate')?.mesh.visible).toBe(false);
     expect(internal.scannerVisuals.get('scan/named')?.mesh.visible).toBe(true);
     expect(internal.scannerRoute.visible).toBe(false);
@@ -5920,5 +5920,45 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltSteelMatDispose).toHaveBeenCalledTimes(1);
     expect(rebuiltCableGeomDispose).toHaveBeenCalledTimes(1);
     expect(rebuiltCableMatDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws snap markers as non-wireframe ghost part shapes and hides occupied sockets', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      gearGeometry: THREE.BufferGeometry;
+      markerVisuals: Map<
+        string,
+        { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial }
+      >;
+    };
+    internal.scene = new THREE.Scene();
+
+    renderer.setSnapMarkers([
+      {
+        socketId: 'sock/gear',
+        center: { x: 0, y: 1, z: 0 },
+        halfExtents: { x: 0.3, y: 0.08, z: 0.3 },
+        state: 'available',
+        shape: 'gear'
+      },
+      {
+        socketId: 'sock/busy',
+        center: { x: 1, y: 1, z: 0 },
+        halfExtents: { x: 0.3, y: 0.08, z: 0.3 },
+        state: 'occupied',
+        shape: 'pipe'
+      }
+    ]);
+
+    const gearVisual = internal.markerVisuals.get('sock/gear');
+    const busyVisual = internal.markerVisuals.get('sock/busy');
+    expect(gearVisual).toBeDefined();
+    expect(gearVisual!.mesh.geometry).toBe(internal.gearGeometry);
+    expect(gearVisual!.material.wireframe).toBe(false);
+    expect(gearVisual!.material.depthWrite).toBe(false);
+    expect(gearVisual!.material.opacity).toBeCloseTo(0.18, 4);
+    expect(gearVisual!.mesh.visible).toBe(true);
+    expect(busyVisual!.mesh.visible).toBe(false);
   });
 });

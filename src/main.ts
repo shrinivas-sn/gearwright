@@ -1588,11 +1588,17 @@ function boot(): void {
    * 0.8 m cube regardless of the valve that goes in it. The trigger volume the snap query uses is
    * untouched — it lives on `socket.instance.halfExtents` and never reaches the renderer.
    */
+  const markerShapeOf = (tags: ReadonlyArray<string>): 'gear' | 'pipe' | 'plate' | 'crate' => {
+    const first = tags[0];
+    if (first === 'gear' || first === 'pipe' || first === 'plate') return first;
+    return 'crate';
+  };
   const snapMarkerStates = resolvedSockets.map((socket) => ({
     socketId: socket.instance.id,
     center: socket.instance.pose.center,
     halfExtents: acceptedFootprint(socket.definition.accepts) ?? socket.instance.halfExtents,
-    state: 'available' as 'available' | 'preview' | 'occupied'
+    state: 'available' as 'available' | 'preview' | 'occupied',
+    shape: markerShapeOf(socket.definition.accepts)
   }));
 
   let disarmPauseNewGame: () => void = () => {};

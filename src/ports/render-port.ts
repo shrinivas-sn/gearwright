@@ -193,6 +193,7 @@ export interface SnapMarkerState {
   readonly center: { readonly x: number; readonly y: number; readonly z: number };
   readonly halfExtents: { readonly x: number; readonly y: number; readonly z: number };
   readonly state: 'available' | 'preview' | 'occupied';
+  readonly shape?: 'gear' | 'pipe' | 'plate' | 'crate' | undefined;
 }
 
 export interface PowerSegmentState {

@@ -2281,7 +2281,7 @@ interface CarryableVisual {
 
 /** One pooled socket-marker visual (wireframe box, tinted per occupancy state). */
 interface MarkerVisual {
-  readonly mesh: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   readonly material: THREE.MeshBasicMaterial;
 }
 
@@ -3333,20 +3333,33 @@ export class ThreeRenderer implements RenderPort {
   setSnapMarkers(states: ReadonlyArray<SnapMarkerState>): void {
     if (!this.scene) return;
     const seen = new Set<string>();
+    const pulse = 1 + 0.05 * Math.sin(performance.now() * 0.008);
     for (const state of states) {
       if (!isFinitePoint(state.center) || !isFinitePoint(state.halfExtents)) continue;
       seen.add(state.socketId);
       const visual = this.markerVisual(state.socketId);
+      if (state.state === 'occupied') {
+        visual.mesh.visible = false;
+        continue;
+      }
+      const geometry =
+        state.shape === 'gear'
+          ? this.gearGeometry
+          : state.shape === 'pipe'
+            ? this.pipeGeometry
+            : state.shape === 'plate'
+              ? this.plateGeometry
+              : this.crateGeometry;
+      if (visual.mesh.geometry !== geometry) visual.mesh.geometry = geometry;
       visual.mesh.position.set(state.center.x, state.center.y, state.center.z);
+      const s = state.state === 'preview' ? pulse : 1;
       visual.mesh.scale.set(
-        Math.max(0.001, state.halfExtents.x * 2),
-        Math.max(0.001, state.halfExtents.y * 2),
-        Math.max(0.001, state.halfExtents.z * 2)
+        Math.max(0.001, state.halfExtents.x * 2 * s),
+        Math.max(0.001, state.halfExtents.y * 2 * s),
+        Math.max(0.001, state.halfExtents.z * 2 * s)
       );
-      visual.material.color.setHex(
-        state.state === 'occupied' ? 0x6be86b : state.state === 'preview' ? 0xe8b23a : 0x5fb8a6
-      );
-      visual.material.opacity = state.state === 'preview' ? 0.85 : 0.5;
+      visual.material.color.setHex(state.state === 'preview' ? 0xe8b23a : 0x5fb8a6);
+      visual.material.opacity = state.state === 'preview' ? 0.55 : 0.18;
       visual.mesh.visible = true;
     }
     for (const [id, visual] of this.markerVisuals) {
@@ -3665,11 +3678,15 @@ export class ThreeRenderer implements RenderPort {
     if (existing) return existing;
     const material = new THREE.MeshBasicMaterial({
       color: 0x5fb8a6,
-      wireframe: true,
+      wireframe: false,
       transparent: true,
-      opacity: 0.5
+      depthWrite: false,
+      opacity: 0.18
     });
-    const mesh = new THREE.Mesh(this.markerGeometry, material);
+    const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(
+      this.crateGeometry,
+      material
+    );
     mesh.visible = false;
     this.scene?.add(mesh);
     this.disposables.push(material);
