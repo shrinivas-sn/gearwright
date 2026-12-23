@@ -2697,7 +2697,10 @@ export class ThreeRenderer implements RenderPort {
 
     // One merged mesh per surface + colour: same look, a fraction of the draw calls.
     type ShellSurface = 'floor' | 'wall' | 'plain';
-    const byKey = new Map<string, { color: number; surface: ShellSurface; geometries: THREE.BufferGeometry[] }>();
+    const byKey = new Map<
+      string,
+      { color: number; surface: ShellSurface; glow: number; geometries: THREE.BufferGeometry[] }
+    >();
     const copingGeoms: THREE.BufferGeometry[] = [];
     const baseboardGeoms: THREE.BufferGeometry[] = [];
     const pushTrimBox = (target: THREE.BufferGeometry[], box: WallTrimBox) => {
@@ -2740,12 +2743,13 @@ export class ThreeRenderer implements RenderPort {
           if (trim.baseboard !== null) pushTrimBox(baseboardGeoms, trim.baseboard);
         }
       }
-      const key = `${surface}:${mesh.color}`;
+      const glow = mesh.glow ?? 0;
+      const key = `${surface}:${mesh.color}:${glow}`;
       const entry = byKey.get(key);
       if (entry) {
         entry.geometries.push(geometry);
       } else {
-        byKey.set(key, { color: mesh.color, surface, geometries: [geometry] });
+        byKey.set(key, { color: mesh.color, surface, glow, geometries: [geometry] });
       }
     }
     const addMergedTrim = (
@@ -2888,7 +2892,7 @@ export class ThreeRenderer implements RenderPort {
         FLOOR_GRATE_SPECS.steelMetalness
       );
     }
-    for (const { color, surface, geometries } of byKey.values()) {
+    for (const { color, surface, glow, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
       if (surface === 'floor' || surface === 'wall') {
         const textures = this.ensureSurfaceTextures();
@@ -2901,6 +2905,14 @@ export class ThreeRenderer implements RenderPort {
           bumpMap: texSet.bumpMap,
           bumpScale: surface === 'floor' ? 0.03 : 0.035,
           metalness: surface === 'floor' ? 0.14 : 0.18
+        });
+      } else if (glow > 0) {
+        material = new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.35,
+          metalness: 0.1,
+          emissive: color,
+          emissiveIntensity: glow
         });
       } else {
         material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.15 });

@@ -73,6 +73,8 @@ export interface LabWorldMesh {
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;
+  /** Optional self-emission intensity (emissive equals color). */
+  readonly glow?: number | undefined;
 }
 
 /**

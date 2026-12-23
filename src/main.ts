@@ -88,6 +88,7 @@ import type { SocketDefinition } from './game-state/component-model.ts';
 import type { Vec3 } from './core/vec3.ts';
 import { pickObjective } from './presentation/objective-picker.ts';
 import { buildPowerSegments } from './presentation/power-view.ts';
+import { lampMeshes } from './levels/lamps.ts';
 import {
   createWeaponMount,
   resolveWeaponMount as resolveWeaponMountCore
@@ -1215,6 +1216,9 @@ function boot(): void {
     // A branch completion can *wake* a clue plate (§6 beat 5) with no level edit: the
     // plate's enabled state is the same derived branch state the door reads.
     syncCluePlates(true);
+    if (events.some((event) => event.type === 'PuzzleCompleted')) {
+      refreshHubVisuals();
+    }
   };
 
   const feedback = new FeedbackModel();
@@ -1477,13 +1481,37 @@ function boot(): void {
   // ADR-018: BM-1's staged props join that list as a pure function of the action log —
   // a prop whose action is logged is drawn lit, so the render cannot disagree with
   // validation (both read the same log).
+  /** Mean socket position of each puzzle's activation machine (shared by objective picker + lamps). */
+  const lampSpots: ReadonlyArray<{ readonly puzzleId: string; readonly x: number; readonly z: number }> = (() => {
+    const sums = new Map<string, { x: number; z: number; count: number }>();
+    for (const socket of content.sockets) {
+      const machineId = machineOfSocket.get(socket.id);
+      if (machineId === undefined) continue;
+      const entry = sums.get(machineId) ?? { x: 0, z: 0, count: 0 };
+      entry.x += socket.pose.center.x;
+      entry.z += socket.pose.center.z;
+      entry.count += 1;
+      sums.set(machineId, entry);
+    }
+    const result: Array<{ readonly puzzleId: string; readonly x: number; readonly z: number }> = [];
+    for (const definition of PUZZLE_DEFINITIONS) {
+      if (definition.activation.kind !== 'machineRunning') continue;
+      const entry = sums.get(definition.activation.machineId);
+      if (entry === undefined || entry.count === 0) continue;
+      result.push({ puzzleId: definition.id, x: entry.x / entry.count, z: entry.z / entry.count });
+    }
+    return result;
+  })();
+  const isPuzzleDone = (puzzleId: string): boolean =>
+    puzzleSystems.find((system) => system.puzzleId === puzzleId)?.state === 'Complete';
   const worldMeshes = (): ReadonlyArray<LabWorldMesh> => [
     ...SHIPPED_WORLD.meshes,
     ...hubMeshes(branchStateOf, progression.hubStageIndex, (clueId) => progression.hasClue(clueId)),
     // §28: the forge is a fitting on the Regulator, not a separate prop — it draws with the
     // hub's own geometry so a stage change cannot leave the machine looking forge-less.
     ...forgeMeshes(),
-    ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId)))
+    ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId))),
+    ...lampMeshes(lampSpots, isPuzzleDone)
   ];
   /**
    * The world is rebuilt when any of its inputs moves: the hub stage (§26), the staged
@@ -1492,12 +1520,16 @@ function boot(): void {
    */
   let renderedVisualKey = '';
   const refreshHubVisuals = (): void => {
-    const key = hubVisualKey(
+    const completed = puzzleSystems
+      .filter((system) => system.state === 'Complete')
+      .map((system) => system.puzzleId)
+      .join(',');
+    const key = `${hubVisualKey(
       branchStateOf,
       progression.hubStageIndex,
       actions.version,
       (clueId) => progression.hasClue(clueId)
-    );
+    )}|${completed}`;
     if (renderedVisualKey === key) return;
     renderedVisualKey = key;
     renderPort.setLabWorld(worldMeshes());
