@@ -171,11 +171,11 @@ A new session may start here.
 **Why:** A version is a point the owner can compare and roll back to.
 **Where:** `package.json` (search text: `"version": "0.1.0"`), `src/game-state/save-codec.ts` (search text: `export const SAVE_GAME_VERSION`), new `CHANGELOG.md`
 **Do:**
-- [ ] Triage sub-plan issues (see **Issues from sub-plans**).
-- [ ] Set the version to `0.2.0` in `package.json`, `package-lock.json` (run `npm install --package-lock-only`) and `SAVE_GAME_VERSION`.
-- [ ] Create `CHANGELOG.md` with a `## 0.2.0` section: one plain line per player-visible change.
-- [ ] Run the gates and these browser checks: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `perf`.
-- [ ] Commit, then `git tag v0.2.0`.
+- [x] Triage sub-plan issues (see **Issues from sub-plans**).
+- [x] Set the version to `0.2.0` in `package.json`, `package-lock.json` (run `npm install --package-lock-only`) and `SAVE_GAME_VERSION`.
+- [x] Create `CHANGELOG.md` with a `## 0.2.0` section: one plain line per player-visible change.
+- [x] Run the gates and these browser checks: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `perf`.
+- [x] Commit, then `git tag v0.2.0`.
 **Test first:** n/a — version and notes only; the gates are the test.
 **Verify:** `npx vitest run --reporter=dot` → all pass; each browser check reports no problems; `git tag --list v0.2.0` → `v0.2.0`.
 **Don't touch:** game code.
@@ -184,10 +184,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 2
 
-- [ ] Full verification: gates and browser checks above → all pass.
-- [ ] Commit and tag made.
-- [ ] Status file updated: 0.2.0 tagged locally, not published; next is `PLAN-mechanics.md`.
-- [ ] Progress Log entry added, including the performance numbers from `perf`.
+- [x] Full verification: gates and browser checks above → all pass.
+- [x] Commit and tag made.
+- [x] Status file updated: 0.2.0 tagged locally, not published; next is `PLAN-mechanics.md`.
+- [x] Progress Log entry added, including the performance numbers from `perf`.
 
 A new session may start here.
 
@@ -314,3 +314,4 @@ A new session may start here.
 ## Progress Log
 
 - **2026-12-23 — Phase 1, Task 1.1 (baseline):** `node v22.23.2`, newest tag `v0.1.109`. `npx tsc --noEmit` exit 0. `npx vitest run --reporter=dot`: 90/91 files, 1219/1220 passed, 1 timed out at 5000 ms (`tests/logic/three-renderer-dispose.test.ts` — drainage grates test; fixed in `PLAN-foundation.md` task 1.1). `npm run build`: exit 0 (`built in 5.95s`).
+- **2026-12-23 — Phase 2, Release `v0.2.0` ("Readable"):** All sub-plan issues triaged (foundation #1, readability #1 & #2 — all fixed already). Bumped `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION` to `0.2.0`; created `CHANGELOG.md`. Browser checks all `problems: []`: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `dock`, `guns`, `perf`. Loaded `perf`: `hall` 321 drawCalls / 563046 tris; `gallery` 292 / 535134; `thermal` 390 / 643778; `crucible` 377 / 638616. Local tag `v0.2.0` created (not pushed).
