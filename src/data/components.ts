@@ -228,6 +228,22 @@ export const BOILER_DEF: ComponentDefinition = {
   ports: [{ id: 'pressure-out', carrier: 'pressure', direction: 'out', role: 'source', value: 1 }]
 };
 
+/** Boiler producing pressure 2 (Act 3 Stopcocks). */
+export const BOILER_2_DEF: ComponentDefinition = {
+  ...BOILER_DEF,
+  id: 'def/boiler-2',
+  title: 'Boiler, pressure 2',
+  ports: [{ id: 'pressure-out', carrier: 'pressure', direction: 'out', role: 'source', value: 2 }]
+};
+
+/** Boiler producing pressure 3 (Act 3 Stopcocks). */
+export const BOILER_3_DEF: ComponentDefinition = {
+  ...BOILER_DEF,
+  id: 'def/boiler-3',
+  title: 'Boiler, pressure 3',
+  ports: [{ id: 'pressure-out', carrier: 'pressure', direction: 'out', role: 'source', value: 3 }]
+};
+
 /**
  * A pressure outlet: a `sink` with no source port, so "this outlet is powered" is a
  * statement about the graph rather than about an empty machine being trivially on
@@ -406,6 +422,8 @@ export const COMPONENT_DEFINITIONS: ReadonlyArray<ComponentDefinition> = [
   // M8 — P2 (directionality) and P3 (pressure routing) content.
   GEARBOX_FRAME_DEF,
   BOILER_DEF,
+  BOILER_2_DEF,
+  BOILER_3_DEF,
   OUTLET_DEF,
   VALVE_DEF,
   SHUT_OFF_VALVE_DEF,

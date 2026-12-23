@@ -82,7 +82,7 @@ export const BRANCH_DEFINITIONS: ReadonlyArray<BranchDefinition> = [
   {
     id: BRANCH_D_ID,
     title: 'Regulator Works',
-    puzzleIds: ['W1'],
+    puzzleIds: ['W1', 'W2'],
     requiresBranches: [BRANCH_B_ID, BRANCH_C_ID],
     sealed: false
   }

@@ -4,15 +4,28 @@
  */
 
 import {
+  BOILER_2_DEF,
+  BOILER_3_DEF,
+  BOILER_DEF,
   componentDefinitionOf,
   DRIVEN_SHAFT_DEF,
   GEAR_DEF,
   IDLER_GEAR_DEF,
   LARGE_GEAR_DEF,
+  MANIFOLD_DEF,
+  OUTLET_DEF,
   SHAFT_DEF,
-  SMALL_GEAR_DEF
+  SMALL_GEAR_DEF,
+  VALVE_DEF
 } from '../data/components.ts';
-import { W1_FIRST_DEF, W1_SECOND_DEF } from '../data/sockets.ts';
+import {
+  W1_FIRST_DEF,
+  W1_SECOND_DEF,
+  W2_FEED_1_DEF,
+  W2_FEED_2_DEF,
+  W2_FEED_3_DEF,
+  W2_OUT_DEF
+} from '../data/sockets.ts';
 import type { Attachment } from '../game-state/machine-graph.ts';
 import type { Pose, SocketInstance } from '../game-state/component-model.ts';
 import type { ComponentInstance } from '../game-state/component-registry.ts';
@@ -180,15 +193,88 @@ export const W1_WORLD: PlacedWorld = {
 export const W1_INTERACTABLES: ReadonlyArray<Interactable> = interactablesOf(W1_CARRYABLES);
 export const W1_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [];
 
+/* --- W2 "Stopcocks" (east hall) ------------------------------------------- */
+
+export const W2_ANCHORS: ReadonlyArray<Anchor> = [
+  { id: 'anchor/w2-boiler-1', pose: poseAt(14.4, 1.1, 18) },
+  { id: 'anchor/w2-boiler-2', pose: poseAt(16.4, 1.1, 18) },
+  { id: 'anchor/w2-boiler-3', pose: poseAt(18.4, 1.1, 18) },
+  { id: 'anchor/w2-feed-1', pose: poseAt(14.4, 1, 16.6) },
+  { id: 'anchor/w2-feed-2', pose: poseAt(16.4, 1, 16.6) },
+  { id: 'anchor/w2-feed-3', pose: poseAt(18.4, 1, 16.6) },
+  { id: 'anchor/w2-manifold', pose: poseAt(16.4, 0.3, 15.3) },
+  { id: 'anchor/w2-out', pose: poseAt(16.4, 1, 14) },
+  { id: 'anchor/w2-gauge', pose: poseAt(16.4, 0.9, 12.7) },
+  { id: 'anchor/w2-valve-1', pose: poseAt(14.6, 0.12, 9.8) },
+  { id: 'anchor/w2-valve-2', pose: poseAt(15.8, 0.12, 9.8) },
+  { id: 'anchor/w2-valve-3', pose: poseAt(17, 0.12, 9.8) },
+  { id: 'anchor/w2-valve-4', pose: poseAt(18.2, 0.12, 9.8) }
+];
+
+export const w2AnchorPose = anchorLookup(W2_ANCHORS, 'W2');
+
+export const W2_FIXED: ReadonlyArray<ComponentInstance> = [
+  { id: 'w2-boiler-1', defId: BOILER_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w2-boiler-1', flags: {} },
+  { id: 'w2-boiler-2', defId: BOILER_2_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w2-boiler-2', flags: {} },
+  { id: 'w2-boiler-3', defId: BOILER_3_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w2-boiler-3', flags: {} },
+  { id: 'w2-manifold', defId: MANIFOLD_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w2-manifold', flags: {} },
+  { id: 'w2-gauge', defId: OUTLET_DEF.id, kind: 'fixed', spawnAnchorId: 'anchor/w2-gauge', flags: {} }
+];
+
+export const W2_LOOSE_PARTS: ReadonlyArray<ComponentInstance> = [
+  { id: 'valve-w2-1', defId: VALVE_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w2-valve-1', flags: { required: 'W2', unique: true } },
+  { id: 'valve-w2-2', defId: VALVE_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w2-valve-2', flags: { required: 'W2', unique: true } },
+  { id: 'valve-w2-3', defId: VALVE_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w2-valve-3', flags: { required: 'W2', unique: true } },
+  { id: 'valve-w2-4', defId: VALVE_DEF.id, kind: 'carryable', spawnAnchorId: 'anchor/w2-valve-4', flags: { required: 'W2', unique: true } }
+];
+
+export const W2_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W2_FIXED, ...W2_LOOSE_PARTS];
+export const W2_CARRYABLES: ReadonlyArray<CarryableBinding> = carryablesOf(W2_LOOSE_PARTS, w2AnchorPose);
+
+export const W2_SOCKETS: ReadonlyArray<SocketInstance> = [
+  { id: 'socket-w2-feed-1', defId: W2_FEED_1_DEF.id, pose: w2AnchorPose('anchor/w2-feed-1'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } },
+  { id: 'socket-w2-feed-2', defId: W2_FEED_2_DEF.id, pose: w2AnchorPose('anchor/w2-feed-2'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } },
+  { id: 'socket-w2-feed-3', defId: W2_FEED_3_DEF.id, pose: w2AnchorPose('anchor/w2-feed-3'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } },
+  { id: 'socket-w2-out', defId: W2_OUT_DEF.id, pose: w2AnchorPose('anchor/w2-out'), halfExtents: { x: 0.4, y: 0.4, z: 0.4 } }
+];
+
+const W2_BOXES: ReadonlyArray<StructureBox> = [
+  { min: [13.9, 0, 17.5], max: [14.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
+  { min: [15.9, 0, 17.5], max: [16.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
+  { min: [17.9, 0, 17.5], max: [18.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
+  { min: [16.1, 0, 12.4], max: [16.7, 0.6, 13], color: WORKS_IRON, solid: true }
+];
+
+export const W2_WORLD: PlacedWorld = {
+  colliders: structureColliders(W2_BOXES),
+  meshes: [
+    ...structureMeshes(W2_BOXES),
+    componentMesh(w2AnchorPose('anchor/w2-boiler-1'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
+    componentMesh(w2AnchorPose('anchor/w2-boiler-2'), BOILER_2_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
+    componentMesh(w2AnchorPose('anchor/w2-boiler-3'), BOILER_3_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
+    componentMesh(w2AnchorPose('anchor/w2-manifold'), MANIFOLD_DEF.halfExtents, WORKS_IRON, 'box'),
+    componentMesh(w2AnchorPose('anchor/w2-gauge'), OUTLET_DEF.halfExtents, 0xd2a04f, 'cylinder-y')
+  ]
+};
+
+export const W2_INTERACTABLES: ReadonlyArray<Interactable> = interactablesOf(W2_CARRYABLES);
+export const W2_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [];
+
+export const W2_LEVERS: ReadonlyArray<LeverSpec> = [
+  { id: 'gate/w2-1', title: 'Stopcock 1', x: 14.8, z: 11.2 },
+  { id: 'gate/w2-2', title: 'Stopcock 2', x: 16.4, z: 11.2 },
+  { id: 'gate/w2-3', title: 'Stopcock 3', x: 18, z: 11.2 }
+];
+
 /* --- Combined Regulator Works exports ------------------------------------- */
 
 export const WORKS_WORLD: PlacedWorld = {
-  colliders: [...W1_WORLD.colliders],
-  meshes: [...W1_WORLD.meshes]
+  colliders: [...W1_WORLD.colliders, ...W2_WORLD.colliders],
+  meshes: [...W1_WORLD.meshes, ...W2_WORLD.meshes]
 };
-export const WORKS_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W1_COMPONENTS];
-export const WORKS_SOCKETS: ReadonlyArray<SocketInstance> = [...W1_SOCKETS];
-export const WORKS_CARRYABLES: ReadonlyArray<CarryableBinding> = [...W1_CARRYABLES];
-export const WORKS_INTERACTABLES: ReadonlyArray<Interactable> = [...W1_INTERACTABLES];
-export const WORKS_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [...W1_INITIAL_ATTACHMENTS];
-export const WORKS_LEVERS: ReadonlyArray<LeverSpec> = [];
+export const WORKS_COMPONENTS: ReadonlyArray<ComponentInstance> = [...W1_COMPONENTS, ...W2_COMPONENTS];
+export const WORKS_SOCKETS: ReadonlyArray<SocketInstance> = [...W1_SOCKETS, ...W2_SOCKETS];
+export const WORKS_CARRYABLES: ReadonlyArray<CarryableBinding> = [...W1_CARRYABLES, ...W2_CARRYABLES];
+export const WORKS_INTERACTABLES: ReadonlyArray<Interactable> = [...W1_INTERACTABLES, ...W2_INTERACTABLES];
+export const WORKS_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [...W1_INITIAL_ATTACHMENTS, ...W2_INITIAL_ATTACHMENTS];
+export const WORKS_LEVERS: ReadonlyArray<LeverSpec> = [...W2_LEVERS];

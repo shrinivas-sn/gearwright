@@ -669,6 +669,57 @@ export const W1_TRAIN_MACHINE: MachineDefinition = {
   maxOutput: 4
 };
 
+export const W2_STOPCOCKS_MACHINE: MachineDefinition = {
+  id: 'W2-stopcocks',
+  title: 'Stopcocks',
+  rootNodes: [
+    { kind: 'component', id: 'w2-boiler-1' },
+    { kind: 'component', id: 'w2-boiler-2' },
+    { kind: 'component', id: 'w2-boiler-3' },
+    { kind: 'component', id: 'w2-manifold' },
+    { kind: 'component', id: 'w2-gauge' }
+  ],
+  links: [
+    {
+      id: 'link-w2-feed-1',
+      viaSocketId: 'socket-w2-feed-1',
+      viaTags: ['pipe'],
+      carrier: 'pressure',
+      from: { kind: 'component', id: 'w2-boiler-1' },
+      to: { kind: 'component', id: 'w2-manifold' },
+      gate: 'gate/w2-1'
+    },
+    {
+      id: 'link-w2-feed-2',
+      viaSocketId: 'socket-w2-feed-2',
+      viaTags: ['pipe'],
+      carrier: 'pressure',
+      from: { kind: 'component', id: 'w2-boiler-2' },
+      to: { kind: 'component', id: 'w2-manifold' },
+      gate: 'gate/w2-2'
+    },
+    {
+      id: 'link-w2-feed-3',
+      viaSocketId: 'socket-w2-feed-3',
+      viaTags: ['pipe'],
+      carrier: 'pressure',
+      from: { kind: 'component', id: 'w2-boiler-3' },
+      to: { kind: 'component', id: 'w2-manifold' },
+      gate: 'gate/w2-3'
+    },
+    {
+      id: 'link-w2-out',
+      viaSocketId: 'socket-w2-out',
+      viaTags: ['pipe'],
+      carrier: 'pressure',
+      from: { kind: 'component', id: 'w2-manifold' },
+      to: { kind: 'component', id: 'w2-gauge' }
+    }
+  ],
+  outputs: [{ node: { kind: 'component', id: 'w2-gauge' }, kind: 'pressure' }],
+  maxOutput: 4
+};
+
 export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   P1_MESH_MACHINE,
   // M8 — Branch A's second and third machines.
@@ -688,7 +739,8 @@ export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   C3_SLAG_MACHINE,
   CM3_GREAT_CRUCIBLE,
   // Act 3 — Regulator Works.
-  W1_TRAIN_MACHINE
+  W1_TRAIN_MACHINE,
+  W2_STOPCOCKS_MACHINE
 ];
 
 export function machineDefinitionOf(machineId: string): MachineDefinition | null {

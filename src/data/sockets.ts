@@ -449,6 +449,38 @@ export const W1_SECOND_DEF: SocketDefinition = {
   snapYaw: 0
 };
 
+export const W2_FEED_1_DEF: SocketDefinition = {
+  id: 'def/w2-feed-1',
+  machineId: 'W2-stopcocks',
+  ownerComponentId: 'w2-manifold',
+  socketKind: 'pipe-port',
+  accepts: ['pipe'],
+  portDirection: 'in',
+  carrier: 'pressure',
+  snapYaw: 0
+};
+
+export const W2_FEED_2_DEF: SocketDefinition = {
+  ...W2_FEED_1_DEF,
+  id: 'def/w2-feed-2'
+};
+
+export const W2_FEED_3_DEF: SocketDefinition = {
+  ...W2_FEED_1_DEF,
+  id: 'def/w2-feed-3'
+};
+
+export const W2_OUT_DEF: SocketDefinition = {
+  id: 'def/w2-out',
+  machineId: 'W2-stopcocks',
+  ownerComponentId: 'w2-gauge',
+  socketKind: 'pipe-port',
+  accepts: ['pipe'],
+  portDirection: 'in',
+  carrier: 'pressure',
+  snapYaw: 0
+};
+
 export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   DOCK_A_DEF,
   MOUNT_A_DEF,
@@ -492,7 +524,11 @@ export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   CM3_FEED_PORT_DEF,
   // Act 3 — Regulator Works.
   W1_FIRST_DEF,
-  W1_SECOND_DEF
+  W1_SECOND_DEF,
+  W2_FEED_1_DEF,
+  W2_FEED_2_DEF,
+  W2_FEED_3_DEF,
+  W2_OUT_DEF
 ];
 
 export function socketDefinitionOf(defId: string): SocketDefinition | null {

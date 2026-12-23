@@ -46,6 +46,7 @@ export const MILESTONE_C3_SLAG_RUN = 'milestone/c3-slag-run';
 export const MILESTONE_CM3_GREAT_CRUCIBLE = 'milestone/cm3-great-crucible';
 /** Act 3 — Regulator Works. */
 export const MILESTONE_W1_GEAR_TRAIN = 'milestone/w1-gear-train';
+export const MILESTONE_W2_STOPCOCKS = 'milestone/w2-stopcocks';
 
 export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
   {
@@ -180,6 +181,15 @@ export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
     title: 'Gear Train',
     materials: [
       { kind: 'brass', amount: 2 },
+      { kind: 'alloy', amount: 1 }
+    ],
+    blueprints: []
+  },
+  {
+    id: MILESTONE_W2_STOPCOCKS,
+    title: 'Stopcocks',
+    materials: [
+      { kind: 'sealant', amount: 2 },
       { kind: 'alloy', amount: 1 }
     ],
     blueprints: []
