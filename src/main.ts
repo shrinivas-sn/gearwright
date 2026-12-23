@@ -1504,6 +1504,14 @@ function boot(): void {
   })();
   const isPuzzleDone = (puzzleId: string): boolean =>
     puzzleSystems.find((system) => system.puzzleId === puzzleId)?.state === 'Complete';
+  const machineEmitterOf = new Map<string, Vec3>();
+  for (const socket of content.sockets) {
+    const machineId = machineOfSocket.get(socket.id);
+    if (machineId !== undefined && !machineEmitterOf.has(machineId)) {
+      machineEmitterOf.set(machineId, socket.pose.center);
+    }
+  }
+  let lastLoopIds = '';
   const worldMeshes = (): ReadonlyArray<LabWorldMesh> => [
     ...SHIPPED_WORLD.meshes,
     ...hubMeshes(branchStateOf, progression.hubStageIndex, (clueId) => progression.hasClue(clueId)),
@@ -1683,6 +1691,21 @@ function boot(): void {
           });
         }
         const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
+        if (audio.state === 'running') {
+          const runningLoops: Array<{ id: string; kind: 'hum' | 'hiss'; emitter: Vec3 }> = [];
+          for (const machine of graph.derived.machines) {
+            if (machine.state !== 'running') continue;
+            const emitter = machineEmitterOf.get(machine.machineId);
+            if (emitter === undefined) continue;
+            const kind = machine.outputs.some((out) => out.kind === 'pressure') ? 'hiss' : 'hum';
+            runningLoops.push({ id: machine.machineId, kind, emitter });
+          }
+          const sig = runningLoops.map((loop) => `${loop.id}:${loop.kind}`).join(',');
+          if (sig !== lastLoopIds) {
+            lastLoopIds = sig;
+            audio.setLoops?.(runningLoops);
+          }
+        }
         rangeTargetRenderStates = rangeStep.states;
         latestRangeTotalHits = rangeStep.totalHits;
         if (rangeStep.hits.length > 0) {

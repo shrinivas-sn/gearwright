@@ -94,17 +94,49 @@ interface AudioListenerLike {
   readonly forwardZ: AudioParamLike;
 }
 
+interface BiquadFilterNodeLike extends AudioNodeLike {
+  type: string;
+  readonly frequency: AudioParamLike;
+}
+
+interface AudioBufferLike {
+  getChannelData(channel: number): Float32Array;
+}
+
+interface AudioBufferSourceNodeLike extends AudioNodeLike {
+  buffer: AudioBufferLike | null;
+  loop: boolean;
+  start(when?: number): void;
+  stop(when?: number): void;
+}
+
 interface AudioContextLike {
   readonly currentTime: number;
+  readonly sampleRate?: number | undefined;
   readonly state: string;
   readonly destination: AudioNodeLike;
   readonly listener: AudioListenerLike;
   createGain(): GainNodeLike;
   createOscillator(): OscillatorNodeLike;
   createPanner(): PannerNodeLike;
+  createBiquadFilter?(): BiquadFilterNodeLike;
+  createBuffer?(channels: number, length: number, sampleRate: number): AudioBufferLike;
+  createBufferSource?(): AudioBufferSourceNodeLike;
   resume(): Promise<void>;
   close(): Promise<void>;
 }
+
+interface ActiveLoop {
+  readonly id: string;
+  readonly kind: 'hum' | 'hiss';
+  readonly gain: GainNodeLike;
+  readonly panner: PannerNodeLike;
+  readonly filter: BiquadFilterNodeLike;
+  readonly sources: Array<OscillatorNodeLike | AudioBufferSourceNodeLike>;
+}
+
+const MAX_LOOPS = 8;
+const LOOP_FADE_SECONDS = 0.5;
 
 /** How a context is obtained. Injected by tests; the boot path uses the browser's. */
 export type AudioContextFactory = () => AudioContextLike | null;
@@ -621,6 +653,8 @@ export class WebAudioBus implements AudioPort {
   private master: GainNodeLike | null = null;
   private readonly channels = new Map<AudioBusId, BusChannel>();
   private readonly pools = new Map<AudioBusId, BusVoice[]>();
+  private readonly activeLoops = new Map<string, ActiveLoop>();
+  private noiseBuffer: AudioBufferLike | null = null;
   private listenerEye: AudioPoint | null = null;
   private listenerTarget: AudioPoint | null = null;
   private lastPlayedCue: AudioCueId | null = null;
@@ -821,9 +855,145 @@ export class WebAudioBus implements AudioPort {
     }
   }
 
+  setLoops(loops: ReadonlyArray<{ id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint }>): void {
+    const context = this.context;
+    if (context === null || context.state !== 'running') return;
+    const ambience = this.channels.get('ambience');
+    if (ambience === undefined || !context.createBiquadFilter) return;
+
+    const eye = this.listenerEye;
+    const ordered = [...loops];
+    if (eye !== null) {
+      ordered.sort((a, b) => {
+        const da = (a.emitter.x - eye.x) ** 2 + (a.emitter.y - eye.y) ** 2 + (a.emitter.z - eye.z) ** 2;
+        const db = (b.emitter.x - eye.x) ** 2 + (b.emitter.y - eye.y) ** 2 + (b.emitter.z - eye.z) ** 2;
+        return da - db;
+      });
+    }
+    const kept = ordered.slice(0, MAX_LOOPS);
+    const wantedIds = new Set(kept.map((entry) => entry.id));
+    const now = context.currentTime;
+
+    for (const [id, loop] of this.activeLoops) {
+      if (wantedIds.has(id)) continue;
+      this.stopLoop(loop, now);
+      this.activeLoops.delete(id);
+    }
+
+    for (const entry of kept) {
+      const existing = this.activeLoops.get(entry.id);
+      if (existing !== undefined) {
+        if (existing.kind === entry.kind) {
+          try {
+            existing.panner.positionX.setValueAtTime(entry.emitter.x, now);
+            existing.panner.positionY.setValueAtTime(entry.emitter.y, now);
+            existing.panner.positionZ.setValueAtTime(entry.emitter.z, now);
+          } catch {
+            /* ignore refused param writes */
+          }
+          continue;
+        }
+        this.stopLoop(existing, now);
+        this.activeLoops.delete(entry.id);
+      }
+      const created = this.startLoop(context, ambience.gain, entry, now);
+      if (created !== null) this.activeLoops.set(entry.id, created);
+    }
+  }
+
+  private startLoop(
+    context: AudioContextLike,
+    busGain: GainNodeLike,
+    entry: { id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint },
+    now: number
+  ): ActiveLoop | null {
+    if (!context.createBiquadFilter) return null;
+    try {
+      const filter = context.createBiquadFilter();
+      const gain = context.createGain();
+      const panner = context.createPanner();
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 2;
+      panner.maxDistance = 30;
+      panner.rolloffFactor = 1.2;
+      panner.positionX.setValueAtTime(entry.emitter.x, now);
+      panner.positionY.setValueAtTime(entry.emitter.y, now);
+      panner.positionZ.setValueAtTime(entry.emitter.z, now);
+
+      const sources: Array<OscillatorNodeLike | AudioBufferSourceNodeLike> = [];
+      let targetGain = 0.05;
+      if (entry.kind === 'hum') {
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(220, now);
+        targetGain = 0.05;
+        const osc1 = context.createOscillator();
+        osc1.type = 'sawtooth';
+        osc1.frequency.setValueAtTime(55, now);
+        const osc2 = context.createOscillator();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(110, now);
+        osc1.connect(filter);
+        osc2.connect(filter);
+        osc1.start(now);
+        osc2.start(now);
+        sources.push(osc1, osc2);
+      } else {
+        if (!context.createBuffer || !context.createBufferSource) return null;
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(4000, now);
+        targetGain = 0.025;
+        if (this.noiseBuffer === null) {
+          const sampleRate = context.sampleRate ?? 48000;
+          const buffer = context.createBuffer(1, sampleRate, sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+          this.noiseBuffer = buffer;
+        }
+        const src = context.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        src.connect(filter);
+        src.start(now);
+        sources.push(src);
+      }
+
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(targetGain, now + LOOP_FADE_SECONDS);
+      filter.connect(gain);
+      gain.connect(panner);
+      panner.connect(busGain);
+      return { id: entry.id, kind: entry.kind, gain, panner, filter, sources };
+    } catch {
+      return null;
+    }
+  }
+
+  private stopLoop(loop: ActiveLoop, now: number, immediate = false): void {
+    try {
+      if (immediate) {
+        for (const src of loop.sources) src.stop(now);
+        loop.filter.disconnect();
+        loop.gain.disconnect();
+        loop.panner.disconnect();
+      } else {
+        loop.gain.gain.cancelScheduledValues(now);
+        loop.gain.gain.setValueAtTime(loop.gain.gain.value, now);
+        loop.gain.gain.linearRampToValueAtTime(0, now + LOOP_FADE_SECONDS);
+        for (const src of loop.sources) src.stop(now + LOOP_FADE_SECONDS);
+        loop.panner.disconnect();
+      }
+    } catch {
+      /* ignore already-stopped or hostile nodes */
+    }
+  }
+
   dispose(): void {
     const context = this.context;
     if (context === null) return;
+    const now = context.currentTime;
+    for (const loop of this.activeLoops.values()) this.stopLoop(loop, now, true);
+    this.activeLoops.clear();
+    this.noiseBuffer = null;
     this.context = null;
     this.master = null;
     this.channels.clear();

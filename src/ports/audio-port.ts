@@ -144,6 +144,9 @@ export interface AudioPort {
   /** Set one bus's level in [0,1] (§32.2's user volume seam). Values are clamped. */
   setBusVolume(bus: AudioBusId, volume: number): void;
 
+  /** Update continuous positional loops for running machines (optional). */
+  setLoops?(loops: ReadonlyArray<{ id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint }>): void;
+
   /** Release the graph. Idempotent; the port is unusable (and silent) afterwards. */
   dispose(): void;
 }

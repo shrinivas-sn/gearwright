@@ -113,6 +113,26 @@ class FakePanner extends FakeNode {
   readonly positionZ = new FakeParam();
 }
 
+class FakeFilter extends FakeNode {
+  type = 'lowpass';
+  readonly frequency = new FakeParam();
+}
+
+class FakeBufferSource extends FakeNode {
+  buffer: { getChannelData(channel: number): Float32Array } | null = null;
+  loop = false;
+  startCalls = 0;
+  stopCalls = 0;
+
+  start(): void {
+    this.startCalls += 1;
+  }
+
+  stop(): void {
+    this.stopCalls += 1;
+  }
+}
+
 interface ContextOptions {
   readonly state?: string;
   readonly resume?: 'resolve' | 'reject';
@@ -126,6 +146,7 @@ interface ContextOptions {
 
 class FakeAudioContext {
   currentTime = 0;
+  sampleRate = 48000;
   state: string;
   readonly destination = new FakeNode();
   readonly listener: {
@@ -140,6 +161,8 @@ class FakeAudioContext {
   readonly gains: FakeGain[] = [];
   readonly oscillators: FakeOscillator[] = [];
   readonly panners: FakePanner[] = [];
+  readonly filters: FakeFilter[] = [];
+  readonly bufferSources: FakeBufferSource[] = [];
   resumeCalls = 0;
   closeCalls = 0;
   private remainingPannerFails: number;
@@ -194,6 +217,23 @@ class FakeAudioContext {
     const panner = new FakePanner();
     this.panners.push(panner);
     return panner;
+  }
+
+  createBiquadFilter(): FakeFilter {
+    const filter = new FakeFilter();
+    this.filters.push(filter);
+    return filter;
+  }
+
+  createBuffer(_channels: number, length: number, _sampleRate: number): { getChannelData: () => Float32Array } {
+    const data = new Float32Array(length);
+    return { getChannelData: () => data };
+  }
+
+  createBufferSource(): FakeBufferSource {
+    const source = new FakeBufferSource();
+    this.bufferSources.push(source);
+    return source;
   }
 
   resume(): Promise<void> {
@@ -615,5 +655,27 @@ describe('WebAudioBus — the authored recipes (§32.3)', () => {
         expect(ends, id).toBeLessThanOrEqual(recipe.seconds + 1e-9);
       }
     }
+  });
+});
+
+describe('WebAudioBus — machine ambience loops (PLAN-readability Task 3.2)', () => {
+  it('starts oscillators for a hum, stops them on empty list, and stops all on dispose', () => {
+    const context = new FakeAudioContext({ state: 'running' });
+    const bus = new WebAudioBus({ contextFactory: () => context });
+    expect(bus.init()).toBe(true);
+
+    bus.setLoops([{ id: 'M1', kind: 'hum', emitter: { x: 2, y: 1, z: 3 } }]);
+    expect(context.oscillators.length).toBeGreaterThanOrEqual(2);
+    expect(context.oscillators.every((osc) => osc.startCalls === 1)).toBe(true);
+
+    bus.setLoops([]);
+    expect(context.oscillators.every((osc) => osc.stopCalls >= 1)).toBe(true);
+
+    bus.setLoops([{ id: 'M2', kind: 'hiss', emitter: { x: 0, y: 1, z: 0 } }]);
+    expect(context.bufferSources.length).toBe(1);
+    expect(context.bufferSources[0]?.startCalls).toBe(1);
+
+    bus.dispose();
+    expect(context.bufferSources[0]?.stopCalls).toBeGreaterThanOrEqual(1);
   });
 });
