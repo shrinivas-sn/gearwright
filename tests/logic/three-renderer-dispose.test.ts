@@ -4538,7 +4538,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(s1.spinSpeed).toBeGreaterThan(s0.spinSpeed);
     expect(s2.spinSpeed).toBeGreaterThan(s1.spinSpeed);
     expect(s3.spinSpeed).toBeGreaterThan(s2.spinSpeed);
-    expect(Object.keys(REGULATOR_CORE_STAGE_STATES)).toHaveLength(4);
+    expect(Object.keys(REGULATOR_CORE_STAGE_STATES)).toHaveLength(5);
 
     // Empty world and unknown column colour fall back safely to dormant stage 0.
     expect(resolveRegulatorCoreState([])).toEqual(s0);

@@ -2074,7 +2074,7 @@ export function resolveWorldModelEmissive(
 }
 
 export interface RegulatorCoreStageState {
-  readonly stage: 0 | 1 | 2 | 3;
+  readonly stage: 0 | 1 | 2 | 3 | 4;
   readonly color: number;
   readonly emissive: number;
   readonly emissiveIntensity: number;
@@ -2126,6 +2126,15 @@ export const REGULATOR_CORE_STAGE_STATES: Readonly<Record<number, RegulatorCoreS
     spinSpeed: 0.00055,
     tiltAmplitude: 0.18,
     pulseAmplitude: 0.18
+  },
+  0xffe29a: {
+    stage: 4,
+    color: 0xffe29a,
+    emissive: 0xd9a520,
+    emissiveIntensity: 1.4,
+    spinSpeed: 0.0014,
+    tiltAmplitude: 0.2,
+    pulseAmplitude: 0.2
   }
 };
 

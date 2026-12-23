@@ -1571,17 +1571,23 @@ function boot(): void {
     }
   }
   let lastLoopIds = '';
-  const worldMeshes = (): ReadonlyArray<LabWorldMesh> => [
-    ...SHIPPED_WORLD.meshes,
-    ...hubMeshes(branchStateOf, progression.hubStageIndex, (clueId) => progression.hasClue(clueId)),
-    // §28: the forge is a fitting on the Regulator, not a separate prop — it draws with the
-    // hub's own geometry so a stage change cannot leave the machine looking forge-less.
-    ...forgeMeshes(),
-    ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId))),
-    ...leverMeshes(allLevers, (id) => switches.isOn(id)),
-    ...w3CageBoxes(w3CageOpen()).meshes,
-    ...lampMeshes(lampSpots, isPuzzleDone)
-  ];
+  const worldMeshes = (): ReadonlyArray<LabWorldMesh> => {
+    const hub = hubMeshes(branchStateOf, progression.hubStageIndex, (clueId) => progression.hasClue(clueId));
+    const hubFinal = isPuzzleDone('F1')
+      ? hub.map((mesh) => (mesh.model === 'regulator-column' ? { ...mesh, color: 0xffe29a } : mesh))
+      : hub;
+    return [
+      ...SHIPPED_WORLD.meshes,
+      ...hubFinal,
+      // §28: the forge is a fitting on the Regulator, not a separate prop — it draws with the
+      // hub's own geometry so a stage change cannot leave the machine looking forge-less.
+      ...forgeMeshes(),
+      ...STAGED_RIGS.flatMap((rig) => rig.meshes((actionId) => actions.has(actionId))),
+      ...leverMeshes(allLevers, (id) => switches.isOn(id)),
+      ...w3CageBoxes(w3CageOpen()).meshes,
+      ...lampMeshes(lampSpots, isPuzzleDone)
+    ];
+  };
   /**
    * The world is rebuilt when any of its inputs moves: the hub stage (§26), the staged
    * action log (ADR-018), door states, or discovered clues. One composite key keeps the
