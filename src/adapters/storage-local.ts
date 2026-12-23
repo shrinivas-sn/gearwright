@@ -103,6 +103,30 @@ export class LocalStorageAdapter implements StoragePort {
     }
   }
 
+  preserve(slot: SaveSlotId): void {
+    const storage = this.backend;
+    if (!storage) return;
+    try {
+      const raw = storage.getItem(this.key(slot));
+      if (raw !== null) storage.setItem(this.damagedKey(slot), raw);
+    } catch {
+      /* preserving a copy must never crash the load path */
+    }
+  }
+
+  hasDamaged(): boolean {
+    const storage = this.backend;
+    if (!storage) return false;
+    try {
+      return (
+        storage.getItem(this.damagedKey('autosave')) !== null ||
+        storage.getItem(this.damagedKey('checkpoint')) !== null
+      );
+    } catch {
+      return false;
+    }
+  }
+
   isAvailable(): boolean {
     return this.backend !== null;
   }
@@ -127,19 +151,26 @@ export class LocalStorageAdapter implements StoragePort {
     if (raw === null) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        this.preserve(slot);
+        return null;
+      }
       const record = parsed as { current?: unknown; pending?: unknown };
       // Validate each entry independently so a corrupted `pending` write cannot
       // discard a valid `current` save (EC-SAVE-01/04), and a corrupted `current`
       // does not block promoting a valid `pending` write.
       const current = isStoredEntry(record.current) ? record.current : undefined;
       const pending = isStoredEntry(record.pending) ? record.pending : undefined;
-      if (current === undefined && pending === undefined) return null;
+      if (current === undefined && pending === undefined) {
+        this.preserve(slot);
+        return null;
+      }
       return {
         ...(current !== undefined ? { current } : {}),
         ...(pending !== undefined ? { pending } : {})
       };
     } catch {
+      this.preserve(slot);
       return null;
     }
   }
@@ -163,6 +194,10 @@ export class LocalStorageAdapter implements StoragePort {
 
   private key(slot: SaveSlotId): string {
     return `${this.keyPrefix}:${slot}`;
+  }
+
+  private damagedKey(slot: SaveSlotId): string {
+    return `${this.keyPrefix}:damaged:${slot}`;
   }
 }
 

@@ -75,6 +75,8 @@ export interface StoragePort {
   promote(slot: SaveSlotId): StorageResult;
   /** Remove one slot's entry entirely (New Game, recovery wipe). */
   clear(slot: SaveSlotId): StorageResult;
+  /** Copy a slot's raw bytes to a damaged backup key before anything overwrites them. */
+  preserve?(slot: SaveSlotId): void;
   /** True when the underlying backend is actually reachable. */
   isAvailable(): boolean;
   /** Best-effort budget report (§31.4); `remaining: null` when unknowable. */

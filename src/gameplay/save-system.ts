@@ -306,6 +306,7 @@ export class SaveSystem {
     for (const candidate of candidates) {
       const decoded = this.codec.decode(candidate.payload);
       if (!decoded.ok) {
+        this.storage.preserve?.(candidate.slot);
         lastFailure = `${decoded.reason}: ${decoded.detail}`;
         continue;
       }

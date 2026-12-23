@@ -852,7 +852,8 @@ function boot(): void {
   const inventory = new InventorySystem();
   const checkpoint = new CheckpointSystem(CHECKPOINT_DEFINITIONS);
   const rewards = new RewardSystem(ledger, inventory, REWARD_DEFINITIONS);
-  const save = new SaveSystem(new LocalStorageAdapter(), {
+  const storage = new LocalStorageAdapter();
+  const save = new SaveSystem(storage, {
     ledger,
     inventory,
     checkpoint,
@@ -1211,6 +1212,11 @@ function boot(): void {
   // Read-model consumer + intent emitter (§33.2 rule 2): it renders a snapshot and
   // reports intents; the systems below own every decision those intents name.
   const hud = new Hud(hudRoot);
+  if (!storage.isAvailable()) {
+    hud.toast('Saving is off in this browser window. Progress is lost when you close it.', 'warn');
+  } else if (storage.hasDamaged()) {
+    hud.toast('Your saved game could not be read. A copy was kept.', 'warn');
+  }
 
   // PLAN T7.2: an unexpected error is told to the player once (progress lives in the last save).
   let errorAnnounced = false;
