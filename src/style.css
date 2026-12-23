@@ -622,7 +622,7 @@ body {
 .gw-hud-toasts {
   position: absolute;
   right: 16px;
-  top: 16px;
+  top: 170px;
   width: min(36ch, 30vw);
 }
 

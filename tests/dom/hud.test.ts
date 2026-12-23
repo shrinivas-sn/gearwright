@@ -187,7 +187,9 @@ describe('Hud — §33.1 read-model render', () => {
       true
     );
     expect(root.querySelector('.gw-hud-objective-title')?.textContent).toBe('No active puzzle');
-    // Held is never hidden — an empty hand is a real state with a real label.
+    // Empty-handed with no socket hides the strip (PLAN-readability 1.4), while
+    // keeping the 'Empty-handed' text inside the element.
+    expect(root.querySelector('.gw-hud-manipulation')?.classList.contains('gw-hud-hidden')).toBe(true);
     expect(root.querySelector('.gw-hud-held')?.textContent).toBe('Empty-handed');
     // ...but rotate/confirm/cancel and the socket verdict are not a state, they are an
     // action's vocabulary: while nothing is held they describe keys the player is not

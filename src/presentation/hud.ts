@@ -526,6 +526,7 @@ export class Hud {
   private readonly reticle: HTMLElement;
 
   // Manipulation strip
+  private readonly manipulationSurface: HTMLElement;
   private readonly held: HTMLElement;
   private readonly bindings: HTMLElement;
   private readonly socket: HTMLElement;
@@ -606,6 +607,7 @@ export class Hud {
     this.weaponState = requireChild(this.host, '.gw-hud-weapon-state');
     this.weaponSlots = requireChild<HTMLUListElement>(this.host, '.gw-hud-weapon-slots');
 
+    this.manipulationSurface = requireChild(this.host, '.gw-hud-manipulation');
     this.held = requireChild(this.host, '.gw-hud-held');
     this.bindings = requireChild(this.host, '.gw-hud-bindings');
     this.socket = requireChild(this.host, '.gw-hud-socket');
@@ -728,6 +730,7 @@ export class Hud {
     // advertised a socket verdict for a part that does not exist. The strip keeps
     // the status line and shows the rest only while something is actually carried.
     const carrying = view.heldName !== null;
+    setHidden(this.manipulationSurface, !carrying && view.socketState === 'none');
     setHidden(this.bindings, !carrying);
     setHidden(this.socket, !carrying);
   }
