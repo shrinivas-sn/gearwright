@@ -99,6 +99,12 @@ export interface HudMachineMeter {
   readonly ceiling: number | null;
   /** True when the machine's derived state reports `overpressure`. */
   readonly over: boolean;
+  /** Exact target required by the active puzzle's `output` requirement, if any. */
+  readonly target?: number | undefined;
+  /** Current derived spin direction, if any. */
+  readonly spin?: 'cw' | 'ccw' | undefined;
+  /** Required spin direction from the active puzzle, if any. */
+  readonly wantedSpin?: 'cw' | 'ccw' | undefined;
 }
 
 /** Objective line: which puzzle, where it stands, and the outstanding requirement. */
@@ -758,7 +764,19 @@ export class Hud {
       return;
     }
     const value = formatMeterValue(meter.value);
-    const reading = meter.ceiling === null ? `${meter.label} ${value}` : `${meter.label} ${value} / ${formatMeterValue(meter.ceiling)}`;
+    const spinText = (s: 'cw' | 'ccw'): string => (s === 'cw' ? '↻ clockwise' : '↺ anticlockwise');
+    let reading =
+      meter.target !== undefined
+        ? `${meter.label} ${value} of ${formatMeterValue(meter.target)}`
+        : meter.ceiling === null
+          ? `${meter.label} ${value}`
+          : `${meter.label} ${value} / ${formatMeterValue(meter.ceiling)}`;
+    if (meter.target !== undefined && (meter.spin !== undefined || meter.wantedSpin !== undefined)) {
+      const parts: string[] = [];
+      if (meter.spin !== undefined) parts.push(`now ${spinText(meter.spin)}`);
+      if (meter.wantedSpin !== undefined) parts.push(`want ${spinText(meter.wantedSpin)}`);
+      reading = `${reading} · ${parts.join(', ')}`;
+    }
     setText(this.objectiveMeter, meter.over && meter.ceiling !== null ? `${reading} — over ceiling` : reading);
   }
 

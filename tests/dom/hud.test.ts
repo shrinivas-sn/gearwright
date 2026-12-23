@@ -703,6 +703,32 @@ describe('Hud — overhaul T1.1 bindings', () => {
     hud.render(makeSnapshot({ manipulation: { heldName: 'Gear', rotateKey: 'Q', confirmKey: 'E', cancelKey: 'Esc', socketState: 'none' } }));
     expect(root.querySelector('.gw-hud-drop-binding')?.classList.contains('gw-hud-hidden')).toBe(true);
   });
+
+  it('shows exact target and direction on the machine meter (PLAN-mechanics Task 2.5)', () => {
+    const { root, hud } = mountHud();
+    hud.render(
+      makeSnapshot({
+        objective: {
+          puzzleTitle: 'Gear Train',
+          state: 'InProgress',
+          failedText: null,
+          meter: {
+            label: 'Rotation',
+            value: 1,
+            ceiling: 4,
+            over: false,
+            target: 2,
+            spin: 'cw',
+            wantedSpin: 'ccw'
+          }
+        }
+      })
+    );
+    const text = root.querySelector('.gw-hud-objective-meter')?.textContent ?? '';
+    expect(text).toContain('1 of 2');
+    expect(text).toContain('anticlockwise');
+    root.remove();
+  });
 });
 
 describe('Hud — weapon boundary hardening', () => {

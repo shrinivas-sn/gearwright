@@ -512,6 +512,24 @@ function buildHudRenderer(deps: {
       const machine = MACHINE_DEFINITIONS.find((definition) => definition.id === activation.machineId);
       if (machine === undefined) return null;
       const derived = graph.machineState(activation.machineId);
+      const puzzleDef = PUZZLE_DEFINITIONS.find((definition) => definition.id === activePuzzle.puzzleId);
+      const targetReq = puzzleDef?.requirements.find(
+        (req) => req.kind === 'output' && req.machineId === activation.machineId && req.equals !== undefined
+      );
+      if (targetReq !== undefined && targetReq.kind === 'output' && targetReq.equals !== undefined) {
+        const matched = (derived?.outputs ?? []).find((out) => out.kind === targetReq.output);
+        return {
+          label: Object.hasOwn(OUTPUT_KIND_LABEL, targetReq.output)
+            ? OUTPUT_KIND_LABEL[targetReq.output] ?? targetReq.output
+            : targetReq.output,
+          value: matched?.value ?? 0,
+          ceiling: machine.maxOutput ?? null,
+          over: (derived?.warnings ?? []).includes('overpressure'),
+          target: targetReq.equals,
+          spin: matched?.spin ?? undefined,
+          wantedSpin: targetReq.direction
+        };
+      }
       // Outputs only exist once something is powered; before then the gauge reads 0 against
       // the ceiling, which is the truth and still teaches where the limit sits.
       let top: { readonly kind: string; readonly value: number } | null = null;
