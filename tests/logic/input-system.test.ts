@@ -316,3 +316,33 @@ describe('InputSystem — Space hop binding (ADR-019)', () => {
   });
 });
 
+describe('InputSystem — toggle crouch and run', () => {
+  it('toggles crouch and run on press edge when enabled, and clears on context change', () => {
+    const input = new InputSystem();
+    input.setToggles({ crouch: true, run: true });
+
+    expect(input.sample(neutralSample({ pressed: new Set(['KeyC']), held: new Set(['KeyC']) })).crouch).toBe(true);
+    expect(input.sample(neutralSample()).crouch).toBe(true);
+    expect(input.sample(neutralSample({ pressed: new Set(['KeyC']), held: new Set(['KeyC']) })).crouch).toBe(false);
+    expect(input.sample(neutralSample()).crouch).toBe(false);
+
+    expect(input.sample(neutralSample({ pressed: new Set(['ShiftLeft']), held: new Set(['ShiftLeft']) })).run).toBe(true);
+    expect(input.sample(neutralSample()).run).toBe(true);
+    expect(input.sample(neutralSample({ pressed: new Set(['ShiftLeft']), held: new Set(['ShiftLeft']) })).run).toBe(false);
+
+    input.sample(neutralSample({ pressed: new Set(['KeyC', 'ShiftLeft']), held: new Set(['KeyC', 'ShiftLeft']) }));
+    input.setContext('Manipulation');
+    expect(input.sample(neutralSample()).run).toBe(false);
+    input.setContext('Exploration');
+    expect(input.sample(neutralSample()).crouch).toBe(false);
+  });
+
+  it('keeps hold behaviour when toggles are off', () => {
+    const input = new InputSystem();
+    input.setToggles({ crouch: false, run: false });
+    expect(input.sample(neutralSample({ held: new Set(['KeyC', 'ShiftLeft']) })).crouch).toBe(true);
+    expect(input.sample(neutralSample()).crouch).toBe(false);
+    expect(input.sample(neutralSample()).run).toBe(false);
+  });
+});
+

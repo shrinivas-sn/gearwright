@@ -14,6 +14,8 @@ export interface SettingsViewData {
   readonly uiScale: SettingsUiScale;
   readonly effectsVolume: number;
   readonly ambienceVolume: number;
+  readonly crouchToggle: boolean;
+  readonly runToggle: boolean;
 }
 
 const SENSITIVITY_MIN = 0.25;
@@ -103,6 +105,8 @@ export function buildSettingsPanel(
     uiScale: SettingsUiScale;
     effectsVolume: number;
     ambienceVolume: number;
+    crouchToggle: boolean;
+    runToggle: boolean;
   } = {
     sensitivity: clampRange(initial.sensitivity, SENSITIVITY_MIN, SENSITIVITY_MAX, DEFAULT_SENSITIVITY),
     invertY: initial.invertY === true,
@@ -111,7 +115,9 @@ export function buildSettingsPanel(
     reduceMotion: initial.reduceMotion === true,
     uiScale: parseUiScale(initial.uiScale),
     effectsVolume: clampRange(initial.effectsVolume, VOLUME_MIN, VOLUME_MAX, 1),
-    ambienceVolume: clampRange(initial.ambienceVolume, VOLUME_MIN, VOLUME_MAX, 1)
+    ambienceVolume: clampRange(initial.ambienceVolume, VOLUME_MIN, VOLUME_MAX, 1),
+    crouchToggle: initial.crouchToggle === true,
+    runToggle: initial.runToggle === true
   };
 
   const emit = (): void => {
@@ -123,7 +129,9 @@ export function buildSettingsPanel(
       reduceMotion: current.reduceMotion,
       uiScale: current.uiScale,
       effectsVolume: current.effectsVolume,
-      ambienceVolume: current.ambienceVolume
+      ambienceVolume: current.ambienceVolume,
+      crouchToggle: current.crouchToggle,
+      runToggle: current.runToggle
     });
   };
 
@@ -155,6 +163,14 @@ export function buildSettingsPanel(
     current.reduceMotion = v;
     emit();
   });
+  const crouchToggleRow = makeCheckboxRow(doc, 'Crouch: press to switch', current.crouchToggle, (v) => {
+    current.crouchToggle = v;
+    emit();
+  });
+  const runToggleRow = makeCheckboxRow(doc, 'Run: press to switch', current.runToggle, (v) => {
+    current.runToggle = v;
+    emit();
+  });
 
   const scaleRow = doc.createElement('label');
   scaleRow.className = 'gw-settings-row';
@@ -175,6 +191,6 @@ export function buildSettingsPanel(
   });
   scaleRow.append(scaleLabel, scaleSelect);
 
-  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, scaleRow);
+  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, crouchToggleRow, runToggleRow, scaleRow);
   return panel;
 }

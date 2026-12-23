@@ -1304,6 +1304,7 @@ function boot(): void {
   let worldReduceMotionSink: ((enabled: boolean) => void) | null = null;
   const applySettings = (): void => {
     input.setLookScale(settings.sensitivity, settings.invertY);
+    input.setToggles({ crouch: settings.crouchToggle, run: settings.runToggle });
     audio.setBusVolume('master', settings.volume);
     audio.setBusVolume('sfx', settings.effectsVolume);
     audio.setBusVolume('ui', settings.effectsVolume);

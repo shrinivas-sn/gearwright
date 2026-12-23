@@ -16,6 +16,8 @@ export interface PlayerSettings {
   readonly uiScale: UiScaleOption;
   readonly effectsVolume: number;
   readonly ambienceVolume: number;
+  readonly crouchToggle: boolean;
+  readonly runToggle: boolean;
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -27,7 +29,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   reduceMotion: false,
   uiScale: 1,
   effectsVolume: 1,
-  ambienceVolume: 1
+  ambienceVolume: 1,
+  crouchToggle: false,
+  runToggle: false
 };
 
 const KEY = 'gearwright:settings';
@@ -82,7 +86,9 @@ export function loadSettings(): PlayerSettings {
       reduceMotion: record.reduceMotion === true,
       uiScale: parseUiScale(record.uiScale, DEFAULT_SETTINGS.uiScale),
       effectsVolume: clampNumber(record.effectsVolume, 0, 1, DEFAULT_SETTINGS.effectsVolume),
-      ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume)
+      ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
+      crouchToggle: record.crouchToggle === true,
+      runToggle: record.runToggle === true
     };
   } catch {
     return DEFAULT_SETTINGS;

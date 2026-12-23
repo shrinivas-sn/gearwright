@@ -164,6 +164,10 @@ export class InputSystem {
   private current: ActionState = EMPTY_ACTIONS;
   private lookScaleX = 1;
   private lookScaleY = 1;
+  private crouchToggle = false;
+  private runToggle = false;
+  private crouchLatched = false;
+  private runLatched = false;
 
   constructor(options: InputOptions = {}) {
     const merged = { ...DEFAULT_BINDINGS, ...options.bindings };
@@ -182,6 +186,13 @@ export class InputSystem {
     this.lookScaleY = invertY ? -scale : scale;
   }
 
+  setToggles(options: { readonly crouch: boolean; readonly run: boolean }): void {
+    this.crouchToggle = options.crouch;
+    this.runToggle = options.run;
+    if (!this.crouchToggle) this.crouchLatched = false;
+    if (!this.runToggle) this.runLatched = false;
+  }
+
   get lookScale(): { readonly x: number; readonly y: number } {
     return { x: this.lookScaleX, y: this.lookScaleY };
   }
@@ -195,6 +206,8 @@ export class InputSystem {
     // Switching context clears the snapshot so a stale hold can never leak
     // into the new context (EC-BRN-05, dual of the blur rule).
     this.current = EMPTY_ACTIONS;
+    this.crouchLatched = false;
+    this.runLatched = false;
   }
 
   get actions(): ActionState {
@@ -232,43 +245,33 @@ export class InputSystem {
       const held = raw.held;
       const moveX = clampAxis((held.has(this.bindings.right) ? 1 : 0) - (held.has(this.bindings.left) ? 1 : 0));
       const moveZ = clampAxis((held.has(this.bindings.forward) ? 1 : 0) - (held.has(this.bindings.back) ? 1 : 0));
-      this.current = {
-        hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
-        jump: false,
-        // Both hands are on the part: the carry owns the stance, so there is no crouch
-        // to leak into it (and the hop is off for the same reason). Running is *not*
-        // withheld here — it is read and scaled (see `run` below).
-        crouch: false,
-        // …and you cannot shoot with your hands full. The weapon layer is deliberately
-        // blind here: a held part is a two-handed job, so the trigger is not routed.
-        fire: false,
-        fireHeld: false,
-        ads: false,
-        reload: false,
-        weaponNext: false,
-        fireModeNext: false,
-        weaponSlot: null,
-        moveX,
-        moveZ,
-        // `run` is read here too (carry-feel pass, 17/10/2026). It used to be hard-false
-        // because ARCH §15 calls the carry a "slow strafe" — but that deleted the sprint
-        // outright, so a carrying player could not run at all. How much a carry costs is
-        // locomotion's call, not the input map's: the composition (phase-world) scales the
-        // walk and the run differently while something is held.
-        run: held.has(this.bindings.run),
-        lookDeltaX: look.x,
-        lookDeltaY: look.y,
-        // E or the mouse confirms while carrying (dock / confirm rotation), so the HUD's
-        // "[E] confirm" is true. The grab press itself was consumed as an edge in the
-        // Exploration step, so a held E can never confirm by accident.
-        primary: raw.primaryPressed || raw.pressed.has(this.bindings.primary),
-        secondary: raw.pressed.has(this.bindings.secondary),
-        cancel: raw.pressed.has(this.bindings.cancel),
-        pause: false,
-        rotate: clampAxis(
-          (held.has(this.bindings.rotateRight) ? 1 : 0) - (held.has(this.bindings.rotateLeft) ? 1 : 0)
-        )
-      };
+        if (this.runToggle && raw.pressed.has(this.bindings.run)) {
+          this.runLatched = !this.runLatched;
+        }
+        this.current = {
+          hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
+          jump: false,
+          crouch: false,
+          fire: false,
+          fireHeld: false,
+          ads: false,
+          reload: false,
+          weaponNext: false,
+          fireModeNext: false,
+          weaponSlot: null,
+          moveX,
+          moveZ,
+          run: this.runToggle ? this.runLatched : held.has(this.bindings.run),
+          lookDeltaX: look.x,
+          lookDeltaY: look.y,
+          primary: raw.primaryPressed || raw.pressed.has(this.bindings.primary),
+          secondary: raw.pressed.has(this.bindings.secondary),
+          cancel: raw.pressed.has(this.bindings.cancel),
+          pause: false,
+          rotate: clampAxis(
+            (held.has(this.bindings.rotateRight) ? 1 : 0) - (held.has(this.bindings.rotateLeft) ? 1 : 0)
+          )
+        };
       return this.current;
     }
 
@@ -282,10 +285,16 @@ export class InputSystem {
     const moveX = clampAxis((held.has(this.bindings.right) ? 1 : 0) - (held.has(this.bindings.left) ? 1 : 0));
     const moveZ = clampAxis((held.has(this.bindings.forward) ? 1 : 0) - (held.has(this.bindings.back) ? 1 : 0));
 
+    if (this.crouchToggle && raw.pressed.has(this.bindings.crouch)) {
+      this.crouchLatched = !this.crouchLatched;
+    }
+    if (this.runToggle && raw.pressed.has(this.bindings.run)) {
+      this.runLatched = !this.runLatched;
+    }
     this.current = {
       hint,
       jump,
-      crouch: held.has(this.bindings.crouch),
+      crouch: this.crouchToggle ? this.crouchLatched : held.has(this.bindings.crouch),
       // The trigger is the left mouse button alone. `primary` used to accept it as a
       // second grab key; it no longer does (weapons pass, Plan issue #2): holding the
       // trigger must never also mean "grab whatever is under the reticle", and the HUD's
@@ -299,7 +308,7 @@ export class InputSystem {
       weaponSlot: this.slotFrom(raw),
       moveX,
       moveZ,
-      run: held.has(this.bindings.run),
+      run: this.runToggle ? this.runLatched : held.has(this.bindings.run),
       lookDeltaX: look.x,
       lookDeltaY: look.y,
       primary: raw.pressed.has(this.bindings.primary),
