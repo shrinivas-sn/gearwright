@@ -22,7 +22,8 @@ import { WebAudioBus } from './adapters/web-audio-bus.ts';
 import { PerfOverlay } from './debug/overlay.ts';
 import { debugFlagState, isDevBuild } from './debug/flags.ts';
 import { gameLog } from './debug/log.ts';
-import { InputSystem } from './gameplay/input-system.ts';
+import { DEFAULT_BINDINGS, InputSystem } from './gameplay/input-system.ts';
+import { diffBindings, rebind } from './gameplay/rebind.ts';
 import { FootGrounding } from './gameplay/foot-grounding.ts';
 import { DEFAULT_PLAYER_TUNING, PlayerController } from './gameplay/player-controller.ts';
 import { CameraRig } from './gameplay/camera-rig.ts';
@@ -77,6 +78,7 @@ import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
+import { buildKeyBindingsPanel, type KeyBindAction } from './presentation/key-bindings-panel.ts';
 import { defaultReduceMotion, defaultUiScale, hasStoredSettings, loadSettings, saveSettings } from './adapters/settings-store.ts';
 import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
@@ -760,7 +762,7 @@ function boot(): void {
       ['Reload', k(b.reload)],
       ['Switch weapon', `${k(b.weaponNext)} · 1–5`],
       ['Hint', k(b.hint)],
-      ['Pause · release mouse', 'Esc']
+      ['Pause · release mouse', 'Esc · P']
     ];
   };
   const interaction = new InteractionSystem(physics, [...SHIPPED_INTERACTABLES]);
@@ -1305,6 +1307,7 @@ function boot(): void {
   const applySettings = (): void => {
     input.setLookScale(settings.sensitivity, settings.invertY);
     input.setToggles({ crouch: settings.crouchToggle, run: settings.runToggle });
+    if (settings.bindings !== undefined) input.setBindings(settings.bindings);
     audio.setBusVolume('master', settings.volume);
     audio.setBusVolume('sfx', settings.effectsVolume);
     audio.setBusVolume('ui', settings.effectsVolume);
@@ -2198,7 +2201,44 @@ function boot(): void {
 
   // PLAN T6.3: controls table and New Game in pause panel
   const pauseExtras = document.createElement('div');
-  pauseExtras.append(buildControlsTable(document, controlRows()));
+  let pauseControlsTable = buildControlsTable(document, controlRows());
+  pauseExtras.append(pauseControlsTable);
+  const currentKeyMap = (): Record<KeyBindAction, string> => {
+    const b = input.bindingSnapshot;
+    return {
+      forward: b.forward,
+      back: b.back,
+      left: b.left,
+      right: b.right,
+      run: b.run,
+      primary: b.primary,
+      secondary: b.secondary,
+      rotateLeft: b.rotateLeft,
+      rotateRight: b.rotateRight,
+      hint: b.hint,
+      jump: b.jump,
+      crouch: b.crouch,
+      reload: b.reload,
+      weaponNext: b.weaponNext,
+      fireMode: b.fireMode
+    };
+  };
+  const keyBindingsPanel = buildKeyBindingsPanel(document, currentKeyMap(), (change) => {
+    const nextBindings = 'reset' in change
+      ? DEFAULT_BINDINGS
+      : rebind(input.bindingSnapshot, change.action, change.code);
+    input.setBindings(nextBindings);
+    const diff = diffBindings(nextBindings, DEFAULT_BINDINGS);
+    const { bindings: _old, ...rest } = settings;
+    settings = Object.keys(diff).length > 0 ? { ...rest, bindings: diff } : rest;
+    saveSettings(settings);
+    keyBindingsPanel.syncBindings?.(currentKeyMap());
+    const rebuilt = buildControlsTable(document, controlRows());
+    pauseControlsTable.replaceWith(rebuilt);
+    pauseControlsTable = rebuilt;
+    renderOnboarding();
+  });
+  pauseExtras.append(keyBindingsPanel);
   const pauseNewGame = document.createElement('button');
   pauseNewGame.type = 'button';
   pauseNewGame.className = 'gw-pause-resume gw-pause-noresume';
@@ -2432,7 +2472,7 @@ function boot(): void {
   // fixed step) because a paused loop stops stepping — the resume key must still
   // be read while paused, otherwise a focus-loss pause locks the player out.
   const handlePauseKey = (event: KeyboardEvent): void => {
-    if (event.code !== 'Escape') return;
+    if (event.code !== 'Escape' && event.code !== 'KeyP') return;
     if (titleScreen?.visible === true || endingScreen.visible) return;
     const state = app.snapshot().lifecycle;
     if (state === 'running') {
@@ -2440,7 +2480,7 @@ function boot(): void {
       // documented cancel key (ARCH §15), and it must reach a fixed step to be
       // consumed. Swallowing it here is what makes cancel reachable at all, since
       // a paused loop would never step again to read it (EC-BRN-05, never stuck).
-      if (manipulation.isHolding) return;
+      if (event.code === 'Escape' && manipulation.isHolding) return;
       inputSource.clearAll();
       app.requestPause('user');
     } else if (state === 'paused') {
@@ -2520,6 +2560,7 @@ function boot(): void {
     pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
     pauseRecall.removeEventListener('click', handlePauseRecallClick);
     pauseViewEnding.removeEventListener('click', handlePauseViewEndingClick);
+    keyBindingsPanel.dispose?.();
     canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();

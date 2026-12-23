@@ -18,6 +18,7 @@ export interface PlayerSettings {
   readonly ambienceVolume: number;
   readonly crouchToggle: boolean;
   readonly runToggle: boolean;
+  readonly bindings?: Readonly<Record<string, string>>;
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -68,6 +69,19 @@ function parseUiScale(value: unknown, fallback: UiScaleOption): UiScaleOption {
   return value === 1 || value === 1.25 || value === 1.5 || value === 2 ? value : fallback;
 }
 
+function parseBindings(value: unknown): Readonly<Record<string, string>> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.length > 0) {
+      out[k] = v;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 export function loadSettings(): PlayerSettings {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
@@ -77,6 +91,7 @@ export function loadSettings(): PlayerSettings {
       return DEFAULT_SETTINGS;
     }
     const record = parsed as Partial<Record<keyof PlayerSettings, unknown>>;
+    const bindings = parseBindings(record.bindings);
     return {
       sensitivity: clampNumber(record.sensitivity, 0.25, 3, DEFAULT_SETTINGS.sensitivity),
       invertY: record.invertY === true,
@@ -88,7 +103,8 @@ export function loadSettings(): PlayerSettings {
       effectsVolume: clampNumber(record.effectsVolume, 0, 1, DEFAULT_SETTINGS.effectsVolume),
       ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
       crouchToggle: record.crouchToggle === true,
-      runToggle: record.runToggle === true
+      runToggle: record.runToggle === true,
+      ...(bindings !== undefined ? { bindings } : {})
     };
   } catch {
     return DEFAULT_SETTINGS;

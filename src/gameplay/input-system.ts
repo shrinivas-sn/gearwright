@@ -159,7 +159,7 @@ export interface InputOptions {
 const clampAxis = (value: number): number => Math.min(Math.max(value, -1), 1);
 
 export class InputSystem {
-  private readonly bindings: InputBindings;
+  private bindings: InputBindings;
   private context: InputContext;
   private current: ActionState = EMPTY_ACTIONS;
   private lookScaleX = 1;
@@ -212,6 +212,15 @@ export class InputSystem {
 
   get actions(): ActionState {
     return this.current;
+  }
+
+  setBindings(partial: Partial<InputBindings>): void {
+    const merged = { ...DEFAULT_BINDINGS, ...this.bindings, ...partial };
+    const maxLookDeltaPerStep =
+      Number.isFinite(merged.maxLookDeltaPerStep) && merged.maxLookDeltaPerStep > 0
+        ? merged.maxLookDeltaPerStep
+        : DEFAULT_BINDINGS.maxLookDeltaPerStep;
+    this.bindings = { ...merged, maxLookDeltaPerStep };
   }
 
   get bindingSnapshot(): InputBindings {
