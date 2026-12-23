@@ -155,10 +155,10 @@ A new session may start here.
 **Why:** The picture must come from the same graph that judges the puzzle, so it cannot lie.
 **Where:** new `src/presentation/power-view.ts`, `src/game-state/machine-graph.ts` (search text: `export class MachineGraph {`), new `tests/logic/power-view.test.ts`
 **Do:**
-- [ ] Export `interface PowerSegment { from: Vec3; to: Vec3; carrier: 'rotation' | 'pressure' }`.
-- [ ] Export `buildPowerSegments(derived: DerivedTopology, positionOf: (nodeId: string) => Vec3 | null): ReadonlyArray<PowerSegment>`.
-- [ ] Include an edge when its `kind` is `flow`, `carrier` is not null, `conducts` is true, and its `from` node has phase `powered` in some machine's `nodeStates`.
-- [ ] Skip an edge when either position is `null`; drop duplicates with the same from, to and carrier.
+- [x] Export `interface PowerSegment { from: Vec3; to: Vec3; carrier: 'rotation' | 'pressure' }`.
+- [x] Export `buildPowerSegments(derived: DerivedTopology, positionOf: (nodeId: string) => Vec3 | null): ReadonlyArray<PowerSegment>`.
+- [x] Include an edge when its `kind` is `flow`, `carrier` is not null, `conducts` is true, and its `from` node has phase `powered` in some machine's `nodeStates`.
+- [x] Skip an edge when either position is `null`; drop duplicates with the same from, to and carrier.
 **Test first:** `tests/logic/power-view.test.ts` — load the shipped branch A content as other graph tests do: with nothing mounted the result is empty; after `graph.attach('gear-a', 'socket-mesh')` there are two segments, from `shaft-a` to the gear and from the gear to `shaft-b`.
 **Verify:** `npx vitest run tests/logic/power-view.test.ts` → passes.
 **Don't touch:** `src/game-state`; this task only reads it.
@@ -171,12 +171,12 @@ A new session may start here.
 **Why:** This is the main way the player learns cause and effect.
 **Where:** new `src/adapters/fx/power-flow.ts`, `src/ports/render-port.ts` (search text: `export interface RenderPort {`), `src/adapters/three-renderer.ts` (search text: `setSnapMarkers(states: ReadonlyArray<SnapMarkerState>): void {`), `src/main.ts` (search text: `renderPort.setView(cameraPose);`), new `tests/logic/power-flow-layer.test.ts`
 **Do:**
-- [ ] In the render port add `export interface PowerSegmentState` with `from`, `to` (x, y, z) and `carrier`, and the optional method `setPowerFlow?(segments: ReadonlyArray<PowerSegmentState>): void;`.
-- [ ] In `power-flow.ts` write `class PowerFlowLayer` with `constructor(scene)`, `set(segments)`, `update(dtSeconds)`, `dispose()`.
-- [ ] Use two `THREE.InstancedMesh`, 256 instances each, `frustumCulled = false`: rotation is a box of 0.09 m, colour 0xe8b23a; pressure is a sphere of radius 0.06 m, colour 0x9fd8ff; material `MeshBasicMaterial`.
-- [ ] Beads sit 0.45 m apart and move from `from` to `to` at 1.2 m/s.
-- [ ] `ThreeRenderer` creates the layer after its scene exists, forwards `setPowerFlow`, calls `update` inside `render` with the elapsed seconds since the last render (clamp to 0.05), and disposes it.
-- [ ] In `src/main.ts`, after `renderPort.setView(cameraPose);` call `renderPort.setPowerFlow?.(buildPowerSegments(graph.derived, positionOf))`, where `positionOf` returns a part's current pose centre for `component:` ids and the socket pose centre for `socket:` ids.
+- [x] In the render port add `export interface PowerSegmentState` with `from`, `to` (x, y, z) and `carrier`, and the optional method `setPowerFlow?(segments: ReadonlyArray<PowerSegmentState>): void;`.
+- [x] In `power-flow.ts` write `class PowerFlowLayer` with `constructor(scene)`, `set(segments)`, `update(dtSeconds)`, `dispose()`.
+- [x] Use two `THREE.InstancedMesh`, 256 instances each, `frustumCulled = false`: rotation is a box of 0.09 m, colour 0xe8b23a; pressure is a sphere of radius 0.06 m, colour 0x9fd8ff; material `MeshBasicMaterial`.
+- [x] Beads sit 0.45 m apart and move from `from` to `to` at 1.2 m/s.
+- [x] `ThreeRenderer` creates the layer after its scene exists, forwards `setPowerFlow`, calls `update` inside `render` with the elapsed seconds since the last render (clamp to 0.05), and disposes it.
+- [x] In `src/main.ts`, after `renderPort.setView(cameraPose);` call `renderPort.setPowerFlow?.(buildPowerSegments(graph.derived, positionOf))`, where `positionOf` returns a part's current pose centre for `component:` ids and the socket pose centre for `socket:` ids.
 **Test first:** `tests/logic/power-flow-layer.test.ts` — one 0.9 m rotation segment gives a rotation instance count of 2; after `update(0.1)` the first bead has moved toward `to`; `set([])` gives count 0.
 **Verify:** `npx vitest run tests/logic/power-flow-layer.test.ts` → passes. Manual: mount the gear in the first gallery machine; beads run from the left shaft through the gear to the right shaft.
 **Don't touch:** existing renderer meshes and lights.
@@ -189,10 +189,10 @@ A new session may start here.
 **Why:** Boxes with crosses read as debug drawing.
 **Where:** `src/ports/render-port.ts` (search text: `export interface SnapMarkerState {`), `src/adapters/three-renderer.ts` (search text: `private markerVisual(socketId: string): MarkerVisual {`, search text: `setSnapMarkers(states: ReadonlyArray<SnapMarkerState>): void {`), `src/main.ts` (search text: `renderPort.setSnapMarkers(snapMarkerStates);`), `tests/logic/three-renderer-dispose.test.ts` (search text: `renderer.setSnapMarkers([`)
 **Do:**
-- [ ] Add `readonly shape?: 'gear' | 'pipe' | 'plate' | 'crate' | undefined;` to `SnapMarkerState`.
-- [ ] In `src/main.ts`, set `shape` from the first tag in the socket definition's `accepts` (`gear`, `pipe`, `plate`, anything else `crate`).
-- [ ] In the renderer use the existing gear, pipe, plate and crate geometries for that shape, `wireframe: false`, `depthWrite: false`.
-- [ ] Opacity: `available` 0.18, `preview` 0.55, `occupied` not visible. While `preview`, scale by `1 + 0.05 * sin(time * 8)`.
+- [x] Add `readonly shape?: 'gear' | 'pipe' | 'plate' | 'crate' | undefined;` to `SnapMarkerState`.
+- [x] In `src/main.ts`, set `shape` from the first tag in the socket definition's `accepts` (`gear`, `pipe`, `plate`, anything else `crate`).
+- [x] In the renderer use the existing gear, pipe, plate and crate geometries for that shape, `wireframe: false`, `depthWrite: false`.
+- [x] Opacity: `available` 0.18, `preview` 0.55, `occupied` not visible. While `preview`, scale by `1 + 0.05 * sin(time * 8)`.
 **Test first:** in the renderer test file, add: a marker with `shape: 'gear'` uses the gear geometry and is not wireframe; an `occupied` marker is not visible.
 **Verify:** `npx vitest run tests/logic/three-renderer-dispose.test.ts` → passes. Manual: empty sockets show faint gears and pipes; carrying a matching part makes one pulse.
 **Don't touch:** may change only assertions in that test file that require the old wireframe box for snap markers.
@@ -205,12 +205,12 @@ A new session may start here.
 **Why:** The permanent change is the player's reward and progress bar.
 **Where:** new `src/levels/lamps.ts`, `src/ports/render-port.ts` (search text: `export interface LabWorldMesh {`), `src/adapters/three-renderer.ts` (search text: `const key =`), `src/main.ts` (search text: `const worldMeshes = (): ReadonlyArray<LabWorldMesh> => [`, search text: `const handlePuzzleEvents = (events: ReadonlyArray<PuzzleEvent>): void => {`), new `tests/logic/lamps.test.ts`
 **Do:**
-- [ ] Add `readonly glow?: number | undefined;` to `LabWorldMesh`; include it in the renderer's merge key and, when set, give that material `emissive` equal to its colour and `emissiveIntensity` equal to `glow`.
-- [ ] Export `lampMeshes(spots: ReadonlyArray<{ puzzleId: string; x: number; z: number }>, isComplete: (puzzleId: string) => boolean): ReadonlyArray<LabWorldMesh>`.
-- [ ] Each spot gives a machine lamp: kind `cylinder-y`, 0.18 m cube centred at x, 2.6, z.
-- [ ] Each spot also gives a Regulator lamp standing on the front edge of the plinth: kind `cylinder-y`, 0.16 m, centred at x = -2.85 + index * 0.38, y 1.08, z 14.1.
-- [ ] Lit: colour 0x7dffa0, glow 1.6. Unlit: colour 0x4a1c16, glow 0.25.
-- [ ] Use the puzzle machine positions computed in task 1.3. Append `lampMeshes` to `worldMeshes()` and call `refreshHubVisuals()` at the end of `handlePuzzleEvents` when any event completed a puzzle.
+- [x] Add `readonly glow?: number | undefined;` to `LabWorldMesh`; include it in the renderer's merge key and, when set, give that material `emissive` equal to its colour and `emissiveIntensity` equal to `glow`.
+- [x] Export `lampMeshes(spots: ReadonlyArray<{ puzzleId: string; x: number; z: number }>, isComplete: (puzzleId: string) => boolean): ReadonlyArray<LabWorldMesh>`.
+- [x] Each spot gives a machine lamp: kind `cylinder-y`, 0.18 m cube centred at x, 2.6, z.
+- [x] Each spot also gives a Regulator lamp standing on the front edge of the plinth: kind `cylinder-y`, 0.16 m, centred at x = -2.85 + index * 0.38, y 1.08, z 14.1.
+- [x] Lit: colour 0x7dffa0, glow 1.6. Unlit: colour 0x4a1c16, glow 0.25.
+- [x] Use the puzzle machine positions computed in task 1.3. Append `lampMeshes` to `worldMeshes()` and call `refreshHubVisuals()` at the end of `handlePuzzleEvents` when any event completed a puzzle.
 **Test first:** `tests/logic/lamps.test.ts` — two spots, one complete: four meshes, the complete pair bright with glow 1.6, the other dim.
 **Verify:** `npx vitest run tests/logic/lamps.test.ts` → passes. Manual: solve the first machine; its lamp and the first Regulator lamp turn green and stay green after reload.
 **Don't touch:** colliders.
@@ -219,10 +219,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 2
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs bm1` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: readability phase 2 done.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs bm1` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: readability phase 2 done.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -358,3 +358,9 @@ A new session may start here.
   - Task 1.4 (`0dcf2cc`): hide `.gw-hud-manipulation` when empty-handed + socket `none`; toasts `top: 170px` (`hud.test.ts` 30/30).
   - Task 1.5: `WeaponSystem` `canHolster` option (holstered start, same-slot toggle, bullets keep flying), `main.ts` wires it; fixed `scenarioGuns` `grabSplit` for plain title `'Gear'` (Plan issue #1).
   - Checkpoint gates: `vitest` 96/96 files (1235/1235), `build` clean, `boot --production` & `guns` both `problems: []`.
+- **2026-12-23 — Phase 2 closed (`PLAN-readability.md`):**
+  - Task 2.1 (`71356c4`): `buildPowerSegments` derived from `MachineGraph.derived` (`power-view.test.ts` 2/2).
+  - Task 2.2 (`5142f62`): `PowerFlowLayer` (two `InstancedMesh`, boxes/spheres) + `RenderPort.setPowerFlow?` + `main.ts` wiring (`power-flow-layer.test.ts`, boundaries all pass).
+  - Task 2.3 (`a4e5e24`): non-wireframe ghost socket markers using shared gear/pipe/plate/crate geometries, hidden when occupied, pulsing on preview.
+  - Task 2.4 (`d17e713`): `lampMeshes` + `LabWorldMesh.glow` + `refreshHubVisuals()` on `PuzzleCompleted` (`lamps.test.ts` 1/1).
+  - Checkpoint gates: `vitest`, `build`, `boot --production`, and live `bm1` all exit 0 with `problems: []`.
