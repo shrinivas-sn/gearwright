@@ -29,19 +29,19 @@ describe('settings-store', () => {
       SETTINGS_KEY,
       JSON.stringify({ sensitivity: 1.75, invertY: true, volume: 0.35 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 1.75, invertY: true, volume: 0.35 });
+    expect(loadSettings()).toEqual({ sensitivity: 1.75, invertY: true, volume: 0.35, tutorialDone: false });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
       JSON.stringify({ sensitivity: 99, invertY: 'yes', volume: -2 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 3, invertY: false, volume: 0 });
+    expect(loadSettings()).toEqual({ sensitivity: 3, invertY: false, volume: 0, tutorialDone: false });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
       JSON.stringify({ sensitivity: 0.01, invertY: false, volume: 5 })
     );
-    expect(loadSettings()).toEqual({ sensitivity: 0.25, invertY: false, volume: 1 });
+    expect(loadSettings()).toEqual({ sensitivity: 0.25, invertY: false, volume: 1, tutorialDone: false });
 
     window.localStorage.setItem(
       SETTINGS_KEY,
@@ -50,12 +50,13 @@ describe('settings-store', () => {
     expect(loadSettings()).toEqual({
       sensitivity: DEFAULT_SETTINGS.sensitivity,
       invertY: false,
-      volume: DEFAULT_SETTINGS.volume
+      volume: DEFAULT_SETTINGS.volume,
+      tutorialDone: false
     });
   });
 
   it('persists settings via saveSettings and ignores storage errors gracefully', () => {
-    const custom = { sensitivity: 2.25, invertY: true, volume: 0.5 };
+    const custom = { sensitivity: 2.25, invertY: true, volume: 0.5, tutorialDone: true };
     saveSettings(custom);
     expect(loadSettings()).toEqual(custom);
 

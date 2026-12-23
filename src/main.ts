@@ -72,6 +72,7 @@ import { Hud, type HudSnapshot, type HudObjectiveView, type HudMachineMeter, typ
 import { PauseOverlay, type PauseCause } from './presentation/pause-overlay.ts';
 import { TitleScreen } from './presentation/title-screen.ts';
 import { EndingScreen } from './presentation/ending-screen.ts';
+import { nextStep, promptFor, type Step as OnboardingStep } from './presentation/onboarding.ts';
 import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
@@ -1316,6 +1317,28 @@ function boot(): void {
   const announcedBranches = new Set<string>(
     BRANCH_DEFINITIONS.filter((branch) => progression.branchState(branch.id) === 'Complete').map((branch) => branch.id)
   );
+  const onboardingEl = document.createElement('div');
+  onboardingEl.className = 'gw-onboarding';
+  onboardingEl.hidden = true;
+  hudRoot.appendChild(onboardingEl);
+  const bindingKeyLabel = (code: string): string =>
+    code.startsWith('Key') ? code.slice(3) : code === 'ShiftLeft' ? 'Shift' : code;
+  const onboardingKeys = () => {
+    const b = input.bindingSnapshot;
+    return {
+      move: `${bindingKeyLabel(b.forward)} ${bindingKeyLabel(b.left)} ${bindingKeyLabel(b.back)} ${bindingKeyLabel(b.right)}`,
+      grab: bindingKeyLabel(b.primary)
+    };
+  };
+  let onboardingMovedMetres = 0;
+  let onboardingStep: OnboardingStep =
+    settings.tutorialDone || puzzleSystems.some((system) => system.state === 'Complete') ? 'done' : 'move';
+  const renderOnboarding = (): void => {
+    const text = promptFor(onboardingStep, onboardingKeys());
+    onboardingEl.hidden = text === null;
+    if (text !== null) onboardingEl.textContent = text;
+  };
+  renderOnboarding();
   if (!storage.isAvailable()) {
     hud.toast('Saving is off in this browser window. Progress is lost when you close it.', 'warn');
   } else if (storage.hasDamaged()) {
@@ -1752,6 +1775,27 @@ function boot(): void {
         interp.primed = true;
         const result = world.step(dt, raw);
         save.addPlaytime(dt);
+        if (onboardingStep !== 'done') {
+          const moved = Math.hypot(
+            result.player.position.x - playerBefore.position.x,
+            result.player.position.z - playerBefore.position.z
+          );
+          if (Number.isFinite(moved) && moved < 2) onboardingMovedMetres += moved;
+          const fittedCount = manipulation.snapshots().filter((entry) => graph.attachmentOf(entry.id) !== null).length;
+          const next = nextStep(onboardingStep, {
+            movedMetres: onboardingMovedMetres,
+            holding: manipulation.isHolding,
+            fittedCount
+          });
+          if (next !== onboardingStep) {
+            onboardingStep = next;
+            if (onboardingStep === 'done' && !settings.tutorialDone) {
+              settings = { ...settings, tutorialDone: true };
+              saveSettings(settings);
+            }
+          }
+          renderOnboarding();
+        }
         if (pendingEndingDelay !== null) {
           pendingEndingDelay -= dt;
           if (pendingEndingDelay <= 0) {
@@ -2100,6 +2144,7 @@ function boot(): void {
     window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     inputSource.dispose();
     audio.dispose();
+    onboardingEl.remove();
     hud.dispose();
     titleScreen?.dispose();
     endingScreen.dispose();
@@ -2200,7 +2245,7 @@ function boot(): void {
   pauseExtras.append(pauseViewEnding, pauseRecall, pauseNewGame);
   pauseExtras.prepend(
     buildSettingsPanel(document, settings, (next) => {
-      settings = next;
+      settings = { ...settings, ...next };
       applySettings();
       saveSettings(settings);
     })
@@ -2467,6 +2512,7 @@ function boot(): void {
     unbindEvents();
     releaseAudioGesture();
     audio.dispose();
+    onboardingEl.remove();
     hud.dispose();
     disarmPauseNewGame();
     titleScreen?.dispose();

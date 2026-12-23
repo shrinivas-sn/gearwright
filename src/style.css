@@ -626,6 +626,22 @@ body {
   width: min(36ch, 30vw);
 }
 
+.gw-onboarding {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: rgb(12 14 16 / 86%);
+  border: 1px solid var(--gw-powered);
+  border-radius: 4px;
+  color: var(--gw-interactive);
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+  max-width: min(56ch, calc(100vw - 32px));
+}
+
 .gw-hud-toast-list {
   list-style: none;
   margin: 0;

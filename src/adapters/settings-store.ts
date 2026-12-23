@@ -6,9 +6,10 @@ export interface PlayerSettings {
   readonly sensitivity: number;
   readonly invertY: boolean;
   readonly volume: number;
+  readonly tutorialDone: boolean;
 }
 
-export const DEFAULT_SETTINGS: PlayerSettings = { sensitivity: 1, invertY: false, volume: 0.8 };
+export const DEFAULT_SETTINGS: PlayerSettings = { sensitivity: 1, invertY: false, volume: 0.8, tutorialDone: false };
 const KEY = 'gearwright:settings';
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -27,7 +28,8 @@ export function loadSettings(): PlayerSettings {
     return {
       sensitivity: clampNumber(record.sensitivity, 0.25, 3, DEFAULT_SETTINGS.sensitivity),
       invertY: record.invertY === true,
-      volume: clampNumber(record.volume, 0, 1, DEFAULT_SETTINGS.volume)
+      volume: clampNumber(record.volume, 0, 1, DEFAULT_SETTINGS.volume),
+      tutorialDone: record.tutorialDone === true
     };
   } catch {
     return DEFAULT_SETTINGS;
