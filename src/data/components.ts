@@ -15,6 +15,7 @@ import type { ComponentDefinition } from '../game-state/component-model.ts';
 /** The M3 test object, now defined by data rather than by the level. */
 export const CRATE_DEF: ComponentDefinition = {
   id: 'def/crate',
+  title: 'Crate',
   kind: 'carryable',
   tags: ['crate'],
   massClass: 'light',
@@ -32,6 +33,7 @@ export const CRATE_DEF: ComponentDefinition = {
  */
 export const PLATE_DEF: ComponentDefinition = {
   id: 'def/plate',
+  title: 'Plate',
   kind: 'carryable',
   tags: ['plate'],
   massClass: 'standard',
@@ -51,6 +53,7 @@ export const PLATE_DEF: ComponentDefinition = {
  */
 export const FRAME_DEF: ComponentDefinition = {
   id: 'def/frame',
+  title: 'Machine frame',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -71,6 +74,7 @@ export const FRAME_DEF: ComponentDefinition = {
  */
 export const SHAFT_DEF: ComponentDefinition = {
   id: 'def/shaft',
+  title: 'Drive shaft',
   kind: 'fixed',
   tags: ['shaft'],
   massClass: 'heavy',
@@ -95,6 +99,7 @@ export const SHAFT_DEF: ComponentDefinition = {
  */
 export const DRIVEN_SHAFT_DEF: ComponentDefinition = {
   id: 'def/driven-shaft',
+  title: 'Output shaft',
   kind: 'fixed',
   tags: ['shaft'],
   massClass: 'heavy',
@@ -106,6 +111,7 @@ export const DRIVEN_SHAFT_DEF: ComponentDefinition = {
 
 export const GEAR_DEF: ComponentDefinition = {
   id: 'def/gear',
+  title: 'Gear',
   kind: 'carryable',
   tags: ['gear'],
   massClass: 'standard',
@@ -125,6 +131,7 @@ export const GEAR_DEF: ComponentDefinition = {
  */
 export const IDLER_GEAR_DEF: ComponentDefinition = {
   id: 'def/idler-gear',
+  title: 'Idler gear',
   kind: 'carryable',
   tags: ['gear'],
   massClass: 'standard',
@@ -142,6 +149,7 @@ export const IDLER_GEAR_DEF: ComponentDefinition = {
  */
 export const BLANKING_PLATE_DEF: ComponentDefinition = {
   id: 'def/blanking-plate',
+  title: 'Blanking plate',
   kind: 'carryable',
   tags: ['plate'],
   massClass: 'light',
@@ -157,6 +165,7 @@ export const BLANKING_PLATE_DEF: ComponentDefinition = {
  */
 export const GEARBOX_FRAME_DEF: ComponentDefinition = {
   id: 'def/gearbox-frame',
+  title: 'Gearbox frame',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -177,6 +186,7 @@ export const GEARBOX_FRAME_DEF: ComponentDefinition = {
  */
 export const BOILER_DEF: ComponentDefinition = {
   id: 'def/boiler',
+  title: 'Boiler',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -193,6 +203,7 @@ export const BOILER_DEF: ComponentDefinition = {
  */
 export const OUTLET_DEF: ComponentDefinition = {
   id: 'def/outlet',
+  title: 'Pressure outlet',
   kind: 'fixed',
   tags: [],
   massClass: 'standard',
@@ -210,6 +221,7 @@ export const OUTLET_DEF: ComponentDefinition = {
  */
 export const VALVE_DEF: ComponentDefinition = {
   id: 'def/valve',
+  title: 'Pipe valve',
   kind: 'carryable',
   tags: ['pipe', 'valve'],
   massClass: 'standard',
@@ -227,6 +239,7 @@ export const VALVE_DEF: ComponentDefinition = {
  */
 export const MANIFOLD_DEF: ComponentDefinition = {
   id: 'def/manifold',
+  title: 'Manifold',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -243,6 +256,7 @@ export const MANIFOLD_DEF: ComponentDefinition = {
  */
 export const SHUT_OFF_VALVE_DEF: ComponentDefinition = {
   id: 'def/shut-off-valve',
+  title: 'Shut-off valve',
   kind: 'carryable',
   tags: ['pipe', 'valve'],
   massClass: 'standard',
@@ -264,6 +278,7 @@ export const SHUT_OFF_VALVE_DEF: ComponentDefinition = {
  */
 export const BM1_DYNAMO_DEF: ComponentDefinition = {
   id: 'def/bm1-dynamo',
+  title: 'Dynamo',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -289,6 +304,7 @@ export const BM1_DYNAMO_DEF: ComponentDefinition = {
  */
 export const GOVERNOR_DEF: ComponentDefinition = {
   id: 'def/governor',
+  title: 'Governor',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',
@@ -307,6 +323,7 @@ export const GOVERNOR_DEF: ComponentDefinition = {
  */
 export const CRUCIBLE_VESSEL_DEF: ComponentDefinition = {
   id: 'def/crucible-vessel',
+  title: 'Crucible vessel',
   kind: 'fixed',
   tags: [],
   massClass: 'heavy',

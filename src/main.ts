@@ -59,7 +59,7 @@ import type { Pose } from './game-state/component-model.ts';
 import type { LabWorldMesh, ScannerOverlayTargetState } from './ports/render-port.ts';
 import { FORGE_INTERACTABLE_ID, HUB_DOORS, cluePlateActive, forgeInteractable, forgeMeshes, hubColliders, hubInteractables, hubMeshes, hubVisualKey } from './levels/hub.ts';
 import { FeedbackComposer, type FeedbackView } from './presentation/feedback-composer.ts';
-import { COMPONENT_DEFINITIONS, acceptedFootprint } from './data/components.ts';
+import { COMPONENT_DEFINITIONS, acceptedFootprint, componentDefinitionOf } from './data/components.ts';
 import { isStagedAction } from './data/actions.ts';
 import { MACHINE_DEFINITIONS } from './data/machines.ts';
 import { PUZZLE_DEFINITIONS } from './data/puzzles/index.ts';
@@ -367,8 +367,11 @@ function buildHudRenderer(deps: {
     return defId === undefined ? null : socketDefinitionOf(defId);
   };
   /** Display-name lookups: definitions are data, and the HUD speaks data's words. */
-  const nameOfComponent = (instanceId: string): string | null =>
-    content.registry.get(instanceId)?.id ?? null;
+  const nameOfComponent = (instanceId: string): string | null => {
+    const instance = content.registry.get(instanceId);
+    if (!instance) return null;
+    return componentDefinitionOf(instance.defId)?.title ?? instance.id;
+  };
   /** The machine each socket belongs to, and the puzzle that owns each machine. */
   const machineOfSocket = new Map<string, string>();
   for (const socket of content.sockets) {

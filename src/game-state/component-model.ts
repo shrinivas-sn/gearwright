@@ -151,6 +151,8 @@ export interface Pose {
 
 export interface ComponentDefinition {
   readonly id: string;
+  /** Plain-English display name for the HUD (falls back to instance id when absent). */
+  readonly title?: string | undefined;
   readonly kind: ComponentKind;
   /** Capability tags — the component half of the compatibility language. */
   readonly tags: ReadonlyArray<ComponentTag>;
