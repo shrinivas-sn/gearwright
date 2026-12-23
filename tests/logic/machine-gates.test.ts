@@ -6,11 +6,11 @@ import { COMPONENT_DEFINITIONS } from '../../src/data/components.ts';
 
 function buildGatedMachine() {
   const registry = new ComponentRegistry(COMPONENT_DEFINITIONS, [
-    { id: 'b1', defId: 'def/boiler' },
-    { id: 'b2', defId: 'def/boiler' },
-    { id: 'manifold', defId: 'def/manifold' },
-    { id: 'p1', defId: 'def/valve' },
-    { id: 'p2', defId: 'def/valve' }
+    { id: 'b1', defId: 'def/boiler', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'b2', defId: 'def/boiler', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'manifold', defId: 'def/manifold', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'p1', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'p2', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} }
   ]);
   const socketDefinitions = [
     {

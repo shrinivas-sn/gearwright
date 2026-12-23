@@ -10,14 +10,14 @@ import {
 
 function buildTrain() {
   const registry = new ComponentRegistry(COMPONENT_DEFINITIONS, [
-    { id: 'shaft', defId: 'def/shaft' },
-    { id: 'lay', defId: 'def/driven-shaft' },
-    { id: 'wheel', defId: 'def/driven-shaft' },
-    { id: 'g-small', defId: SMALL_GEAR_DEF.id },
-    { id: 'g-large', defId: LARGE_GEAR_DEF.id },
-    { id: 'g-std-1', defId: 'def/gear' },
-    { id: 'g-std-2', defId: 'def/gear' },
-    { id: 'g-idler', defId: 'def/idler-gear' }
+    { id: 'shaft', defId: 'def/shaft', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'lay', defId: 'def/driven-shaft', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'wheel', defId: 'def/driven-shaft', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'g-small', defId: SMALL_GEAR_DEF.id, kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'g-large', defId: LARGE_GEAR_DEF.id, kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'g-std-1', defId: 'def/gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'g-std-2', defId: 'def/gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'g-idler', defId: 'def/idler-gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} }
   ]);
   const socketDefinitions = [
     {

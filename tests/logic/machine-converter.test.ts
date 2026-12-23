@@ -11,11 +11,11 @@ import {
 
 function buildTurbineGraph() {
   const registry = new ComponentRegistry(COMPONENT_DEFINITIONS, [
-    { id: 'boiler', defId: 'def/boiler' },
-    { id: 'pipe', defId: 'def/valve' },
-    { id: 'turbine', defId: TURBINE_DEF.id },
-    { id: 'gear', defId: 'def/gear' },
-    { id: 'wheel', defId: 'def/driven-shaft' }
+    { id: 'boiler', defId: 'def/boiler', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'pipe', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'turbine', defId: TURBINE_DEF.id, kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+    { id: 'gear', defId: 'def/gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+    { id: 'wheel', defId: 'def/driven-shaft', kind: 'fixed', spawnAnchorId: 'a', flags: {} }
   ]);
   const socketDefinitions = [
     {
@@ -124,15 +124,15 @@ describe('turbine converter', () => {
       ports: [{ id: 'pressure-out', carrier: 'pressure', direction: 'out', role: 'source', value: 3 }]
     };
     const registry = new ComponentRegistry([...COMPONENT_DEFINITIONS, boiler3], [
-      { id: 'b1', defId: 'def/boiler' },
-      { id: 'b3', defId: 'def/test-boiler-3' },
-      { id: 'm', defId: 'def/manifold' },
-      { id: 't', defId: DRIVE_TURBINE_DEF.id },
-      { id: 'w', defId: 'def/driven-shaft' },
-      { id: 'p1', defId: 'def/valve' },
-      { id: 'p2', defId: 'def/valve' },
-      { id: 'p3', defId: 'def/valve' },
-      { id: 'g', defId: 'def/gear' }
+      { id: 'b1', defId: 'def/boiler', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'b3', defId: 'def/test-boiler-3', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'm', defId: 'def/manifold', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 't', defId: DRIVE_TURBINE_DEF.id, kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'w', defId: 'def/driven-shaft', kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'p1', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+      { id: 'p2', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+      { id: 'p3', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+      { id: 'g', defId: 'def/gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} }
     ]);
     const socketDefinitions = [
       { id: 'ds1', machineId: 'M-dt', ownerComponentId: 'm', socketKind: 'pipe-port' as const, accepts: ['pipe' as const], portDirection: 'in' as const, carrier: 'pressure' as const, snapYaw: 0 },
