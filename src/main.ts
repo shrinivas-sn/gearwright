@@ -89,6 +89,7 @@ import type { Vec3 } from './core/vec3.ts';
 import { pickObjective } from './presentation/objective-picker.ts';
 import { buildPowerSegments } from './presentation/power-view.ts';
 import { lampMeshes } from './levels/lamps.ts';
+import { lostPartIds } from './gameplay/recovery.ts';
 import {
   createWeaponMount,
   resolveWeaponMount as resolveWeaponMountCore
@@ -810,6 +811,8 @@ function boot(): void {
   // The level's carryables drive both layers: the SM owns their poses, the snap
   // layer owns their candidates (M6 generalised both to the authored set).
   const carryables = [...SHIPPED_CARRYABLES];
+  const spawnById = new Map(carryables.map((entry) => [entry.instanceId, entry.spawn]));
+  let recoveryTick = 0;
   const resolvedSockets = resolveSockets([...SHIPPED_SOCKETS]);
   const snap = new SnapSystem(
     physics,
@@ -1704,6 +1707,23 @@ function boot(): void {
           if (sig !== lastLoopIds) {
             lastLoopIds = sig;
             audio.setLoops?.(runningLoops);
+          }
+        }
+        recoveryTick += 1;
+        if (recoveryTick >= 30) {
+          recoveryTick = 0;
+          const candidates = manipulation.snapshots().map((snapEntry) => ({
+            id: snapEntry.id,
+            center: snapEntry.center,
+            held: snapEntry.held,
+            attached: graph.attachmentOf(snapEntry.id) !== null
+          }));
+          for (const id of lostPartIds(candidates)) {
+            const spawn = spawnById.get(id);
+            if (spawn === undefined) continue;
+            if (manipulation.restorePose(id, spawn)) {
+              gameLog(`[recovery] returned lost part ${id} to spawn`);
+            }
           }
         }
         rangeTargetRenderStates = rangeStep.states;
