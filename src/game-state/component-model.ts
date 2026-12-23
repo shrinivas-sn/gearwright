@@ -95,6 +95,8 @@ export interface MachineLinkDefinition {
   readonly carrier: PortCarrier;
   readonly from: NodeRef;
   readonly to: NodeRef;
+  /** Optional switch/lever gate id. When set, link conducts only while gate is open. */
+  readonly gate?: string;
   /**
    * Magnitude multiplier through the bridge. Default 1. The rotation *sense* is not
    * declared here: it comes from the source port that seeds the carrier and is

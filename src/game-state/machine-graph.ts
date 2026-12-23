@@ -226,12 +226,23 @@ export class MachineGraph {
   private topologyStale = false;
   /** Per-machine signature of the last reported derived state (change detection). */
   private readonly signatures = new Map<string, string>();
+  private openGates = new Set<string>();
 
   /** Load/replace the level's machinery. Marks the graph dirty (nothing cached). */
   configure(content: MachineContent): void {
     this.content = content;
     this.index = buildIndex(content);
     this.signatures.clear();
+    this.invalidate();
+  }
+
+  /** Set the open lever gate ids; marks graph dirty only when the set changes. */
+  setOpenGates(ids: ReadonlyArray<string>): void {
+    const next = new Set(ids);
+    if (next.size === this.openGates.size && [...next].every((id) => this.openGates.has(id))) {
+      return;
+    }
+    this.openGates = next;
     this.invalidate();
   }
 
@@ -538,6 +549,7 @@ export class MachineGraph {
     const seenBridgeInflow = new Set<string>();
     for (const machine of this.index.machines) {
       for (const link of [...machine.links].sort((a, b) => compareId(a.id, b.id))) {
+        if (link.gate !== undefined && !this.openGates.has(link.gate)) continue;
         const bridgeId = this.bySocket.get(link.viaSocketId);
         if (bridgeId === undefined) continue;
         const bridge = registry.definitionFor(bridgeId);
