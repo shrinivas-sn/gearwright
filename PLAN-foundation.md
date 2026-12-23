@@ -58,7 +58,7 @@ For the executor.
 **Why:** A test that fails only under load hides real failures.
 **Where:** `vitest.config.ts` (search text: `name: 'logic'`)
 **Do:**
-- [ ] In the `logic` project's `test` object, add `testTimeout: 20000`.
+- [x] In the `logic` project's `test` object, add `testTimeout: 20000`.
 **Test first:** n/a — test configuration only; the suite itself is the check.
 **Verify:** `npx vitest run --reporter=dot` run twice → both runs report all files passed and no timeout.
 **Don't touch:** any test file; the other two projects.
@@ -71,12 +71,12 @@ For the executor.
 **Why:** Later releases add content; without numbers, slowdowns arrive unnoticed.
 **Where:** `scripts/browser-check.mjs` (search text: `async function scenarioBoot(cdp)`, search text: `if (SCENARIO === 'boot') await scenarioBoot(cdp);`, search text: `Usage: node scripts/browser-check.mjs`)
 **Do:**
-- [ ] Add `async function scenarioPerf(cdp)` next to `scenarioBoot`, using the same `evaluate` helper.
-- [ ] Views, as name and x, y, z: `hall` -4.5, 0.01, 12; `gallery` 0, 0.01, 4; `thermal` 0, 0.01, 23; `crucible` 22, 0.01, 30.
-- [ ] For each view: call `window.__gearwrightDev.player.teleport({ x, y, z })`, set `window.__gearwrightDev.camera.yaw = 0`, wait 1500 ms, read `window.__gearwrightDev.renderStats()`.
-- [ ] Store `report.data.perf` as a list of `{ view, drawCalls, triangles }` and print it.
-- [ ] Add a problem only when a view reports 0 draw calls or 0 triangles. Set no budget yet.
-- [ ] Dispatch it with `if (SCENARIO === 'perf') await scenarioPerf(cdp);` and add `perf` to the usage line.
+- [x] Add `async function scenarioPerf(cdp)` next to `scenarioBoot`, using the same `evaluate` helper.
+- [x] Views, as name and x, y, z: `hall` -4.5, 0.01, 12; `gallery` 0, 0.01, 4; `thermal` 0, 0.01, 23; `crucible` 22, 0.01, 30.
+- [x] For each view: call `window.__gearwrightDev.player.teleport({ x, y, z })`, set `window.__gearwrightDev.camera.yaw = 0`, wait 1500 ms, read `window.__gearwrightDev.renderStats()`.
+- [x] Store `report.data.perf` as a list of `{ view, drawCalls, triangles }` and print it.
+- [x] Add a problem only when a view reports 0 draw calls or 0 triangles. Set no budget yet.
+- [x] Dispatch it with `if (SCENARIO === 'perf') await scenarioPerf(cdp);` and add `perf` to the usage line.
 **Test first:** n/a — a harness scenario; running it is the test.
 **Verify:** `node scripts/browser-check.mjs perf` → four rows with non-zero numbers and no problems. Copy the rows into the Progress Log.
 **Don't touch:** other scenarios.
@@ -89,12 +89,12 @@ For the executor.
 **Why:** Today a damaged save silently becomes a new game and is then overwritten.
 **Where:** `src/adapters/storage-local.ts` (search text: `export class LocalStorageAdapter implements StoragePort`), `src/ports/storage-port.ts` (search text: `export interface StoragePort`), `src/gameplay/save-system.ts` (search text: `load(): SaveLoadResult {`), `src/main.ts` (search text: `const loaded = save.load();`, search text: `// --- HUD (M10, ARCH §33)`), new `tests/dom/save-damaged.test.ts`
 **Do:**
-- [ ] Add to `StoragePort` the optional method `preserve?(slot: SaveSlotId): void`.
-- [ ] Implement it in `LocalStorageAdapter`: copy the raw stored string of the slot to the key `gearwright:damaged:SLOT` (SLOT is `autosave` or `checkpoint`). Swallow storage errors.
-- [ ] In `LocalStorageAdapter`, when a stored string exists but cannot be parsed into an envelope, call the same copy before returning `null`.
-- [ ] In `SaveSystem.load()`, when `codec.decode` fails for a candidate, call `this.storage.preserve?.(candidate.slot)`.
-- [ ] In `src/main.ts`, remember whether any damaged copy exists after loading (check the two `gearwright:damaged:` keys through a new adapter method `hasDamaged(): boolean`), and after the HUD is built show one toast, kind `warn`: `Your saved game could not be read. A copy was kept.`
-- [ ] When `isAvailable()` is false, show one `warn` toast: `Saving is off in this browser window. Progress is lost when you close it.`
+- [x] Add to `StoragePort` the optional method `preserve?(slot: SaveSlotId): void`.
+- [x] Implement it in `LocalStorageAdapter`: copy the raw stored string of the slot to the key `gearwright:damaged:SLOT` (SLOT is `autosave` or `checkpoint`). Swallow storage errors.
+- [x] In `LocalStorageAdapter`, when a stored string exists but cannot be parsed into an envelope, call the same copy before returning `null`.
+- [x] In `SaveSystem.load()`, when `codec.decode` fails for a candidate, call `this.storage.preserve?.(candidate.slot)`.
+- [x] In `src/main.ts`, remember whether any damaged copy exists after loading (check the two `gearwright:damaged:` keys through a new adapter method `hasDamaged(): boolean`), and after the HUD is built show one toast, kind `warn`: `Your saved game could not be read. A copy was kept.`
+- [x] When `isAvailable()` is false, show one `warn` toast: `Saving is off in this browser window. Progress is lost when you close it.`
 **Test first:** `tests/dom/save-damaged.test.ts` — put `{broken` in `localStorage['gearwright:autosave']`; `new LocalStorageAdapter().read('autosave')` returns `null` and `localStorage['gearwright:damaged:autosave']` equals `{broken`. Second case: a valid envelope leaves no damaged key.
 **Verify:** `npx vitest run tests/dom/save-damaged.test.ts tests/logic/save-load.test.ts` → all pass.
 **Don't touch:** the save format and `SAVE_SCHEMA_VERSION`.
@@ -107,9 +107,9 @@ For the executor.
 **Why:** New rules add fields to the save; old players must not lose progress.
 **Where:** `tests/logic/save-load.test.ts` (search text: `BRANCH_DEFINITIONS`), new `tests/fixtures/save-v2-0.1.json`, new `tests/logic/save-fixtures.test.ts`
 **Do:**
-- [ ] Read how `tests/logic/save-load.test.ts` builds a save and encodes it.
-- [ ] With a temporary test that uses the same setup, complete puzzles `P1` and `P2`, encode the save, and write the string to `tests/fixtures/save-v2-0.1.json`. Delete the temporary test.
-- [ ] Write `tests/logic/save-fixtures.test.ts`: read the file with `node:fs`, decode it with the same codec, apply it.
+- [x] Read how `tests/logic/save-load.test.ts` builds a save and encodes it.
+- [x] With a temporary test that uses the same setup, complete puzzles `P1` and `P2`, encode the save, and write the string to `tests/fixtures/save-v2-0.1.json`. Delete the temporary test.
+- [x] Write `tests/logic/save-fixtures.test.ts`: read the file with `node:fs`, decode it with the same codec, apply it.
 **Test first:** `tests/logic/save-fixtures.test.ts` — decode returns `ok: true`; the restored progression lists `P1` and `P2` as completed.
 **Verify:** `npx vitest run tests/logic/save-fixtures.test.ts` → passes.
 **Don't touch:** the codec. The fixture file is never edited by hand after it is written.
@@ -118,10 +118,10 @@ For the executor.
 
 ### Checkpoint — Phase 1
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot` (twice), `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: foundation closed, next is `PLAN-readability.md`.
-- [ ] Progress Log entry added with the four performance rows.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot` (twice), `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: foundation closed, next is `PLAN-readability.md`.
+- [x] Progress Log entry added with the four performance rows.
 
 A new session may start here.
 
@@ -131,6 +131,7 @@ A new session may start here.
 
 | # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
 |---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.2 | Set `window.__gearwrightDev.camera.yaw = 0` | `CameraRig` exposes read-only `get currentYaw()`, no `yaw` setter (`src/gameplay/camera-rig.ts`) | Direct assignment throws in strict mode | Used existing `window.__probe.aimYaw(0)` helper in `scenarioPerf` | fixed already |
 
 ---
 
@@ -148,3 +149,9 @@ None. Everything here runs without the owner.
 ---
 
 ## Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-foundation.md`):**
+  - Task 1.1 (`9abd508`): `testTimeout: 20000` in `logic` project. Full suite run twice: 91/91 files, 1220/1220 passed (33.44s / 30.20s).
+  - Task 1.2 (`0dad0c6`): `scenarioPerf` added (using `window.__probe.aimYaw(0)` — see Plan issue #1). Perf results: `hall` 323 drawCalls / 536614 triangles; `gallery` 296 / 523582; `thermal` 394 / 627366; `crucible` 382 / 621564 (`problems: []`).
+  - Task 1.3 (`8c81012`): `preserve?` on `StoragePort`, `preserve` + `hasDamaged` on `LocalStorageAdapter`, `SaveSystem.load()` calls `preserve?`, `main.ts` shows warn toasts for unavailable storage and damaged saves. 49/49 save tests pass.
+  - Task 1.4: pinned `tests/fixtures/save-v2-0.1.json` (P1 + P2 Complete) and `tests/logic/save-fixtures.test.ts` (1/1 passed).
