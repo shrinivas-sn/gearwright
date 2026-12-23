@@ -315,7 +315,7 @@ export const W3_WORLD: PlacedWorld = {
   meshes: [
     ...structureMeshes(W3_BOXES),
     componentMesh(w3AnchorPose('anchor/w3-boiler'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(w3AnchorPose('anchor/w3-turbine'), TURBINE_DEF.halfExtents, 0x8a97a6, 'cylinder-y'),
+    componentMesh(w3AnchorPose('anchor/w3-turbine'), TURBINE_DEF.halfExtents, 0x8a97a6, 'cylinder-y', 'turbine'),
     componentMesh(w3AnchorPose('anchor/w3-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z')
   ]
 };

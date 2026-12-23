@@ -1973,6 +1973,7 @@ export interface PropModelUrls {
   readonly pendantLamp?: string;
   readonly wallGaugeCluster?: string;
   readonly wallValveStation?: string;
+  readonly turbine?: string;
 }
 
 export interface TiledWorldModelConfig {
@@ -2051,7 +2052,8 @@ export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> =
     roughness: 0.45,
     metalness: 0.52,
     emissive: { dormantColors: [0x2f3439], intensity: 0.5 }
-  }
+  },
+  turbine: { urlKey: 'turbine', roughness: 0.42, metalness: 0.72 }
 };
 
 /**

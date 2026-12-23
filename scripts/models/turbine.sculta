@@ -1,0 +1,10 @@
+# Industrial steam turbine (Z-up in Sculta -> Y-up in glTF)
+# Horizontal drum casing with end flanges, visible vane wheel on front, short stand
+# About 0.9 x 0.9 x 0.9 m centered at origin
+drum = cyl(r=0.34, h=0.62, segs=24) | rot(0, 90, 0)
+flange_l = pipe(ro=0.41, ri=0.22, h=0.07, segs=24) | rot(0, 90, 0) | move(-0.31, 0, 0)
+flange_r = pipe(ro=0.41, ri=0.22, h=0.07, segs=24) | rot(0, 90, 0) | move(0.31, 0, 0)
+vane_hub = cyl(r=0.11, h=0.16, segs=16) | rot(90, 0, 0) | move(0, -0.34, 0)
+vane_blade = box(0.04, 0.08, 0.28) | move(0, -0.38, 0.14) | radial(8, r=0, axis=y)
+stand = box(0.56, 0.44, 0.18) | move(0, 0, -0.34)
+body = drum | add(flange_l) | add(flange_r) | add(vane_hub) | add(vane_blade) | add(stand) | mat("turbine_steel", color=(0.54, 0.59, 0.65), metallic=0.72, roughness=0.42)

@@ -69,7 +69,8 @@ export interface LabWorldMesh {
     | 'power-trunk'
     | 'regulator-column'
     | 'regulator-cap'
-    | 'regulator-plinth';
+    | 'regulator-plinth'
+    | 'turbine';
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;
