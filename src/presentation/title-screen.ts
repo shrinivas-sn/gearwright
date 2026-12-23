@@ -6,7 +6,7 @@
 const TITLE_MARKUP = `
 <div class="gw-title-panel">
   <h1 class="gw-title-name">GEARWRIGHT</h1>
-  <p class="gw-title-tagline">Restore the Crucible Hall. Enter the Pressure Gallery through the teal door and bring its machines back to life.</p>
+  <p class="gw-title-tagline">The Great Regulator has stopped and the works are going cold. You are the last gearwright on shift. Restart the three lines, rebuild the drive, and set it turning.</p>
   <div class="gw-title-actions">
     <button type="button" class="gw-title-start"></button>
     <button type="button" class="gw-title-new"></button>

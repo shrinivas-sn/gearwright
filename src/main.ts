@@ -53,6 +53,7 @@ import { SaveSystem, type SaveWorldView } from './gameplay/save-system.ts';
 import { LocalStorageAdapter } from './adapters/storage-local.ts';
 import { REWARD_DEFINITIONS, SCANNER_BLUEPRINT } from './data/rewards.ts';
 import { BRANCH_DEFINITIONS } from './data/branches.ts';
+import { storyFor } from './data/story.ts';
 import { CLUE_DEFINITIONS, clueDefinitionOf } from './data/clues.ts';
 import { HUB_STAGE_DEFINITIONS } from './data/hub-stages.ts';
 import type { Pose } from './game-state/component-model.ts';
@@ -1259,7 +1260,14 @@ function boot(): void {
     }
     for (const branch of BRANCH_DEFINITIONS) {
       const state = progression.branchState(branch.id);
-      if (state === 'Complete') gameLog(`[progression] branch ${branch.id} complete (${branch.title})`);
+      if (state === 'Complete') {
+        gameLog(`[progression] branch ${branch.id} complete (${branch.title})`);
+        if (!announcedBranches.has(branch.id)) {
+          announcedBranches.add(branch.id);
+          const story = storyFor(branch.id);
+          if (story !== null) hud.toast(story, 'info');
+        }
+      }
     }
     // A branch completion can *wake* a clue plate (§6 beat 5) with no level edit: the
     // plate's enabled state is the same derived branch state the door reads.
@@ -1305,6 +1313,9 @@ function boot(): void {
   // Read-model consumer + intent emitter (§33.2 rule 2): it renders a snapshot and
   // reports intents; the systems below own every decision those intents name.
   const hud = new Hud(hudRoot);
+  const announcedBranches = new Set<string>(
+    BRANCH_DEFINITIONS.filter((branch) => progression.branchState(branch.id) === 'Complete').map((branch) => branch.id)
+  );
   if (!storage.isAvailable()) {
     hud.toast('Saving is off in this browser window. Progress is lost when you close it.', 'warn');
   } else if (storage.hasDamaged()) {
