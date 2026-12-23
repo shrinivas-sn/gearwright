@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — Deeper (2026-12-23)
+
+- Gear sizes change speed: small gears double rotation speed (`2×`), large gears halve it (`0.5×`).
+- Pullable levers open and close gated steam lines (`SwitchBoard`), saved across reloads.
+- Turbines convert incoming steam pressure into clockwise rotation (`1×` and `0.5×` drive turbine).
+- Shots can release closed puzzle latches; with `?guns=0`, latched cages start open.
+- Added Act 3 **Regulator Works** (`branch-d`, unlocks after B and C): **W1 Gear Train**, **W2 Stopcocks**, and **W3 Turbine** (with a shot-latched cage over the small gear).
+- Machine gauge now shows exact target values and required spin direction with arrows and words.
+- Added a custom Sculta 3D turbine model (`assets/models/turbine.glb`, 25 KB).
+
 ## 0.2.0 — Readable (2026-12-23)
 
 - Plain English part names in the HUD (for example, "Gear" instead of `gear-bm2`).

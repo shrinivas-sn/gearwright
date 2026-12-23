@@ -205,10 +205,10 @@ A new session may start here.
 **Why:** Act 3 is a large change and needs its own restore point.
 **Where:** `package.json` (search text: `"version"`), `src/game-state/save-codec.ts` (search text: `export const SAVE_GAME_VERSION`), `CHANGELOG.md` (new)
 **Do:**
-- [ ] Triage sub-plan issues.
-- [ ] Set the version to `0.3.0` as in task 2.1 and add the `## 0.3.0` changelog section.
-- [ ] Run the gates and browser checks of task 2.1.
-- [ ] Commit, then `git tag v0.3.0`.
+- [x] Triage sub-plan issues.
+- [x] Set the version to `0.3.0` as in task 2.1 and add the `## 0.3.0` changelog section.
+- [x] Run the gates and browser checks of task 2.1.
+- [x] Commit, then `git tag v0.3.0`.
 **Test first:** n/a — version and notes only.
 **Verify:** `npx vitest run --reporter=dot` → all pass; browser checks report no problems; `git tag --list v0.3.0` → `v0.3.0`.
 **Don't touch:** game code.
@@ -217,10 +217,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 3
 
-- [ ] Full verification: gates and browser checks → all pass.
-- [ ] Commit and tag made.
-- [ ] Status file updated: 0.3.0 tagged locally; next is `PLAN-finale.md`.
-- [ ] Progress Log entry added.
+- [x] Full verification: gates and browser checks → all pass.
+- [x] Commit and tag made.
+- [x] Status file updated: 0.3.0 tagged locally; next is `PLAN-finale.md`.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -315,3 +315,4 @@ A new session may start here.
 
 - **2026-12-23 — Phase 1, Task 1.1 (baseline):** `node v22.23.2`, newest tag `v0.1.109`. `npx tsc --noEmit` exit 0. `npx vitest run --reporter=dot`: 90/91 files, 1219/1220 passed, 1 timed out at 5000 ms (`tests/logic/three-renderer-dispose.test.ts` — drainage grates test; fixed in `PLAN-foundation.md` task 1.1). `npm run build`: exit 0 (`built in 5.95s`).
 - **2026-12-23 — Phase 2, Release `v0.2.0` ("Readable"):** All sub-plan issues triaged (foundation #1, readability #1 & #2 — all fixed already). Bumped `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION` to `0.2.0`; created `CHANGELOG.md`. Browser checks all `problems: []`: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `dock`, `guns`, `perf`. Loaded `perf`: `hall` 321 drawCalls / 563046 tris; `gallery` 292 / 535134; `thermal` 390 / 643778; `crucible` 377 / 638616. Local tag `v0.2.0` created (not pushed).
+- **2026-12-23 — Phase 3, Release `v0.3.0` ("Deeper"):** Sub-plan issues triaged (mechanics #1 & #2 — all fixed already). Bumped version to `0.3.0` and updated `CHANGELOG.md`. `vitest` 109/109 files (1268/1268), `build` clean, `boot --production`, `perf`, `crucible` all `problems: []`. `perf`: `hall` 355 / 594632, `gallery` 322 / 565076, `thermal` 435 / 690214, `crucible` 423 / 684772. Local tag `v0.3.0` created (not pushed).

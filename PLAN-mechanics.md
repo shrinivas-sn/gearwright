@@ -167,15 +167,15 @@ A new session may start here.
 **Why:** Teaches speed and direction together.
 **Where:** `src/data/branches.ts` (search text: `export const BRANCH_DEFINITIONS`), new `src/data/puzzles/w1.ts`, `src/data/puzzles/index.ts` (search text: `B2_PUZZLE,`), `src/data/machines.ts` (search text: `export const MACHINE_DEFINITIONS`), `src/data/sockets.ts` (search text: `export const SOCKET_DEFINITIONS`), `src/data/rewards.ts` (search text: `export const REWARD_DEFINITIONS`), `src/data/hints.ts` (search text: `export const CONCEPTUAL_HINTS`), new `src/levels/works.ts`, `src/levels/shipped-content.ts` (search text: `export const SHIPPED_WORLD`), `tests/logic/shipped-content-integrity.test.ts` (search text: `gives every shipped puzzle a branch`), new `tests/logic/w1.test.ts`
 **Do:**
-- [ ] Branch: id `branch-d`, title "Regulator Works", puzzles `W1`, requires `branch-b` and `branch-c`, not sealed.
-- [ ] Machine `W1-train`: parts `w1-shaft` (drive shaft), `w1-lay` and `w1-wheel` (output shafts), all three listed in `rootNodes`; link `link-w1-first` through `socket-w1-first` (tag `gear`, rotation) from shaft to lay; `link-w1-second` through `socket-w1-second` from lay to wheel; output rotation at `w1-wheel`; `maxOutput` 4.
-- [ ] Socket definitions `def/w1-first` (owner `w1-lay`) and `def/w1-second` (owner `w1-wheel`): `gear-mount`, accepts `gear` and `plate`, direction `in`, carrier rotation, `snapYaw` 0, no `ownerPortId`.
-- [ ] Puzzle `W1` "Gear Train", activation `machineRunning`, requirements: `w1/first-coupled` (connected shaft to lay through gear), `w1/second-coupled` (lay to wheel), `w1/speed` (output rotation, min 2, equals 2, direction `ccw`), `w1/no-jam` (safety unjammed).
-- [ ] Objective texts in order: "Bridge the drive to the middle shaft with a gear." "Bridge the middle shaft to the wheel." "The wheel must turn twice as fast as the drive, anticlockwise." "Nothing may jam the train."
-- [ ] Reward `milestone/w1-gear-train`, title "Gear Train", brass 2, alloy 1, no blueprint.
-- [ ] Hint for `w1`: "Two things change along a train of wheels: how fast it turns and which way. Check each one separately."
-- [ ] Level in `works.ts`, following the B2 section of `branch-b.ts`. Fixed: `w1-shaft` -17, 1, 17; `w1-lay` -14.6, 1, 17; `w1-wheel` -12.2, 1, 17. Sockets (half extents 0.4): first -15.8, 1, 17; second -13.4, 1, 17. Plinth under each fixed part: x centre ±0.3, y 0 to 0.84, z 16.6 to 17.4. Loose parts at y 0.07, z 14: `gear-w1-small` x -16.5 (small gear), `gear-w1-large` x -15.4 (large), `gear-w1-std` x -14.2 (standard), `idler-w1` x -13 (idler). Small gear and idler carry the flag `required: 'W1'`.
-- [ ] Export the world, components, carryables, sockets, interactables and initial attachments and add them to `shipped-content.ts`.
+- [x] Branch: id `branch-d`, title "Regulator Works", puzzles `W1`, requires `branch-b` and `branch-c`, not sealed.
+- [x] Machine `W1-train`: parts `w1-shaft` (drive shaft), `w1-lay` and `w1-wheel` (output shafts), all three listed in `rootNodes`; link `link-w1-first` through `socket-w1-first` (tag `gear`, rotation) from shaft to lay; `link-w1-second` through `socket-w1-second` from lay to wheel; output rotation at `w1-wheel`; `maxOutput` 4.
+- [x] Socket definitions `def/w1-first` (owner `w1-lay`) and `def/w1-second` (owner `w1-wheel`): `gear-mount`, accepts `gear` and `plate`, direction `in`, carrier rotation, `snapYaw` 0, no `ownerPortId`.
+- [x] Puzzle `W1` "Gear Train", activation `machineRunning`, requirements: `w1/first-coupled` (connected shaft to lay through gear), `w1/second-coupled` (lay to wheel), `w1/speed` (output rotation, min 2, equals 2, direction `ccw`), `w1/no-jam` (safety unjammed).
+- [x] Objective texts in order: "Bridge the drive to the middle shaft with a gear." "Bridge the middle shaft to the wheel." "The wheel must turn twice as fast as the drive, anticlockwise." "Nothing may jam the train."
+- [x] Reward `milestone/w1-gear-train`, title "Gear Train", brass 2, alloy 1, no blueprint.
+- [x] Hint for `w1`: "Two things change along a train of wheels: how fast it turns and which way. Check each one separately."
+- [x] Level in `works.ts`, following the B2 section of `branch-b.ts`. Fixed: `w1-shaft` -17, 1, 17; `w1-lay` -14.6, 1, 17; `w1-wheel` -12.2, 1, 17. Sockets (half extents 0.4): first -15.8, 1, 17; second -13.4, 1, 17. Plinth under each fixed part: x centre ±0.3, y 0 to 0.84, z 16.6 to 17.4. Loose parts at y 0.07, z 14: `gear-w1-small` x -16.5 (small gear), `gear-w1-large` x -15.4 (large), `gear-w1-std` x -14.2 (standard), `idler-w1` x -13 (idler). Small gear and idler carry the flag `required: 'W1'`.
+- [x] Export the world, components, carryables, sockets, interactables and initial attachments and add them to `shipped-content.ts`.
 **Test first:** `tests/logic/w1.test.ts` with `shippedContent()` — small then idler satisfies all four requirements; idler then small too; small then standard fails with `output/wrong-direction`; idler then standard fails with `output/not-equal`.
 **Verify:** `npx vitest run tests/logic/w1.test.ts tests/logic/shipped-content-integrity.test.ts` then `npx vitest run` → all pass. Manual: run `npm run dev`, open with `?log=1`, call `__gearwrightDev.puzzleOpen('W1')` in the console, mount the gears, and see the lamp light.
 **Don't touch:** may change only the second `progression.update` list in the integrity test (add `C1`, `C2`, `C3`, `CM-3`) so the new branch can open there.
@@ -188,11 +188,11 @@ A new session may start here.
 **Why:** W2 and the finale need it.
 **Where:** new `src/levels/levers.ts`, `src/main.ts` (search text: `if (pressed && pressTarget?.kind === 'prop' && isStagedAction(pressTarget.id)) {`, search text: `const worldMeshes = (): ReadonlyArray<LabWorldMesh> => [`), new `tests/logic/levers.test.ts`
 **Do:**
-- [ ] `interface LeverSpec { id: string; title: string; x: number; z: number }`.
-- [ ] `leverInteractables(levers)`: kind `prop`, verb "Pull", contexts `Exploration`, box 0.5 by 0.4 by 0.4 centred at x, 1.25, z.
-- [ ] `leverMeshes(levers, isOn)`: a `staged-prop` model box of the same size, colour 0xc06a4a when on and 0x2f3439 when off; `leverColliders(levers)`: a post 0.2 by 1.05 from the floor under each.
-- [ ] In `src/main.ts`, beside the staged-prop press: if the pressed target id starts with `gate/`, call `board.toggle(id)`, `graph.setOpenGates(board.onIds)`, `refreshHubVisuals()`, and log it.
-- [ ] Add the lever interactables to the interaction set and the meshes to `worldMeshes()`.
+- [x] `interface LeverSpec { id: string; title: string; x: number; z: number }`.
+- [x] `leverInteractables(levers)`: kind `prop`, verb "Pull", contexts `Exploration`, box 0.5 by 0.4 by 0.4 centred at x, 1.25, z.
+- [x] `leverMeshes(levers, isOn)`: a `staged-prop` model box of the same size, colour 0xc06a4a when on and 0x2f3439 when off; `leverColliders(levers)`: a post 0.2 by 1.05 from the floor under each.
+- [x] In `src/main.ts`, beside the staged-prop press: if the pressed target id starts with `gate/`, call `board.toggle(id)`, `graph.setOpenGates(board.onIds)`, `refreshHubVisuals()`, and log it.
+- [x] Add the lever interactables to the interaction set and the meshes to `worldMeshes()`.
 **Test first:** `tests/logic/levers.test.ts` — ids and verbs match the specs; the mesh colour follows `isOn`; each post sits under its lever.
 **Verify:** `npx vitest run tests/logic/levers.test.ts` → passes.
 **Don't touch:** staged priming behaviour.
@@ -205,15 +205,15 @@ A new session may start here.
 **Why:** Teaches levers and totals with a ceiling.
 **Where:** `src/data/components.ts` (search text: `export const BOILER_DEF`), `src/data/branches.ts` (search text: `export const BRANCH_DEFINITIONS`), new `src/data/puzzles/w2.ts`, `src/data/puzzles/index.ts` (search text: `B2_PUZZLE,`), `src/data/machines.ts` (search text: `export const MACHINE_DEFINITIONS`), `src/data/sockets.ts` (search text: `export const SOCKET_DEFINITIONS`), `src/data/rewards.ts` (search text: `export const REWARD_DEFINITIONS`), `src/data/hints.ts` (search text: `export const CONCEPTUAL_HINTS`), `src/levels/works.ts` (new), new `tests/logic/w2.test.ts`
 **Do:**
-- [ ] Add `BOILER_2_DEF` (`def/boiler-2`, "Boiler, pressure 2") and `BOILER_3_DEF` (`def/boiler-3`, "Boiler, pressure 3"): copies of `BOILER_DEF` with port value 2 and 3.
-- [ ] Add `W2` to branch `branch-d`.
-- [ ] Machine `W2-stopcocks`: `w2-boiler-1`, `w2-boiler-2`, `w2-boiler-3`, `w2-manifold`, `w2-gauge` (outlet), all five listed in `rootNodes` (a closed lever must not drop a part out of the machine). Links `link-w2-feed-1` to `-3` through `socket-w2-feed-1` to `-3` (tag `pipe`, pressure) from each boiler to the manifold, with `gate` `gate/w2-1` to `gate/w2-3`; `link-w2-out` through `socket-w2-out` from manifold to gauge, no gate. Output pressure at the gauge; `maxOutput` 4.
-- [ ] Sockets: `pipe-port`, accepts `pipe`, direction `in`, carrier pressure; owner `w2-manifold` for feeds and `w2-gauge` for the outlet.
-- [ ] Requirements: `w2/output-line` (connected manifold to gauge through pipe), `w2/pressure` (output pressure, min 4, equals 4), `w2/no-overpressure` (safety overpressure), `w2/no-jam` (safety unjammed).
-- [ ] Objective texts: "Pipe the manifold to the gauge." "The gauge must read exactly 4." "Too much pressure is as wrong as too little." "Nothing may jam the run."
-- [ ] Reward `milestone/w2-stopcocks`, "Stopcocks", sealant 2, alloy 1. Hint `w2`: "Each line carries a different amount and the gauge wants one exact total. Add the lines before you open them."
-- [ ] Level: boilers at y 1.1, z 18, x 14.4, 16.4, 18.4, each on a plinth x ±0.5, y 0 to 0.5, z 17.5 to 18.5. Feed sockets y 1, z 16.6, same x. Manifold 16.4, 0.3, 15.3. Outlet socket 16.4, 1, 14. Gauge 16.4, 0.9, 12.7 on a plinth x 16.1 to 16.7, y 0 to 0.6, z 12.4 to 13.
-- [ ] Levers `gate/w2-1` to `-3` at x 14.8, 16.4, 18, z 11.2. Four `VALVE_DEF` parts `valve-w2-1` to `-4` at y 0.12, z 9.8, x 14.6, 15.8, 17, 18.2, flagged required.
+- [x] Add `BOILER_2_DEF` (`def/boiler-2`, "Boiler, pressure 2") and `BOILER_3_DEF` (`def/boiler-3`, "Boiler, pressure 3"): copies of `BOILER_DEF` with port value 2 and 3.
+- [x] Add `W2` to branch `branch-d`.
+- [x] Machine `W2-stopcocks`: `w2-boiler-1`, `w2-boiler-2`, `w2-boiler-3`, `w2-manifold`, `w2-gauge` (outlet), all five listed in `rootNodes` (a closed lever must not drop a part out of the machine). Links `link-w2-feed-1` to `-3` through `socket-w2-feed-1` to `-3` (tag `pipe`, pressure) from each boiler to the manifold, with `gate` `gate/w2-1` to `gate/w2-3`; `link-w2-out` through `socket-w2-out` from manifold to gauge, no gate. Output pressure at the gauge; `maxOutput` 4.
+- [x] Sockets: `pipe-port`, accepts `pipe`, direction `in`, carrier pressure; owner `w2-manifold` for feeds and `w2-gauge` for the outlet.
+- [x] Requirements: `w2/output-line` (connected manifold to gauge through pipe), `w2/pressure` (output pressure, min 4, equals 4), `w2/no-overpressure` (safety overpressure), `w2/no-jam` (safety unjammed).
+- [x] Objective texts: "Pipe the manifold to the gauge." "The gauge must read exactly 4." "Too much pressure is as wrong as too little." "Nothing may jam the run."
+- [x] Reward `milestone/w2-stopcocks`, "Stopcocks", sealant 2, alloy 1. Hint `w2`: "Each line carries a different amount and the gauge wants one exact total. Add the lines before you open them."
+- [x] Level: boilers at y 1.1, z 18, x 14.4, 16.4, 18.4, each on a plinth x ±0.5, y 0 to 0.5, z 17.5 to 18.5. Feed sockets y 1, z 16.6, same x. Manifold 16.4, 0.3, 15.3. Outlet socket 16.4, 1, 14. Gauge 16.4, 0.9, 12.7 on a plinth x 16.1 to 16.7, y 0 to 0.6, z 12.4 to 13.
+- [x] Levers `gate/w2-1` to `-3` at x 14.8, 16.4, 18, z 11.2. Four `VALVE_DEF` parts `valve-w2-1` to `-4` at y 0.12, z 9.8, x 14.6, 15.8, 17, 18.2, flagged required.
 **Test first:** `tests/logic/w2.test.ts` — all four pipes mounted: gates 1 and 3 satisfy everything; gates 2 and 3 fail `output/not-equal` and `safety/overpressure`; no gate open gives `output/unreached`.
 **Verify:** `npx vitest run tests/logic/w2.test.ts tests/logic/shipped-content-integrity.test.ts` → all pass. Manual: solve it in the browser, reload, levers and lamp are unchanged.
 **Don't touch:** `BOILER_DEF`.
@@ -226,15 +226,15 @@ A new session may start here.
 **Why:** Teaches the converter and the one use of shooting.
 **Where:** `src/data/branches.ts` (search text: `export const BRANCH_DEFINITIONS`), new `src/data/puzzles/w3.ts`, `src/data/puzzles/index.ts` (search text: `B2_PUZZLE,`), `src/data/machines.ts` (search text: `export const MACHINE_DEFINITIONS`), `src/data/sockets.ts` (search text: `export const SOCKET_DEFINITIONS`), `src/data/rewards.ts` (search text: `export const REWARD_DEFINITIONS`), `src/data/hints.ts` (search text: `export const CONCEPTUAL_HINTS`), `src/levels/works.ts` (new), `src/main.ts` (search text: `rangeTargets: weapons === null ? undefined : SHIPPED_RANGE_HIT_VOLUMES,`, search text: `const rangeStep = range.step(dt, result.weapon?.impacts ?? []);`, search text: `const refreshHubVisuals = (): void => {`, search text: `...hubColliders(branchStateOf)`), new `tests/logic/w3.test.ts`
 **Do:**
-- [ ] Add `W3` to branch `branch-d`.
-- [ ] Machine `W3-turbine`: `w3-boiler`, `w3-turbine` (`TURBINE_DEF`), `w3-wheel` (output shaft), all three listed in `rootNodes`. Link `link-w3-steam` through `socket-w3-steam` (pipe, pressure) boiler to turbine; `link-w3-drive` through `socket-w3-drive` (gear, rotation) turbine to wheel. Outputs: pressure at the turbine, rotation at the wheel; `maxOutput` 4.
-- [ ] Requirements: `w3/steam` (connected boiler to turbine through pipe), `w3/drive` (turbine to wheel through gear), `w3/speed` (output rotation, min 2, equals 2), `w3/no-jam`.
-- [ ] Objective texts: "Feed the turbine with steam." "Couple the turbine to the wheel." "The wheel needs double speed." "Nothing may jam the drive."
-- [ ] Reward `milestone/w3-turbine`, "Turbine", scrap 2, alloy 2. Hint `w3`: "Steam can turn a wheel if something stands between them. What you need may be locked away, and not every lock needs a hand."
-- [ ] Level: boiler 12, 1.1, -8; steam socket 13.4, 1, -8; turbine 14.8, 1, -8; drive socket 16.2, 1, -8; wheel 17.6, 1, -8. Plinths: boiler x 11.5 to 12.5, y 0 to 0.5, z -8.5 to -7.5; turbine x 14.35 to 15.25, y 0 to 0.55, z -8.45 to -7.55; wheel x 17.3 to 17.9, y 0 to 0.84, z -8.4 to -7.6.
-- [ ] Loose: `valve-w3` 12.5, 0.12, -5 (required); `gear-w3-std` 14, 0.07, -5; `gear-w3-small` 16.5, 0.07, -4.6 (required, inside the cage).
-- [ ] Cage colliders and meshes, returned by `w3CageBoxes(open)` (empty when open), not part of the static shipped world: x 15.85 to 15.95 and 17.05 to 17.15 (y 0 to 1.6, z -5.25 to -3.95); z -4.05 to -3.95 and -5.25 to -5.15 (x 15.95 to 17.05, y 0 to 1.6); roof x 15.85 to 17.15, y 1.6 to 1.7, z -5.25 to -3.95. A latch post x 16.4 to 16.6, y 1.7 to 1.95, z -4.7 to -4.5.
-- [ ] In `src/main.ts`: add latch hit volumes to `rangeTargets`; after the range step call `latchesHit`, and for each id `actions.append(id)`, `refreshHubVisuals()`, toast "Cage released.". The cage is open when `actions.has(LATCH_W3)` or `weapons === null`. Include cage colliders wherever static colliders are set.
+- [x] Add `W3` to branch `branch-d`.
+- [x] Machine `W3-turbine`: `w3-boiler`, `w3-turbine` (`TURBINE_DEF`), `w3-wheel` (output shaft), all three listed in `rootNodes`. Link `link-w3-steam` through `socket-w3-steam` (pipe, pressure) boiler to turbine; `link-w3-drive` through `socket-w3-drive` (gear, rotation) turbine to wheel. Outputs: pressure at the turbine, rotation at the wheel; `maxOutput` 4.
+- [x] Requirements: `w3/steam` (connected boiler to turbine through pipe), `w3/drive` (turbine to wheel through gear), `w3/speed` (output rotation, min 2, equals 2), `w3/no-jam`.
+- [x] Objective texts: "Feed the turbine with steam." "Couple the turbine to the wheel." "The wheel needs double speed." "Nothing may jam the drive."
+- [x] Reward `milestone/w3-turbine`, "Turbine", scrap 2, alloy 2. Hint `w3`: "Steam can turn a wheel if something stands between them. What you need may be locked away, and not every lock needs a hand."
+- [x] Level: boiler 12, 1.1, -8; steam socket 13.4, 1, -8; turbine 14.8, 1, -8; drive socket 16.2, 1, -8; wheel 17.6, 1, -8. Plinths: boiler x 11.5 to 12.5, y 0 to 0.5, z -8.5 to -7.5; turbine x 14.35 to 15.25, y 0 to 0.55, z -8.45 to -7.55; wheel x 17.3 to 17.9, y 0 to 0.84, z -8.4 to -7.6.
+- [x] Loose: `valve-w3` 12.5, 0.12, -5 (required); `gear-w3-std` 14, 0.07, -5; `gear-w3-small` 16.5, 0.07, -4.6 (required, inside the cage).
+- [x] Cage colliders and meshes, returned by `w3CageBoxes(open)` (empty when open), not part of the static shipped world: x 15.85 to 15.95 and 17.05 to 17.15 (y 0 to 1.6, z -5.25 to -3.95); z -4.05 to -3.95 and -5.25 to -5.15 (x 15.95 to 17.05, y 0 to 1.6); roof x 15.85 to 17.15, y 1.6 to 1.7, z -5.25 to -3.95. A latch post x 16.4 to 16.6, y 1.7 to 1.95, z -4.7 to -4.5.
+- [x] In `src/main.ts`: add latch hit volumes to `rangeTargets`; after the range step call `latchesHit`, and for each id `actions.append(id)`, `refreshHubVisuals()`, toast "Cage released.". The cage is open when `actions.has(LATCH_W3)` or `weapons === null`. Include cage colliders wherever static colliders are set.
 **Test first:** `tests/logic/w3.test.ts` — pipe and small gear satisfy everything; pipe and standard gear fail `output/not-equal`; with the cage closed a ray from 16.5, 1, -3 toward the gear hits a cage collider first; with it open it does not.
 **Verify:** `npx vitest run tests/logic/w3.test.ts tests/logic/shipped-content-integrity.test.ts` → all pass. Manual: the gear cannot be grabbed until the latch is shot; after shooting and reloading the cage stays open; with `?guns=0` there is no cage.
 **Don't touch:** range target scoring.
@@ -247,9 +247,9 @@ A new session may start here.
 **Why:** With exact targets the player must be able to read the number.
 **Where:** `src/main.ts` (search text: `const meter: HudMachineMeter | null = (() => {`), `src/presentation/hud.ts` (search text: `gw-hud-objective-meter`), `tests/dom/hud.test.ts` (search text: `Held is never hidden`)
 **Do:**
-- [ ] Add optional `target?: number`, `spin?: 'cw' | 'ccw'`, `wantedSpin?: 'cw' | 'ccw'` to `HudMachineMeter`.
-- [ ] In `src/main.ts`, take them from the active puzzle's first `output` requirement that has `equals`, and from the matching output.
-- [ ] Render "Rotation 1 of 2" when `target` is set, followed by a turning arrow for the current and wanted direction with the words "clockwise" or "anticlockwise"; keep today's text when there is no target.
+- [x] Add optional `target?: number`, `spin?: 'cw' | 'ccw'`, `wantedSpin?: 'cw' | 'ccw'` to `HudMachineMeter`.
+- [x] In `src/main.ts`, take them from the active puzzle's first `output` requirement that has `equals`, and from the matching output.
+- [x] Render "Rotation 1 of 2" when `target` is set, followed by a turning arrow for the current and wanted direction with the words "clockwise" or "anticlockwise"; keep today's text when there is no target.
 **Test first:** in `tests/dom/hud.test.ts`: a meter with value 1, target 2, wanted `ccw` renders text containing "1 of 2" and "anticlockwise".
 **Verify:** `npx vitest run tests/dom/hud.test.ts` → passes.
 **Don't touch:** the ceiling behaviour of the shipped puzzles.
@@ -262,9 +262,9 @@ A new session may start here.
 **Why:** A plain box does not say what it does.
 **Where:** new `scripts/models/turbine.sculta`, new `assets/models/turbine.glb`, `src/ports/render-port.ts` (search text: `readonly model?:`), `src/adapters/three-renderer.ts` (search text: `export const WORLD_MODEL_SPECS`, search text: `export interface PropModelUrls {`), `src/main.ts` (search text: `wallValveStation: new URL(`), `src/levels/works.ts` (new), `tests/logic/world-model-registry.test.ts` (search text: `covers all 21 authored world models`)
 **Do:**
-- [ ] Write the Sculta script: a horizontal drum casing with end flanges, a visible vane wheel on the front, a short stand, one metal material, about 1 by 1 by 1 m, centred at the origin (Z up in Sculta). Build it with the command in `PLAN.md` and check the rendered picture.
-- [ ] Add model id `turbine` to the mesh model union, `WORLD_MODEL_SPECS`, `PropModelUrls` and the URL list, following `wallValveStation`; use it on the turbine meshes of W3.
-- [ ] Update the registry test to 22 models and add `turbine` to its expected list.
+- [x] Write the Sculta script: a horizontal drum casing with end flanges, a visible vane wheel on the front, a short stand, one metal material, about 1 by 1 by 1 m, centred at the origin (Z up in Sculta). Build it with the command in `PLAN.md` and check the rendered picture.
+- [x] Add model id `turbine` to the mesh model union, `WORLD_MODEL_SPECS`, `PropModelUrls` and the URL list, following `wallValveStation`; use it on the turbine meshes of W3.
+- [x] Update the registry test to 22 models and add `turbine` to its expected list.
 **Test first:** update the registry test first; it fails until the spec is added.
 **Verify:** `npx vitest run tests/logic/world-model-registry.test.ts` → passes. Manual: the turbine appears in the gallery east bay; the GLB is under 200 KB.
 **Don't touch:** may change only the model count and list in that test.
@@ -273,11 +273,11 @@ A new session may start here.
 
 ### Checkpoint — Phase 2
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf`, `node scripts/browser-check.mjs crucible` → all pass.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf`, `node scripts/browser-check.mjs crucible` → all pass.
 - [ ] Manual: from a fresh browser profile with `?log=1`, open W1, W2, W3 with `__gearwrightDev.puzzleOpen`, finish all three, reload, all stay finished.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: Act 3 playable, next is release 0.3.0 in `PLAN.md`.
-- [ ] Progress Log entry added.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: Act 3 playable, next is release 0.3.0 in `PLAN.md`.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -288,6 +288,7 @@ A new session may start here.
 | # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
 |---|---|---|---|---|---|---|---|
 | 1 | 2026-12-23 | 1.1 | Existing tests pass unchanged | `socket-footprint.test.ts` expected max `gear`/`plate` width `0.35`, now `0.42` because `LARGE_GEAR_DEF` carries tag `gear` | 1 test failed in Phase 1 checkpoint | Updated expectation in `tests/logic/socket-footprint.test.ts` to `0.42` | fixed already |
+| 2 | 2026-12-23 | 2.1–2.4 | `works.ts` copies B2 style | T4.4 integrity tests assert exact counts of `drive-shaft`, `machine-plinth`, `boiler-vessel`, `pressure-outlet`, `valve-manifold` across A/B/C | Tagging `works.ts` plinths/shafts broke T4.4 counts | Kept plain `cylinder-z`/`cylinder-y`/`box` meshes in `works.ts` (and `model: 'turbine'` on W3 turbine) | fixed already |
 
 ---
 
@@ -318,3 +319,11 @@ A new session may start here.
   - Task 1.4 (`601fa97`): `SwitchBoard` + optional `switches` save field + `main.ts` wiring.
   - Task 1.5 (`bf743d4`): `latches.ts` (`LATCH_W3`) + `latchesHit`.
   - Updated `socket-footprint.test.ts` (`0.35 → 0.42`) after `LARGE_GEAR_DEF` (Plan issue #1).
+- **2026-12-23 — Phase 2 closed (`PLAN-mechanics.md`):**
+  - Task 2.1 (`9645e71`): `branch-d` ("Regulator Works") + `W1 Gear Train` (`w1.test.ts` 4/4, integrity tests pass).
+  - Task 2.2 (`c55da98`): `levers.ts` pullable levers toggling `SwitchBoard` (`levers.test.ts` 2/2).
+  - Task 2.3 (`75fa092`): `W2 Stopcocks` + `BOILER_2_DEF`/`BOILER_3_DEF` + `WORKS_LEVERS` (`w2.test.ts` 3/3).
+  - Task 2.4 (`fa121b2`): `W3 Turbine` + `w3CageBoxes` shot-latch cage (`w3.test.ts` 3/3).
+  - Task 2.5 (`5d0604c`): exact target speed/pressure and direction arrows on machine meter HUD (`hud.test.ts` 31/31).
+  - Task 2.6 (`e3fe4fa`): Sculta `turbine.glb` (25 KB, WT=ok), wired as 22nd world model (`world-model-registry.test.ts` 6/6).
+  - Checkpoint gates: `vitest` 109/109 files (1268/1268), `build` clean, `boot --production`, `perf`, `crucible` all `problems: []`. Manual owner playthrough of W1–W3 noted as pending.
