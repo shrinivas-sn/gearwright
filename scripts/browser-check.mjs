@@ -5,7 +5,7 @@
  * composition actually does: boot logs, HUD read-outs, focus acquisition from real
  * vantages, a played BM-1 sequence, console errors, and §36 budget numbers.
  *
- * Usage: node scripts/browser-check.mjs [boot|title|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|bm1|branch|b2audit] [--production]
+ * Usage: node scripts/browser-check.mjs [boot|title|perf|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|bm1|branch|b2audit] [--production]
  */
 
 import { spawn } from 'node:child_process';
@@ -1245,6 +1245,30 @@ async function waitForPlayerBody(cdp) {
   const kind = await settled();
   if (kind === null) report.problems.push('character: the body swap never settled (no dataset.body)');
   return evaluate(cdp, 'window.__probe.character()');
+}
+
+async function scenarioPerf(cdp) {
+  const views = [
+    { view: 'hall', x: -4.5, y: 0.01, z: 12 },
+    { view: 'gallery', x: 0, y: 0.01, z: 4 },
+    { view: 'thermal', x: 0, y: 0.01, z: 23 },
+    { view: 'crucible', x: 22, y: 0.01, z: 30 }
+  ];
+  const perf = [];
+  for (const { view, x, y, z } of views) {
+    await evaluate(cdp, `window.__gearwrightDev.player.teleport({ x: ${x}, y: ${y}, z: ${z} })`);
+    await evaluate(cdp, 'window.__probe.aimYaw(0)');
+    await sleep(1500);
+    const stats = await evaluate(cdp, 'window.__gearwrightDev.renderStats()');
+    const drawCalls = stats?.drawCalls ?? 0;
+    const triangles = stats?.triangles ?? 0;
+    perf.push({ view, drawCalls, triangles });
+    log(`perf ${view}: drawCalls=${drawCalls} triangles=${triangles}`);
+    if (drawCalls === 0 || triangles === 0) {
+      report.problems.push(`perf: ${view} reported drawCalls=${drawCalls}, triangles=${triangles}`);
+    }
+  }
+  report.data.perf = perf;
 }
 
 async function scenarioBoot(cdp) {
@@ -3802,6 +3826,7 @@ async function main() {
   log('page booted');
 
   if (SCENARIO === 'boot') await scenarioBoot(cdp);
+  if (SCENARIO === 'perf') await scenarioPerf(cdp);
   if (SCENARIO === 'title') await scenarioTitle(cdp);
   if (SCENARIO === 'focus') await scenarioFocus(cdp);
   if (SCENARIO === 'b2audit') await scenarioB2Audit(cdp);
