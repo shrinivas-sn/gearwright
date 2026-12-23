@@ -64,6 +64,8 @@ export interface PortDefinition {
   readonly spin?: SpinDirection;
   /** Inverts the carrier's sense through this port (a reversing gear train). */
   readonly reverses?: boolean;
+  /** Speed/magnitude multiplier applied on outflow through this port. Default 1. */
+  readonly ratio?: number;
   /** `false` stops propagation here (a closed valve). Default true. */
   readonly conducts?: boolean;
 }

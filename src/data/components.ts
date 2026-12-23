@@ -141,6 +141,38 @@ export const IDLER_GEAR_DEF: ComponentDefinition = {
   ports: [{ id: 'mesh', carrier: 'rotation', direction: 'bidir', role: 'through', reverses: true }]
 };
 
+/** Small gear (Act 3): doubles rotation speed passing through it (ratio 2). */
+export const SMALL_GEAR_DEF: ComponentDefinition = {
+  id: 'def/small-gear',
+  title: 'Small gear',
+  kind: 'carryable',
+  tags: ['gear'],
+  massClass: 'standard',
+  allowedAxes: ['y'],
+  halfExtents: { x: 0.2, y: 0.07, z: 0.2 },
+  grabbable: true,
+  ports: [
+    { id: 'mesh-in', carrier: 'rotation', direction: 'in', role: 'through', ratio: 2 },
+    { id: 'mesh-out', carrier: 'rotation', direction: 'out', role: 'through', ratio: 2 }
+  ]
+};
+
+/** Large gear (Act 3): halves rotation speed passing through it (ratio 0.5). */
+export const LARGE_GEAR_DEF: ComponentDefinition = {
+  id: 'def/large-gear',
+  title: 'Large gear',
+  kind: 'carryable',
+  tags: ['gear'],
+  massClass: 'standard',
+  allowedAxes: ['y'],
+  halfExtents: { x: 0.42, y: 0.07, z: 0.42 },
+  grabbable: true,
+  ports: [
+    { id: 'mesh-in', carrier: 'rotation', direction: 'in', role: 'through', ratio: 0.5 },
+    { id: 'mesh-out', carrier: 'rotation', direction: 'out', role: 'through', ratio: 0.5 }
+  ]
+};
+
 /**
  * A shut-off plate: the mesh socket accepts it (`plate`), so the player *can* fit
  * it, but it carries no rotation port and no `gear` tag — a part that physically
@@ -340,6 +372,8 @@ export const COMPONENT_DEFINITIONS: ReadonlyArray<ComponentDefinition> = [
   DRIVEN_SHAFT_DEF,
   GEAR_DEF,
   IDLER_GEAR_DEF,
+  SMALL_GEAR_DEF,
+  LARGE_GEAR_DEF,
   BLANKING_PLATE_DEF,
   // M8 — P2 (directionality) and P3 (pressure routing) content.
   GEARBOX_FRAME_DEF,

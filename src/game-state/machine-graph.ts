@@ -552,6 +552,7 @@ export class MachineGraph {
         const to = nodeIdOf(link.to);
         const bridgeNode = `component:${bridgeId}`;
         const transfer = link.transfer ?? 1;
+        const outTransfer = transfer * (bridgePort.ratio ?? 1);
         const conducts = bridgePort.conducts !== false;
         const reverses = bridgePort.reverses === true;
 
@@ -566,7 +567,7 @@ export class MachineGraph {
           seenBridgeInflow.add(inflowKey);
           edges.push({ id: `flow:${link.id}:${link.viaSocketId}:a`, from, to: bridgeNode, kind: 'flow', carrier: link.carrier, transfer, conducts, reverses: false, linkId: link.id });
         }
-        edges.push({ id: `flow:${link.id}:${link.viaSocketId}:b`, from: bridgeNode, to, kind: 'flow', carrier: link.carrier, transfer, conducts, reverses, linkId: link.id });
+        edges.push({ id: `flow:${link.id}:${link.viaSocketId}:b`, from: bridgeNode, to, kind: 'flow', carrier: link.carrier, transfer: outTransfer, conducts, reverses, linkId: link.id });
       }
     }
 
