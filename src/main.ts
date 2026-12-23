@@ -1378,7 +1378,9 @@ function boot(): void {
   // can reach the machine graph (SHOOTING-MECHANIC §5.1 — a shot produces an impact event and
   // no progression).
   const GUNS_ENABLED = new URLSearchParams(window.location.search).get('guns') !== '0';
-  const weapons = GUNS_ENABLED ? new WeaponSystem(physics, WEAPON_DEFINITIONS, [...LOADOUT]) : null;
+  const weapons = GUNS_ENABLED
+    ? new WeaponSystem(physics, WEAPON_DEFINITIONS, [...LOADOUT], {}, { canHolster: true })
+    : null;
   const weaponEffects = weapons === null ? null : new WeaponEffects(renderPort);
 
   /**
@@ -1412,7 +1414,7 @@ function boot(): void {
   const weaponNotice: { text: string | null; remaining: number } = { text: null, remaining: 0 };
   const WEAPON_NOTICE_SECONDS = 1.4;
   const weaponReadModel = (): HudWeaponView | null => {
-    if (weapons === null) return null;
+    if (weapons === null || weapons.holstered) return null;
     const view = weapons.snapshot();
     return {
       name: view.name,
@@ -1792,14 +1794,18 @@ function boot(): void {
         // body and its own hands (measured: the `arms` harness scenario). Interpolation is
         // visual-only; the simulated muzzle used for bullets is untouched.
         if (weaponEffects !== null) {
-          presentStance.position.x = markerPosition.x;
-          presentStance.position.y = markerPosition.y;
-          presentStance.position.z = markerPosition.z;
-          presentStance.facingYaw = markerYaw;
-          presentStance.crouched = playerState.crouched;
-          const mount = resolveWeaponMountCore(cameraPose, presentStance, presentMountScratch);
-          weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);
-          weaponEffects.present();
+          if (weapons?.holstered) {
+            renderPort.setWeaponView?.(null);
+          } else {
+            presentStance.position.x = markerPosition.x;
+            presentStance.position.y = markerPosition.y;
+            presentStance.position.z = markerPosition.z;
+            presentStance.facingYaw = markerYaw;
+            presentStance.crouched = playerState.crouched;
+            const mount = resolveWeaponMountCore(cameraPose, presentStance, presentMountScratch);
+            weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);
+            weaponEffects.present();
+          }
         }
 
         footGrounding.step(markerPosition, markerYaw);

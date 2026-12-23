@@ -2850,10 +2850,13 @@ async function scenarioGuns(cdp) {
           `guns: the drawn weapon is not in the frame (${carryingBudget.drawCalls} draw calls carrying vs ${idleBudget.drawCalls} empty-handed)`
         );
       }
-      if ((afterClick.held?.text ?? '').includes(part.id) === false && (afterKey.held?.text ?? '').includes(part.id) === false) {
+      const clickedHeld = afterClick.held?.text ?? '';
+      const keyHeld = afterKey.held?.text ?? '';
+      const isHoldingText = (text) => text !== '' && !/empty-handed/i.test(text);
+      if (!isHoldingText(clickedHeld) && !isHoldingText(keyHeld)) {
         report.problems.push('guns: neither the left button nor KeyE picked the part up');
       }
-      if ((afterClick.held?.text ?? '').includes(part.id)) {
+      if (isHoldingText(clickedHeld)) {
         report.problems.push('guns: the left button grabbed a part — it owns firing now');
       }
     }

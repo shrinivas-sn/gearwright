@@ -280,6 +280,8 @@ export class WeaponSystem {
   private readonly bullets: Bullet[];
   private readonly slotNames: ReadonlyArray<string>;
   private readonly view: MutableView;
+  private readonly canHolster: boolean;
+  private isHolstered: boolean;
 
   private activeSlot = 0;
   private fireModeIndex = 0;
@@ -322,10 +324,13 @@ export class WeaponSystem {
     physics: PhysicsPort,
     definitions: ReadonlyArray<WeaponDefinition>,
     loadout: ReadonlyArray<string>,
-    tuning: Partial<WeaponTuning> = {}
+    tuning: Partial<WeaponTuning> = {},
+    options: { canHolster?: boolean } = {}
   ) {
     this.physics = physics;
     this.tuning = { ...DEFAULT_WEAPON_TUNING, ...tuning };
+    this.canHolster = options.canHolster === true;
+    this.isHolstered = this.canHolster;
 
     this.slots = [];
     for (const id of loadout) {
@@ -399,6 +404,10 @@ export class WeaponSystem {
     return this.activeSlot;
   }
 
+  get holstered(): boolean {
+    return this.isHolstered;
+  }
+
   /** True while a reload is running (the HUD's progress bar reads it). */
   get isReloading(): boolean {
     return this.reloading;
@@ -437,7 +446,30 @@ export class WeaponSystem {
    */
   selectSlot(index: number): boolean {
     if (!Number.isInteger(index) || index < 0 || index >= this.slots.length) return false;
-    if (index === this.activeSlot) return false;
+    if (this.canHolster && this.isHolstered) {
+      this.isHolstered = false;
+      this.activeSlot = index;
+      this.fireModeIndex = 0;
+      this.swapTimer = this.definition.swapTime;
+      this.cancelReload();
+      this.burstRemaining = 0;
+      this.bloom = 0;
+      this.patternIndex = 0;
+      this.fireCooldown = 0;
+      this.switches += 1;
+      return true;
+    }
+    if (index === this.activeSlot) {
+      if (!this.canHolster) return false;
+      this.isHolstered = true;
+      this.cancelReload();
+      this.burstRemaining = 0;
+      this.adsBlend = 0;
+      this.triggerHeldLastStep = false;
+      this.kickPitch = 0;
+      this.kickYaw = 0;
+      return true;
+    }
     this.activeSlot = index;
     this.fireModeIndex = 0;
     this.swapTimer = this.definition.swapTime;
@@ -482,8 +514,33 @@ export class WeaponSystem {
     // ---- 1. Slot selection (the only thing that outranks the trigger) ----------------
     let switchedTo: number | null = null;
     if (input.slot !== null && this.selectSlot(input.slot)) switchedTo = this.activeSlot;
-    if (input.switchNext && this.selectSlot((this.activeSlot + 1) % this.slots.length)) {
-      switchedTo = this.activeSlot;
+    if (input.switchNext) {
+      const target = this.canHolster && this.isHolstered
+        ? this.activeSlot
+        : (this.activeSlot + 1) % this.slots.length;
+      if (this.selectSlot(target)) switchedTo = this.activeSlot;
+    }
+
+    if (this.isHolstered) {
+      this.adsBlend = 0;
+      this.burstRemaining = 0;
+      this.triggerHeldLastStep = false;
+      this.kickPitch = 0;
+      this.kickYaw = 0;
+      const impacts: WeaponImpact[] = [];
+      this.stepBullets(clampedDt, input.hitVolumes, impacts);
+      this.refreshView(input);
+      return {
+        shots: EMPTY_SHOTS,
+        impacts: impacts.length === 0 ? EMPTY_IMPACTS : impacts,
+        reloadStarted: false,
+        reloadFinished: false,
+        switchedTo,
+        fireModeChanged: null,
+        refused: null,
+        recoilKick: { pitch: 0, yaw: 0 },
+        view: this.view
+      };
     }
 
     // ---- 2. Fire-mode cycle ----------------------------------------------------------
