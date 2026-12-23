@@ -424,6 +424,8 @@ describe('CharacterRig — the player’s body (procedural skinned humanoid)', (
       expect(rig.visible).toBe(true);
       rig.update(makeUpdate({ cameraDistance: 0.5 }));
       expect(rig.visible).toBe(false);
+      rig.update(makeUpdate({ cameraDistance: 0.8 }));
+      expect(rig.visible).toBe(false);
       rig.update(makeUpdate({ cameraDistance: 1.2 }));
       expect(rig.visible).toBe(true);
     } finally {

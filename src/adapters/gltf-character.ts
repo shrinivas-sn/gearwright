@@ -57,7 +57,7 @@ import type { CharacterUpdate, PlayerBody } from './character-rig.ts';
 export const PLAYER_BODY_HEIGHT = 1.8;
 
 /** Below this camera distance the body would fill the view (spring arm pulled in by a wall). */
-const HIDE_BELOW_CAMERA_DISTANCE = 0.75;
+const HIDE_BELOW_CAMERA_DISTANCE = 1.1;
 /** A jump larger than this is a teleport (respawn / level load), never a stride. */
 const MAX_STRIDE_DELTA = 2;
 /** How fast the arms give way to (or leave) the carry IK, per second. */
