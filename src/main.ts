@@ -70,6 +70,7 @@ import { ScannerOverlay, type ScannerSpec, type ScannerState } from './presentat
 import { Hud, type HudSnapshot, type HudObjectiveView, type HudMachineMeter, type HudResourceView, type HudLogView, type HudHintView, type HudCaptureView, type HudScannerState, type HudSocketState, type HudWeaponView } from './presentation/hud.ts';
 import { PauseOverlay, type PauseCause } from './presentation/pause-overlay.ts';
 import { TitleScreen } from './presentation/title-screen.ts';
+import { EndingScreen } from './presentation/ending-screen.ts';
 import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
@@ -1266,6 +1267,11 @@ function boot(): void {
     if (events.some((event) => event.type === 'PuzzleCompleted')) {
       refreshHubVisuals();
     }
+    if (events.some((event) => event.type === 'PuzzleCompleted' && event.puzzleId === 'F1')) {
+      if (pendingEndingDelay === null && !endingScreen.visible) {
+        pendingEndingDelay = 3;
+      }
+    }
   };
 
   const feedback = new FeedbackModel();
@@ -1325,6 +1331,13 @@ function boot(): void {
   const titleScreen = skipTitle
     ? null
     : new TitleScreen(document.body, { hasSave: loaded.ok, controlsTable: buildControlsTable(document, controlRows()) });
+  const endingScreen = new EndingScreen(document.body);
+  let pendingEndingDelay: number | null = null;
+  const showEndingScreen = (): void => {
+    const hintsAsked = hints.snapshot().reduce((sum, row) => sum + row.requests, 0);
+    const machinesRestored = puzzleSystems.filter((system) => system.state === 'Complete').length;
+    endingScreen.show({ playtimeSec: save.playtimeSec, hintsAsked, machinesRestored });
+  };
 
   const startNewGame = (): void => {
     suppressLeaveSave = true;
@@ -1722,6 +1735,15 @@ function boot(): void {
         interp.primed = true;
         const result = world.step(dt, raw);
         save.addPlaytime(dt);
+        if (pendingEndingDelay !== null) {
+          pendingEndingDelay -= dt;
+          if (pendingEndingDelay <= 0) {
+            pendingEndingDelay = null;
+            appRef.current?.requestPause('menu');
+            inputSource.releasePointerLock();
+            showEndingScreen();
+          }
+        }
         syncForgeVerb();
         const hazardStep = hazards.step(
           dt,
@@ -2038,6 +2060,7 @@ function boot(): void {
         // 'menu' pauses belong to the title screen (PLAN T6.2), which draws its own panel.
         if (transition.reason !== 'menu') {
           pauseRecall.disabled = manipulation.isHolding;
+          pauseViewEnding.hidden = !isPuzzleDone('F1');
           pauseOverlay.show(transition.reason === 'focus-loss' ? 'focus-loss' : pendingPauseCause);
         }
         pendingPauseCause = 'user';
@@ -2062,6 +2085,7 @@ function boot(): void {
     audio.dispose();
     hud.dispose();
     titleScreen?.dispose();
+    endingScreen.dispose();
     pauseOverlay.dispose();
     app.dispose();
     return;
@@ -2085,6 +2109,16 @@ function boot(): void {
     void inputSource.requestPointerLock();
   });
   titleScreen?.onNewGame(() => startNewGame());
+  endingScreen.onContinue(() => {
+    endingScreen.hide();
+    if (app.snapshot().lifecycle === 'paused') {
+      inputSource.clearAll();
+      app.resume('user');
+    }
+    canvas.focus({ preventScroll: true });
+    void inputSource.requestPointerLock();
+  });
+  endingScreen.onNewGame(() => startNewGame());
 
   // PLAN T6.3: controls table and New Game in pause panel
   const pauseExtras = document.createElement('div');
@@ -2136,7 +2170,17 @@ function boot(): void {
     hud.toast(`${returned} ${returned === 1 ? 'part' : 'parts'} returned.`, 'info');
   };
   pauseRecall.addEventListener('click', handlePauseRecallClick);
-  pauseExtras.append(pauseRecall, pauseNewGame);
+  const pauseViewEnding = document.createElement('button');
+  pauseViewEnding.type = 'button';
+  pauseViewEnding.className = 'gw-pause-resume gw-pause-noresume';
+  pauseViewEnding.textContent = 'View ending';
+  pauseViewEnding.hidden = !isPuzzleDone('F1');
+  const handlePauseViewEndingClick = (): void => {
+    pauseOverlay.hide();
+    showEndingScreen();
+  };
+  pauseViewEnding.addEventListener('click', handlePauseViewEndingClick);
+  pauseExtras.append(pauseViewEnding, pauseRecall, pauseNewGame);
   pauseExtras.prepend(
     buildSettingsPanel(document, settings, (next) => {
       settings = next;
@@ -2313,7 +2357,7 @@ function boot(): void {
   // be read while paused, otherwise a focus-loss pause locks the player out.
   const handlePauseKey = (event: KeyboardEvent): void => {
     if (event.code !== 'Escape') return;
-    if (titleScreen?.visible === true) return;
+    if (titleScreen?.visible === true || endingScreen.visible) return;
     const state = app.snapshot().lifecycle;
     if (state === 'running') {
       // While something is held, Escape belongs to the manipulation SM: it is the
@@ -2343,7 +2387,7 @@ function boot(): void {
   // A refusal is announced once; later clicks may still succeed (Chrome refuses re-capture for ~1 s after Esc).
   canvas.tabIndex = 0;
   const handleCanvasPointer = (event: PointerEvent): void => {
-    if (titleScreen?.visible === true) return;
+    if (titleScreen?.visible === true || endingScreen.visible) return;
     canvas.focus({ preventScroll: true });
     if (!inputSource.isPointerLocked && event.button === 0) {
       void inputSource.requestPointerLock();
@@ -2356,7 +2400,7 @@ function boot(): void {
   // with a menu (and the pointer capture with it). Scoped to the canvas: the pause panel,
   // the title screen and the settings panel are ordinary DOM and keep their native menu.
   const handleCanvasContextMenu = (event: Event): void => {
-    if (titleScreen?.visible === true) return;
+    if (titleScreen?.visible === true || endingScreen.visible) return;
     event.preventDefault();
   };
   canvas.addEventListener('contextmenu', handleCanvasContextMenu);
@@ -2399,6 +2443,7 @@ function boot(): void {
     window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
     pauseRecall.removeEventListener('click', handlePauseRecallClick);
+    pauseViewEnding.removeEventListener('click', handlePauseViewEndingClick);
     canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();
@@ -2408,6 +2453,7 @@ function boot(): void {
     hud.dispose();
     disarmPauseNewGame();
     titleScreen?.dispose();
+    endingScreen.dispose();
     pauseOverlay.dispose();
     app.dispose();
   };
