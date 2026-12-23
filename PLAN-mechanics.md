@@ -71,11 +71,11 @@ For the executor.
 **Why:** Gives "which gear" a second meaning beside direction.
 **Where:** `src/game-state/component-model.ts` (search text: `export interface PortDefinition {`), `src/game-state/machine-graph.ts` (search text: `const transfer = link.transfer ?? 1;`), `src/data/components.ts` (search text: `export const IDLER_GEAR_DEF`, search text: `export const COMPONENT_DEFINITIONS`), new `tests/logic/gear-ratio.test.ts`
 **Do:**
-- [ ] Add `readonly ratio?: number;` to `PortDefinition`.
-- [ ] In `deriveEdges`, only the second flow edge of a link (part to destination, id ending `:b`) uses `transfer * (bridgePort.ratio ?? 1)`.
-- [ ] Add `SMALL_GEAR_DEF`: id `def/small-gear`, title "Small gear", tags `gear`, mass `standard`, half extents 0.2, 0.07, 0.2, ports `mesh-in` and `mesh-out` like `GEAR_DEF`, both with `ratio: 2`.
-- [ ] Add `LARGE_GEAR_DEF`: id `def/large-gear`, title "Large gear", half extents 0.42, 0.07, 0.42, the same two ports with `ratio: 0.5`.
-- [ ] List both in `COMPONENT_DEFINITIONS`.
+- [x] Add `readonly ratio?: number;` to `PortDefinition`.
+- [x] In `deriveEdges`, only the second flow edge of a link (part to destination, id ending `:b`) uses `transfer * (bridgePort.ratio ?? 1)`.
+- [x] Add `SMALL_GEAR_DEF`: id `def/small-gear`, title "Small gear", tags `gear`, mass `standard`, half extents 0.2, 0.07, 0.2, ports `mesh-in` and `mesh-out` like `GEAR_DEF`, both with `ratio: 2`.
+- [x] Add `LARGE_GEAR_DEF`: id `def/large-gear`, title "Large gear", half extents 0.42, 0.07, 0.42, the same two ports with `ratio: 0.5`.
+- [x] List both in `COMPONENT_DEFINITIONS`.
 **Test first:** `tests/logic/gear-ratio.test.ts` — build in the test a source shaft, socket, lay shaft, socket, wheel: two links, one output. Small gear then idler gives value 2, spin `ccw`. Large gear then standard gear gives 0.5, `cw`. Standard twice gives 1.
 **Verify:** `npx vitest run tests/logic/gear-ratio.test.ts tests/logic/machine-graph.test.ts` → all pass.
 **Don't touch:** existing part definitions.
@@ -88,9 +88,9 @@ For the executor.
 **Why:** Lets the player operate a machine, not only build it.
 **Where:** `src/game-state/component-model.ts` (search text: `export interface MachineLinkDefinition {`), `src/game-state/machine-graph.ts` (search text: `private deriveEdges(): TopologyEdge[] {`, search text: `recomputeIfDirty(): MachineChanged | null {`), new `tests/logic/machine-gates.test.ts`
 **Do:**
-- [ ] Add `readonly gate?: string;` to `MachineLinkDefinition`.
-- [ ] Add `setOpenGates(ids: ReadonlyArray<string>): void` to `MachineGraph`: store a set; when it differs from the stored one, replace it and call `this.invalidate()`. The default set is empty.
-- [ ] In the link loop of `deriveEdges`, skip a link whose `gate` is set and not in the set: emit no flow edge for it.
+- [x] Add `readonly gate?: string;` to `MachineLinkDefinition`.
+- [x] Add `setOpenGates(ids: ReadonlyArray<string>): void` to `MachineGraph`: store a set; when it differs from the stored one, replace it and call `this.invalidate()`. The default set is empty.
+- [x] In the link loop of `deriveEdges`, skip a link whose `gate` is set and not in the set: emit no flow edge for it.
 **Test first:** `tests/logic/machine-gates.test.ts` — two boilers into one manifold, one pipe socket each, one gated, with both boilers and the manifold in `rootNodes`: gate closed gives the ungated value only and state is not `jammed`; opened gives the sum; opening makes the next `recomputeIfDirty()` report the machine as changed; setting the same list again reports nothing.
 **Verify:** `npx vitest run tests/logic/machine-gates.test.ts` → passes.
 **Don't touch:** links without a gate must derive exactly as before.
@@ -103,11 +103,11 @@ For the executor.
 **Why:** Lets one line drive the other, which the finale needs.
 **Where:** `src/game-state/component-model.ts` (search text: `export interface ComponentDefinition {`), `src/game-state/machine-graph.ts` (search text: `private deriveMachine(`), `src/data/components.ts` (search text: `export const COMPONENT_DEFINITIONS`), new `tests/logic/machine-converter.test.ts`
 **Do:**
-- [ ] Add `readonly converter?: { readonly from: PortCarrier; readonly to: PortCarrier; readonly factor: number; readonly spin: SpinDirection } | undefined;` to `ComponentDefinition`.
-- [ ] In `deriveMachine`, add `converter.to` to the carriers when a part in scope has a converter.
-- [ ] When seeding a carrier, also seed every part in scope whose converter outputs that carrier and whose node state is already `powered` with the converter's input carrier: value = that node value times `factor`, spin = `spin`.
-- [ ] Add `TURBINE_DEF`: id `def/turbine`, title "Turbine", kind `fixed`, no tags, mass `heavy`, half extents 0.45 each, not grabbable, one port `steam-in` (pressure, in, sink), converter pressure to rotation, factor 1, spin `cw`.
-- [ ] Add `DRIVE_TURBINE_DEF`: the same with id `def/drive-turbine`, title "Drive turbine", factor 0.5.
+- [x] Add `readonly converter?: { readonly from: PortCarrier; readonly to: PortCarrier; readonly factor: number; readonly spin: SpinDirection } | undefined;` to `ComponentDefinition`.
+- [x] In `deriveMachine`, add `converter.to` to the carriers when a part in scope has a converter.
+- [x] When seeding a carrier, also seed every part in scope whose converter outputs that carrier and whose node state is already `powered` with the converter's input carrier: value = that node value times `factor`, spin = `spin`.
+- [x] Add `TURBINE_DEF`: id `def/turbine`, title "Turbine", kind `fixed`, no tags, mass `heavy`, half extents 0.45 each, not grabbable, one port `steam-in` (pressure, in, sink), converter pressure to rotation, factor 1, spin `cw`.
+- [x] Add `DRIVE_TURBINE_DEF`: the same with id `def/drive-turbine`, title "Drive turbine", factor 0.5.
 **Test first:** `tests/logic/machine-converter.test.ts` — boiler, pipe, turbine, gear, wheel: with both parts mounted the wheel reads rotation 1 `cw` and the turbine reads pressure 1; without the pipe the wheel has no output; with the drive turbine fed by two sources defined inside the test (values 1 and 3, joined by a manifold) the wheel reads 2.
 **Verify:** `npx vitest run tests/logic/machine-converter.test.ts` → passes.
 **Don't touch:** carrier order.
@@ -120,10 +120,10 @@ For the executor.
 **Why:** A reload must not undo the player's work.
 **Where:** new `src/game-state/switch-board.ts`, `src/game-state/save-codec.ts` (search text: `readonly upgrades?: { readonly levels: Readonly<Record<string, number>> } | undefined;`), `src/gameplay/save-system.ts` (search text: `newGame(): void {`), `src/main.ts` (search text: `upgrades: {`, search text: `stagedVersion: () => actions.version,`), new `tests/logic/switch-board.test.ts`
 **Do:**
-- [ ] `class SwitchBoard`: `toggle(id): boolean` (returns the new state), `isOn(id): boolean`, `get onIds(): ReadonlyArray<string>` sorted, `get version(): number` (rises on every change), `restore(ids: unknown): void` (keeps only strings, at most 64), `resetAll(): void`.
-- [ ] Add the optional save field `switches?: { readonly on: ReadonlyArray<string> }`, encoded, decoded and applied the way `upgrades` is; absent means none on; a malformed value fails decoding as `upgrades` does.
-- [ ] Reset it on new game.
-- [ ] In `src/main.ts`: create one board, give the save system its snapshot and restore, call `graph.setOpenGates(board.onIds)` after loading, and change `stagedVersion` to the sum of `actions.version` and `board.version`.
+- [x] `class SwitchBoard`: `toggle(id): boolean` (returns the new state), `isOn(id): boolean`, `get onIds(): ReadonlyArray<string>` sorted, `get version(): number` (rises on every change), `restore(ids: unknown): void` (keeps only strings, at most 64), `resetAll(): void`.
+- [x] Add the optional save field `switches?: { readonly on: ReadonlyArray<string> }`, encoded, decoded and applied the way `upgrades` is; absent means none on; a malformed value fails decoding as `upgrades` does.
+- [x] Reset it on new game.
+- [x] In `src/main.ts`: create one board, give the save system its snapshot and restore, call `graph.setOpenGates(board.onIds)` after loading, and change `stagedVersion` to the sum of `actions.version` and `board.version`.
 **Test first:** `tests/logic/switch-board.test.ts` — toggle twice returns true then false; `restore('junk')` leaves it empty; a save with one lever on round-trips; `tests/logic/save-fixtures.test.ts` still passes with no lever on.
 **Verify:** `npx vitest run tests/logic/switch-board.test.ts tests/logic/save-load.test.ts tests/logic/save-fixtures.test.ts` → all pass.
 **Don't touch:** `SAVE_SCHEMA_VERSION`.
@@ -136,8 +136,8 @@ For the executor.
 **Why:** Gives the weapons one puzzle use without combat.
 **Where:** new `src/data/latches.ts`, new `src/gameplay/latch.ts`, `src/gameplay/weapon-system.ts` (search text: `export interface HitVolume {`), new `tests/logic/latch.test.ts`
 **Do:**
-- [ ] In `latches.ts`: `interface LatchDefinition { id: string; hitVolume: HitVolume }`, `LATCH_W3 = 'latch/w3-cage'`, and `SHIPPED_LATCHES` with that one entry: kind `target`, min 16.25, 1.95, -4.75, max 16.75, 2.45, -4.45.
-- [ ] In `latch.ts`: `latchesHit(impacts, latches, isOpen: (id: string) => boolean): ReadonlyArray<string>` — ids of closed latches hit by an impact with that `hitId`, each once.
+- [x] In `latches.ts`: `interface LatchDefinition { id: string; hitVolume: HitVolume }`, `LATCH_W3 = 'latch/w3-cage'`, and `SHIPPED_LATCHES` with that one entry: kind `target`, min 16.25, 1.95, -4.75, max 16.75, 2.45, -4.45.
+- [x] In `latch.ts`: `latchesHit(impacts, latches, isOpen: (id: string) => boolean): ReadonlyArray<string>` — ids of closed latches hit by an impact with that `hitId`, each once.
 **Test first:** `tests/logic/latch.test.ts` — an impact on the latch returns its id once even with two pellets; an open latch returns nothing; a world impact returns nothing.
 **Verify:** `npx vitest run tests/logic/latch.test.ts` → passes.
 **Don't touch:** the weapon system.
@@ -146,10 +146,10 @@ For the executor.
 
 ### Checkpoint — Phase 1
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: rules engine done, no new content yet.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: rules engine done, no new content yet.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -287,6 +287,7 @@ A new session may start here.
 
 | # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
 |---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.1 | Existing tests pass unchanged | `socket-footprint.test.ts` expected max `gear`/`plate` width `0.35`, now `0.42` because `LARGE_GEAR_DEF` carries tag `gear` | 1 test failed in Phase 1 checkpoint | Updated expectation in `tests/logic/socket-footprint.test.ts` to `0.42` | fixed already |
 
 ---
 
@@ -309,3 +310,11 @@ A new session may start here.
 ---
 
 ## Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-mechanics.md`):**
+  - Task 1.1 (`2916148`): `PortDefinition.ratio`, `:b` outflow multiplier, `SMALL_GEAR_DEF` (ratio 2), `LARGE_GEAR_DEF` (ratio 0.5).
+  - Task 1.2 (`a2a0ccb`): `MachineLinkDefinition.gate`, `MachineGraph.setOpenGates()`.
+  - Task 1.3 (`6621d1c`): `ComponentDefinition.converter`, `TURBINE_DEF` (1.0), `DRIVE_TURBINE_DEF` (0.5).
+  - Task 1.4 (`601fa97`): `SwitchBoard` + optional `switches` save field + `main.ts` wiring.
+  - Task 1.5 (`bf743d4`): `latches.ts` (`LATCH_W3`) + `latchesHit`.
+  - Updated `socket-footprint.test.ts` (`0.35 → 0.42`) after `LARGE_GEAR_DEF` (Plan issue #1).

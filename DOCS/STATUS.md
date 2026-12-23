@@ -22,6 +22,6 @@
 
 ## Next up (start here)
 
-1. **Execute `PLAN.md`, current sub-plan `PLAN-mechanics.md`** (`v0.2.0` tagged locally 23/12/2026, not published; next: `PLAN-mechanics.md` → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
+1. **Execute `PLAN.md`, current sub-plan `PLAN-mechanics.md` (Phase 2)** (`v0.2.0` tagged locally 23/12/2026; `PLAN-mechanics.md` Phase 1 rules engine closed: gear ratios, gated links, turbine converters, switch persistence, shot latches; next: Act 3 W1–W3 → `v0.3.0` → `PLAN-finale.md` → `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
 2. **Outside that plan, still open:** wire in `wall_breaker_panel`; decide what the next upgrade (§28) does; sign off `DOCS/CONTEXT/SNAP-ASSIST.md`; eye check on the Great Crucible.
 3. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).

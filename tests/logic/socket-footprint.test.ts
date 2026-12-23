@@ -24,12 +24,12 @@ describe('acceptedFootprint — a slot is drawn at the size of what it accepts',
   });
 
   it('takes the largest accepted part on each axis independently', () => {
-    // The mesh socket accepts gear (0.30 × 0.07 × 0.30) and plate (0.35 × 0.05 × 0.35).
+    // The mesh socket accepts gear (largest: large gear 0.42 × 0.07 × 0.42) and plate (0.35 × 0.05 × 0.35).
     const mesh = acceptedFootprint(MESH_SOCKET_DEF.accepts, 0);
     expect(mesh).not.toBeNull();
-    expect(mesh!.x).toBeCloseTo(0.35, 6); // the plate is wider
-    expect(mesh!.y).toBeCloseTo(0.07, 6); // the gear is thicker
-    expect(mesh!.z).toBeCloseTo(0.35, 6);
+    expect(mesh!.x).toBeCloseTo(0.42, 6); // the large gear is widest
+    expect(mesh!.y).toBeCloseTo(0.07, 6); // the gears are thicker
+    expect(mesh!.z).toBeCloseTo(0.42, 6);
   });
 
   it('adds the requested clearance and never a negative one', () => {
