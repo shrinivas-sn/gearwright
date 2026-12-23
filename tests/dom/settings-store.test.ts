@@ -40,7 +40,8 @@ describe('settings-store', () => {
       effectsVolume: 0.6,
       ambienceVolume: 0.4,
       crouchToggle: false,
-      runToggle: false
+      runToggle: false,
+      latchByHand: false
     });
 
     window.localStorage.setItem(
@@ -58,7 +59,8 @@ describe('settings-store', () => {
       effectsVolume: 0,
       ambienceVolume: 1,
       crouchToggle: false,
-      runToggle: false
+      runToggle: false,
+      latchByHand: false
     });
 
     window.localStorage.setItem(
@@ -76,7 +78,8 @@ describe('settings-store', () => {
       effectsVolume: 1,
       ambienceVolume: 1,
       crouchToggle: false,
-      runToggle: false
+      runToggle: false,
+      latchByHand: false
     });
 
     window.localStorage.setItem(
@@ -94,7 +97,8 @@ describe('settings-store', () => {
       effectsVolume: DEFAULT_SETTINGS.effectsVolume,
       ambienceVolume: DEFAULT_SETTINGS.ambienceVolume,
       crouchToggle: false,
-      runToggle: false
+      runToggle: false,
+      latchByHand: false
     });
   });
 
@@ -110,7 +114,8 @@ describe('settings-store', () => {
       effectsVolume: 0.7,
       ambienceVolume: 0.3,
       crouchToggle: true,
-      runToggle: true
+      runToggle: true,
+      latchByHand: true
     };
     saveSettings(custom);
     expect(loadSettings()).toEqual(custom);

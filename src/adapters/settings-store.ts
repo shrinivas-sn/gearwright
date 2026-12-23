@@ -18,6 +18,7 @@ export interface PlayerSettings {
   readonly ambienceVolume: number;
   readonly crouchToggle: boolean;
   readonly runToggle: boolean;
+  readonly latchByHand: boolean;
   readonly bindings?: Readonly<Record<string, string>>;
 }
 
@@ -32,7 +33,8 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   effectsVolume: 1,
   ambienceVolume: 1,
   crouchToggle: false,
-  runToggle: false
+  runToggle: false,
+  latchByHand: false
 };
 
 const KEY = 'gearwright:settings';
@@ -104,6 +106,7 @@ export function loadSettings(): PlayerSettings {
       ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
       crouchToggle: record.crouchToggle === true,
       runToggle: record.runToggle === true,
+      latchByHand: record.latchByHand === true,
       ...(bindings !== undefined ? { bindings } : {})
     };
   } catch {

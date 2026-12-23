@@ -98,7 +98,7 @@ import { lampMeshes } from './levels/lamps.ts';
 import { leverColliders, leverInteractables, leverMeshes } from './levels/levers.ts';
 import { WORKS_LEVERS, w3CageBoxes } from './levels/works.ts';
 import { F1_LEVERS, f1PropInteractables, f1PropMeshes } from './levels/finale.ts';
-import { LATCH_W3, SHIPPED_LATCHES } from './data/latches.ts';
+import { LATCH_W3, SHIPPED_LATCHES, latchInteractables } from './data/latches.ts';
 import { latchesHit } from './gameplay/latch.ts';
 import { lostPartIds, recallIds } from './gameplay/recovery.ts';
 import {
@@ -1304,6 +1304,7 @@ function boot(): void {
     settings = { ...settings, reduceMotion: defaultReduceMotion(), uiScale: defaultUiScale() };
   }
   let worldReduceMotionSink: ((enabled: boolean) => void) | null = null;
+  let latchByHandSink: ((enabled: boolean) => void) | null = null;
   const applySettings = (): void => {
     input.setLookScale(settings.sensitivity, settings.invertY);
     input.setToggles({ crouch: settings.crouchToggle, run: settings.runToggle });
@@ -1315,6 +1316,7 @@ function boot(): void {
     camera.setFov(settings.fov);
     worldReduceMotionSink?.(settings.reduceMotion);
     renderPort.setReduceMotion?.(settings.reduceMotion);
+    latchByHandSink?.(settings.latchByHand);
     document.documentElement.style.setProperty('--gw-ui-scale', String(settings.uiScale));
   };
   applySettings();
@@ -1706,6 +1708,27 @@ function boot(): void {
     }
   });
   inputSource.clearAll(); // Construction-time callbacks may have primed an edge.
+  const syncLatchInteractables = (enabled: boolean): void => {
+    const entries = SHIPPED_LATCHES.map((latch) => ({
+      id: latch.id,
+      kind: 'prop' as const,
+      label: 'Cage latch',
+      verb: 'Release',
+      enabled: enabled && !actions.has(latch.id),
+      contexts: ['Exploration'] as const,
+      min: {
+        x: latch.hitVolume.min.x,
+        y: Math.min(latch.hitVolume.min.y, 1.2),
+        z: latch.hitVolume.min.z
+      },
+      max: { ...latch.hitVolume.max }
+    }));
+    // Use latchInteractables for closed latches when enabled; disable any open/off ones.
+    const active = new Set(latchInteractables(SHIPPED_LATCHES, (id) => !enabled || actions.has(id)).map((e) => e.id));
+    interaction.upsertInteractables(entries.map((entry) => ({ ...entry, enabled: active.has(entry.id) })));
+  };
+  latchByHandSink = syncLatchInteractables;
+  syncLatchInteractables(settings.latchByHand);
   const world = new PhaseWorld({
     input,
     player,
@@ -1853,6 +1876,7 @@ function boot(): void {
           (id) => actions.has(id)
         )) {
           if (actions.append(latchId)) {
+            syncLatchInteractables(settings.latchByHand);
             refreshHubVisuals();
             hud.toast('Cage released.', 'info');
             gameLog(`[latch] ${latchId} released`);
@@ -1945,6 +1969,14 @@ function boot(): void {
         if (pressed && pressTarget?.kind === 'prop' && isStagedAction(pressTarget.id)) {
           if (actions.append(pressTarget.id)) {
             stagedNote(pressTarget.id);
+          }
+        }
+        if (pressed && pressTarget?.kind === 'prop' && pressTarget.id.startsWith('latch/') && settings.latchByHand) {
+          if (actions.append(pressTarget.id)) {
+            syncLatchInteractables(settings.latchByHand);
+            refreshHubVisuals();
+            hud.toast('Cage released.', 'info');
+            gameLog(`[latch] ${pressTarget.id} released by hand`);
           }
         }
         if (pressed && pressTarget?.kind === 'prop' && pressTarget.id.startsWith('gate/')) {

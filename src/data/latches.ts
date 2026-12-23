@@ -5,6 +5,7 @@
  */
 
 import type { HitVolume } from '../gameplay/weapon-system.ts';
+import type { Interactable } from '../gameplay/interaction-system.ts';
 
 export interface LatchDefinition {
   readonly id: string;
@@ -24,3 +25,25 @@ export const SHIPPED_LATCHES: ReadonlyArray<LatchDefinition> = [
     }
   }
 ];
+
+export function latchInteractables(
+  latches: ReadonlyArray<LatchDefinition>,
+  isOpen: (latchId: string) => boolean
+): ReadonlyArray<Interactable> {
+  return latches
+    .filter((latch) => !isOpen(latch.id))
+    .map((latch) => ({
+      id: latch.id,
+      kind: 'prop' as const,
+      label: 'Cage latch',
+      verb: 'Release',
+      enabled: true,
+      contexts: ['Exploration'] as const,
+      min: {
+        x: latch.hitVolume.min.x,
+        y: Math.min(latch.hitVolume.min.y, 1.2),
+        z: latch.hitVolume.min.z
+      },
+      max: { ...latch.hitVolume.max }
+    }));
+}

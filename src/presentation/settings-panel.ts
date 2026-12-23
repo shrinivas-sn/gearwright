@@ -16,6 +16,7 @@ export interface SettingsViewData {
   readonly ambienceVolume: number;
   readonly crouchToggle: boolean;
   readonly runToggle: boolean;
+  readonly latchByHand: boolean;
 }
 
 const SENSITIVITY_MIN = 0.25;
@@ -107,6 +108,7 @@ export function buildSettingsPanel(
     ambienceVolume: number;
     crouchToggle: boolean;
     runToggle: boolean;
+    latchByHand: boolean;
   } = {
     sensitivity: clampRange(initial.sensitivity, SENSITIVITY_MIN, SENSITIVITY_MAX, DEFAULT_SENSITIVITY),
     invertY: initial.invertY === true,
@@ -117,7 +119,8 @@ export function buildSettingsPanel(
     effectsVolume: clampRange(initial.effectsVolume, VOLUME_MIN, VOLUME_MAX, 1),
     ambienceVolume: clampRange(initial.ambienceVolume, VOLUME_MIN, VOLUME_MAX, 1),
     crouchToggle: initial.crouchToggle === true,
-    runToggle: initial.runToggle === true
+    runToggle: initial.runToggle === true,
+    latchByHand: initial.latchByHand === true
   };
 
   const emit = (): void => {
@@ -131,7 +134,8 @@ export function buildSettingsPanel(
       effectsVolume: current.effectsVolume,
       ambienceVolume: current.ambienceVolume,
       crouchToggle: current.crouchToggle,
-      runToggle: current.runToggle
+      runToggle: current.runToggle,
+      latchByHand: current.latchByHand
     });
   };
 
@@ -171,6 +175,10 @@ export function buildSettingsPanel(
     current.runToggle = v;
     emit();
   });
+  const latchHandRow = makeCheckboxRow(doc, 'Release latches by hand', current.latchByHand, (v) => {
+    current.latchByHand = v;
+    emit();
+  });
 
   const scaleRow = doc.createElement('label');
   scaleRow.className = 'gw-settings-row';
@@ -191,6 +199,6 @@ export function buildSettingsPanel(
   });
   scaleRow.append(scaleLabel, scaleSelect);
 
-  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, crouchToggleRow, runToggleRow, scaleRow);
+  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, crouchToggleRow, runToggleRow, latchHandRow, scaleRow);
   return panel;
 }

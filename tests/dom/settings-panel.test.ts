@@ -11,7 +11,8 @@ const BASE = {
   effectsVolume: 1,
   ambienceVolume: 1,
   crouchToggle: false,
-  runToggle: false
+  runToggle: false,
+  latchByHand: false
 };
 
 describe('buildSettingsPanel — PLAN T6.4', () => {
@@ -20,7 +21,7 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     const panel = buildSettingsPanel(document, BASE, onChange);
 
     const inputs = panel.querySelectorAll('input');
-    expect(inputs.length).toBe(9);
+    expect(inputs.length).toBe(10);
 
     const sensInput = inputs[0] as HTMLInputElement;
     expect(sensInput.type).toBe('range');
