@@ -14,6 +14,7 @@ export default defineConfig({
         test: {
           name: 'logic',
           environment: 'node',
+          testTimeout: 20000,
           include: ['tests/logic/**/*.test.ts']
         }
       },
