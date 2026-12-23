@@ -11,11 +11,11 @@ import {
 
 function buildTurbineGraph() {
   const registry = new ComponentRegistry(COMPONENT_DEFINITIONS, [
-    { id: 'boiler', defId: 'def/boiler', requiredFor: null },
-    { id: 'pipe', defId: 'def/valve', requiredFor: null },
-    { id: 'turbine', defId: TURBINE_DEF.id, requiredFor: null },
-    { id: 'gear', defId: 'def/gear', requiredFor: null },
-    { id: 'wheel', defId: 'def/driven-shaft', requiredFor: null }
+    { id: 'boiler', defId: 'def/boiler' },
+    { id: 'pipe', defId: 'def/valve' },
+    { id: 'turbine', defId: TURBINE_DEF.id },
+    { id: 'gear', defId: 'def/gear' },
+    { id: 'wheel', defId: 'def/driven-shaft' }
   ]);
   const socketDefinitions = [
     {
@@ -124,15 +124,15 @@ describe('turbine converter', () => {
       ports: [{ id: 'pressure-out', carrier: 'pressure', direction: 'out', role: 'source', value: 3 }]
     };
     const registry = new ComponentRegistry([...COMPONENT_DEFINITIONS, boiler3], [
-      { id: 'b1', defId: 'def/boiler', requiredFor: null },
-      { id: 'b3', defId: 'def/test-boiler-3', requiredFor: null },
-      { id: 'm', defId: 'def/manifold', requiredFor: null },
-      { id: 't', defId: DRIVE_TURBINE_DEF.id, requiredFor: null },
-      { id: 'w', defId: 'def/driven-shaft', requiredFor: null },
-      { id: 'p1', defId: 'def/valve', requiredFor: null },
-      { id: 'p2', defId: 'def/valve', requiredFor: null },
-      { id: 'p3', defId: 'def/valve', requiredFor: null },
-      { id: 'g', defId: 'def/gear', requiredFor: null }
+      { id: 'b1', defId: 'def/boiler' },
+      { id: 'b3', defId: 'def/test-boiler-3' },
+      { id: 'm', defId: 'def/manifold' },
+      { id: 't', defId: DRIVE_TURBINE_DEF.id },
+      { id: 'w', defId: 'def/driven-shaft' },
+      { id: 'p1', defId: 'def/valve' },
+      { id: 'p2', defId: 'def/valve' },
+      { id: 'p3', defId: 'def/valve' },
+      { id: 'g', defId: 'def/gear' }
     ]);
     const socketDefinitions = [
       { id: 'ds1', machineId: 'M-dt', ownerComponentId: 'm', socketKind: 'pipe-port' as const, accepts: ['pipe' as const], portDirection: 'in' as const, carrier: 'pressure' as const, snapYaw: 0 },

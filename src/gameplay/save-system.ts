@@ -141,6 +141,13 @@ export interface SaveSystemDeps {
         readonly restore: (levels: Readonly<Record<string, number>>) => void;
       }
     | undefined;
+  /** Act 3 / Finale lever gate states. Optional for headless callers. */
+  readonly switches?:
+    | {
+        readonly snapshot: () => ReadonlyArray<string>;
+        readonly restore: (ids: ReadonlyArray<string>) => void;
+      }
+    | undefined;
 }
 
 
@@ -251,6 +258,7 @@ export class SaveSystem {
       // not hand back a ladder the session already climbed or decayed.
       hintLevels: this.deps.hints?.snapshot(),
       upgradeLevels: this.deps.upgrades?.snapshot(),
+      switches: this.deps.switches?.snapshot(),
       // §12.2: progression's one canonical field. Branch state and the hub stage are
       // not captured — they re-derive from the puzzle states on load.
       storyClues: this.deps.progression.discoveredClueIds
@@ -337,6 +345,7 @@ export class SaveSystem {
     // §28.3: forged upgrades are player progress — a New Game returns every modifier to
     // its base and the materials are gone with the rest of the inventory.
     this.deps.upgrades?.restore({});
+    this.deps.switches?.restore([]);
     // A New Game returns each puzzle to its §25 *start* state — which is `Locked` for
     // a gated branch, not `InProgress`. Resetting every puzzle to `InProgress` would
     // hand the player a locked branch's content.
@@ -396,6 +405,9 @@ function saveTargets(deps: SaveSystemDeps): Parameters<SaveCodec['apply']>[1] {
     // that asks `valueOf` later in the same frame sees the restored values.
     ...(deps.upgrades !== undefined
       ? { upgrades: { restore: (levels: Readonly<Record<string, number>>) => deps.upgrades?.restore(levels) } }
+      : {}),
+    ...(deps.switches !== undefined
+      ? { switches: { restore: (ids: ReadonlyArray<string>) => deps.switches?.restore(ids) } }
       : {})
   };
 }

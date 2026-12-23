@@ -88,6 +88,8 @@ export interface SaveFile {
    * simply has nothing forged.
    */
   readonly upgrades?: { readonly levels: Readonly<Record<string, number>> } | undefined;
+  /** Act 3 / Finale lever gate states. Omitted when no lever is on. */
+  readonly switches?: { readonly on: ReadonlyArray<string> } | undefined;
 }
 
 /** What the codec reads when building a document â€” the L1 owners, nothing else. */
@@ -120,6 +122,8 @@ export interface SaveCaptureInput {
   readonly hintLevels?: Readonly<Record<string, number>> | undefined;
   /** §28.3 rule 3 upgrade levels. Absent = nothing forged yet. */
   readonly upgradeLevels?: Readonly<Record<string, number>> | undefined;
+  /** Act 3 / Finale lever gate ids that are currently on. Absent = none on. */
+  readonly switches?: ReadonlyArray<string> | undefined;
 }
 
 export type SaveFailureReason =
@@ -179,6 +183,7 @@ export interface SaveTargets {
    * any `valueOf` — the effects are derived, so nothing else has to be written back.
    */
   readonly upgrades?: { restore(levels: Readonly<Record<string, number>>): void } | undefined;
+  readonly switches?: { restore(ids: ReadonlyArray<string>): void } | undefined;
 }
 
 
@@ -247,6 +252,9 @@ export class SaveCodec {
       // §28.3 rule 3: same shape, same "nothing to say is omitted" rule.
       ...(input.upgradeLevels !== undefined && Object.keys(input.upgradeLevels).length > 0
         ? { upgrades: { levels: { ...input.upgradeLevels } } }
+        : {}),
+      ...(input.switches !== undefined && input.switches.length > 0
+        ? { switches: { on: [...input.switches].sort() } }
         : {})
     };
   }
@@ -362,6 +370,19 @@ export class SaveCodec {
       for (const [upgradeId, level] of Object.entries(save['upgrades']['levels'])) {
         if (typeof level !== 'number' || !Number.isSafeInteger(level) || level < 1) {
           return fail('schema', `upgrades.levels[${upgradeId}] must be a positive safe integer`);
+        }
+      }
+    }
+    if (save['switches'] !== undefined) {
+      if (!isRecord(save['switches']) || !Array.isArray(save['switches']['on'])) {
+        return fail('schema', 'switches.on must be an array');
+      }
+      if (save['switches']['on'].length > 64) {
+        return fail('schema', 'switches.on exceeds maximum size');
+      }
+      for (const entry of save['switches']['on']) {
+        if (typeof entry !== 'string') {
+          return fail('schema', 'switches.on entries must be strings');
         }
       }
     }
@@ -553,6 +574,7 @@ export class SaveCodec {
     // block — a file written before materials had a consumer — restores nothing, which is
     // the truth about that session.
     targets.upgrades?.restore(save.upgrades?.levels ?? {});
+    targets.switches?.restore(save.switches?.on ?? []);
 
     return this.log;
   }

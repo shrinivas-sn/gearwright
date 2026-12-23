@@ -78,6 +78,7 @@ import { loadSettings, saveSettings } from './adapters/settings-store.ts';
 import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
 import { UpgradeSystem } from './game-state/upgrade-system.ts';
+import { SwitchBoard } from './game-state/switch-board.ts';
 import { UPGRADE_DEFINITIONS } from './data/upgrades.ts';
 import { HazardSystem, type HazardState } from './gameplay/hazard-system.ts';
 import { RangeSystem, type RangeTargetState } from './gameplay/range-system.ts';
@@ -892,6 +893,7 @@ function boot(): void {
   const inventory = new InventorySystem();
   const checkpoint = new CheckpointSystem(CHECKPOINT_DEFINITIONS);
   const rewards = new RewardSystem(ledger, inventory, REWARD_DEFINITIONS);
+  const switches = new SwitchBoard();
   const storage = new LocalStorageAdapter();
   const save = new SaveSystem(storage, {
     ledger,
@@ -907,6 +909,13 @@ function boot(): void {
         // A restored save must reach the same reach the session would have had: the effects
         // are derived, so the level restore plus this one call is the whole write-back.
         applyUpgrades();
+      }
+    },
+    switches: {
+      snapshot: () => switches.onIds,
+      restore: (ids) => {
+        switches.restore(ids);
+        graph.setOpenGates(switches.onIds);
       }
     },
     // ADR-018: the staged log is canonical, so it saves with everything else and
@@ -999,6 +1008,7 @@ function boot(): void {
     gameLog(`[save] loaded ${loaded.slot} (${loaded.notes.length} repair note(s))`);
     for (const note of loaded.notes) gameLog(`[save] ${note.code}: ${note.detail}`);
     // The restored puzzle states are the authority again (§12.2).
+    graph.setOpenGates(switches.onIds);
     syncProgression();
     syncBranchAccess();
   } else {
@@ -1600,7 +1610,7 @@ function boot(): void {
     feedback,
     // ADR-018: the world watches the log's version, so a staged action evaluates the
     // puzzle SMs in the *same fixed step* it is recorded — never a frame late.
-    stagedVersion: () => actions.version,
+    stagedVersion: () => actions.version + switches.version,
     // Weapons (16/10/2026): `undefined` when `?guns=0`, which keeps the pre-pass step
     // result (`weapon: null`) and the pre-pass camera behaviour byte for byte.
     weapons: weapons ?? undefined,

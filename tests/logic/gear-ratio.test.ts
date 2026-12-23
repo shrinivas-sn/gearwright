@@ -10,14 +10,14 @@ import {
 
 function buildTrain() {
   const registry = new ComponentRegistry(COMPONENT_DEFINITIONS, [
-    { id: 'shaft', defId: 'def/shaft', requiredFor: null },
-    { id: 'lay', defId: 'def/driven-shaft', requiredFor: null },
-    { id: 'wheel', defId: 'def/driven-shaft', requiredFor: null },
-    { id: 'g-small', defId: SMALL_GEAR_DEF.id, requiredFor: null },
-    { id: 'g-large', defId: LARGE_GEAR_DEF.id, requiredFor: null },
-    { id: 'g-std-1', defId: 'def/gear', requiredFor: null },
-    { id: 'g-std-2', defId: 'def/gear', requiredFor: null },
-    { id: 'g-idler', defId: 'def/idler-gear', requiredFor: null }
+    { id: 'shaft', defId: 'def/shaft' },
+    { id: 'lay', defId: 'def/driven-shaft' },
+    { id: 'wheel', defId: 'def/driven-shaft' },
+    { id: 'g-small', defId: SMALL_GEAR_DEF.id },
+    { id: 'g-large', defId: LARGE_GEAR_DEF.id },
+    { id: 'g-std-1', defId: 'def/gear' },
+    { id: 'g-std-2', defId: 'def/gear' },
+    { id: 'g-idler', defId: 'def/idler-gear' }
   ]);
   const socketDefinitions = [
     {
