@@ -56,6 +56,16 @@ export const CM3_PRIMING_ACTIONS: ReadonlyArray<string> = [
 /** CM-3's activation: the pour lever, thrown *after* priming (ADR-018). */
 export const CM3_ENGAGE_ACTION = 'cm3/engage';
 
+/** F1 "Regulator Drive" priming lines (Finale). */
+export const F1_PRIMING_ACTIONS: ReadonlyArray<string> = [
+  'f1/prime-1',
+  'f1/prime-2',
+  'f1/prime-3'
+];
+
+/** F1's activation: the engage lever, thrown *after* priming. */
+export const F1_ENGAGE_ACTION = 'f1/engage';
+
 /** Every staged action the game ships — the composition's allow-list. */
 export const STAGED_ACTIONS: ReadonlyArray<string> = [
   ...BM1_PRIMING_ACTIONS,
@@ -63,7 +73,9 @@ export const STAGED_ACTIONS: ReadonlyArray<string> = [
   ...BM2_PRIMING_ACTIONS,
   BM2_ENGAGE_ACTION,
   ...CM3_PRIMING_ACTIONS,
-  CM3_ENGAGE_ACTION
+  CM3_ENGAGE_ACTION,
+  ...F1_PRIMING_ACTIONS,
+  F1_ENGAGE_ACTION
 ];
 
 /** True when an interaction target is a staged action the history must record. */
