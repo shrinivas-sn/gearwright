@@ -48,6 +48,8 @@ export const MILESTONE_CM3_GREAT_CRUCIBLE = 'milestone/cm3-great-crucible';
 export const MILESTONE_W1_GEAR_TRAIN = 'milestone/w1-gear-train';
 export const MILESTONE_W2_STOPCOCKS = 'milestone/w2-stopcocks';
 export const MILESTONE_W3_TURBINE = 'milestone/w3-turbine';
+/** Finale — Regulator Drive. */
+export const MILESTONE_F1_REGULATOR = 'milestone/f1-regulator';
 
 export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
   {
@@ -201,6 +203,15 @@ export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
     materials: [
       { kind: 'scrap', amount: 2 },
       { kind: 'alloy', amount: 2 }
+    ],
+    blueprints: []
+  },
+  {
+    id: MILESTONE_F1_REGULATOR,
+    title: 'Regulator Drive',
+    materials: [
+      { kind: 'brass', amount: 3 },
+      { kind: 'alloy', amount: 3 }
     ],
     blueprints: []
   }

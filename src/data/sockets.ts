@@ -503,6 +503,53 @@ export const W3_DRIVE_DEF: SocketDefinition = {
   snapYaw: 0
 };
 
+export const F1_FEED_1_DEF: SocketDefinition = {
+  id: 'def/f1-feed-1',
+  machineId: 'F1-drive',
+  ownerComponentId: 'f1-manifold',
+  socketKind: 'pipe-port',
+  accepts: ['pipe'],
+  portDirection: 'in',
+  carrier: 'pressure',
+  snapYaw: 0
+};
+
+export const F1_FEED_2_DEF: SocketDefinition = { ...F1_FEED_1_DEF, id: 'def/f1-feed-2' };
+export const F1_FEED_3_DEF: SocketDefinition = { ...F1_FEED_1_DEF, id: 'def/f1-feed-3' };
+
+export const F1_STEAM_DEF: SocketDefinition = {
+  id: 'def/f1-steam',
+  machineId: 'F1-drive',
+  ownerComponentId: 'f1-turbine',
+  socketKind: 'pipe-port',
+  accepts: ['pipe'],
+  portDirection: 'in',
+  carrier: 'pressure',
+  snapYaw: 0
+};
+
+export const F1_FIRST_DEF: SocketDefinition = {
+  id: 'def/f1-first',
+  machineId: 'F1-drive',
+  ownerComponentId: 'f1-lay',
+  socketKind: 'gear-mount',
+  accepts: ['gear', 'plate'],
+  portDirection: 'in',
+  carrier: 'rotation',
+  snapYaw: 0
+};
+
+export const F1_SECOND_DEF: SocketDefinition = {
+  id: 'def/f1-second',
+  machineId: 'F1-drive',
+  ownerComponentId: 'f1-wheel',
+  socketKind: 'gear-mount',
+  accepts: ['gear', 'plate'],
+  portDirection: 'in',
+  carrier: 'rotation',
+  snapYaw: 0
+};
+
 export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   DOCK_A_DEF,
   MOUNT_A_DEF,
@@ -552,7 +599,13 @@ export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   W2_FEED_3_DEF,
   W2_OUT_DEF,
   W3_STEAM_DEF,
-  W3_DRIVE_DEF
+  W3_DRIVE_DEF,
+  F1_FEED_1_DEF,
+  F1_FEED_2_DEF,
+  F1_FEED_3_DEF,
+  F1_STEAM_DEF,
+  F1_FIRST_DEF,
+  F1_SECOND_DEF
 ];
 
 export function socketDefinitionOf(defId: string): SocketDefinition | null {

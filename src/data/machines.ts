@@ -11,7 +11,7 @@
  */
 
 import type { MachineDefinition } from '../game-state/component-model.ts';
-import { BM1_PRIMING_ACTIONS, BM2_PRIMING_ACTIONS, CM3_PRIMING_ACTIONS } from './actions.ts';
+import { BM1_PRIMING_ACTIONS, BM2_PRIMING_ACTIONS, CM3_PRIMING_ACTIONS, F1_PRIMING_ACTIONS } from './actions.ts';
 
 /**
  * P1 "First Mesh" — carry a gear into the mesh socket and the two shafts become one
@@ -753,6 +753,34 @@ export const W3_TURBINE_MACHINE: MachineDefinition = {
   maxOutput: 4
 };
 
+export const F1_DRIVE_MACHINE: MachineDefinition = {
+  id: 'F1-drive',
+  title: 'Regulator Drive',
+  rootNodes: [
+    { kind: 'component', id: 'f1-boiler-1' },
+    { kind: 'component', id: 'f1-boiler-2' },
+    { kind: 'component', id: 'f1-boiler-3' },
+    { kind: 'component', id: 'f1-manifold' },
+    { kind: 'component', id: 'f1-turbine' },
+    { kind: 'component', id: 'f1-lay' },
+    { kind: 'component', id: 'f1-wheel' }
+  ],
+  links: [
+    { id: 'link-f1-feed-1', viaSocketId: 'socket-f1-feed-1', viaTags: ['pipe'], carrier: 'pressure', from: { kind: 'component', id: 'f1-boiler-1' }, to: { kind: 'component', id: 'f1-manifold' }, gate: 'gate/f1-1' },
+    { id: 'link-f1-feed-2', viaSocketId: 'socket-f1-feed-2', viaTags: ['pipe'], carrier: 'pressure', from: { kind: 'component', id: 'f1-boiler-2' }, to: { kind: 'component', id: 'f1-manifold' }, gate: 'gate/f1-2' },
+    { id: 'link-f1-feed-3', viaSocketId: 'socket-f1-feed-3', viaTags: ['pipe'], carrier: 'pressure', from: { kind: 'component', id: 'f1-boiler-3' }, to: { kind: 'component', id: 'f1-manifold' }, gate: 'gate/f1-3' },
+    { id: 'link-f1-steam', viaSocketId: 'socket-f1-steam', viaTags: ['pipe'], carrier: 'pressure', from: { kind: 'component', id: 'f1-manifold' }, to: { kind: 'component', id: 'f1-turbine' } },
+    { id: 'link-f1-first', viaSocketId: 'socket-f1-first', viaTags: ['gear'], carrier: 'rotation', from: { kind: 'component', id: 'f1-turbine' }, to: { kind: 'component', id: 'f1-lay' } },
+    { id: 'link-f1-second', viaSocketId: 'socket-f1-second', viaTags: ['gear'], carrier: 'rotation', from: { kind: 'component', id: 'f1-lay' }, to: { kind: 'component', id: 'f1-wheel' } }
+  ],
+  outputs: [
+    { node: { kind: 'component', id: 'f1-turbine' }, kind: 'pressure' },
+    { node: { kind: 'component', id: 'f1-wheel' }, kind: 'rotation' }
+  ],
+  maxOutput: 4,
+  primingActions: F1_PRIMING_ACTIONS
+};
+
 export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   P1_MESH_MACHINE,
   // M8 — Branch A's second and third machines.
@@ -774,7 +802,9 @@ export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   // Act 3 — Regulator Works.
   W1_TRAIN_MACHINE,
   W2_STOPCOCKS_MACHINE,
-  W3_TURBINE_MACHINE
+  W3_TURBINE_MACHINE,
+  // Finale — Regulator Drive.
+  F1_DRIVE_MACHINE
 ];
 
 export function machineDefinitionOf(machineId: string): MachineDefinition | null {

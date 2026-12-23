@@ -125,7 +125,7 @@ describe('shipped content — every puzzle is reachable (§6, §7, §25, §26)',
     progression.update(['P1', 'P2', 'P3', 'BM-1']);
     expect(progression.initialPuzzleState('C1'), 'C1 opened without Branch B').toBe('Locked');
 
-    progression.update(['P1', 'P2', 'P3', 'BM-1', 'B1', 'B2', 'B3', 'BM-2', 'C1', 'C2', 'C3', 'CM-3']);
+    progression.update(['P1', 'P2', 'P3', 'BM-1', 'B1', 'B2', 'B3', 'BM-2', 'C1', 'C2', 'C3', 'CM-3', 'W1', 'W2', 'W3']);
     for (const definition of PUZZLE_DEFINITIONS) {
       expect(
         progression.initialPuzzleState(definition.id),

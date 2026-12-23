@@ -20,6 +20,7 @@ export const BRANCH_A_ID = 'branch-a';
 export const BRANCH_B_ID = 'branch-b';
 export const BRANCH_C_ID = 'branch-c';
 export const BRANCH_D_ID = 'branch-d';
+export const BRANCH_E_ID = 'branch-e';
 
 export const BRANCH_DEFINITIONS: ReadonlyArray<BranchDefinition> = [
   {
@@ -84,6 +85,13 @@ export const BRANCH_DEFINITIONS: ReadonlyArray<BranchDefinition> = [
     title: 'Regulator Works',
     puzzleIds: ['W1', 'W2', 'W3'],
     requiresBranches: [BRANCH_B_ID, BRANCH_C_ID],
+    sealed: false
+  },
+  {
+    id: BRANCH_E_ID,
+    title: 'The Great Regulator',
+    puzzleIds: ['F1'],
+    requiresBranches: [BRANCH_D_ID],
     sealed: false
   }
 ];
