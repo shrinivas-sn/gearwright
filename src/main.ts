@@ -92,6 +92,7 @@ import { buildPowerSegments } from './presentation/power-view.ts';
 import { lampMeshes } from './levels/lamps.ts';
 import { leverColliders, leverInteractables, leverMeshes } from './levels/levers.ts';
 import { WORKS_LEVERS, w3CageBoxes } from './levels/works.ts';
+import { F1_LEVERS, f1PropInteractables, f1PropMeshes } from './levels/finale.ts';
 import { LATCH_W3, SHIPPED_LATCHES } from './data/latches.ts';
 import { latchesHit } from './gameplay/latch.ts';
 import { lostPartIds, recallIds } from './gameplay/recovery.ts';
@@ -1047,7 +1048,7 @@ function boot(): void {
   physics.setStaticColliders([
     ...SHIPPED_WORLD.colliders,
     ...hubColliders(branchStateOf),
-    ...leverColliders(WORKS_LEVERS),
+    ...leverColliders([...WORKS_LEVERS, ...F1_LEVERS]),
     ...w3CageBoxes(w3CageOpen()).colliders
   ]);
 
@@ -1081,7 +1082,7 @@ function boot(): void {
     }
   };
   // Replace once at boot with the authored level + hub targets; later updates use upsert.
-  const allLevers = [...WORKS_LEVERS];
+  const allLevers = [...WORKS_LEVERS, ...F1_LEVERS];
   interaction.setInteractables([
     ...SHIPPED_INTERACTABLES,
     ...leverInteractables(allLevers),
@@ -1109,7 +1110,9 @@ function boot(): void {
     { machineId: 'BM-1', interactables: bm1PropInteractables, meshes: bm1PropMeshes },
     { machineId: 'BM-2', interactables: bm2PropInteractables, meshes: bm2PropMeshes },
     // Branch C's capstone — the third instance of the same rig shape (ADR-018, no code path).
-    { machineId: 'CM-3', interactables: cm3PropInteractables, meshes: cm3PropMeshes }
+    { machineId: 'CM-3', interactables: cm3PropInteractables, meshes: cm3PropMeshes },
+    // Finale — the Regulator Drive (same staged rig shape).
+    { machineId: 'F1-drive', interactables: f1PropInteractables, meshes: f1PropMeshes }
   ];
   /**
    * "Assembled" is structural: every declared output is present (a gear turns it, a pipe
