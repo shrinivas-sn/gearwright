@@ -81,7 +81,8 @@ export const CONCEPTUAL_HINTS: Readonly<Record<string, string>> = {
   c1: 'A machine can be given too much as easily as too little. Ask how many feeds are arriving, not only whether one is — a vessel has a limit, and going past it is a failure the machine reports.',
   c2: 'Two different things have to be right on this frame at once: the direction the drive turns, and how many feeds are reaching the vessel. A part can carry motion and still carry it the wrong way round.',
   c3: 'One source, two consumers, and more than one honest arrangement. What matters is that each consumer is reached and that none is fed twice — one part may legitimately serve both runs.',
-  cm3: 'The biggest machine asks for everything at once: a drive turning the right way, a feed that conducts, and the whole thing brought up in order. Build it, prime every line it names, then pour.'
+  cm3: 'The biggest machine asks for everything at once: a drive turning the right way, a feed that conducts, and the whole thing brought up in order. Build it, prime every line it names, then pour.',
+  w1: 'Two things change along a train of wheels: how fast it turns and which way. Check each one separately.'
 };
 
 /** `p1`, `bm1` … — the lookup form of a puzzle id, so `P1`, `BM1` and `BM-1` all resolve. */

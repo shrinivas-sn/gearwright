@@ -427,6 +427,28 @@ export const CM3_FEED_PORT_DEF: SocketDefinition = {
   snapYaw: 0
 };
 
+export const W1_FIRST_DEF: SocketDefinition = {
+  id: 'def/w1-first',
+  machineId: 'W1-train',
+  ownerComponentId: 'w1-lay',
+  socketKind: 'gear-mount',
+  accepts: ['gear', 'plate'],
+  portDirection: 'in',
+  carrier: 'rotation',
+  snapYaw: 0
+};
+
+export const W1_SECOND_DEF: SocketDefinition = {
+  id: 'def/w1-second',
+  machineId: 'W1-train',
+  ownerComponentId: 'w1-wheel',
+  socketKind: 'gear-mount',
+  accepts: ['gear', 'plate'],
+  portDirection: 'in',
+  carrier: 'rotation',
+  snapYaw: 0
+};
+
 export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   DOCK_A_DEF,
   MOUNT_A_DEF,
@@ -467,7 +489,10 @@ export const SOCKET_DEFINITIONS: ReadonlyArray<SocketDefinition> = [
   C3_ROUTE_B_DEF,
   C3_ROUTE_C_DEF,
   CM3_DRIVE_MOUNT_DEF,
-  CM3_FEED_PORT_DEF
+  CM3_FEED_PORT_DEF,
+  // Act 3 — Regulator Works.
+  W1_FIRST_DEF,
+  W1_SECOND_DEF
 ];
 
 export function socketDefinitionOf(defId: string): SocketDefinition | null {

@@ -44,6 +44,8 @@ export const MILESTONE_C2_QUENCH = 'milestone/c2-quench';
 export const MILESTONE_C3_SLAG_RUN = 'milestone/c3-slag-run';
 /** Branch C — CM-3 "Great Crucible" (the Crucible's staged capstone). */
 export const MILESTONE_CM3_GREAT_CRUCIBLE = 'milestone/cm3-great-crucible';
+/** Act 3 — Regulator Works. */
+export const MILESTONE_W1_GEAR_TRAIN = 'milestone/w1-gear-train';
 
 export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
   {
@@ -170,6 +172,15 @@ export const REWARD_DEFINITIONS: ReadonlyArray<RewardDefinition> = [
     materials: [
       { kind: 'brass', amount: 3 },
       { kind: 'alloy', amount: 2 }
+    ],
+    blueprints: []
+  },
+  {
+    id: MILESTONE_W1_GEAR_TRAIN,
+    title: 'Gear Train',
+    materials: [
+      { kind: 'brass', amount: 2 },
+      { kind: 'alloy', amount: 1 }
     ],
     blueprints: []
   }

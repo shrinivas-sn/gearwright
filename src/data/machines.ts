@@ -639,6 +639,36 @@ export const CM3_GREAT_CRUCIBLE: MachineDefinition = {
   primingActions: CM3_PRIMING_ACTIONS
 };
 
+export const W1_TRAIN_MACHINE: MachineDefinition = {
+  id: 'W1-train',
+  title: 'Gear Train',
+  rootNodes: [
+    { kind: 'component', id: 'w1-shaft' },
+    { kind: 'component', id: 'w1-lay' },
+    { kind: 'component', id: 'w1-wheel' }
+  ],
+  links: [
+    {
+      id: 'link-w1-first',
+      viaSocketId: 'socket-w1-first',
+      viaTags: ['gear'],
+      carrier: 'rotation',
+      from: { kind: 'component', id: 'w1-shaft' },
+      to: { kind: 'component', id: 'w1-lay' }
+    },
+    {
+      id: 'link-w1-second',
+      viaSocketId: 'socket-w1-second',
+      viaTags: ['gear'],
+      carrier: 'rotation',
+      from: { kind: 'component', id: 'w1-lay' },
+      to: { kind: 'component', id: 'w1-wheel' }
+    }
+  ],
+  outputs: [{ node: { kind: 'component', id: 'w1-wheel' }, kind: 'rotation' }],
+  maxOutput: 4
+};
+
 export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   P1_MESH_MACHINE,
   // M8 — Branch A's second and third machines.
@@ -656,7 +686,9 @@ export const MACHINE_DEFINITIONS: ReadonlyArray<MachineDefinition> = [
   C1_TUYERE_MACHINE,
   C2_QUENCH_MACHINE,
   C3_SLAG_MACHINE,
-  CM3_GREAT_CRUCIBLE
+  CM3_GREAT_CRUCIBLE,
+  // Act 3 — Regulator Works.
+  W1_TRAIN_MACHINE
 ];
 
 export function machineDefinitionOf(machineId: string): MachineDefinition | null {

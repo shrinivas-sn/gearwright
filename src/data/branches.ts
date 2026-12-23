@@ -19,6 +19,7 @@ import type { BranchDefinition } from '../game-state/progression-system.ts';
 export const BRANCH_A_ID = 'branch-a';
 export const BRANCH_B_ID = 'branch-b';
 export const BRANCH_C_ID = 'branch-c';
+export const BRANCH_D_ID = 'branch-d';
 
 export const BRANCH_DEFINITIONS: ReadonlyArray<BranchDefinition> = [
   {
@@ -76,6 +77,13 @@ export const BRANCH_DEFINITIONS: ReadonlyArray<BranchDefinition> = [
     title: 'Great Crucible',
     puzzleIds: ['C1', 'C2', 'C3', 'CM-3'],
     requiresBranches: [BRANCH_A_ID, BRANCH_B_ID],
+    sealed: false
+  },
+  {
+    id: BRANCH_D_ID,
+    title: 'Regulator Works',
+    puzzleIds: ['W1'],
+    requiresBranches: [BRANCH_B_ID, BRANCH_C_ID],
     sealed: false
   }
 ];
