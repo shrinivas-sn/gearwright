@@ -86,6 +86,7 @@ import { SHIPPED_RANGE_HIT_VOLUMES, SHIPPED_RANGE_TARGETS } from './data/targets
 import { isCompatible } from './game-state/snap-rules.ts';
 import type { SocketDefinition } from './game-state/component-model.ts';
 import type { Vec3 } from './core/vec3.ts';
+import { pickObjective } from './presentation/objective-picker.ts';
 import {
   createWeaponMount,
   resolveWeaponMount as resolveWeaponMountCore
@@ -298,6 +299,7 @@ function buildHudRenderer(deps: {
   input: InputSystem;
   puzzleSystems: ReadonlyArray<PuzzleSystem>;
   inventory: InventorySystem;
+  playerPosition: () => Vec3;
   /** Completion per puzzle id — progression's derived answer (§26). */
   isPuzzleComplete: (puzzleId: string) => boolean;
   /**
@@ -349,6 +351,7 @@ function buildHudRenderer(deps: {
     input,
     puzzleSystems,
     inventory,
+    playerPosition,
     forgedUpgrades,
     isPuzzleComplete,
     discoveredClueIds,
@@ -386,6 +389,28 @@ function buildHudRenderer(deps: {
   const activationOf = new Map(
     PUZZLE_DEFINITIONS.map((definition) => [definition.id, definition.activation])
   );
+  /** Mean socket position of each puzzle's activation machine (for nearest objective + lamps). */
+  const puzzleMachineCenters: ReadonlyArray<{ readonly puzzleId: string; readonly x: number; readonly z: number }> = (() => {
+    const sums = new Map<string, { x: number; z: number; count: number }>();
+    for (const socket of content.sockets) {
+      const machineId = machineOfSocket.get(socket.id);
+      if (machineId === undefined) continue;
+      const entry = sums.get(machineId) ?? { x: 0, z: 0, count: 0 };
+      entry.x += socket.pose.center.x;
+      entry.z += socket.pose.center.z;
+      entry.count += 1;
+      sums.set(machineId, entry);
+    }
+    const result: Array<{ readonly puzzleId: string; readonly x: number; readonly z: number }> = [];
+    for (const definition of PUZZLE_DEFINITIONS) {
+      if (definition.activation.kind !== 'machineRunning') continue;
+      const entry = sums.get(definition.activation.machineId);
+      if (entry === undefined || entry.count === 0) continue;
+      result.push({ puzzleId: definition.id, x: entry.x / entry.count, z: entry.z / entry.count });
+    }
+    return result;
+  })();
+  const puzzleCenterById = new Map(puzzleMachineCenters.map((entry) => [entry.puzzleId, entry]));
   const puzzleOfMachine = (machineId: string): PuzzleSystem | null =>
     puzzleSystems.find((system) => {
       const activation = activationOf.get(system.puzzleId);
@@ -460,7 +485,14 @@ function buildHudRenderer(deps: {
     // names the same puzzle (§33.2 rule 1).
     const focusedPuzzle = puzzleOfFocus(focus);
     const inProgressPuzzle = puzzleSystems.find((system) => system.state === 'InProgress') ?? null;
-    const activePuzzle = focusedPuzzle ?? inProgressPuzzle;
+    const activePuzzle = pickObjective(
+      focusedPuzzle,
+      playerPosition(),
+      puzzleSystems.flatMap((system) => {
+        const center = puzzleCenterById.get(system.puzzleId);
+        return center === undefined ? [] : [{ puzzle: system, state: system.state, x: center.x, z: center.z }];
+      })
+    );
 
     // The machine's live meter: its highest derived output against the ceiling its own data
     // declares. Branch C teaches that a feed can be *too much*, and until now the ceiling was
@@ -516,7 +548,7 @@ function buildHudRenderer(deps: {
     };
 
     // --- hint affordance (§33.1 row 5, §29) ---
-    const activeHintPuzzle = activePuzzle ?? inProgressPuzzle;
+    const activeHintPuzzle = focusedPuzzle ?? inProgressPuzzle;
     const hintPuzzleId = activeHintPuzzle?.puzzleId ?? null;
     const level = hintPuzzleId === null ? 0 : hints.level(hintPuzzleId);
     const levelDefinition = HINT_LEVEL_DEFINITIONS[level] ?? HINT_LEVEL_DEFINITIONS[0];
@@ -1412,6 +1444,7 @@ function boot(): void {
     input,
     puzzleSystems,
     inventory,
+    playerPosition: () => player.snapshot().position,
     isPuzzleComplete: (puzzleId) => puzzleSystems.find((system) => system.puzzleId === puzzleId)?.state === 'Complete',
     discoveredClueIds: () => progression.discoveredClueIds,
     // Only upgrades the player has forged appear: the panel grows with the save, it never
