@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
+import { PowerFlowLayer } from './fx/power-flow.ts';
 import {
   applyWorldBoxUVs,
   createHazardStripeTexture,
@@ -33,6 +34,7 @@ import {
   type FocusMarkerState,
   type HazardRenderState,
   type LabWorldMesh,
+  type PowerSegmentState,
   type PlayerMarkerState,
   type RangeTargetRenderState,
   type RenderPort,
@@ -2309,6 +2311,7 @@ export class ThreeRenderer implements RenderPort {
   private lights: THREE.Light[] = [];
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
+  private powerFlow: PowerFlowLayer | null = null;
   private surfaceTextures: { floor: SurfaceTextureSet; wall: SurfaceTextureSet } | null = null;
   private readonly options: Required<RendererOptions>;
   private width = 1;
@@ -2672,6 +2675,7 @@ export class ThreeRenderer implements RenderPort {
     scene.add(this.tracerLine);
     scene.add(this.flashMesh);
     scene.add(this.impactMesh);
+    this.powerFlow = new PowerFlowLayer(scene);
     this.applyViewport();
     return true;
   }
@@ -3350,6 +3354,10 @@ export class ThreeRenderer implements RenderPort {
     }
   }
 
+  setPowerFlow(segments: ReadonlyArray<PowerSegmentState>): void {
+    this.powerFlow?.set(segments);
+  }
+
   private ensureHazardShared() {
     if (this.hazardShared !== null) return this.hazardShared;
     const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.7, metalness: 0.6 });
@@ -3742,6 +3750,7 @@ export class ThreeRenderer implements RenderPort {
       if (frameMs < 250) this.frameEmaMs = this.frameEmaMs * 0.95 + frameMs * 0.05;
     }
     this.lastRenderAt = now;
+    this.powerFlow?.update(Math.min(frameDtMs / 1000, 0.05));
     this.renderedFrames += 1;
     if (!this.degraded && this.renderedFrames > 180 && this.frameEmaMs > 24) {
       this.degraded = true;
@@ -3920,6 +3929,8 @@ export class ThreeRenderer implements RenderPort {
     this.disposed = true;
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
+    this.powerFlow?.dispose();
+    this.powerFlow = null;
     this.surfaceTextures?.floor.dispose();
     this.surfaceTextures?.wall.dispose();
     this.surfaceTextures = null;

@@ -195,6 +195,12 @@ export interface SnapMarkerState {
   readonly state: 'available' | 'preview' | 'occupied';
 }
 
+export interface PowerSegmentState {
+  readonly from: { readonly x: number; readonly y: number; readonly z: number };
+  readonly to: { readonly x: number; readonly y: number; readonly z: number };
+  readonly carrier: 'rotation' | 'pressure';
+}
+
 /**
  * A short, localised feedback pulse (M6, ARCH §32.3 layers 3/5). Produced by the
  * L4 composer from a `FeedbackIntent`; it is purely visual and never the only
@@ -397,6 +403,9 @@ export interface RenderPort {
 
   /** Draw sandbox shooting range targets. Optional. */
   setRangeTargets?(states: ReadonlyArray<RangeTargetRenderState>): void;
+
+  /** Draw animated power-flow beads along live machine lines. Optional. */
+  setPowerFlow?(segments: ReadonlyArray<PowerSegmentState>): void;
 
   stats(): RenderStats;
 

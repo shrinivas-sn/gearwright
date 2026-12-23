@@ -87,6 +87,7 @@ import { isCompatible } from './game-state/snap-rules.ts';
 import type { SocketDefinition } from './game-state/component-model.ts';
 import type { Vec3 } from './core/vec3.ts';
 import { pickObjective } from './presentation/objective-picker.ts';
+import { buildPowerSegments } from './presentation/power-view.ts';
 import {
   createWeaponMount,
   resolveWeaponMount as resolveWeaponMountCore
@@ -1780,6 +1781,17 @@ function boot(): void {
           dt: DEFAULT_LOOP_CONFIG.fixedDt
         });
         renderPort.setView(cameraPose);
+        renderPort.setPowerFlow?.(
+          buildPowerSegments(graph.derived, (nodeId) => {
+            if (nodeId.startsWith('component:')) {
+              return scannerPointOf('component', nodeId.slice('component:'.length))?.center ?? null;
+            }
+            if (nodeId.startsWith('socket:')) {
+              return scannerPointOf('socket', nodeId.slice('socket:'.length))?.center ?? null;
+            }
+            return null;
+          })
+        );
         // §32.2's positional emitters need a listener, and the camera is it — handed over
         // in the shape `setView` already takes, so the adapter derives the facing vector
         // and the composition computes nothing audio-specific.
