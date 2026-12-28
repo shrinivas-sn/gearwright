@@ -1412,7 +1412,8 @@ async function scenarioBoot(cdp) {
   await sleep(600);
   const paused = await evaluate(cdp, 'window.__probe.state()');
   const overlayShown = await evaluate(cdp, "(() => { const el = document.querySelector('.gw-pause'); return el !== null && !el.classList.contains('gw-pause--hidden'); })()");
-  await clickAt(cdp, 800, 450);
+  // Click the pause backdrop (not the screen center, which can land on a .gw-pause-noresume section summary).
+  await clickAt(cdp, 120, 120);
   await sleep(800);
   const resumedByClick = await evaluate(cdp, 'window.__probe.state()');
   await tapKey(cdp, 'Escape');

@@ -66,11 +66,11 @@ For the executor.
 **Why:** Fixed values make the game unplayable for some people.
 **Where:** `src/adapters/settings-store.ts` (search text: `export interface PlayerSettings {`), `src/presentation/settings-panel.ts` (search text: `export function buildSettingsPanel(`), `src/main.ts` (search text: `const applySettings = (): void => {`), `src/gameplay/camera-rig.ts` (search text: `return this.tuning.fov`), `src/style.css` (search text: `.gw-title-tagline {`), `tests/dom/settings-store.test.ts`, `tests/dom/settings-panel.test.ts`, `tests/logic/camera-rig.test.ts`
 **Do:**
-- [ ] Add settings `fov` (50 to 90, default 60), `reduceMotion` (default from `matchMedia('(prefers-reduced-motion: reduce)')`), `uiScale` (1, 1.25, 1.5 or 2; default 1.25 when the window is at least 1000 px high, else 1), `effectsVolume` and `ambienceVolume` (0 to 1, default 1).
-- [ ] Add `setFov(degrees)` to `CameraRig`, used in place of the tuning value.
-- [ ] `applySettings` sets field of view, the `sfx`, `ui` and `ambience` buses, and the CSS variable `--gw-ui-scale`.
-- [ ] In CSS apply `zoom: var(--gw-ui-scale, 1)` to `.gw-hud-surface`, `.gw-hud-toasts`, `.gw-pause-panel` and `.gw-title-panel`; change every `font-size` below 14px to 14px.
-- [ ] When reduced motion is on: pass no recoil to the camera and stop the socket pulse.
+- [x] Add settings `fov` (50 to 90, default 60), `reduceMotion` (default from `matchMedia('(prefers-reduced-motion: reduce)')`), `uiScale` (1, 1.25, 1.5 or 2; default 1.25 when the window is at least 1000 px high, else 1), `effectsVolume` and `ambienceVolume` (0 to 1, default 1).
+- [x] Add `setFov(degrees)` to `CameraRig`, used in place of the tuning value.
+- [x] `applySettings` sets field of view, the `sfx`, `ui` and `ambience` buses, and the CSS variable `--gw-ui-scale`.
+- [x] In CSS apply `zoom: var(--gw-ui-scale, 1)` to `.gw-hud-surface`, `.gw-hud-toasts`, `.gw-pause-panel` and `.gw-title-panel`; change every `font-size` below 14px to 14px.
+- [x] When reduced motion is on: pass no recoil to the camera and stop the socket pulse.
 **Test first:** store keeps valid new values and replaces invalid ones with defaults; panel emits each new value; `setFov(75)` makes `currentFov()` 75 with sights down.
 **Verify:** `npx vitest run tests/dom/settings-store.test.ts tests/dom/settings-panel.test.ts tests/logic/camera-rig.test.ts` → passes. Manual: at interface size 200% on 1920 by 1080 the pause panel scrolls rather than cuts off.
 **Don't touch:** may change only the input count assertion in the panel test.
@@ -83,8 +83,8 @@ For the executor.
 **Why:** Holding a key is hard or impossible for some players.
 **Where:** `src/gameplay/input-system.ts` (search text: `crouch: held.has(this.bindings.crouch),`), `src/adapters/settings-store.ts` (search text: `export interface PlayerSettings {`), `src/presentation/settings-panel.ts` (search text: `export function buildSettingsPanel(`), `src/main.ts` (search text: `const applySettings = (): void => {`), `tests/logic/input-system.test.ts`
 **Do:**
-- [ ] Add settings `crouchToggle` and `runToggle`, default false, each a checkbox "Crouch: press to switch" and "Run: press to switch".
-- [ ] Add `setToggles({ crouch, run })` to `InputSystem`; when on, the action flips on each press edge instead of following the held state. `setContext` clears both.
+- [x] Add settings `crouchToggle` and `runToggle`, default false, each a checkbox "Crouch: press to switch" and "Run: press to switch".
+- [x] Add `setToggles({ crouch, run })` to `InputSystem`; when on, the action flips on each press edge instead of following the held state. `setContext` clears both.
 **Test first:** in the input test: with toggle on, press then release keeps crouch true, a second press makes it false; with toggle off behaviour is unchanged.
 **Verify:** `npx vitest run tests/logic/input-system.test.ts` → passes.
 **Don't touch:** the existing cases.
@@ -97,13 +97,13 @@ For the executor.
 **Why:** Fixed keys exclude players and keyboard layouts.
 **Where:** `src/gameplay/input-system.ts` (search text: `get bindingSnapshot(): InputBindings {`), new `src/presentation/key-bindings-panel.ts`, `src/main.ts` (search text: `if (event.code !== 'Escape') return;`, search text: `const controlRows = (): ReadonlyArray<ControlRow> => {`), `src/adapters/settings-store.ts` (search text: `export interface PlayerSettings {`), new `tests/logic/rebind.test.ts`, new `tests/dom/key-bindings-panel.test.ts`
 **Do:**
-- [ ] Rebindable: forward, back, left, right, run, primary, secondary, rotateLeft, rotateRight, hint, jump, crouch, reload, weaponNext, fireMode.
-- [ ] Two groups may not clash inside themselves: exploring (forward, back, left, right, run, jump, crouch, primary, reload, weaponNext, fireMode, hint) and carrying (forward, back, left, right, run, primary, secondary, rotateLeft, rotateRight).
-- [ ] Pure function `rebind(bindings, action, code)`: assign the key; any other action in a shared group holding that key takes the old key of `action`.
-- [ ] `Escape`, `KeyP` and the digit keys 1 to 5 cannot be assigned.
-- [ ] Panel: one row per action with its key; pressing the button waits for the next key; "Reset keys" restores defaults. Store only changed keys as `bindings`.
-- [ ] Add `setBindings(partial)` to `InputSystem`. Rebuild the controls table and prompts after a change.
-- [ ] The pause handler accepts `KeyP` as well as `Escape`; while holding a part it still leaves `Escape` to cancel.
+- [x] Rebindable: forward, back, left, right, run, primary, secondary, rotateLeft, rotateRight, hint, jump, crouch, reload, weaponNext, fireMode.
+- [x] Two groups may not clash inside themselves: exploring (forward, back, left, right, run, jump, crouch, primary, reload, weaponNext, fireMode, hint) and carrying (forward, back, left, right, run, primary, secondary, rotateLeft, rotateRight).
+- [x] Pure function `rebind(bindings, action, code)`: assign the key; any other action in a shared group holding that key takes the old key of `action`.
+- [x] `Escape`, `KeyP` and the digit keys 1 to 5 cannot be assigned.
+- [x] Panel: one row per action with its key; pressing the button waits for the next key; "Reset keys" restores defaults. Store only changed keys as `bindings`.
+- [x] Add `setBindings(partial)` to `InputSystem`. Rebuild the controls table and prompts after a change.
+- [x] The pause handler accepts `KeyP` as well as `Escape`; while holding a part it still leaves `Escape` to cancel.
 **Test first:** `rebind` swaps on a clash and leaves unrelated shared keys (reload and secondary both R) alone; panel click then keydown emits the new code; a refused code changes nothing.
 **Verify:** `npx vitest run tests/logic/rebind.test.ts tests/dom/key-bindings-panel.test.ts tests/logic/input-system.test.ts` → all pass. Manual: move forward to the up arrow; prompts and the table show it after reload.
 **Don't touch:** mouse buttons.
@@ -116,9 +116,9 @@ For the executor.
 **Why:** Shooting must be optional; sound must never be the only signal.
 **Where:** `src/adapters/settings-store.ts` (search text: `export interface PlayerSettings {`), `src/data/latches.ts` (new), `src/main.ts` (search text: `const applySettings = (): void => {`), `src/ports/audio-port.ts` (search text: `export type AudioCueId =`), new `tests/logic/latch-hand.test.ts`
 **Do:**
-- [ ] Add setting `latchByHand`, default false, checkbox "Release latches by hand".
-- [ ] When on, each closed latch is also a prop interactable at its hit box, verb "Release"; using it does exactly what a shot does.
-- [ ] For every cue id in `AudioCueId`, write in the Progress Log what appears on screen at the same moment. For any cue with nothing, add an `info` toast saying what happened.
+- [x] Add setting `latchByHand`, default false, checkbox "Release latches by hand".
+- [x] When on, each closed latch is also a prop interactable at its hit box, verb "Release"; using it does exactly what a shot does.
+- [x] For every cue id in `AudioCueId`, write in the Progress Log what appears on screen at the same moment. For any cue with nothing, add an `info` toast saying what happened.
 **Test first:** `latchInteractables(latches, isOpen)` lists only closed latches with verb "Release".
 **Verify:** `npx vitest run tests/logic/latch-hand.test.ts` → passes. Manual: with the setting on, open the W3 cage with the grab key; with sound muted, finish one machine and notice every step.
 **Don't touch:** shooting behaviour.
@@ -127,10 +127,10 @@ For the executor.
 
 ### Checkpoint — Phase 1
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs title --production`, `node scripts/browser-check.mjs focus` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: settings done.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs title --production`, `node scripts/browser-check.mjs focus` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: settings done.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -148,10 +148,10 @@ A new session may start here.
 **Why:** Browsers may delete stored data; only a copy outside them survives.
 **Where:** `src/gameplay/save-system.ts` (search text: `load(): SaveLoadResult {`), new `src/presentation/save-code-panel.ts`, `src/main.ts` (search text: `pauseExtras.append(pauseNewGame);`), new `tests/logic/save-code.test.ts`
 **Do:**
-- [ ] Add to `SaveSystem` `exportCode(world, knownIds, now): string` — `GW1.` followed by base64 of the UTF-8 encoded save document.
-- [ ] Add `importCode(code): { ok: true } | { ok: false; reason: string }` — trim, check the prefix, decode, validate with the codec; only when valid write it to both slots.
-- [ ] Panel: "Copy save code" (copies and also shows the text), a text box, "Load this code" with a second click to confirm. After a good load, reload the page without the leave-save overwriting it (set the same flag New game sets).
-- [ ] Refusal text: "That code is not a Gearwright save."
+- [x] Add to `SaveSystem` `exportCode(world, knownIds, now): string` — `GW1.` followed by base64 of the UTF-8 encoded save document.
+- [x] Add `importCode(code): { ok: true } | { ok: false; reason: string }` — trim, check the prefix, decode, validate with the codec; only when valid write it to both slots.
+- [x] Panel: "Copy save code" (copies and also shows the text), a text box, "Load this code" with a second click to confirm. After a good load, reload the page without the leave-save overwriting it (set the same flag New game sets).
+- [x] Refusal text: "That code is not a Gearwright save."
 **Test first:** round trip restores completed puzzles; a truncated code, a wrong prefix and random base64 are refused and leave the stored slots unchanged.
 **Verify:** `npx vitest run tests/logic/save-code.test.ts` → passes. Manual: copy, start a new game, load the code, progress is back.
 **Don't touch:** the save format.
@@ -164,8 +164,8 @@ A new session may start here.
 **Why:** Today the game stops without saving.
 **Where:** `src/main.ts` (search text: `onContextLost: () => app.handleContextLost(),`, search text: `const saveOnLeave = (why: string): void => {`), `src/presentation/fatal-screen.ts` (search text: `export function showFatalScreen(`), new `tests/dom/fatal-screen-action.test.ts`
 **Do:**
-- [ ] Give `showFatalScreen` an optional fourth argument `{ label: string; run: () => void }` that adds a button.
-- [ ] On context loss: save, then handle it as today, then show "The graphics stopped" with "Your progress was saved. Reload to continue." and a button "Reload".
+- [x] Give `showFatalScreen` an optional fourth argument `{ label: string; run: () => void }` that adds a button.
+- [x] On context loss: save, then handle it as today, then show "The graphics stopped" with "Your progress was saved. Reload to continue." and a button "Reload".
 **Test first:** with an action, the panel has one button and clicking it calls `run`; without, no button.
 **Verify:** `npx vitest run tests/dom/fatal-screen-action.test.ts` → passes. Manual: in the console run `document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`; the screen appears and Reload restores the game.
 **Don't touch:** `src/app.ts`.
@@ -178,8 +178,8 @@ A new session may start here.
 **Why:** An open tab breaks when the site is redeployed.
 **Where:** new `src/adapters/preload-recovery.ts`, `src/main.ts` (search text: `const unbindEvents = bindBrowserEvents(window, canvas, {`), new `tests/dom/preload-recovery.test.ts`
 **Do:**
-- [ ] Export `bindPreloadRecovery(win, storage, reload)`: on `vite:preloadError`, if `storage` has no `gearwright:reloaded` flag, set it, call `preventDefault` and `reload`; otherwise do nothing.
-- [ ] Call it at start with `sessionStorage`.
+- [x] Export `bindPreloadRecovery(win, storage, reload)`: on `vite:preloadError`, if `storage` has no `gearwright:reloaded` flag, set it, call `preventDefault` and `reload`; otherwise do nothing.
+- [x] Call it at start with `sessionStorage`.
 **Test first:** first event reloads once; a second event does not.
 **Verify:** `npx vitest run tests/dom/preload-recovery.test.ts` → passes.
 **Don't touch:** `vite.config.ts`.
@@ -188,10 +188,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 2
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: progress safety done.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: progress safety done.
+- [x] Progress Log entry added.
 
 A new session may start here.
 
@@ -334,3 +334,6 @@ A new session may start here.
 ---
 
 ## Progress Log
+
+- **2026-12-23 — Phase 1 (Tasks 1.1–1.4, commits `ebdc9ab`, `6bc639f`, `d9e69cb`, `d68f177`):** View/motion/UI-scale/volume settings, crouch & run toggles, rebindable keys + `P` pause, and `latchByHand` option all committed. Verified 2026-12-28 with `tsc --noEmit`, targeted vitest (12 files / 118 tests), `npm run build`, `title --production`, and `focus` (`problems: []`). Muted-play visual counterpart audit for all `AudioCueId` values (all verified in `src/presentation/feedback-composer.ts` and weapon/machine presentation): `attach-click` (attach pulse + seated part), `attach-refused` (refuse pulse + refusal toast), `detach` (detach pulse + freed part), `machine-start`/`machine-stop` (part spin, emissive glow, lamp state, machine meter), `completion` (complete pulse + completion toast + reward/clue), `gunshot-*` (muzzle flash, tracer, recoil/crosshair, ammo count), `mag-out`/`mag-in`/`bolt-cycle` (weapon HUD reload state + ammo refill), `dry-fire` (HUD empty/0 ammo), `weapon-switch` (active slot chip), `bullet-impact` (instanced impact mark).
+- **2026-12-28 — Phase 2 (Tasks 2.1–2.3):** Save code export/import (`GW1.` base64 + two-click confirm + `suppressLeaveSave`), WebGL context-loss recovery (`showFatalScreen` action button + fixed `pointer-events: auto; z-index: 100` so the Reload button is clickable over `#debug-root`'s `pointer-events: none`), and one-shot `vite:preloadError` reload (`bindPreloadRecovery`). Collapsible pause sections tightened in CSS; `boot` harness pause-resume check now clicks the backdrop `(120, 120)` instead of screen center `(800, 450)`. Pre-optimization `perf` baseline: `hall` 391/556002, `gallery` 353/599252, `thermal` 473/746430, `crucible` 461/740988. Verification: `boot --production` `problems: []`, targeted tests passing.

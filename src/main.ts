@@ -79,6 +79,8 @@ import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-p
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
 import { buildKeyBindingsPanel, type KeyBindAction } from './presentation/key-bindings-panel.ts';
+import { buildSaveCodePanel } from './presentation/save-code-panel.ts';
+import { bindPreloadRecovery } from './adapters/preload-recovery.ts';
 import { defaultReduceMotion, defaultUiScale, hasStoredSettings, loadSettings, saveSettings } from './adapters/settings-store.ts';
 import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
 import { MATERIAL_KINDS } from './game-state/inventory-system.ts';
@@ -2233,8 +2235,16 @@ function boot(): void {
 
   // PLAN T6.3: controls table and New Game in pause panel
   const pauseExtras = document.createElement('div');
+  const makePauseSection = (title: string, body: HTMLElement): HTMLDetailsElement => {
+    const details = document.createElement('details');
+    details.className = 'gw-pause-section gw-pause-noresume';
+    const summary = document.createElement('summary');
+    summary.textContent = title;
+    details.append(summary, body);
+    return details;
+  };
   let pauseControlsTable = buildControlsTable(document, controlRows());
-  pauseExtras.append(pauseControlsTable);
+  pauseExtras.append(makePauseSection('Controls', pauseControlsTable));
   const currentKeyMap = (): Record<KeyBindAction, string> => {
     const b = input.bindingSnapshot;
     return {
@@ -2270,7 +2280,20 @@ function boot(): void {
     pauseControlsTable = rebuilt;
     renderOnboarding();
   });
-  pauseExtras.append(keyBindingsPanel);
+  pauseExtras.append(
+    makePauseSection('Change keys', keyBindingsPanel),
+    makePauseSection(
+      'Save code',
+      buildSaveCodePanel(document, {
+        onExport: () => save.exportCode(saveWorldView, knownComponentIds, Date.now()),
+        onImport: (code) => save.importCode(code),
+        onImported: () => {
+          suppressLeaveSave = true;
+          window.location.reload();
+        }
+      })
+    )
+  );
   const pauseNewGame = document.createElement('button');
   pauseNewGame.type = 'button';
   pauseNewGame.className = 'gw-pause-resume gw-pause-noresume';
@@ -2330,11 +2353,14 @@ function boot(): void {
   pauseViewEnding.addEventListener('click', handlePauseViewEndingClick);
   pauseExtras.append(pauseViewEnding, pauseRecall, pauseNewGame);
   pauseExtras.prepend(
-    buildSettingsPanel(document, settings, (next) => {
-      settings = { ...settings, ...next };
-      applySettings();
-      saveSettings(settings);
-    })
+    makePauseSection(
+      'Settings',
+      buildSettingsPanel(document, settings, (next) => {
+        settings = { ...settings, ...next };
+        applySettings();
+        saveSettings(settings);
+      })
+    )
   );
   pauseOverlay.mountExtra(pauseExtras);
 
@@ -2483,9 +2509,28 @@ function boot(): void {
       }
     },
     onFocusChange: (focused) => app.handleFocusChange(focused),
-    onContextLost: () => app.handleContextLost(),
+    onContextLost: () => {
+      try {
+        saveOnLeave('context-lost');
+      } catch {
+        /* still show the recovery screen */
+      }
+      app.handleContextLost();
+      showFatalScreen(
+        debugRoot,
+        'The graphics stopped',
+        'Your progress was saved. Reload to continue.',
+        { label: 'Reload', run: () => window.location.reload() }
+      );
+    },
     onContextRestored: () => app.handleContextRestored()
   });
+  let unbindPreload: () => void = () => {};
+  try {
+    unbindPreload = bindPreloadRecovery(window, window.sessionStorage, () => window.location.reload());
+  } catch {
+    /* sessionStorage blocked */
+  }
   inputSource.clearAll(); // Events during boot must not leak into frame one.
 
   // EC-BRN-08's unlock (ADR-011): the context starts suspended, so the first *real* user
@@ -2597,6 +2642,7 @@ function boot(): void {
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();
     unbindEvents();
+    unbindPreload();
     releaseAudioGesture();
     audio.dispose();
     onboardingEl.remove();

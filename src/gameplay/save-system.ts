@@ -181,17 +181,12 @@ export class SaveSystem {
     return this.codec.loadLog;
   }
 
-  /**
-   * Capture the canonical DTO from the L1 owners and write it through the
-   * crash-safe two-phase protocol. `world` supplies the L2/L4-owned pose and
-   * socketâ†’machine views; everything canonical is read from L1 here.
-   */
-  save(
+  private captureSave(
     slot: SaveSlotId,
     savedAt: number,
     world: SaveWorldView,
     componentIds: ReadonlyArray<string>
-  ): SaveWriteResult {
+  ): SaveFileLike {
     const components: Array<SaveCaptureInput['components'][number]> = [];
     for (const componentId of componentIds) {
       const record = world.componentRecordOf(componentId);
@@ -236,7 +231,7 @@ export class SaveSystem {
       state: puzzle.state()
     }));
 
-    const save = this.codec.capture({
+    return this.codec.capture({
       savedAt,
       playtimeSec: world.playtimeSec(),
       slot,
@@ -250,21 +245,60 @@ export class SaveSystem {
       puzzles,
       machineEdges,
       components,
-      // §12.2 action history (ADR-018): staged progress is player progress, so every
-      // save — autosave and checkpoint alike — carries the log. See the codec for why
-      // the v1 migration is a pure widening.
       actions: this.deps.actions.snapshot(),
-      // §29.2 HintState (M10): hint levels are player progress too — a reload must
-      // not hand back a ladder the session already climbed or decayed.
       hintLevels: this.deps.hints?.snapshot(),
       upgradeLevels: this.deps.upgrades?.snapshot(),
       switches: this.deps.switches?.snapshot(),
-      // §12.2: progression's one canonical field. Branch state and the hub stage are
-      // not captured — they re-derive from the puzzle states on load.
       storyClues: this.deps.progression.discoveredClueIds
     });
+  }
 
-    return this.write(slot, save);
+  /**
+   * Capture the canonical DTO from the L1 owners and write it through the
+   * crash-safe two-phase protocol. `world` supplies the L2/L4-owned pose and
+   * socket→machine views; everything canonical is read from L1 here.
+   */
+  save(
+    slot: SaveSlotId,
+    savedAt: number,
+    world: SaveWorldView,
+    componentIds: ReadonlyArray<string>
+  ): SaveWriteResult {
+    return this.write(slot, this.captureSave(slot, savedAt, world, componentIds));
+  }
+
+  /** Encode the current save state as a portable `GW1.` base64 string. */
+  exportCode(world: SaveWorldView, componentIds: ReadonlyArray<string>, savedAt: number): string {
+    const payload = this.codec.encode(this.captureSave('checkpoint', savedAt, world, componentIds));
+    const bytes = new TextEncoder().encode(payload);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return `GW1.${btoa(binary)}`;
+  }
+
+  /** Validate and import a `GW1.` save code into both save slots; leaves slots unchanged on failure. */
+  importCode(code: string): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+    const invalid = { ok: false as const, reason: 'That code is not a Gearwright save.' };
+    const trimmed = code.trim();
+    if (!trimmed.startsWith('GW1.')) return invalid;
+    const body = trimmed.slice(4);
+    if (body.length === 0) return invalid;
+    let payload: string;
+    try {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      payload = new TextDecoder().decode(bytes);
+    } catch {
+      return invalid;
+    }
+    const decoded = this.codec.decode(payload);
+    if (!decoded.ok) return invalid;
+    const autoWrite = this.write('autosave', decoded.save);
+    if (!autoWrite.ok) return { ok: false, reason: autoWrite.failure };
+    const cpWrite = this.write('checkpoint', decoded.save);
+    if (!cpWrite.ok) return { ok: false, reason: cpWrite.failure };
+    return { ok: true };
   }
 
   /** The Â§31.3 protocol: pending â†’ verify readback â†’ promote (typed failures). */

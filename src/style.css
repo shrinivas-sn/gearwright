@@ -952,6 +952,74 @@ body {
   font-size: 14px;
 }
 
+.gw-pause-section {
+  margin: 4px 0;
+  text-align: left;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  padding-top: 4px;
+}
+
+.gw-pause-section > summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--gw-interactive);
+  padding: 2px 0;
+}
+
+.gw-pause-section:not([open]) > :not(summary) {
+  display: none;
+}
+
+.gw-pause-resume[hidden] {
+  display: none;
+}
+
+.gw-pause-extra > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+}
+
+.gw-pause-extra > div > .gw-pause-section {
+  margin-top: 2px;
+  display: inline-block;
+}
+
+.gw-pause-extra > div > .gw-pause-section[open] {
+  flex-basis: 100%;
+  display: block;
+}
+
+.gw-save-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gw-save-code-input {
+  width: 100%;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 14px;
+  padding: 6px 8px;
+  background: rgb(12 14 16 / 90%);
+  color: var(--gw-interactive);
+  border: 1px solid var(--gw-concrete);
+  border-radius: 4px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.gw-save-code-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--gw-muted);
+}
+
 .gw-keybind-row {
   display: flex;
   justify-content: space-between;
