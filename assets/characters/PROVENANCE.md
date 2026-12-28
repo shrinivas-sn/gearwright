@@ -4,22 +4,27 @@ Per `DOCS/CONTEXT/CHARACTER-3D.md` §4 ("a licence/provenance record that must b
 the asset"). One entry per committed file; nothing here is loaded by a build step, so a new body
 is a new file plus a row.
 
-## `sophia.glb` + `animations/*.glb` — Mesh2Motion CC0 1.0 human body (added 28/12/2026)
+## `hazmat.glb` + `animations/*.glb` — Mesh2Motion CC0 1.0 human body (updated 28/12/2026)
+
+Replaces the earlier stylized `sophia.glb` (which upstream `RigConfig.ts` marks `CC-SA 4.0`, not CC0).
+`hazmat.glb` is the Mesh2Motion `psx-28-hm.glb` ("Hazmat Suit Male") — an industrial respirator-suit
+worker that fits Gearwright's steel-and-brass workshop aesthetic with high silhouette contrast, zero
+stylized pigtails, and 4.6× faster download / 19.5× fewer triangles.
 
 | | |
 |---|---|
-| What | A rigged, PBR-textured human character (1 mesh, 1 material `sophia_material.002`, 3 textures, 18 994 triangles, 11 863 verts, 66 bones including full 5-finger hands, `doubleSided: true`, 1 750 380 B uncompressed) |
+| What | A rigged, photo-textured industrial hazmat worker (1 mesh, 1 material, 1 embedded PNG texture `304 344` B, 976 triangles, 1 002 verts, 66 bones including full 5-finger hands, 382 380 B) |
 | Skeleton | UE-style human rig: `root`, `pelvis`, `spine_01..03`, `neck_01`, `head`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, full fingers (`index/middle/ring/pinky/thumb_01..04_l/r`), `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r` |
-| Height | 2.118 m raw (`bounds min [-0.922, -0.001, -0.549] max [0.922, 2.117, 0.301]`), scaled at load to `PLAYER_BODY_HEIGHT` (1.80 m) |
-| Extensions | `sophia.glb`: none (standard glTF 2.0 GLB). `animations/*.glb`: `EXT_meshopt_compression` (decoded via Three.js bundled `MeshoptDecoder`) |
-| Source | `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/main/static/assets/human/variations/sophia.glb` |
-| Licence | **CC0 1.0 Universal** (`MESH2MOTION-LICENSE.txt`, from `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-assets/main/LICENSE`, sha256 `a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499`) |
-| Author | Mesh2Motion contributors |
-| sha256 | `6faaac07d4c5c22b66a233e913007271cc1f67850a7ba24e9b63a4af69c17a5b` |
+| Height | 1.917 m raw (`bounds min [-1.000, -0.041, -0.202] max [0.998, 1.875, 0.172]`), scaled at load to `PLAYER_BODY_HEIGHT` (1.80 m) |
+| Extensions | `hazmat.glb`: `KHR_materials_specular` (standard glTF 2.0 GLB). `animations/*.glb`: `EXT_meshopt_compression` (decoded via Three.js bundled `MeshoptDecoder`) |
+| Source | `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/main/static/assets/human/variations/psx-28-hm.glb` |
+| Licence | **CC0 1.0 Universal** (confirmed via Mesh2Motion `src/lib/RigConfig.ts` default `license: 'CC0'` and `MESH2MOTION-LICENSE.txt`, sha256 `a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499`) |
+| Author | `elbolilloduro` (character model, CC0 1.0); rigged by Mesh2Motion contributors |
+| sha256 | `7f7723e21681462542b3b90d59b1a769b197534cf0ff91765d213f93244121dc` |
 
-### `animations/*.glb` — 100 % in-place CC0 1.0 clips (all 198/198 tracks match `sophia.glb`)
+### `animations/*.glb` — 100 % in-place CC0 1.0 clips (exact 66/66 bone match with `hazmat.glb`)
 
-Every clip was decoded with `MeshoptDecoder` and verified in-place (`root` delta `(0, 0, 0)` on all 7 clips; no root motion):
+Every clip was decoded with `MeshoptDecoder` and verified against `hazmat.glb` (0 missing bones, 0 extra bones; in-place `root` delta `(0, 0, 0)` on all 7 clips):
 
 | File | Clip name | Duration | Bytes | `pelvis` height range (Z-up rig) | sha256 |
 |---|---|---:|---:|---|---|
@@ -35,7 +40,7 @@ Source base URL: `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/
 
 ## `vanguard.glb` — legacy fallback body (added 15/10/2026)
 
-Kept in place until `src/main.ts` switches to `sophia.glb` + `animations/*.glb` in Wave 2.
+Kept in place as legacy reference; superseded by CC0 `hazmat.glb` + `animations/*.glb`.
 
 | | |
 |---|---|
@@ -46,11 +51,11 @@ Kept in place until `src/main.ts` switches to `sophia.glb` + `animations/*.glb` 
 | Source | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb` |
 | Author | Character by **Mixamo** ("Vanguard"); three.js ships it as an example model |
 | sha256 | `dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e24b2aa439736b` |
-| Licence | Mixamo content is royalty-free for use under Adobe's terms; this copy is redistributed here as a three.js example asset. Superseded by CC0 `sophia.glb` above. |
+| Licence | Mixamo content is royalty-free for use under Adobe's terms; this copy is redistributed here as a three.js example asset. Superseded by CC0 `hazmat.glb` above. |
 
 ### Swapping the body
 
 `src/adapters/gltf-character.ts` supports both single-file Mixamo rigs (`vanguard.glb`) and
-Mesh2Motion UE-style rigs with separate `animationUrls` (`sophia.glb` + `animations/*.glb`,
+Mesh2Motion UE-style rigs with separate `animationUrls` (`hazmat.glb` + `animations/*.glb`,
 decoded lazily with Three.js's built-in `MeshoptDecoder`). `?body=proc` falls back to the
 procedural workshop-worker rig (`src/adapters/character-rig.ts`), and a failed fetch does too.

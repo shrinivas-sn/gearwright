@@ -143,6 +143,11 @@ export interface PlayerStepInput {
   readonly crouch: boolean;
   /** v2.0.0: optional prone intent (toggle handled by InputSystem). */
   readonly prone?: boolean | undefined;
+  /**
+   * Optional yaw (radians) to face even when stationary or strafing (e.g. while carrying a
+   * held object placed along `cameraYaw`, so both arms naturally flank it).
+   */
+  readonly faceYaw?: number | undefined;
 }
 
 export class PlayerController {
@@ -316,11 +321,13 @@ export class PlayerController {
       this.velocity.z = 0;
     }
 
-    // 3. Face the intended travel direction smoothly at a capped turn rate:
+    // 3. Face `faceYaw` when explicitly constrained (e.g. holding a part along cameraYaw),
+    //    otherwise face the intended travel direction smoothly at a capped turn rate:
     //    no snapping, no stall when reversing through zero velocity, and no wobble
     //    during short deceleration coast-down.
-    if (hasIntent) {
-      const targetYaw = Math.atan2(-intentX, -intentZ);
+    const hasFaceYaw = input.faceYaw !== undefined && Number.isFinite(input.faceYaw);
+    if (hasFaceYaw || hasIntent) {
+      const targetYaw = hasFaceYaw ? (input.faceYaw as number) : Math.atan2(-intentX, -intentZ);
       let diff = targetYaw - this.facingYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;

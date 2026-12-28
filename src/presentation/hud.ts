@@ -1110,7 +1110,7 @@ export class Hud {
     setText(
       this.entryLine,
       entry.pointerLockUnavailable
-        ? 'Look works without mouse capture · WASD/Arrows walk · 2×/Shift run · C/Z crouch/prone · E grab · Q/F rotate · R drop · H hint'
+        ? 'Look without mouse capture · WASD/Arrows walk · 2×/Shift run · C/Z crouch/prone · E grab · Q/F rotate · R drop · H hint'
         : 'Click to capture the mouse · WASD/Arrows walk · 2×/Shift run · C/Z crouch/prone · E grab · Q/F rotate · R drop · H hint'
     );
   }

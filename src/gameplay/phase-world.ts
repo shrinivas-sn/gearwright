@@ -258,6 +258,9 @@ export class PhaseWorld {
       moveZ: actions.moveZ,
       run: actions.run,
       cameraYaw: this.systems.camera.currentYaw,
+      // Keep the torso facing cameraYaw while carrying so held parts placed along cameraYaw
+      // sit in front of the chest and both arms naturally flank them even when standing still.
+      faceYaw: holding ? this.systems.camera.currentYaw : undefined,
       // Aiming really does slow the player: the weapon layer owns the ADS blend, so its
       // published locomotion scale rides here (one step behind, like every other cross-step
       // fact in this file). Holding a part keeps its own slow strafe — heavier at a walk

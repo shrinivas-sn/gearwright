@@ -100,4 +100,19 @@ describe('PlayerController v2.0.0 — PUBG PC movement', () => {
     expect(end.position.y).toBeGreaterThan(0.6);
     expect(end.position.z).toBeLessThan(-0.3);
   });
+
+  it('smoothly aligns facingYaw to faceYaw when stationary or strafing (carry pose)', () => {
+    const pc = new PlayerController(new VaultPhysics(), vec3());
+    const targetYaw = Math.PI / 2;
+    let s = pc.snapshot();
+    // Stationary: still turns toward targetYaw instead of staying locked at 0.
+    for (let i = 0; i < 20; i += 1) s = pc.step(DT, { ...NEUTRAL, faceYaw: targetYaw });
+    expect(s.facingYaw).toBeCloseTo(targetYaw, 2);
+
+    // Strafing sideways: keeps facing targetYaw instead of spinning toward travel direction.
+    for (let i = 0; i < 20; i += 1) {
+      s = pc.step(DT, { ...NEUTRAL, cameraYaw: targetYaw, moveX: 1, faceYaw: targetYaw });
+    }
+    expect(s.facingYaw).toBeCloseTo(targetYaw, 2);
+  });
 });

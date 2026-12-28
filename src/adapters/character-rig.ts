@@ -342,7 +342,14 @@ export class CharacterRig implements PlayerBody {
       // Named by joint id: the debug view and the rig tests find bones by their real names.
       bone.name = id;
       const offset = CHARACTER_REST_OFFSETS[id];
-      bone.position.set(offset.x, offset.y, offset.z);
+      // Seat the visual shoulder/upper-arm pivot at anatomical chest-top height (world ~1.37 m,
+      // below the chin at 1.40 m) so the arm rotates around the exact centre of its shoulder cap
+      // with zero tearing/seams during carry, swing, or aim (keeps core/character-pose untouched).
+      if (id === 'shoulderL' || id === 'shoulderR') {
+        bone.position.set(offset.x, 0.012, offset.z);
+      } else {
+        bone.position.set(offset.x, offset.y, offset.z);
+      }
       const parentId = CHARACTER_PARENTS[id];
       const parent = parentId === null ? this.object : this.bones.get(parentId);
       if (parent === undefined) throw new Error(`ERR-RIG-01: joint "${id}" has no parent bone`);
@@ -891,35 +898,38 @@ export class CharacterRig implements PlayerBody {
     add('hips', box(0.034, 0.014, 0.055), STRAP_COLOR, [0.185, 0.025, 0.015]);
 
     // Natural waist & ribcage: rolled cream work shirt beneath a contoured olive canvas utility vest.
-    add('spine', tapered(0.142, 0.148, 0.155, 16), VEST_DARK_COLOR, [0, -0.075, 0], [1.12, 1, 0.77]);
+    add('spine', tapered(0.146, 0.148, 0.19, 16), VEST_DARK_COLOR, [0, -0.06, 0], [1.13, 1, 0.77]);
     add('spine', tapered(0.148, 0.156, 0.065, 16), VEST_DARK_COLOR, [0, -0.145, 0.006], [1.14, 1, 0.8]);
     // Back utility belt strip & subtle brass rivet snaps.
     add('spine', tapered(0.148, 0.148, 0.028, 14), BELT_COLOR, [0, -0.11, 0.008], [1.13, 1, 0.8]);
 
-    // Chest: athletic V-taper shirt torso with fitted olive canvas vest panels (zero boxy blocks).
-    add('chest', tapered(0.172, 0.142, 0.22, 16), SHIRT_COLOR, [0, -0.1, 0], [1.16, 1, 0.78]);
+    // Chest: athletic V-taper shirt torso meeting the anatomical shoulder pivot (chest +0.045 = world 1.375)
+    // with a sloped shoulder yoke and compact collar cleanly below the chin (world 1.40).
+    add('chest', tapered(0.184, 0.146, 0.245, 16), SHIRT_COLOR, [0, -0.078, 0], [1.14, 1, 0.74]);
     // Left & right sculpted vest fronts leaving a natural open shirt V-neck down the center (-Z).
-    add('chest', tapered(0.088, 0.078, 0.215, 12), VEST_COLOR, [-0.095, -0.1, -0.018], [1.05, 1, 1.18]);
-    add('chest', tapered(0.088, 0.078, 0.215, 12), VEST_COLOR, [0.095, -0.1, -0.018], [1.05, 1, 1.18]);
+    add('chest', tapered(0.094, 0.08, 0.235, 12), VEST_COLOR, [-0.095, -0.08, -0.018], [1.05, 1, 1.12]);
+    add('chest', tapered(0.094, 0.08, 0.235, 12), VEST_COLOR, [0.095, -0.08, -0.018], [1.05, 1, 1.12]);
     // Fitted vest back panel curving over the shoulder blades.
-    add('chest', tapered(0.175, 0.148, 0.215, 16), VEST_COLOR, [0, -0.1, 0.025], [1.14, 1, 0.68]);
+    add('chest', tapered(0.186, 0.15, 0.24, 16), VEST_COLOR, [0, -0.078, 0.022], [1.13, 1, 0.68]);
+    // Sloped trapezius/shoulder yoke bridging top of chest into collar and lateral shoulder sockets.
+    add('chest', tapered(0.088, 0.186, 0.056, 16), SHIRT_COLOR, [0, 0.05, 0.004], [1.14, 1, 0.72]);
     // Low-profile chest pockets & brass snap dots.
-    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [-0.092, -0.095, -0.106]);
-    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [0.092, -0.095, -0.106]);
-    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [-0.092, -0.074, -0.116]);
-    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [0.092, -0.074, -0.116]);
-    // Soft folded shirt collar around the neck base (no grey plate).
-    add('chest', tapered(0.072, 0.092, 0.055, 14), SHIRT_SHADOW_COLOR, [0, 0.015, 0.008], [1.22, 1, 0.96]);
+    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [-0.092, -0.058, -0.106]);
+    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [0.092, -0.058, -0.106]);
+    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [-0.092, -0.037, -0.116]);
+    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [0.092, -0.037, -0.116]);
+    // Soft folded shirt collar around the neck base, staying cleanly below the chin (world 1.38..1.41).
+    add('chest', tapered(0.068, 0.088, 0.034, 14), SHIRT_SHADOW_COLOR, [0, 0.06, 0.006], [1.16, 1, 0.92]);
     // Cross-harness leather straps on the back for rich third-person silhouette behind the worker.
-    add('chest', tapered(0.022, 0.022, 0.22, 8), BELT_COLOR, [-0.098, -0.098, 0.112], [1.4, 1, 0.45]);
-    add('chest', tapered(0.022, 0.022, 0.22, 8), BELT_COLOR, [0.098, -0.098, 0.112], [1.4, 1, 0.45]);
-    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [-0.098, -0.155, 0.118], [1, 0.85, 0.5]);
-    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [0.098, -0.155, 0.118], [1, 0.85, 0.5]);
+    add('chest', tapered(0.022, 0.022, 0.225, 8), BELT_COLOR, [-0.098, -0.082, 0.11], [1.4, 1, 0.45]);
+    add('chest', tapered(0.022, 0.022, 0.225, 8), BELT_COLOR, [0.098, -0.082, 0.11], [1.4, 1, 0.45]);
+    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [-0.098, -0.14, 0.116], [1, 0.85, 0.5]);
+    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [0.098, -0.14, 0.116], [1, 0.85, 0.5]);
     // Subtle rolled brass-rimmed tool tube tucked along the upper back.
-    add('chest', tapered(0.026, 0.026, 0.16, 10), VEST_DARK_COLOR, [0, -0.06, 0.125], [1.2, 1, 0.72]);
+    add('chest', tapered(0.026, 0.026, 0.16, 10), VEST_DARK_COLOR, [0, -0.04, 0.122], [1.2, 1, 0.72]);
 
-    // Neck + natural trapezius slope.
-    add('neck', tapered(0.056, 0.082, 0.12, 14), SKIN_SHADOW_COLOR, [0, -0.088, 0.002], [1.28, 1, 0.92]);
+    // Neck + natural trapezius slope connecting collar (chest +0.06) to skull base (world 1.41..1.46).
+    add('neck', tapered(0.054, 0.076, 0.095, 14), SKIN_SHADOW_COLOR, [0, -0.1, 0.002], [1.18, 1, 0.92]);
 
     // Head: sculpted human oval cranium, jaw/chin, nose, ears, layered swept hair, expressive eyes & brows.
     add('head', ball(0.102, 18, 14), SKIN_COLOR, [0, -0.072, -0.004], [0.9, 1.08, 0.97]);
@@ -952,20 +962,30 @@ export class CharacterRig implements PlayerBody {
       const shin: CharacterJointId = side === 'L' ? 'shinL' : 'shinR';
       const foot: CharacterJointId = side === 'L' ? 'footL' : 'footR';
 
-      // Smooth rounded human shoulder cap, short rolled-up cream shirt sleeve, bare skin forearm,
-      // wristwatch on left wrist, and contoured leather work glove with tapered fingers.
-      add(shoulder, ball(0.064, 14, 10), SHIRT_COLOR, [sign * 0.018, -0.012, 0], [1.05, 0.98, 0.96]);
+      // Shoulder bridge, armhole and upper-arm cap share the exact anatomical bone pivot (y = 0,
+      // world 1.342 m) nestled beneath the sloped vest/shirt yoke (top ~1.38 m) so shoulders slope
+      // naturally in idle and arms stay watertight through walk swing, aim, and 90° carry.
+      add(shoulder, ball(0.056, 14, 10), VEST_COLOR, [sign * -0.008, 0, 0.002], [1.1, 0.84, 0.98]);
+      add(shoulder, ball(0.052, 14, 10), SHIRT_COLOR, [sign * 0.032, 0, 0], [1.06, 0.84, 0.95]);
       add(
         upperArm,
-        tapered(0.056, 0.048, CHARACTER_ARM.upper * 0.62, 14),
+        ball(0.052, 14, 10),
         SHIRT_COLOR,
-        [0, -CHARACTER_ARM.upper * 0.31, 0],
-        null,
-        { from: 0.02, to: -0.06, second: shoulder },
+        [0, 0, 0],
+        [0.98, 0.88, 0.96],
+        { from: 0.04, to: -0.05, second: shoulder },
       );
-      // Rolled-up sleeve cuff ring + bare warm skin bicep below it.
-      add(upperArm, tapered(0.056, 0.054, 0.042, 14), SHIRT_SHADOW_COLOR, [0, -CHARACTER_ARM.upper * 0.62, 0]);
-      add(upperArm, tapered(0.048, 0.043, CHARACTER_ARM.upper * 0.42, 12), SKIN_COLOR, [0, -CHARACTER_ARM.upper * 0.81, 0]);
+      add(
+        upperArm,
+        tapered(0.054, 0.047, CHARACTER_ARM.upper * 0.56, 14),
+        SHIRT_COLOR,
+        [0, -CHARACTER_ARM.upper * 0.28, 0],
+        null,
+        { from: 0.03, to: -0.06, second: shoulder },
+      );
+      // Rolled-up sleeve cuff ring + bare warm skin bicep connecting cleanly into the elbow.
+      add(upperArm, tapered(0.054, 0.052, 0.038, 14), SHIRT_SHADOW_COLOR, [0, -CHARACTER_ARM.upper * 0.56, 0]);
+      add(upperArm, tapered(0.047, 0.042, CHARACTER_ARM.upper * 0.44, 12), SKIN_COLOR, [0, -CHARACTER_ARM.upper * 0.78, 0]);
       // Rounded bare elbow + tapered human forearm.
       add(foreArm, ball(0.043, 12, 9), SKIN_SHADOW_COLOR, [0, -0.006, 0.004], [0.96, 1.05, 0.96]);
       add(

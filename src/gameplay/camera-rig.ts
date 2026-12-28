@@ -158,6 +158,8 @@ export interface OrbitConfig {
   readonly height: number;
   readonly speed: number;
   readonly fov?: number;
+  /** Optional starting angle (radians, 0 = +Z, PI = -Z / south front view). */
+  readonly startAngle?: number;
 }
 
 const FULL_CIRCLE = Math.PI * 2;
@@ -311,7 +313,12 @@ export class CameraRig {
   /** Activate or clear cinematic orbit mode (Title / Ending screens). */
   setOrbitMode(config: OrbitConfig | null): void {
     this.orbit = config;
-    if (config !== null) this.roll = 0;
+    if (config !== null) {
+      this.roll = 0;
+      if (config.startAngle !== undefined && Number.isFinite(config.startAngle)) {
+        this.orbitAngle = wrapAngle(config.startAngle);
+      }
+    }
   }
 
   snapshot(): CameraPoseState {

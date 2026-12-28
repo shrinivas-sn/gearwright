@@ -88,4 +88,22 @@ describe('CameraRig v2.0.0 — PUBG PC camera feel', () => {
     expect(p1.fov).toBe(55);
     expect(p1.eye.x).not.toBeCloseTo(p2.eye.x, 4);
   });
+
+  it('honors startAngle when entering orbit mode so hero framing begins on the chosen side', () => {
+    const rig = new CameraRig(new EmptyPhysics());
+    const startAngle = Math.PI + 0.55;
+    rig.setOrbitMode({
+      center: vec3(0, 3.9, 15.5),
+      radius: 6.8,
+      height: 1.4,
+      speed: 0.1,
+      fov: 60,
+      startAngle
+    });
+    const first = step(rig);
+    expect(first.eye.z).toBeLessThan(11);
+    expect(first.eye.x).toBeLessThan(-2);
+    expect(first.eye.y).toBeCloseTo(5.3, 4);
+    expect(first.fov).toBe(60);
+  });
 });

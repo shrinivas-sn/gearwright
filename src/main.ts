@@ -737,7 +737,7 @@ function boot(): void {
     new URLSearchParams(window.location.search).get('body') === 'proc' ? 'proc' : 'gltf';
   // `new URL(..., import.meta.url)` is how Vite fingerprints, copies and base-path-resolves the
   // asset at build time — the file is served from `dist/assets/` without a public/ directory.
-  const PLAYER_BODY_URL = new URL('../assets/characters/sophia.glb', import.meta.url).href;
+  const PLAYER_BODY_URL = new URL('../assets/characters/hazmat.glb', import.meta.url).href;
   const PLAYER_BODY_ANIMATION_URLS: ReadonlyArray<string> = [
     new URL('../assets/characters/animations/idle-subtle.glb', import.meta.url).href,
     new URL('../assets/characters/animations/walk.glb', import.meta.url).href,
@@ -747,6 +747,20 @@ function boot(): void {
     new URL('../assets/characters/animations/crawl.glb', import.meta.url).href,
     new URL('../assets/characters/animations/walk-carry.glb', import.meta.url).href
   ];
+  // Kick off GLB + animation downloads while the world/renderer initialize so the preload gate
+  // settles faster without duplicating fetches (upgradePlayerBody consumes this same promise).
+  if (PLAYER_BODY_KIND === 'gltf') {
+    void import('./adapters/gltf-character.ts')
+      .then((module) =>
+        module.preloadGltfCharacter({
+          url: PLAYER_BODY_URL,
+          animationUrls: PLAYER_BODY_ANIMATION_URLS
+        })
+      )
+      .catch(() => {
+        /* upgradePlayerBody handles fallback cleanly */
+      });
+  }
 
   // --- Level composition (ARCH §40: this file is a composition root) ---
   const physics = new KinematicPhysics();
@@ -1427,11 +1441,12 @@ function boot(): void {
     missionTracker.setVisible(false);
     stancePill.setVisible(false);
     camera.setOrbitMode({
-      center: { x: 0, y: 3.2, z: 14.5 },
-      radius: 4.8,
-      height: 2.8,
-      speed: 0.12,
-      fov: 54
+      center: { x: 0, y: 3.9, z: 15.5 },
+      radius: 6.8,
+      height: 1.4,
+      speed: 0.1,
+      fov: 60,
+      startAngle: Math.PI + 0.55
     });
   } else {
     document.body.dataset.screen = 'play';
@@ -1492,11 +1507,12 @@ function boot(): void {
     stancePill.setVisible(false);
     hintCard.hide();
     camera.setOrbitMode({
-      center: { x: 0, y: 3.4, z: 14.5 },
-      radius: 4.8,
-      height: 3.0,
-      speed: 0.22,
-      fov: 54
+      center: { x: 0, y: 3.9, z: 15.5 },
+      radius: 7.0,
+      height: 1.5,
+      speed: 0.18,
+      fov: 60,
+      startAngle: Math.PI - 0.55
     });
     endingScreen.show({ playtimeSec: save.playtimeSec, hintsAsked, machinesRestored });
   };
@@ -2896,7 +2912,28 @@ function boot(): void {
   let rafId = 0;
   let firstFrameSeen = false;
   const bootStartedAt = performance.now();
+  const BODY_PRELOAD_TIMEOUT_MS = 20000;
+  let bootTimeoutWarned = false;
   let bootEl = document.getElementById('boot-status');
+  const updateBootOverlay = (): void => {
+    if (!firstFrameSeen || bootEl === null) return;
+    if (bodyReady) {
+      bootEl.remove();
+      bootEl = null;
+      return;
+    }
+    if (performance.now() - bootStartedAt > BODY_PRELOAD_TIMEOUT_MS) {
+      if (!bootTimeoutWarned) {
+        bootTimeoutWarned = true;
+        gameLog('[character] preload gate timed out — dismissing boot overlay');
+      }
+      bootEl.remove();
+      bootEl = null;
+      return;
+    }
+    const loadingText = 'loading character…';
+    if (bootEl.textContent !== loadingText) bootEl.textContent = loadingText;
+  };
   // Watchdog: if no frame renders within 6 s, say so explicitly instead of
   // leaving a blank screen. Either the dev server is still transforming
   // modules (refresh fixes it) or there is a real error (console has it).
@@ -2911,10 +2948,7 @@ function boot(): void {
 
   const tick = (): void => {
     rafId = window.requestAnimationFrame(tick);
-    if (firstFrameSeen && bootEl !== null && (bodyReady || performance.now() - bootStartedAt > 4000)) {
-      bootEl.remove();
-      bootEl = null;
-    }
+    updateBootOverlay();
     if (firstFrameSeen && (titleScreen?.visible === true || endingScreen.visible)) {
       const orbitPose = camera.step(1 / 60, {
         lookDeltaX: 0,
@@ -2931,10 +2965,7 @@ function boot(): void {
     if (!firstFrameSeen && app.snapshot().loop.frames > 0) {
       firstFrameSeen = true;
       window.clearTimeout(watchdogId);
-      if (bodyReady || performance.now() - bootStartedAt > 4000) {
-        bootEl?.remove();
-        bootEl = null;
-      }
+      updateBootOverlay();
       if (titleScreen?.visible === true) {
         app.requestPause('menu');
       }
