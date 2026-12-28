@@ -29,7 +29,7 @@ export const SAVE_SCHEMA_VERSION = 2;
 export const MAX_SAVED_ACTIONS = 512;
 
 /** Game version stamped into every save (meta only; never load-bearing). */
-export const SAVE_GAME_VERSION = '0.3.0';
+export const SAVE_GAME_VERSION = '1.0.0';
 
 /** Matches `MachineGraph.attachments` â€” the canonical edge DTO (Â§31.1). */
 export interface Attachment { readonly componentId: string; readonly socketId: string }

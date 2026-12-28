@@ -2338,6 +2338,15 @@ export class ThreeRenderer implements RenderPort {
   private keyShadowCenterZ = Number.NaN;
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
+  private pendingWorldModelBatches: Map<
+    string,
+    {
+      modelId: WorldModelId;
+      color: number;
+      glow: WorldModelEmissiveState;
+      entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
+    }
+  > = new Map();
   private powerFlow: PowerFlowLayer | null = null;
   private surfaceTextures: { floor: SurfaceTextureSet; wall: SurfaceTextureSet } | null = null;
   private readonly options: Required<RendererOptions>;
@@ -2739,45 +2748,11 @@ export class ThreeRenderer implements RenderPort {
       geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
       target.push(geom);
     };
-    const worldModelBatches = new Map<
-      string,
-      {
-        modelId: WorldModelId;
-        color: number;
-        entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
-      }
-    >();
-    const queueWorldModel = (mesh: LabWorldMesh, modelId: WorldModelId): void => {
-      const key = `${modelId}:${mesh.color}`;
-      let batch = worldModelBatches.get(key);
-      if (batch === undefined) {
-        batch = { modelId, color: mesh.color, entries: [] };
-        worldModelBatches.set(key, batch);
-      }
-      const spec = WORLD_MODEL_SPECS[modelId];
-      if (spec.tiled !== undefined) {
-        for (const transform of computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled)) {
-          batch.entries.push({
-            position: new THREE.Vector3(transform.position.x, transform.position.y, transform.position.z),
-            rotationY: transform.rotationY,
-            scale: new THREE.Vector3(transform.scale.x, transform.scale.y, transform.scale.z)
-          });
-        }
-        return;
-      }
-      const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
-      const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
-      const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
-      batch.entries.push({
-        position: new THREE.Vector3(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2),
-        rotationY: 0,
-        scale: new THREE.Vector3(sizeX, sizeY, sizeZ)
-      });
-    };
+    this.pendingWorldModelBatches.clear();
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
       if (mesh.model !== undefined) {
-        queueWorldModel(mesh, mesh.model);
+        this.placeWorldModel(mesh, mesh.model);
         continue;
       }
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
@@ -3000,7 +2975,8 @@ export class ThreeRenderer implements RenderPort {
       mesh.receiveShadow = true;
       this.labGroup.add(mesh);
     }
-    this.flushWorldModelBatches(worldModelBatches);
+    this.flushWorldModelBatches(this.pendingWorldModelBatches);
+    this.pendingWorldModelBatches.clear();
     this.labGroup.visible = this.labGroup.children.length > 0;
     this.mountWallGaugeClusters(meshes);
     this.mountWallValveStations(meshes);
@@ -4115,12 +4091,46 @@ export class ThreeRenderer implements RenderPort {
     this.lastMarkerAt = 0;
   }
 
+  private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
+    const key = `${modelId}:${mesh.color}`;
+    let batch = this.pendingWorldModelBatches.get(key);
+    if (batch === undefined) {
+      batch = {
+        modelId,
+        color: mesh.color,
+        glow: resolveWorldModelEmissive(modelId, mesh.color),
+        entries: []
+      };
+      this.pendingWorldModelBatches.set(key, batch);
+    }
+    const spec = WORLD_MODEL_SPECS[modelId];
+    if (spec.tiled !== undefined) {
+      for (const transform of computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled)) {
+        batch.entries.push({
+          position: new THREE.Vector3(transform.position.x, transform.position.y, transform.position.z),
+          rotationY: transform.rotationY,
+          scale: new THREE.Vector3(transform.scale.x, transform.scale.y, transform.scale.z)
+        });
+      }
+      return;
+    }
+    const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
+    const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
+    const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+    batch.entries.push({
+      position: new THREE.Vector3(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2),
+      rotationY: 0,
+      scale: new THREE.Vector3(sizeX, sizeY, sizeZ)
+    });
+  }
+
   private flushWorldModelBatches(
     batches: Map<
       string,
       {
         modelId: WorldModelId;
         color: number;
+        glow: WorldModelEmissiveState;
         entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
       }
     >
@@ -4129,10 +4139,9 @@ export class ThreeRenderer implements RenderPort {
     const quat = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
     const matrix = new THREE.Matrix4();
-    for (const { modelId, color, entries } of batches.values()) {
+    for (const { modelId, color, glow, entries } of batches.values()) {
       const spec = WORLD_MODEL_SPECS[modelId];
       const slot = this.worldModelSlots[modelId];
-      const glow = resolveWorldModelEmissive(modelId, color);
       const material = new THREE.MeshStandardMaterial({
         color,
         roughness: spec.roughness,

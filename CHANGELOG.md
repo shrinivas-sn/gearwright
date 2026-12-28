@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0 — Whole (2026-12-28)
+
+- Added the finale puzzle **F1 Regulator Drive** uniting gear sizes, stopcocks, turbine, and ceiling rules, with the Great Regulator awakening on completion.
+- Added the ending screen (completion time and hint count), premise/act story messages, and three first-minute onboarding prompts.
+- Settings: field of view (50°–90°), reduced motion, interface scale (100%–200%), separate effects/ambience volumes, crouch/run toggles, rebindable keys (`P` also pauses), and optional hand-release for latches.
+- Progress safety: portable `GW1.` save-code export/import in the pause menu (with two-click confirm), WebGL context-loss save + clickable reload screen, and one-shot `vite:preloadError` chunk recovery.
+- Performance: disabled shadows on structural/trim world models, instanced repeated world models (`InstancedMesh`), and switched the key light shadow camera to follow the player ±12 m — every perf view passes under 300 draw calls (86–244 draw calls, 377k–613k triangles).
+- Packaging & notices: added `CREDITS.md` (three.js MIT, Mixamo provenance, Sculta 3D), `LICENSE`, visible version footer on the pause menu, `scripts/package-release.mjs` (`npm run package`), updated `README.md`, and `DOCS/PLAYTEST.md`.
+- Note: external 5-player playtesting (`DOCS/PLAYTEST.md`), human eye/ear sign-off, commercial Mixamo licence review, and publishing (`git push`) remain pending owner action.
+
 ## 0.3.0 — Deeper (2026-12-23)
 
 - Gear sizes change speed: small gears double rotation speed (`2×`), large gears halve it (`0.5×`).

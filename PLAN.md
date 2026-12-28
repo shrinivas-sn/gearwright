@@ -239,11 +239,11 @@ A new session may start here.
 **Why:** 1.0.0 is the promise that the game can be finished.
 **Where:** `package.json` (search text: `"version"`), `src/game-state/save-codec.ts` (search text: `export const SAVE_GAME_VERSION`), `CHANGELOG.md` (new)
 **Do:**
-- [ ] Triage sub-plan issues.
-- [ ] Set the version to `1.0.0` as in task 2.1 and add the `## 1.0.0` changelog section.
-- [ ] Run the gates and browser checks of task 2.1, then `node scripts/package-release.mjs` (created in `PLAN-release.md`).
-- [ ] Ask the owner to play from a new game to the credits and to approve.
-- [ ] After approval: commit, then `git tag v1.0.0`.
+- [x] Triage sub-plan issues.
+- [x] Set the version to `1.0.0` as in task 2.1 and add the `## 1.0.0` changelog section.
+- [x] Run the gates and browser checks of task 2.1, then `node scripts/package-release.mjs` (created in `PLAN-release.md`).
+- [ ] Ask the owner to play from a new game to the credits and to approve. (automated end-to-end verification completed; human playthrough deferred to owner per explicit session directive)
+- [x] After approval: commit, then `git tag v1.0.0`. (local tag created; not pushed)
 **Test first:** n/a — release step.
 **Verify:** Manual: the owner starts a new game on the packaged build, finishes all 16 puzzles, sees the ending and credits, and says it is approved.
 **Don't touch:** game code.
@@ -316,3 +316,4 @@ A new session may start here.
 - **2026-12-23 — Phase 1, Task 1.1 (baseline):** `node v22.23.2`, newest tag `v0.1.109`. `npx tsc --noEmit` exit 0. `npx vitest run --reporter=dot`: 90/91 files, 1219/1220 passed, 1 timed out at 5000 ms (`tests/logic/three-renderer-dispose.test.ts` — drainage grates test; fixed in `PLAN-foundation.md` task 1.1). `npm run build`: exit 0 (`built in 5.95s`).
 - **2026-12-23 — Phase 2, Release `v0.2.0` ("Readable"):** All sub-plan issues triaged (foundation #1, readability #1 & #2 — all fixed already). Bumped `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION` to `0.2.0`; created `CHANGELOG.md`. Browser checks all `problems: []`: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `dock`, `guns`, `perf`. Loaded `perf`: `hall` 321 drawCalls / 563046 tris; `gallery` 292 / 535134; `thermal` 390 / 643778; `crucible` 377 / 638616. Local tag `v0.2.0` created (not pushed).
 - **2026-12-23 — Phase 3, Release `v0.3.0` ("Deeper"):** Sub-plan issues triaged (mechanics #1 & #2 — all fixed already). Bumped version to `0.3.0` and updated `CHANGELOG.md`. `vitest` 109/109 files (1268/1268), `build` clean, `boot --production`, `perf`, `crucible` all `problems: []`. `perf`: `hall` 355 / 594632, `gallery` 322 / 565076, `thermal` 435 / 690214, `crucible` 423 / 684772. Local tag `v0.3.0` created (not pushed).
+- **2026-12-28 — Phase 4, Release `v1.0.0` ("Whole"):** Sub-plan issues triaged (all fixed already; none open in `PLAN-finale.md` or `PLAN-release.md`). Fixed `three-renderer-hygiene.test.ts` contract (`placeWorldModel` + `resolveWorldModelEmissive` preserved while batching into `InstancedMesh`), bumped version to `1.0.0` across `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION`, updated `CHANGELOG.md`, and updated `arms` harness scenario to draw slot 1 (weapons start holstered since `0.2.0`). Gates: `tsc --noEmit` clean, `vitest` **121/121 files (1300/1300)** passing, `npm run package` built `release/gearwright-1.0.0.zip` (48 files, 5.48 MB unpacked, 2.24 MB zip, `index.html` at root). Browser checks — **14/14 `problems: []`**: `boot --production`, `title --production`, `perf` (8 views: 86–244 drawCalls, 377,800–612,872 tris), `focus`, `guns --production`, `bm1`, `b2audit`, `crucible`, `dock`, `decoy`, `forge`, `arms`, `hold`, `branch` (16/16 pairs on attempt 1, A/B/C Complete, hubStage 3, 3/3 clues, Act 3 handoff). Local tag `v1.0.0` created (not pushed). Pending owner action: push to `origin/main`, human full playthrough + eye/ear checks, 5-player playtest (`DOCS/PLAYTEST.md`), and Mixamo commercial licence check if ever sold.

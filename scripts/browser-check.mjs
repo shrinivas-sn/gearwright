@@ -3854,6 +3854,9 @@ async function main() {
     //    until the arm's reach clamp, because the mount read the rendered hand — a closed loop);
     //  - the hands, measured *relative to the body*, must not chatter while the player walks.
     report.data.arms = { body: await waitForPlayerBody(cdp), still: null, walk: null };
+    // Weapons start holstered (0.2.0): draw slot 1 before measuring the weapon-mounted hand grip.
+    await tapKey(cdp, 'Digit1');
+    await sleep(300);
     const read = async () =>
       evaluate(
         cdp,
