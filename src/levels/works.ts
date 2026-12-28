@@ -323,28 +323,109 @@ export const W3_WORLD: PlacedWorld = {
 export const W3_INTERACTABLES: ReadonlyArray<Interactable> = interactablesOf(W3_CARRYABLES);
 export const W3_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [];
 
-/** Shot-latched cage over `gear-w3-small` (empty once opened or with `?guns=0`). */
+/** Shot-latched open steel-bar cage over `gear-w3-small` (empty once opened or with `?guns=0`). */
 export function w3CageBoxes(open: boolean): { colliders: StaticCollider[]; meshes: LabWorldMesh[] } {
   if (open) return { colliders: [], meshes: [] };
+  const postColor = 0x3b4148;
+  const barColor = 0x525a64;
+  // Colliders enclose the part completely so it cannot be grabbed until the latch opens.
+  const colliders: StaticCollider[] = [
+    { min: { x: 15.85, y: 0, z: -5.25 }, max: { x: 15.95, y: 1.5, z: -3.95 } },
+    { min: { x: 17.05, y: 0, z: -5.25 }, max: { x: 17.15, y: 1.5, z: -3.95 } },
+    { min: { x: 15.95, y: 0, z: -4.05 }, max: { x: 17.05, y: 1.5, z: -3.95 } },
+    { min: { x: 15.95, y: 0, z: -5.25 }, max: { x: 17.05, y: 1.5, z: -5.15 } },
+    { min: { x: 15.85, y: 1.5, z: -5.25 }, max: { x: 17.15, y: 1.6, z: -3.95 } },
+    { min: { x: 16.4, y: 1.6, z: -4.7 }, max: { x: 16.6, y: 1.95, z: -4.5 } }
+  ];
+  // Visuals: open steel corner posts + horizontal & vertical bars so the brass gear inside is clearly visible.
   const bars: ReadonlyArray<StructureBox> = [
-    { min: [15.85, 0, -5.25], max: [15.95, 1.6, -3.95], color: 0x454b52, solid: true },
-    { min: [17.05, 0, -5.25], max: [17.15, 1.6, -3.95], color: 0x454b52, solid: true },
-    { min: [15.95, 0, -4.05], max: [17.05, 1.6, -3.95], color: 0x454b52, solid: true },
-    { min: [15.95, 0, -5.25], max: [17.05, 1.6, -5.15], color: 0x454b52, solid: true },
-    { min: [15.85, 1.6, -5.25], max: [17.15, 1.7, -3.95], color: 0x454b52, solid: true },
-    // Latch post on roof (distinct red-orange target plate sits above it).
-    { min: [16.4, 1.7, -4.7], max: [16.6, 1.95, -4.5], color: 0xd06a3a, solid: true }
+    // 4 corner posts
+    { min: [15.85, 0, -5.25], max: [15.95, 1.55, -5.15], color: postColor, solid: false },
+    { min: [17.05, 0, -5.25], max: [17.15, 1.55, -5.15], color: postColor, solid: false },
+    { min: [15.85, 0, -4.05], max: [15.95, 1.55, -3.95], color: postColor, solid: false },
+    { min: [17.05, 0, -4.05], max: [17.15, 1.55, -3.95], color: postColor, solid: false },
+    // Top rim frame
+    { min: [15.85, 1.48, -5.25], max: [17.15, 1.58, -5.15], color: postColor, solid: false },
+    { min: [15.85, 1.48, -4.05], max: [17.15, 1.58, -3.95], color: postColor, solid: false },
+    { min: [15.85, 1.48, -5.15], max: [15.95, 1.58, -4.05], color: postColor, solid: false },
+    { min: [17.05, 1.48, -5.15], max: [17.15, 1.58, -4.05], color: postColor, solid: false },
+    // Crossbars supporting the latch plate
+    { min: [16.44, 1.48, -5.15], max: [16.56, 1.56, -4.05], color: barColor, solid: false },
+    { min: [15.95, 1.48, -4.66], max: [17.05, 1.56, -4.54], color: barColor, solid: false },
+    // Front & back vertical slats
+    { min: [16.22, 0.04, -4.03], max: [16.27, 1.48, -3.97], color: barColor, solid: false },
+    { min: [16.475, 0.04, -4.03], max: [16.525, 1.48, -3.97], color: barColor, solid: false },
+    { min: [16.73, 0.04, -4.03], max: [16.78, 1.48, -3.97], color: barColor, solid: false },
+    { min: [16.22, 0.04, -5.23], max: [16.27, 1.48, -5.17], color: barColor, solid: false },
+    { min: [16.475, 0.04, -5.23], max: [16.525, 1.48, -5.17], color: barColor, solid: false },
+    { min: [16.73, 0.04, -5.23], max: [16.78, 1.48, -5.17], color: barColor, solid: false },
+    // Left & right vertical slats
+    { min: [15.87, 0.04, -4.85], max: [15.93, 1.48, -4.80], color: barColor, solid: false },
+    { min: [15.87, 0.04, -4.62], max: [15.93, 1.48, -4.57], color: barColor, solid: false },
+    { min: [15.87, 0.04, -4.39], max: [15.93, 1.48, -4.34], color: barColor, solid: false },
+    { min: [17.07, 0.04, -4.85], max: [17.13, 1.48, -4.80], color: barColor, solid: false },
+    { min: [17.07, 0.04, -4.62], max: [17.13, 1.48, -4.57], color: barColor, solid: false },
+    { min: [17.07, 0.04, -4.39], max: [17.13, 1.48, -4.34], color: barColor, solid: false },
+    // Machined roof mounting flange + four corner bolt caps seated on the crossbars (y = 1.56)
+    { min: [16.28, 1.55, -4.80], max: [16.72, 1.62, -4.40], color: postColor, solid: false },
+    { min: [16.30, 1.62, -4.78], max: [16.36, 1.66, -4.72], color: 0x8b95a0, solid: false },
+    { min: [16.64, 1.62, -4.78], max: [16.70, 1.66, -4.72], color: 0x8b95a0, solid: false },
+    { min: [16.30, 1.62, -4.48], max: [16.36, 1.66, -4.42], color: 0x8b95a0, solid: false },
+    { min: [16.64, 1.62, -4.48], max: [16.70, 1.66, -4.42], color: 0x8b95a0, solid: false },
+    // Lower cradle cheek plates framing the rotary latch release drum
+    { min: [16.28, 1.80, -4.68], max: [16.34, 2.34, -4.52], color: postColor, solid: false },
+    { min: [16.66, 1.80, -4.68], max: [16.72, 2.34, -4.52], color: postColor, solid: false },
+    // Top tie bar & chamfered gauge hood rail
+    { min: [16.28, 2.34, -4.67], max: [16.72, 2.40, -4.53], color: barColor, solid: false },
+    // Slim red-oxide lock lever handle offset to the right cheek
+    { min: [16.72, 2.08, -4.63], max: [16.78, 2.16, -4.57], color: 0xc2483c, solid: false },
+    { min: [16.75, 2.16, -4.62], max: [16.79, 2.34, -4.58], color: 0xc2483c, solid: false }
   ];
   return {
-    colliders: structureColliders(bars),
+    colliders,
     meshes: [
       ...structureMeshes(bars),
+      // Tapered cylindrical collar housing + brass compression ring
       {
-        kind: 'box',
-        min: { x: 16.25, y: 1.95, z: -4.75 },
-        max: { x: 16.75, y: 2.45, z: -4.45 },
+        kind: 'cylinder-y',
+        min: { x: 16.38, y: 1.62, z: -4.72 },
+        max: { x: 16.62, y: 1.82, z: -4.48 },
+        color: 0x2f353c
+      },
+      {
+        kind: 'cylinder-y',
+        min: { x: 16.36, y: 1.70, z: -4.74 },
+        max: { x: 16.64, y: 1.75, z: -4.46 },
+        color: 0xb88f42
+      },
+      // Horizontal pivot axle through the cradle cheeks
+      {
+        kind: 'cylinder-z',
+        min: { x: 16.45, y: 2.07, z: -4.72 },
+        max: { x: 16.55, y: 2.17, z: -4.48 },
+        color: 0x9aa4ae
+      },
+      // Outer machined gauge bezel drum + glowing amber-brass target face (fits LATCH_W3 hitVolume)
+      {
+        kind: 'cylinder-z',
+        min: { x: 16.33, y: 1.95, z: -4.69 },
+        max: { x: 16.67, y: 2.29, z: -4.51 },
+        color: 0x464d55
+      },
+      {
+        kind: 'cylinder-z',
+        min: { x: 16.39, y: 2.01, z: -4.73 },
+        max: { x: 16.61, y: 2.23, z: -4.47 },
         color: 0xe8b23a,
-        glow: 0.8
+        glow: 0.65
+      },
+      // Small crimson center striker pin marking the shootable release point
+      {
+        kind: 'cylinder-z',
+        min: { x: 16.46, y: 2.08, z: -4.75 },
+        max: { x: 16.54, y: 2.16, z: -4.45 },
+        color: 0xc2483c,
+        glow: 0.35
       }
     ]
   };

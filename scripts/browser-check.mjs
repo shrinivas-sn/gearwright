@@ -1265,11 +1265,49 @@ async function scenarioPerf(cdp) {
     await evaluate(cdp, `window.__gearwrightDev.player.teleport({ x: ${x}, y: ${y}, z: ${z} })`);
     await evaluate(cdp, `window.__probe.aimYaw(${yaw})`);
     await sleep(1500);
+    const frameTiming = await evaluate(
+      cdp,
+      `new Promise((resolve) => {
+        const deltas = [];
+        let last = performance.now();
+        const start = last;
+        const sample = (now) => {
+          const dt = now - last;
+          last = now;
+          if (dt > 0) deltas.push(dt);
+          if (now - start >= 600) {
+            if (deltas.length === 0) {
+              resolve({ avgMs: 0, p95Ms: 0, fps: 0 });
+              return;
+            }
+            const sum = deltas.reduce((a, b) => a + b, 0);
+            const avgMs = sum / deltas.length;
+            const sorted = deltas.slice().sort((a, b) => a - b);
+            const p95Idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+            const p95Ms = sorted[p95Idx];
+            const fps = avgMs > 0 ? 1000 / avgMs : 0;
+            resolve({
+              avgMs: Number(avgMs.toFixed(1)),
+              p95Ms: Number(p95Ms.toFixed(1)),
+              fps: Number(fps.toFixed(1))
+            });
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      })`
+    );
     const stats = await evaluate(cdp, 'window.__gearwrightDev.renderStats()');
     const drawCalls = stats?.drawCalls ?? 0;
     const triangles = stats?.triangles ?? 0;
-    perf.push({ view, drawCalls, triangles });
-    log(`perf ${view}: drawCalls=${drawCalls} triangles=${triangles}`);
+    const avgMs = frameTiming?.avgMs ?? 0;
+    const p95Ms = frameTiming?.p95Ms ?? 0;
+    const fps = frameTiming?.fps ?? 0;
+    perf.push({ view, drawCalls, triangles, avgMs, p95Ms, fps });
+    log(
+      `perf ${view}: drawCalls=${drawCalls} triangles=${triangles} avgMs=${avgMs} p95Ms=${p95Ms} fps=${fps}`
+    );
     if (drawCalls === 0 || triangles === 0) {
       report.problems.push(`perf: ${view} reported drawCalls=${drawCalls}, triangles=${triangles}`);
     }

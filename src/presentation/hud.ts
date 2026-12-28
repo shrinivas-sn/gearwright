@@ -785,13 +785,20 @@ export class Hud {
 
     // Signature gate: when the lists are unchanged the rows are not even visited,
     // which is what keeps a per-frame render allocation- and write-free (§33.2 rule 5).
-    const materialSignature = view.materials.map((entry) => `${entry.kind}:${entry.count}`).join('|');
+    let materialSignature = '';
+    for (let i = 0; i < view.materials.length; i += 1) {
+      const entry = view.materials[i]!;
+      materialSignature += `${i === 0 ? '' : '|'}${entry.kind}:${entry.count}`;
+    }
     if (materialSignature !== this.materialSignature) {
       this.materialSignature = materialSignature;
       this.syncMaterials(view.materials);
     }
 
-    const blueprintSignature = view.blueprints.join('|');
+    let blueprintSignature = '';
+    for (let i = 0; i < view.blueprints.length; i += 1) {
+      blueprintSignature += `${i === 0 ? '' : '|'}${view.blueprints[i]}`;
+    }
     if (blueprintSignature !== this.blueprintSignature) {
       this.blueprintSignature = blueprintSignature;
       this.syncBlueprints(view.blueprints);
@@ -800,9 +807,11 @@ export class Hud {
     // Forged upgrades (§28): same pooling and signature gate as the two lists above. The
     // whole block hides at level zero, so the panel does not advertise a system the player
     // has not met yet.
-    const upgradeSignature = view.upgrades
-      .map((entry) => `${entry.id}:${entry.level}/${entry.maxLevel}`)
-      .join('|');
+    let upgradeSignature = '';
+    for (let i = 0; i < view.upgrades.length; i += 1) {
+      const entry = view.upgrades[i]!;
+      upgradeSignature += `${i === 0 ? '' : '|'}${entry.id}:${entry.level}/${entry.maxLevel}`;
+    }
     if (upgradeSignature !== this.upgradeSignature) {
       this.upgradeSignature = upgradeSignature;
       this.syncUpgrades(view.upgrades);
@@ -927,7 +936,10 @@ export class Hud {
     const count = entries.length;
     setText(this.logHeading, `${LOG_HEADING} — ${count} ${count === 1 ? 'entry' : 'entries'}`);
 
-    const signature = entries.map((entry) => entry.id).join('|');
+    let signature = '';
+    for (let i = 0; i < entries.length; i += 1) {
+      signature += `${i === 0 ? '' : '|'}${entries[i]!.id}`;
+    }
     if (signature === this.logSignature) return;
     this.logSignature = signature;
     this.syncLog(entries);
@@ -1098,8 +1110,8 @@ export class Hud {
     setText(
       this.entryLine,
       entry.pointerLockUnavailable
-        ? 'Click the game view to focus it — keys and mouse look work without mouse capture. WASD move · Shift run · Space jump · C crouch · mouse look · E grab · Q/F rotate · R drop · H hint · all keys in Esc → Controls.'
-        : 'Click the game view to focus it and capture the mouse — Esc releases the mouse, Esc again pauses. WASD move · Shift run · Space jump · C crouch · mouse look · E grab · Q/F rotate · R drop · H hint · all keys in Esc → Controls.'
+        ? 'Look works without mouse capture · WASD/Arrows walk · 2×/Shift run · C/Z crouch/prone · E grab · Q/F rotate · R drop · H hint'
+        : 'Click to capture the mouse · WASD/Arrows walk · 2×/Shift run · C/Z crouch/prone · E grab · Q/F rotate · R drop · H hint'
     );
   }
 
@@ -1110,30 +1122,37 @@ export class Hud {
   toast(text: string, kind: HudToastKind = 'info'): void {
     if (this.disposed) return;
     const doc = this.root.ownerDocument;
+    const isPointerLockNote = /^Mouse capture unavailable\b/i.test(text);
+    const displayText = isPointerLockNote ? 'Pointer lock off — move mouse to look' : text;
+    const displayKind: HudToastKind = isPointerLockNote ? 'info' : kind;
     const element = doc.createElement('li');
-    element.className = `gw-hud-toast gw-hud-toast--${kind}`;
+    element.className = `gw-hud-toast gw-hud-toast--${displayKind}`;
     // The kind is also an attribute *and* written text below, so the severity is
     // readable without relying on colour (§33.2 rule 4).
-    element.dataset['kind'] = kind;
+    element.dataset['kind'] = displayKind;
+    if (isPointerLockNote) {
+      element.dataset['compact'] = 'true';
+      element.title = text;
+    }
 
     const icon = doc.createElement('span');
     icon.className = 'gw-hud-toast-icon';
     icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = TOAST_KIND_ICON[kind];
+    icon.textContent = TOAST_KIND_ICON[displayKind];
 
     const kindLabel = doc.createElement('span');
     kindLabel.className = 'gw-hud-toast-kind';
-    kindLabel.textContent = TOAST_KIND_LABEL[kind];
+    kindLabel.textContent = isPointerLockNote ? 'Mouse' : TOAST_KIND_LABEL[displayKind];
 
     const body = doc.createElement('span');
     body.className = 'gw-hud-toast-text';
     // `textContent`, never `innerHTML`: notice text can carry author data.
-    body.textContent = text;
+    body.textContent = displayText;
 
     element.append(icon, kindLabel, body);
     this.toastList.appendChild(element);
 
-    this.toasts.push({ element, remaining: HUD_TOAST_LIFETIME_SECONDS[kind] });
+    this.toasts.push({ element, remaining: HUD_TOAST_LIFETIME_SECONDS[displayKind] });
 
     // Bounded buffer: the oldest notice goes, so a burst can never grow the DOM
     // without limit (and can never throw).

@@ -24,4 +24,42 @@ describe('CompassBar & computeBearing', () => {
     expect(label?.classList.contains('gw-compass--hidden')).toBe(true);
     bar.dispose();
   });
+
+  it('skips redundant DOM style/text writes on unchanged frames', () => {
+    const root = document.createElement('div');
+    const bar = new CompassBar(root);
+    const waypoint = { x: 0, z: -12, kind: 'part' as const, label: 'P1: Gear' };
+    bar.update({ x: 0, z: 0 }, 0, waypoint);
+
+    const marker = root.querySelector<HTMLElement>('.gw-compass-waypoint')!;
+    const label = root.querySelector<HTMLElement>('.gw-compass-label')!;
+    let textWrites = 0;
+    let leftWrites = 0;
+    const origLabelText = label.textContent;
+    const origMarkerLeft = marker.style.left;
+    Object.defineProperty(label, 'textContent', {
+      configurable: true,
+      get() {
+        return origLabelText;
+      },
+      set() {
+        textWrites += 1;
+      }
+    });
+    Object.defineProperty(marker.style, 'left', {
+      configurable: true,
+      get() {
+        return origMarkerLeft;
+      },
+      set() {
+        leftWrites += 1;
+      }
+    });
+
+    bar.update({ x: 0, z: 0 }, 0, waypoint);
+    expect(textWrites).toBe(0);
+    expect(leftWrites).toBe(0);
+    expect(marker.style.left).toBe(origMarkerLeft);
+    bar.dispose();
+  });
 });

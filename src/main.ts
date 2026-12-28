@@ -737,7 +737,16 @@ function boot(): void {
     new URLSearchParams(window.location.search).get('body') === 'proc' ? 'proc' : 'gltf';
   // `new URL(..., import.meta.url)` is how Vite fingerprints, copies and base-path-resolves the
   // asset at build time — the file is served from `dist/assets/` without a public/ directory.
-  const PLAYER_BODY_URL = new URL('../assets/characters/vanguard.glb', import.meta.url).href;
+  const PLAYER_BODY_URL = new URL('../assets/characters/sophia.glb', import.meta.url).href;
+  const PLAYER_BODY_ANIMATION_URLS: ReadonlyArray<string> = [
+    new URL('../assets/characters/animations/idle-subtle.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/walk.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/sprint.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/crouch-idle.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/crouch-walk.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/crawl.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/walk-carry.glb', import.meta.url).href
+  ];
 
   // --- Level composition (ARCH §40: this file is a composition root) ---
   const physics = new KinematicPhysics();
@@ -759,15 +768,16 @@ function boot(): void {
     const b = input.bindingSnapshot;
     const k = (code: string): string => (code.startsWith('Key') ? code.slice(3) : code === 'ShiftLeft' ? 'Shift' : code);
     return [
-      ['Move', `${k(b.forward)} ${k(b.left)} ${k(b.back)} ${k(b.right)}`],
-      ['Run', k(b.run)],
+      ['Move', `${k(b.forward)} ${k(b.left)} ${k(b.back)} ${k(b.right)} / Arrows`],
+      ['Run', `2× tap · ${k(b.run)}`],
       ['Look', 'Mouse'],
       // The 16/10 stance pass: jump and crouch were both real and both invisible — the
       // hop has existed since ADR-019 and was simply never listed, which is why the
       // project owner reported "no controls for jump". Listed from the binding map like
       // every other row, so this cannot drift again.
-      ['Jump', k(b.jump)],
-      ['Crouch (hold)', k(b.crouch)],
+      ['Jump / Vault', k(b.jump)],
+      ['Crouch · Prone', `${k(b.crouch)} · Z`],
+      ['Shoulder · Free look', 'V · Alt'],
       ['Grab · use · confirm', k(b.primary)],
       ['Rotate held part', `${k(b.rotateLeft)} / ${k(b.rotateRight)}`],
       ['Drop held part', k(b.secondary)],
@@ -1412,17 +1422,19 @@ function boot(): void {
   const missionTracker = new MissionTracker(document.body);
   const stancePill = new StancePill(document.body);
   if (titleScreen !== null) {
+    document.body.dataset.screen = 'title';
     compassBar.setVisible(false);
     missionTracker.setVisible(false);
     stancePill.setVisible(false);
     camera.setOrbitMode({
-      center: { x: 0, y: 3.4, z: 15.5 },
-      radius: 13.5,
-      height: 3.2,
-      speed: 0.14,
-      fov: 56
+      center: { x: 0, y: 3.2, z: 14.5 },
+      radius: 4.8,
+      height: 2.8,
+      speed: 0.12,
+      fov: 54
     });
   } else {
+    document.body.dataset.screen = 'play';
     actBanner.push({
       eyebrow: 'SHIFT STARTED',
       headline: 'Wake the Great Regulator',
@@ -1439,17 +1451,28 @@ function boot(): void {
     return 'Finale · Regulator Drive';
   };
   const showHintCardFor = (puzzleId: string, level: number): void => {
-    const text = hintToastText(puzzleId, level);
     const def = PUZZLE_DEFINITIONS.find((d) => d.id === puzzleId);
-    const goalText = def?.title ? `Restore ${def.title} to bring the line online.` : 'Restore this machine to bring the line online.';
+    const activePuzzle = puzzleSystems.find((p) => p.puzzleId === puzzleId);
+    const goalText = def?.title ? `Restore ${def.title}` : 'Restore this machine';
     const tier = Math.max(1, Math.min(3, level));
+    const reasonCode = activePuzzle?.reasonCodes[0];
+    const hintText =
+      tier === 1
+        ? reasonCode !== undefined
+          ? requirementText(puzzleId, reasonCode)
+          : (HINT_LEVEL_DEFINITIONS[1]?.description ?? 'Look for loose parts and matching open sockets.')
+        : tier === 2
+          ? (HINT_LEVEL_DEFINITIONS[3]?.description ?? 'Use the scanner to inspect the failed requirement path.')
+          : (conceptualHintFor(puzzleId) ??
+            HINT_LEVEL_DEFINITIONS[4]?.description ??
+            'Trace the drive from source to outlet.');
     hintCard.show({
       actLabel: actOfPuzzle(puzzleId),
       puzzleTitle: def?.title ?? puzzleId,
       tier,
       maxTier: 3,
       goalText,
-      hintText: text ?? goalText,
+      hintText,
       hintKey: input.bindingSnapshot.hint.replace(/^Key|^Digit/, ''),
       grabKey: input.bindingSnapshot.primary.replace(/^Key|^Digit/, '')
     });
@@ -1458,18 +1481,20 @@ function boot(): void {
   let lastGroundedForAudio = true;
   let lastStanceKey = 'stand';
   let lastWaypointUpdateAt = 0;
+  let lastPowerFlowDerived: typeof graph.derived | null = null;
   let pendingEndingDelay: number | null = null;
   const showEndingScreen = (): void => {
     const hintsAsked = hints.snapshot().reduce((sum, row) => sum + row.requests, 0);
     const machinesRestored = puzzleSystems.filter((system) => system.state === 'Complete').length;
+    document.body.dataset.screen = 'ending';
     compassBar.setVisible(false);
     missionTracker.setVisible(false);
     stancePill.setVisible(false);
     hintCard.hide();
     camera.setOrbitMode({
-      center: { x: 0, y: 4.0, z: 15.5 },
-      radius: 11.5,
-      height: 3.6,
+      center: { x: 0, y: 3.4, z: 14.5 },
+      radius: 4.8,
+      height: 3.0,
       speed: 0.22,
       fov: 54
     });
@@ -2069,11 +2094,17 @@ function boot(): void {
         hud.update(dt);
         // §29.2's explicit request (KeyH): at most one layer, answered immediately.
         // The HUD text is set below from the ladder itself, so nothing is duplicated.
-        if (result.actions.hint === true && engagement.puzzleId !== null) {
-          const level = hints.request(engagement.puzzleId);
-          const text = hintToastText(engagement.puzzleId, level);
-          if (text !== null) hud.toast(text, 'info');
-          showHintCardFor(engagement.puzzleId, level);
+        if (result.actions.hint === true) {
+          const hintPuzzleId =
+            engagement.puzzleId ??
+            puzzleSystems.find((p) => p.state !== 'Complete')?.puzzleId ??
+            null;
+          if (hintPuzzleId !== null) {
+            const level = hints.request(hintPuzzleId);
+            const text = hintToastText(hintPuzzleId, level);
+            if (text !== null) hud.toast(text, 'info');
+            showHintCardFor(hintPuzzleId, level);
+          }
         }
         // M10 (§31.4): a scanner-blueprint unlock is the MVP's "new capability" beat,
         // so it is announced like the other reward edges — exactly once, by the ledger.
@@ -2195,17 +2226,21 @@ function boot(): void {
           dt: DEFAULT_LOOP_CONFIG.fixedDt
         });
         renderPort.setView(cameraPose);
-        renderPort.setPowerFlow?.(
-          buildPowerSegments(graph.derived, (nodeId) => {
-            if (nodeId.startsWith('component:')) {
-              return scannerPointOf('component', nodeId.slice('component:'.length))?.center ?? null;
-            }
-            if (nodeId.startsWith('socket:')) {
-              return scannerPointOf('socket', nodeId.slice('socket:'.length))?.center ?? null;
-            }
-            return null;
-          })
-        );
+        const derivedNow = graph.derived;
+        if (derivedNow !== lastPowerFlowDerived) {
+          lastPowerFlowDerived = derivedNow;
+          renderPort.setPowerFlow?.(
+            buildPowerSegments(derivedNow, (nodeId) => {
+              if (nodeId.startsWith('component:')) {
+                return scannerPointOf('component', nodeId.slice('component:'.length))?.center ?? null;
+              }
+              if (nodeId.startsWith('socket:')) {
+                return scannerPointOf('socket', nodeId.slice('socket:'.length))?.center ?? null;
+              }
+              return null;
+            })
+          );
+        }
         // §32.2's positional emitters need a listener, and the camera is it — handed over
         // in the shape `setView` already takes, so the adapter derives the facing vector
         // and the composition computes nothing audio-specific.
@@ -2233,6 +2268,10 @@ function boot(): void {
             weaponEffects.present();
           }
         }
+
+        // Carryables and pulses (M6): run *before* syncPlayerMarker so the renderer's
+        // cached holdTarget matches the body's interpolated pose on the same frame (0-frame lag).
+        composer.present(blend);
 
         footGrounding.step(markerPosition, markerYaw);
         renderPort.syncPlayerMarker({
@@ -2348,11 +2387,6 @@ function boot(): void {
           );
         }
 
-        // Carryables and pulses (M6): the composer owns both — poses come from the
-        // SM, the canonical socket pose wins once attached (ARCH §12.2), and the
-        // visual spin only advances while the machine actually propagates.
-        composer.present(blend);
-
         // The §29.3 reveal (M10): the presenter hands over the fading overlay, or clears
         // it once — the renderer never decides when a scan ends.
         scanner.present();
@@ -2451,6 +2485,7 @@ function boot(): void {
 
   titleScreen?.onStart(() => {
     titleScreen.hide();
+    document.body.dataset.screen = 'play';
     camera.setOrbitMode(null);
     compassBar.setVisible(true);
     missionTracker.setVisible(true);
@@ -2472,6 +2507,7 @@ function boot(): void {
   titleScreen?.onNewGame(() => startNewGame());
   endingScreen.onContinue(() => {
     endingScreen.hide();
+    document.body.dataset.screen = 'play';
     camera.setOrbitMode(null);
     compassBar.setVisible(true);
     missionTracker.setVisible(true);
@@ -2681,14 +2717,16 @@ function boot(): void {
   // implements. Both the loader chunk and the model are lazy, `?body=proc` keeps the generated
   // rig, and a fetch that fails simply leaves it in place — the simulation never learns which
   // body it is wearing.
+  let bodyReady = PLAYER_BODY_KIND !== 'gltf';
   const bodySettled = (kind: 'gltf' | 'proc'): void => {
     // The harness waits on this: the body swap is asynchronous, so boot must not race the download
     // (and "no model" is a legitimate end state, not a hang).
+    bodyReady = true;
     canvas.dataset.body = kind;
   };
   if (PLAYER_BODY_KIND === 'gltf') {
     void renderPort
-      .upgradePlayerBody(PLAYER_BODY_URL)
+      .upgradePlayerBody(PLAYER_BODY_URL, PLAYER_BODY_ANIMATION_URLS)
       .then((swapped) => {
         bodySettled(swapped ? 'gltf' : 'proc');
         gameLog(swapped ? '[character] imported body ready (gltf)' : '[character] procedural rig');
@@ -2857,7 +2895,8 @@ function boot(): void {
 
   let rafId = 0;
   let firstFrameSeen = false;
-  const bootEl = document.getElementById('boot-status');
+  const bootStartedAt = performance.now();
+  let bootEl = document.getElementById('boot-status');
   // Watchdog: if no frame renders within 6 s, say so explicitly instead of
   // leaving a blank screen. Either the dev server is still transforming
   // modules (refresh fixes it) or there is a real error (console has it).
@@ -2872,11 +2911,30 @@ function boot(): void {
 
   const tick = (): void => {
     rafId = window.requestAnimationFrame(tick);
+    if (firstFrameSeen && bootEl !== null && (bodyReady || performance.now() - bootStartedAt > 4000)) {
+      bootEl.remove();
+      bootEl = null;
+    }
+    if (firstFrameSeen && (titleScreen?.visible === true || endingScreen.visible)) {
+      const orbitPose = camera.step(1 / 60, {
+        lookDeltaX: 0,
+        lookDeltaY: 0,
+        player: { position: { x: 0, y: 0, z: 0 }, facingYaw: 0 },
+        mode: 'follow',
+        idleTime: 0
+      });
+      renderPort.setView(orbitPose);
+      renderPort.render(1);
+      return;
+    }
     app.frame();
     if (!firstFrameSeen && app.snapshot().loop.frames > 0) {
       firstFrameSeen = true;
       window.clearTimeout(watchdogId);
-      bootEl?.remove();
+      if (bodyReady || performance.now() - bootStartedAt > 4000) {
+        bootEl?.remove();
+        bootEl = null;
+      }
       if (titleScreen?.visible === true) {
         app.requestPause('menu');
       }

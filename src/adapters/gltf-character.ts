@@ -94,8 +94,10 @@ interface ArmChain {
 }
 
 export interface GltfCharacterOptions {
-  /** Where the GLB lives. */
+  /** Where the base skinned-character GLB lives. */
   readonly url: string;
+  /** Optional separate animation GLBs (e.g. Mesh2Motion CC0 clips) merged onto the skeleton. */
+  readonly animationUrls?: readonly string[];
   /** Standing height to scale the model to; defaults to `PLAYER_BODY_HEIGHT`. */
   readonly height?: number;
 }
@@ -120,22 +122,50 @@ function findBone(bones: readonly THREE.Bone[], names: readonly string[]): THREE
   return null;
 }
 
+/** Shared in-flight/resolved preload promise keyed by URL so loading screen & renderer share one fetch. */
+const preloadedBodies = new Map<string, Promise<GltfCharacterBody | null>>();
+
+/** Cache key combining base model URL and optional animation URL list. */
+function optionsCacheKey(options: GltfCharacterOptions): string {
+  const anims = options.animationUrls;
+  return anims === undefined || anims.length === 0 ? options.url : `${options.url}|${anims.join(',')}`;
+}
+
 /**
- * Load the body. Resolves to null (never throws) when the asset, the loader or the model itself is
- * unusable — the caller keeps the procedural rig, which is always available.
+ * Fetch and construct the imported player body once (with optional separate Meshopt-compressed
+ * animation GLBs loaded in parallel). Never throws: resolves to null on error or unusable asset
+ * so callers can keep the procedural rig.
  */
-export async function loadGltfCharacter(
-  options: GltfCharacterOptions
-): Promise<GltfCharacterBody | null> {
+async function fetchGltfCharacter(options: GltfCharacterOptions): Promise<GltfCharacterBody | null> {
   try {
-    // Lazy: the loader is a chunk of its own, so nothing pays for it until a body is asked for.
-    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-    const gltf = await new GLTFLoader().loadAsync(options.url);
-    const body = new GltfCharacterBody(
-      gltf.scene,
-      gltf.animations,
-      options.height ?? PLAYER_BODY_HEIGHT
-    );
+    // Lazy: loader + MeshoptDecoder stay in their own async chunk until a body is asked for.
+    const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+      import('three/addons/loaders/GLTFLoader.js'),
+      import('three/addons/libs/meshopt_decoder.module.js')
+    ]);
+    await MeshoptDecoder.ready;
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+
+    const animUrls = options.animationUrls ?? [];
+    const [gltf, ...animGltfs] = await Promise.all([
+      loader.loadAsync(options.url),
+      ...animUrls.map((animUrl) =>
+        loader.loadAsync(animUrl).catch((error: unknown) => {
+          console.warn(`[character] animation clip unavailable (${animUrl}):`, error);
+          return null;
+        })
+      )
+    ]);
+
+    const clips: THREE.AnimationClip[] = [...gltf.animations];
+    for (const animGltf of animGltfs) {
+      if (animGltf !== null && animGltf.animations.length > 0) {
+        clips.push(...animGltf.animations);
+      }
+    }
+
+    const body = new GltfCharacterBody(gltf.scene, clips, options.height ?? PLAYER_BODY_HEIGHT);
     if (!body.usable) {
       body.dispose();
       console.warn('[character] imported body has no usable skeleton/clips: keeping the procedural rig');
@@ -148,6 +178,38 @@ export async function loadGltfCharacter(
   }
 }
 
+/**
+ * Preload the real GLTF body ahead of dismissing the loading screen so players never see a
+ * fallback flash. Safe to call multiple times for the same URL set: the renderer's subsequent
+ * `loadGltfCharacter` consumes the same in-flight promise with zero duplicate download.
+ */
+export function preloadGltfCharacter(options: GltfCharacterOptions): Promise<boolean> {
+  const key = optionsCacheKey(options);
+  let pending = preloadedBodies.get(key);
+  if (pending === undefined) {
+    pending = fetchGltfCharacter(options);
+    preloadedBodies.set(key, pending);
+  }
+  return pending.then((body) => body !== null);
+}
+
+/**
+ * Load the body (consuming a preloaded instance when available). Resolves to null (never throws)
+ * when the asset, the loader or the model itself is unusable — the caller keeps the procedural
+ * rig, which is always available.
+ */
+export async function loadGltfCharacter(
+  options: GltfCharacterOptions
+): Promise<GltfCharacterBody | null> {
+  const key = optionsCacheKey(options);
+  const pending = preloadedBodies.get(key);
+  if (pending !== undefined) {
+    preloadedBodies.delete(key);
+    return pending;
+  }
+  return fetchGltfCharacter(options);
+}
+
 export class GltfCharacterBody implements PlayerBody {
   /** Root transform: position = the player's feet, rotation.y = facing + the model's own offset. */
   readonly object = new THREE.Group();
@@ -157,8 +219,17 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly idleAction: THREE.AnimationAction | null;
   private readonly walkAction: THREE.AnimationAction | null;
   private readonly runAction: THREE.AnimationAction | null;
+  private readonly crouchIdleAction: THREE.AnimationAction | null;
+  private readonly crouchWalkAction: THREE.AnimationAction | null;
+  private readonly crawlAction: THREE.AnimationAction | null;
+  private readonly walkCarryAction: THREE.AnimationAction | null;
   private readonly walkDuration: number;
   private readonly runDuration: number;
+  private readonly crouchWalkDuration: number;
+  private readonly crawlDuration: number;
+  private readonly walkCarryDuration: number;
+  private readonly hasCrouchClips: boolean;
+  private readonly hasProneClip: boolean;
   /** Model forward is not always the game's forward: measured from the feet at load. */
   private readonly yawOffset: number;
   private readonly arms: { readonly left: ArmChain; readonly right: ArmChain } | null;
@@ -174,9 +245,37 @@ export class GltfCharacterBody implements PlayerBody {
   private hasLastHold = false;
   private lastHolding = false;
   private carryBlend = 0;
+  private carryClipBlend = 0;
   private weaponBlend = 0;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
   private readonly twistBones: ReadonlyArray<{ bone: THREE.Object3D; share: number }>;
+  /** Real skeletal bones for crouch, prone, lean, sprint, and landing articulation (zero root tipping/squash). */
+  private readonly rigBones: {
+    readonly hips: THREE.Bone | null;
+    readonly spine: THREE.Bone | null;
+    readonly spine1: THREE.Bone | null;
+    readonly spine2: THREE.Bone | null;
+    readonly neck: THREE.Bone | null;
+    readonly head: THREE.Bone | null;
+    readonly leftUpLeg: THREE.Bone | null;
+    readonly leftLeg: THREE.Bone | null;
+    readonly leftFoot: THREE.Bone | null;
+    readonly rightUpLeg: THREE.Bone | null;
+    readonly rightLeg: THREE.Bone | null;
+    readonly rightFoot: THREE.Bone | null;
+    readonly leftArm: THREE.Bone | null;
+    readonly leftForeArm: THREE.Bone | null;
+    readonly leftHand: THREE.Bone | null;
+    readonly rightArm: THREE.Bone | null;
+    readonly rightForeArm: THREE.Bone | null;
+    readonly rightHand: THREE.Bone | null;
+  };
+  /** Saved bind-pose quaternions for every bone modified by stance/twist/IK overlays (prevents compounding when a clip omits a track). */
+  private readonly overlayRestQuats: ReadonlyArray<{ bone: THREE.Bone; quat: THREE.Quaternion }>;
+  private readonly bodyHeight: number;
+  private readonly vRightAxis = new THREE.Vector3(1, 0, 0);
+  private readonly vForwardAxis = new THREE.Vector3(0, 0, -1);
+  private matricesUpdatedThisFrame = false;
   /** Smoothed twist, radians in character-space yaw. */
   private aimTwist = 0;
   /** v2.0.0 PUBG-style smoothed stance overlays. */
@@ -214,12 +313,16 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly qBlend = new THREE.Quaternion();
   private readonly qWorld = new THREE.Quaternion();
   private readonly qParent = new THREE.Quaternion();
+  private readonly vDecompPos = new THREE.Vector3();
+  private readonly vDecompScale = new THREE.Vector3();
+  private readonly vInward = new THREE.Vector3();
   /** Clamped grip point (a Vector3 is structurally a GripPoint). */
   private readonly vClamped = new THREE.Vector3();
   private readonly vPreferred = new THREE.Vector3();
   private readonly vPoleOut = new THREE.Vector3();
 
   constructor(scene: THREE.Object3D, animations: readonly THREE.AnimationClip[], height: number) {
+    this.bodyHeight = Number.isFinite(height) && height > 0.1 ? height : PLAYER_BODY_HEIGHT;
     this.object.add(scene);
 
     // 1. Measure the model instead of trusting it: scale it to the project's body height and drop
@@ -251,13 +354,13 @@ export class GltfCharacterBody implements PlayerBody {
     const bones = skinned[0]?.skeleton.bones ?? [];
     this.boneCount = bones.length;
 
-    // 3. Which way does it face? Mixamo rigs disagree, so read the bind pose's toe-vs-ankle
-    //    direction rather than assuming: toes point the way the model walks.
+    // 3. Which way does it face? Mixamo and Mesh2Motion rigs disagree, so read the bind pose's
+    //    toe-vs-ankle direction rather than assuming: toes point the way the model walks.
     this.object.updateMatrixWorld(true);
     let forward = 0;
     for (const [toe, foot] of [
-      [findBone(bones, ['lefttoebase', 'lefttoe']), findBone(bones, ['leftfoot'])],
-      [findBone(bones, ['righttoebase', 'righttoe']), findBone(bones, ['rightfoot'])]
+      [findBone(bones, ['lefttoebase', 'lefttoe', 'ball_l']), findBone(bones, ['leftfoot', 'foot_l'])],
+      [findBone(bones, ['righttoebase', 'righttoe', 'ball_r']), findBone(bones, ['rightfoot', 'foot_r'])]
     ] as const) {
       if (toe === null || foot === null) continue;
       toe.getWorldPosition(this.vTarget);
@@ -267,53 +370,98 @@ export class GltfCharacterBody implements PlayerBody {
     // The game's yaw 0 faces -Z; a model whose toes point +Z needs half a turn.
     this.yawOffset = forward > 0 ? Math.PI : 0;
 
-    // 4. The clips: idle/walk/run by name. Walk and run are driven by the gait phase (distance);
-    //    idle plays on its own clock, because it is a breathing loop rather than a stride.
-    const byName = (needle: string): THREE.AnimationClip | null =>
-      animations.find((clip) => (clip.name ?? '').toLowerCase().includes(needle)) ?? null;
-    const idleClip = byName('idle');
-    const walkClip = byName('walk');
-    const runClip = byName('run');
+    // 4. The clips: match specialised clips (crouch/crawl/carry) before plain idle/walk/run so
+    //    `Crouch_Idle` never shadows `Idle_Subtle` and `Walk_Carry` never shadows `Walk`.
+    const findClip = (predicate: (name: string) => boolean): THREE.AnimationClip | null =>
+      animations.find((clip) => predicate(normalizedName(clip.name ?? ''))) ?? null;
+    const crouchIdleClip = findClip((n) => n.includes('crouch') && n.includes('idle'));
+    const crouchWalkClip = findClip((n) => n.includes('crouch') && n.includes('walk'));
+    const crawlClip = findClip((n) => n.includes('crawl') || n.includes('prone'));
+    const walkCarryClip = findClip((n) => n.includes('walk') && n.includes('carry'));
+    const idleClip = findClip((n) => n.includes('idle') && !n.includes('crouch') && !n.includes('prone'));
+    const walkClip = findClip((n) => n.includes('walk') && !n.includes('crouch') && !n.includes('carry'));
+    const runClip = findClip((n) => n.includes('sprint') || n.includes('run'));
     this.walkDuration = walkClip?.duration ?? 1;
     this.runDuration = runClip?.duration ?? 1;
+    this.crouchWalkDuration = crouchWalkClip?.duration ?? 1;
+    this.crawlDuration = crawlClip?.duration ?? 1;
+    this.walkCarryDuration = walkCarryClip?.duration ?? 1;
     this.mixer = animations.length > 0 ? new THREE.AnimationMixer(scene) : null;
     if (this.mixer === null) {
       this.idleAction = null;
       this.walkAction = null;
       this.runAction = null;
+      this.crouchIdleAction = null;
+      this.crouchWalkAction = null;
+      this.crawlAction = null;
+      this.walkCarryAction = null;
     } else {
-      // The stride clips are held at time 0 and written to from the gait phase each frame, so the
-      // clip cannot drift off the ground; idle keeps its own time scale (breathing).
+      // Stride clips are driven from the distance-based gait phase so feet never slide;
+      // breathing/crouch-idle keep their own time scale.
       this.idleAction = this.mount(this.mixer, idleClip, 1);
       this.walkAction = this.mount(this.mixer, walkClip, 0);
       this.runAction = this.mount(this.mixer, runClip, 0);
+      this.crouchIdleAction = this.mount(this.mixer, crouchIdleClip, 1);
+      this.crouchWalkAction = this.mount(this.mixer, crouchWalkClip, 0);
+      this.crawlAction = this.mount(this.mixer, crawlClip, 0);
+      this.walkCarryAction = this.mount(this.mixer, walkCarryClip, 0);
     }
+    this.hasCrouchClips = this.crouchIdleAction !== null || this.crouchWalkAction !== null;
+    this.hasProneClip = this.crawlAction !== null;
 
-    // 5. The carry IK chain, when the rig has the bones for it.
+    // 5. The carry IK chain (supports both Mixamo and Mesh2Motion UE-style bone names).
     const left = this.arm(
       bones,
-      ['leftarm'],
-      ['leftforearm'],
-      ['lefthand'],
-      ['lefthandmiddle1', 'lefthandindex1']
+      ['leftarm', 'leftupperarm', 'upperarm_l'],
+      ['leftforearm', 'leftlowerarm', 'lowerarm_l'],
+      ['lefthand', 'hand_l'],
+      ['lefthandmiddle1', 'lefthandindex1', 'middle_01_l', 'index_01_l']
     );
     const right = this.arm(
       bones,
-      ['rightarm'],
-      ['rightforearm'],
-      ['righthand'],
-      ['righthandmiddle1', 'righthandindex1']
+      ['rightarm', 'rightupperarm', 'upperarm_r'],
+      ['rightforearm', 'rightlowerarm', 'lowerarm_r'],
+      ['righthand', 'hand_r'],
+      ['righthandmiddle1', 'righthandindex1', 'middle_01_r', 'index_01_r']
     );
     this.arms = left === null || right === null ? null : { left, right };
 
     // 6. The spine chain the aim twist writes to: the upper two spine bones, so the torso bends
     //    through the twist instead of hinging at one joint. A rig with none simply does not twist.
     const twistBones: Array<{ bone: THREE.Object3D; share: number }> = [];
-    for (const [index, name] of (['spine1', 'spine2'] as const).entries()) {
-      const bone = findBone(bones, [name]);
+    for (const [index, aliases] of ([
+      ['spine1', 'spine_02'],
+      ['spine2', 'spine_03']
+    ] as const).entries()) {
+      const bone = findBone(bones, aliases);
       if (bone !== null) twistBones.push({ bone, share: TWIST_SHARES[index] ?? 0.5 });
     }
     this.twistBones = twistBones;
+    this.rigBones = {
+      hips: findBone(bones, ['hips', 'pelvis']),
+      spine: findBone(bones, ['spine', 'spine_01']),
+      spine1: findBone(bones, ['spine1', 'spine_02']),
+      spine2: findBone(bones, ['spine2', 'spine_03']),
+      neck: findBone(bones, ['neck', 'neck_01']),
+      head: findBone(bones, ['head']),
+      leftUpLeg: findBone(bones, ['leftupleg', 'leftthigh', 'thigh_l']),
+      leftLeg: findBone(bones, ['leftleg', 'leftcalf', 'leftshin', 'calf_l']),
+      leftFoot: findBone(bones, ['leftfoot', 'foot_l']),
+      rightUpLeg: findBone(bones, ['rightupleg', 'rightthigh', 'thigh_r']),
+      rightLeg: findBone(bones, ['rightleg', 'rightcalf', 'rightshin', 'calf_r']),
+      rightFoot: findBone(bones, ['rightfoot', 'foot_r']),
+      leftArm: findBone(bones, ['leftarm', 'leftupperarm', 'upperarm_l']),
+      leftForeArm: findBone(bones, ['leftforearm', 'leftlowerarm', 'lowerarm_l']),
+      leftHand: findBone(bones, ['lefthand', 'hand_l']),
+      rightArm: findBone(bones, ['rightarm', 'rightupperarm', 'upperarm_r']),
+      rightForeArm: findBone(bones, ['rightforearm', 'rightlowerarm', 'lowerarm_r']),
+      rightHand: findBone(bones, ['righthand', 'hand_r'])
+    };
+    const restMap = new Map<THREE.Bone, THREE.Quaternion>();
+    for (const bone of Object.values(this.rigBones)) {
+      if (bone !== null && !restMap.has(bone)) restMap.set(bone, bone.quaternion.clone());
+    }
+    this.overlayRestQuats = Array.from(restMap, ([bone, quat]) => ({ bone, quat }));
 
     this.object.visible = false;
 
@@ -342,12 +490,16 @@ export class GltfCharacterBody implements PlayerBody {
     return this.object.visible;
   }
 
-  /** Which of the three clips the file actually carries, for the debug overlay and the harness. */
+  /** Which clips the loaded asset carries, for the debug overlay and the harness. */
   get clipNames(): readonly string[] {
     const names: string[] = [];
     if (this.idleAction !== null) names.push('idle');
     if (this.walkAction !== null) names.push('walk');
     if (this.runAction !== null) names.push('run');
+    if (this.crouchIdleAction !== null) names.push('crouch-idle');
+    if (this.crouchWalkAction !== null) names.push('crouch-walk');
+    if (this.crawlAction !== null) names.push('crawl');
+    if (this.walkCarryAction !== null) names.push('walk-carry');
     return names;
   }
 
@@ -376,7 +528,8 @@ export class GltfCharacterBody implements PlayerBody {
       Number.isFinite(state.walkSpeed) && state.walkSpeed > 0 ? state.walkSpeed : 1.8;
     const speedFactor = Math.min(Math.max(speed, 0), runSpeed) / runSpeed;
 
-    this.object.rotation.order = 'YXZ';
+    // Real skeletal articulation — root stays strictly upright at unit scale (never squashed/tipped).
+    const facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : 0;
     const rate = dt > 0 ? 1 - Math.exp(-11 * dt) : 1;
     this.crouchBlend += ((state.crouched ? 1 : 0) - this.crouchBlend) * rate;
     this.proneBlend += ((state.prone ? 1 : 0) - this.proneBlend) * rate;
@@ -386,46 +539,91 @@ export class GltfCharacterBody implements PlayerBody {
     const dipGoal = state.landDip !== undefined && Number.isFinite(state.landDip) ? Math.max(0, Math.min(1, state.landDip)) : 0;
     this.landDipBlend += (dipGoal - this.landDipBlend) * (dt > 0 ? 1 - Math.exp(-18 * dt) : 1);
 
-    const stanceDrop = this.crouchBlend * 0.28 + this.landDipBlend * 0.14;
-    const proneLift = this.proneBlend * 0.22;
-    this.object.position.set(px, py - stanceDrop + proneLift, pz);
-    const facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : 0;
-    this.object.rotation.y = facingYaw + this.yawOffset;
-    // Prone pitches forward onto belly; sprint/vault leans forward; tactical lean rolls laterally.
-    const pitchDir = this.yawOffset > Math.PI * 0.5 ? 1 : -1;
-    this.object.rotation.x =
-      pitchDir * (this.proneBlend * 1.42 + this.sprintBlend * 0.1 + (state.vaulting ? 0.25 : 0));
-    this.object.rotation.z = -pitchDir * this.leanBlend * 0.22;
-    const scaleY = 1 - this.crouchBlend * 0.16 - this.landDipBlend * 0.08;
-    this.object.scale.set(1, scaleY, 1);
-    // The *game's* lateral axis, not the model's (the file may be facing +Z): the elbow poles
-    // are laid out from this, so they cannot depend on which way the asset was authored.
+    // Reset cached matrix flag: `this.object.updateMatrixWorld(true)` runs AT MOST ONCE per frame.
+    this.matricesUpdatedThisFrame = false;
+
+    // Keep feet planted & belly grounded: when real authored crouch/crawl clips are loaded, they
+    // already bake exact pelvis height on the floor — only drop the root for legacy fallback rigs.
+    const heightScale = this.bodyHeight / 1.8;
+    const crouchWeight = this.hasCrouchClips ? 0 : Math.min(1, this.crouchBlend) * (1 - this.proneBlend);
+    const landWeight = Math.min(1, this.landDipBlend) * (1 - this.proneBlend) * (1 - this.crouchBlend * 0.6);
+    const kneeBendDrop = (crouchWeight * 0.255 + landWeight * 0.12) * heightScale;
+    const proneDrop = this.hasProneClip ? 0 : this.proneBlend * 0.84 * heightScale;
+    this.object.position.set(px, py - Math.max(kneeBendDrop, proneDrop), pz);
+    this.object.rotation.set(0, facingYaw + this.yawOffset, 0);
+    this.object.scale.set(1, 1, 1);
+    // The *game's* lateral and forward axes (independent of the model's authored facing).
     this.bodyRightX = Math.cos(facingYaw);
     this.bodyRightZ = -Math.sin(facingYaw);
+    this.vRightAxis.set(this.bodyRightX, 0, this.bodyRightZ);
+    this.vForwardAxis.set(-Math.sin(facingYaw), 0, -Math.cos(facingYaw));
 
-    // The gait advances on distance travelled, exactly like the procedural rig, so both bodies put
-    // their feet down in the same places for the same input.
+    // Distance-driven gait keeps feet planted across stand, crouch-walk, carry-walk, and crawl.
     this.gait.advance(moved, dt, speedFactor);
     const fraction = clipFraction(this.gait.phase);
     sampleClipWeights(speed, walkSpeed, runSpeed, this.weights);
-    // A clip the file does not carry hands its share to the idle pose rather than leaving the
-    // skeleton short of full weight (which would blend the bind pose in behind the action).
-    let idleWeight = this.weights.idle;
+
+    const proneMask = this.hasProneClip ? Math.min(1, Math.max(this.proneBlend, 0)) : 0;
+    const crouchMask = this.hasCrouchClips
+      ? Math.min(1, Math.max(this.crouchBlend, 0)) * (1 - proneMask)
+      : 0;
+    const standMask = Math.max(0, 1 - crouchMask - proneMask);
+
+    this.carryClipBlend += ((state.carrying ? 1 : 0) - this.carryClipBlend) * rate;
+    const carryGait = this.walkCarryAction !== null ? this.carryClipBlend : 0;
+
+    // A clip the file does not carry hands its share to idle so the bind pose never leaks through.
+    let idleWeight = this.weights.idle * standMask;
     if (this.walkAction !== null) {
-      this.walkAction.setEffectiveWeight(this.weights.walk);
+      this.walkAction.setEffectiveWeight(this.weights.walk * standMask * (1 - carryGait));
       this.walkAction.time = fraction * this.walkDuration;
     } else {
-      idleWeight += this.weights.walk;
+      idleWeight += this.weights.walk * standMask * (1 - carryGait);
+    }
+    if (this.walkCarryAction !== null) {
+      this.walkCarryAction.setEffectiveWeight(this.weights.walk * standMask * carryGait);
+      this.walkCarryAction.time = fraction * this.walkCarryDuration;
     }
     if (this.runAction !== null) {
-      this.runAction.setEffectiveWeight(this.weights.run);
+      this.runAction.setEffectiveWeight(this.weights.run * standMask);
       this.runAction.time = fraction * this.runDuration;
     } else {
-      idleWeight += this.weights.run;
+      idleWeight += this.weights.run * standMask;
     }
     this.idleAction?.setEffectiveWeight(idleWeight);
 
+    if (this.hasCrouchClips) {
+      const moveFrac = Math.min(Math.max(speed / Math.max(walkSpeed * 0.55, 0.25), 0), 1);
+      if (this.crouchIdleAction !== null && this.crouchWalkAction !== null) {
+        this.crouchIdleAction.setEffectiveWeight(crouchMask * (1 - moveFrac));
+        this.crouchWalkAction.setEffectiveWeight(crouchMask * moveFrac);
+        this.crouchWalkAction.time = fraction * this.crouchWalkDuration;
+      } else if (this.crouchIdleAction !== null) {
+        this.crouchIdleAction.setEffectiveWeight(crouchMask);
+      } else if (this.crouchWalkAction !== null) {
+        this.crouchWalkAction.setEffectiveWeight(crouchMask);
+        this.crouchWalkAction.time = fraction * this.crouchWalkDuration;
+      }
+    }
+    if (this.crawlAction !== null) {
+      this.crawlAction.setEffectiveWeight(proneMask);
+      // Only scrub crawl phase when actively moving (gait stays frozen when stationary).
+      this.crawlAction.time = fraction * this.crawlDuration;
+    }
+
+    // Reset overlay bones to bind pose before mixer evaluation so clips that omit a track never
+    // accumulate stance/twist/IK rotations across frames.
+    for (const entry of this.overlayRestQuats) {
+      entry.bone.quaternion.copy(entry.quat);
+    }
+
     this.mixer?.update(dt);
+
+    // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
+    const holding = state.carrying && state.holdTarget !== null;
+    const gripping = !holding && state.weaponGrip !== null;
+    const armsOccupied = holding || gripping;
+    this.applySkeletalStance(state.vaulting === true, speed, armsOccupied);
 
     // Square the torso toward the aim *after* the clips and *before* the arms: the mixer owns the
     // pose, so the twist is written on top of it (and overwritten by the next clip sample, which
@@ -435,11 +633,18 @@ export class GltfCharacterBody implements PlayerBody {
     // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
     // gives way to the grip instead of fighting it. The part is held at two points either side
     // of its centre, not both hands on one atom.
-    const holding = state.carrying && state.holdTarget !== null;
     const blendStep = dt * CARRY_BLEND_RATE;
     this.carryBlend = holding
       ? Math.min(1, this.carryBlend + blendStep)
       : Math.max(0, this.carryBlend - blendStep);
+    this.weaponBlend = gripping
+      ? Math.min(1, this.weaponBlend + blendStep)
+      : Math.max(0, this.weaponBlend - blendStep);
+    // Reset elbow planes when neither IK mode is active so re-engaging after a spin never pops.
+    if (this.carryBlend === 0 && this.weaponBlend === 0) {
+      this.elbowPoleLeft.reset();
+      this.elbowPoleRight.reset();
+    }
     if (this.carryBlend > 0 && state.holdTarget !== null && this.arms !== null) {
       splitGrip(
         state.holdTarget,
@@ -449,20 +654,16 @@ export class GltfCharacterBody implements PlayerBody {
         this.carryLeft,
         this.carryRight
       );
-      this.object.updateMatrixWorld(true);
-      this.aimArm(this.arms.left, this.carryLeft, 'left', this.carryBlend, dt);
-      this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt);
+      this.syncMatricesOnce();
+      this.aimArm(this.arms.left, this.carryLeft, 'left', this.carryBlend, dt, true);
+      this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt, true);
     }
     // A drawn weapon aims each hand at its own end of the gun (rear + front) — the same
     // IK, one target per arm. Carrying wins: a held part keeps both hands.
-    const gripping = !holding && state.weaponGrip !== null;
-    this.weaponBlend = gripping
-      ? Math.min(1, this.weaponBlend + blendStep)
-      : Math.max(0, this.weaponBlend - blendStep);
     if (this.weaponBlend > 0 && state.weaponGrip !== null && this.arms !== null) {
-      this.object.updateMatrixWorld(true);
-      this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt);
-      this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt);
+      this.syncMatricesOnce();
+      this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt, false);
+      this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
     }
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
@@ -596,31 +797,63 @@ export class GltfCharacterBody implements PlayerBody {
     };
   }
 
+  /** Run `this.object.updateMatrixWorld(true)` at most once per `update()` call. */
+  private syncMatricesOnce(): void {
+    if (this.matricesUpdatedThisFrame) return;
+    this.object.updateMatrixWorld(true);
+    this.matricesUpdatedThisFrame = true;
+  }
+
+  /** Recompute one bone's world matrix from its fresh parent (O(1), zero subtree traversal). */
+  private updateBoneMatrixWorld(bone: THREE.Object3D): void {
+    bone.updateMatrix();
+    if (bone.parent === null) bone.matrixWorld.copy(bone.matrix);
+    else bone.matrixWorld.multiplyMatrices(bone.parent.matrixWorld, bone.matrix);
+  }
+
+  /** Recompute a small chain of modified bones up to the shoulder before arm IK reads it. */
+  private syncArmAncestors(): void {
+    const b = this.rigBones;
+    if (b.hips !== null) this.updateBoneMatrixWorld(b.hips);
+    if (b.spine !== null) this.updateBoneMatrixWorld(b.spine);
+    if (b.spine1 !== null) this.updateBoneMatrixWorld(b.spine1);
+    if (b.spine2 !== null) this.updateBoneMatrixWorld(b.spine2);
+    for (const side of [this.arms?.left, this.arms?.right]) {
+      if (side === undefined) continue;
+      if (side.upper.parent !== null && side.upper.parent !== b.spine2) {
+        this.updateBoneMatrixWorld(side.upper.parent);
+      }
+      this.updateBoneMatrixWorld(side.upper);
+      this.updateBoneMatrixWorld(side.elbow);
+      this.updateBoneMatrixWorld(side.wrist);
+      if (side.fingers !== null) this.updateBoneMatrixWorld(side.fingers);
+    }
+  }
+
   /**
    * Two-bone IK onto a grip point, solved in **world** space so the model's own bone axes (which
    * differ between exporters) never enter the maths: point the upper arm so the shoulder→elbow line
    * sits at the interior angle the law of cosines demands, then bend the elbow onto the target.
-   *
-   * Three corrections on the arm pass (18/10/2026):
-   *  - The elbow plane no longer comes from the clip's own elbow. Near full extension that
-   *    reference is almost degenerate, so it flipped between frames and whipped the forearm. Each
-   *    arm now owns an `ElbowPole` — down and away from the body on its own side — that turns at a
-   *    bounded rate.
-   *  - The raw target was used, and a carried part's centre is 1.35 m from a ~0.6 m arm: the solve
-   *    sat at full extension pointing at it. The point is clamped into the arm's reach shell with
-   *    its direction preserved, so the elbow keeps a bend and the hand still reaches toward the part.
-   *  - The two arms have separate pole state, so one cannot inherit the other's side mid-solve.
    */
   private aimArm(
     chain: ArmChain,
     target: Vec3,
     side: 'left' | 'right',
     blend: number,
-    dt: number
+    dt: number,
+    carrying = false
   ): void {
-    chain.upper.getWorldPosition(this.vShoulder);
-    chain.elbow.getWorldPosition(this.vElbow);
-    chain.wrist.getWorldPosition(this.vWrist);
+    // Refresh only this arm's small ancestor chain if called inside update(); safe if tests call directly.
+    if (this.matricesUpdatedThisFrame) {
+      if (chain.upper.parent !== null) this.updateBoneMatrixWorld(chain.upper.parent);
+      this.updateBoneMatrixWorld(chain.upper);
+      this.updateBoneMatrixWorld(chain.elbow);
+      this.updateBoneMatrixWorld(chain.wrist);
+      if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
+    }
+    this.vShoulder.setFromMatrixPosition(chain.upper.matrixWorld);
+    this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
+    this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
     const upperLength = Math.hypot(
       this.vElbow.x - this.vShoulder.x,
       this.vElbow.y - this.vShoulder.y,
@@ -672,9 +905,10 @@ export class GltfCharacterBody implements PlayerBody {
       )
     );
 
-    // Elbows hang down and slightly away from the body on their own side. `bodyRight*` is the
-    // game's lateral axis, so this is the same shape whichever way the asset was authored.
-    const outward = side === 'left' ? -0.4 : 0.4;
+    // Elbows hang down and slightly away from the body on their own side. Carrying pulls elbows
+    // slightly wider so forearms bracket the held part comfortably instead of pinching inward.
+    const spread = carrying ? 0.52 : 0.4;
+    const outward = side === 'left' ? -spread : spread;
     this.vPreferred.set(this.bodyRightX * outward, -1, this.bodyRightZ * outward);
     const pole = this.vPoleOut;
     (side === 'left' ? this.elbowPoleLeft : this.elbowPoleRight).update(
@@ -702,34 +936,38 @@ export class GltfCharacterBody implements PlayerBody {
     const currentUpper = unitInto(this.vUpper.subVectors(this.vElbow, this.vShoulder));
     this.rotateBoneWorld(chain.upper, currentUpper, desiredUpper, blend);
 
-    // The forearm's own direction is read after the upper arm moved, then aimed at the grip.
-    chain.upper.updateMatrixWorld(true);
-    chain.elbow.getWorldPosition(this.vElbow);
-    chain.wrist.getWorldPosition(this.vWrist);
+    // Refresh only the 2 modified arm bones instead of re-traversing the entire 49-bone rig.
+    this.updateBoneMatrixWorld(chain.upper);
+    this.updateBoneMatrixWorld(chain.elbow);
+    this.updateBoneMatrixWorld(chain.wrist);
+    this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
+    this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
     const currentFore = unitInto(this.vFore.subVectors(this.vWrist, this.vElbow));
     const desiredFore = unitInto(this.vDir.subVectors(this.vClamped, this.vElbow));
     this.rotateBoneWorld(chain.elbow, currentFore, desiredFore, blend);
-    chain.elbow.updateMatrixWorld(true);
+    this.updateBoneMatrixWorld(chain.elbow);
+    this.updateBoneMatrixWorld(chain.wrist);
+    if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
 
-    // The hand, last: the forearm solve leaves the hand's own direction to the clip, so a grip
-    // could leave a hand pointing at the shoulder — fingers through the gun or the chest.
-    // Settle it back onto the forearm's line in bounded steps, so a camera flick sweeps a wrist
-    // instead of teleporting a hand.
-    this.orientWrist(chain, blend, dt);
+    // Orient the hand cleanly along the forearm (angled slightly inward to cradle a carried part).
+    this.orientWrist(chain, blend, dt, side, carrying);
   }
 
   /**
-   * Turn the hand back toward the forearm's line at a bounded angular rate. The hand's wrist is
-   * already *at* the grip (that is what the arm solve produces), so there is no point left to aim
-   * it at — the direction a gripping hand keeps is the one that continues the arm. Reads the
-   * finger bone's world position to know which way the hand currently points; a rig with no
-   * finger bones is left alone rather than guessed at.
+   * Turn the hand back toward the forearm's line (or slightly inward toward the part when carrying)
+   * at a bounded angular rate so fingers wrap naturally instead of stabbing through or snapping.
    */
-  private orientWrist(chain: ArmChain, blend: number, dt: number): void {
+  private orientWrist(
+    chain: ArmChain,
+    blend: number,
+    dt: number,
+    side: 'left' | 'right' = 'left',
+    carrying = false
+  ): void {
     if (chain.fingers === null) return;
-    chain.wrist.getWorldPosition(this.vWrist);
-    chain.fingers.getWorldPosition(this.vHandTip);
-    chain.elbow.getWorldPosition(this.vElbow);
+    this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
+    this.vHandTip.setFromMatrixPosition(chain.fingers.matrixWorld);
+    this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
 
     // A finger bone sitting on the wrist (or non-finite offset) gives no axis; do not invent one.
     const tipDistance = Math.hypot(
@@ -740,12 +978,19 @@ export class GltfCharacterBody implements PlayerBody {
     if (!Number.isFinite(tipDistance) || tipDistance < MIN_AXIS) return;
     const current = unitInto(this.vUpper.subVectors(this.vHandTip, this.vWrist));
     const forearm = unitInto(this.vFore.subVectors(this.vWrist, this.vElbow));
+    if (carrying) {
+      // Gentle inward cup so left and right palms wrap around the sides of a held part.
+      const cup = side === 'left' ? 0.24 : -0.24;
+      this.vInward.set(this.bodyRightX * cup, 0.08, this.bodyRightZ * cup);
+      unitInto(forearm.add(this.vInward));
+    }
     if (!clampTurnDirection(current, forearm, WRIST_TURN_RATE * Math.max(dt, 0), this.vWristDir)) {
       return;
     }
     // `clampTurnDirection` already bounds the step; `blend` only eases the grip itself in.
     this.rotateBoneWorld(chain.wrist, current, this.vWristDir, blend);
-    chain.wrist.updateMatrixWorld(true);
+    this.updateBoneMatrixWorld(chain.wrist);
+    this.updateBoneMatrixWorld(chain.fingers);
   }
 
   /**
@@ -754,14 +999,18 @@ export class GltfCharacterBody implements PlayerBody {
    * it, so nothing accumulates.
    */
   private stepAimTwist(state: CharacterUpdate, dt: number): void {
+    // Suppress torso yaw twist while lying flat on belly so spine stays aligned with floor.
+    const uprightFactor = Math.max(0, 1 - this.proneBlend);
     let forwardX = 0;
     let forwardZ = 0;
-    if (state.weaponGrip !== null) {
-      forwardX = state.weaponGrip.front.x - state.weaponGrip.rear.x;
-      forwardZ = state.weaponGrip.front.z - state.weaponGrip.rear.z;
-    } else if (state.carrying && state.holdTarget !== null) {
-      forwardX = state.holdTarget.x - this.object.position.x;
-      forwardZ = state.holdTarget.z - this.object.position.z;
+    if (uprightFactor > 0.01) {
+      if (state.weaponGrip !== null) {
+        forwardX = state.weaponGrip.front.x - state.weaponGrip.rear.x;
+        forwardZ = state.weaponGrip.front.z - state.weaponGrip.rear.z;
+      } else if (state.carrying && state.holdTarget !== null) {
+        forwardX = state.holdTarget.x - this.object.position.x;
+        forwardZ = state.holdTarget.z - this.object.position.z;
+      }
     }
 
     let desired = 0;
@@ -770,28 +1019,167 @@ export class GltfCharacterBody implements PlayerBody {
       // `facingYaw` rotation, which `bodyRight*` already encodes.
       const localX = forwardX * this.bodyRightX + forwardZ * this.bodyRightZ;
       const localZ = -forwardX * this.bodyRightZ + forwardZ * this.bodyRightX;
-      desired = clampTwist(aimYawOf(localX, localZ), MAX_AIM_TWIST);
+      desired = clampTwist(aimYawOf(localX, localZ), MAX_AIM_TWIST) * uprightFactor;
     }
     const rate = Math.abs(desired) > Math.abs(this.aimTwist) ? AIM_TWIST_RATE : AIM_TWIST_RELEASE_RATE;
     this.aimTwist += (desired - this.aimTwist) * Math.min(dt * rate, 1);
     if (!Number.isFinite(this.aimTwist)) this.aimTwist = 0;
 
-    for (const { bone, share } of this.twistBones) this.twistAboutUp(bone, this.aimTwist * share);
+    if (Math.abs(this.aimTwist) > 1e-4 && this.twistBones.length > 0) {
+      this.syncMatricesOnce();
+      this.syncSpineChain();
+      for (const { bone, share } of this.twistBones) {
+        this.twistAboutUp(bone, this.aimTwist * share);
+      }
+      this.syncArmAncestors();
+    }
+  }
+
+  /** Recompute the torso spine→neck→head chain in parent→child order (O(1), 6 matrix multiplies). */
+  private syncSpineChain(): void {
+    const b = this.rigBones;
+    if (b.hips !== null) this.updateBoneMatrixWorld(b.hips);
+    if (b.spine !== null) this.updateBoneMatrixWorld(b.spine);
+    if (b.spine1 !== null) this.updateBoneMatrixWorld(b.spine1);
+    if (b.spine2 !== null) this.updateBoneMatrixWorld(b.spine2);
+    if (b.neck !== null) this.updateBoneMatrixWorld(b.neck);
+    if (b.head !== null) this.updateBoneMatrixWorld(b.head);
+  }
+
+  /**
+   * Rotate a bone by `angle` about an arbitrary world-space unit axis, expressed in its parent frame.
+   * Refreshes `bone.matrixWorld` from its fresh parent BEFORE reading (so parent rotations accumulate
+   * instead of being cancelled), and again AFTER writing (so child bones read the updated pose).
+   */
+  private rotateBoneAboutAxis(bone: THREE.Object3D | null, axis: THREE.Vector3, angle: number): void {
+    if (bone === null || !Number.isFinite(angle) || Math.abs(angle) < 1e-4) return;
+    if (bone.parent !== null) this.updateBoneMatrixWorld(bone);
+    bone.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
+    this.qDelta.setFromAxisAngle(axis, angle);
+    this.qWorld.premultiply(this.qDelta);
+    if (bone.parent !== null) {
+      bone.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
+      this.qParent.invert();
+      this.qWorld.premultiply(this.qParent);
+    }
+    bone.quaternion.copy(this.qWorld);
+    this.updateBoneMatrixWorld(bone);
+  }
+
+  /**
+   * Articulated PUBG-style stances applied directly to skeleton bones in world-axis space:
+   * - Crouch: balanced knee/hip flexion with soles flat on the floor + athletic forward torso + level head.
+   * - Prone: body horizontal on belly + slight arch lifting chest + head up + braced elbows forward + flat legs/boots.
+   * - Tactical lean: upper spine tilts laterally matching camera lean (`+1` = right, `-1` = left).
+   * - Sprint / vault: subtle forward athletic lean.
+   * Right-hand rule around `vRightAxis` (+X at yaw 0): positive pitches downward bones forward (-Z)
+   * and upward bones backward (+Z); negative pitches downward bones back (+Z) and upward bones forward (-Z).
+   */
+  private applySkeletalStance(vaulting: boolean, speed: number, armsOccupied: boolean): void {
+    const b = this.rigBones;
+    const c = this.hasCrouchClips ? 0 : Math.min(1, this.crouchBlend) * (1 - this.proneBlend);
+    const land = Math.min(1, this.landDipBlend) * (1 - this.proneBlend) * (1 - this.crouchBlend * 0.6);
+    const prone = this.hasProneClip ? 0 : this.proneBlend;
+    const sprint = this.sprintBlend * (1 - this.proneBlend);
+    const lean = this.leanBlend * (1 - this.proneBlend);
+    const hasArticulation =
+      c > 0.005 || land > 0.005 || prone > 0.005 || sprint > 0.005 || Math.abs(lean) > 0.005 || vaulting;
+    if (!hasArticulation) return;
+
+    this.syncMatricesOnce();
+
+    // Balanced athletic crouch + landing knee bend (strictly matched to hip drop so boots stay planted flat).
+    const knee = Math.min(1, c + land * 0.55);
+    if (knee > 0.005) {
+      const thighL = (0.92 * c + 0.52 * land);
+      const thighR = (0.86 * c + 0.52 * land);
+      const shinL = (-1.58 * c - 0.98 * land);
+      const shinR = (-1.52 * c - 0.98 * land);
+      this.rotateBoneAboutAxis(b.leftUpLeg, this.vRightAxis, thighL);
+      this.rotateBoneAboutAxis(b.leftLeg, this.vRightAxis, shinL);
+      this.rotateBoneAboutAxis(b.leftFoot, this.vRightAxis, -(thighL + shinL));
+      this.rotateBoneAboutAxis(b.rightUpLeg, this.vRightAxis, thighR);
+      this.rotateBoneAboutAxis(b.rightLeg, this.vRightAxis, shinR);
+      this.rotateBoneAboutAxis(b.rightFoot, this.vRightAxis, -(thighR + shinR));
+      this.rotateBoneAboutAxis(b.spine, this.vRightAxis, -0.24 * knee);
+      this.rotateBoneAboutAxis(b.spine1, this.vRightAxis, -0.12 * knee);
+      this.syncSpineChain();
+      this.rotateBoneAboutAxis(b.neck, this.vRightAxis, 0.22 * knee);
+      this.rotateBoneAboutAxis(b.head, this.vRightAxis, 0.14 * knee);
+    }
+
+    // Prone belly-crawl: horizontal hips, arched chest, head looking ahead, legs/boots flat on floor,
+    // and elbows braced forward (suppressed on arms when carrying/aiming so IK owns them cleanly).
+    if (prone > 0.005) {
+      const moveWeight = Math.min(Math.max((speed - 0.08) / 0.8, 0), 1);
+      const crawl = Math.sin(this.gait.phase * 2) * 0.1 * prone * moveWeight;
+      this.rotateBoneAboutAxis(b.hips, this.vRightAxis, -1.46 * prone);
+      // Legs trail straight behind along floor without dipping heels/toes underground.
+      this.rotateBoneAboutAxis(b.leftUpLeg, this.vRightAxis, (0.04 + crawl) * prone);
+      this.rotateBoneAboutAxis(b.leftLeg, this.vRightAxis, -0.12 * prone);
+      this.rotateBoneAboutAxis(b.leftFoot, this.vRightAxis, 0.08 * prone);
+      this.rotateBoneAboutAxis(b.rightUpLeg, this.vRightAxis, (0.04 - crawl) * prone);
+      this.rotateBoneAboutAxis(b.rightLeg, this.vRightAxis, -0.12 * prone);
+      this.rotateBoneAboutAxis(b.rightFoot, this.vRightAxis, 0.08 * prone);
+      // Update spine chain in strict parent→child order so every segment sees the true rotated parent.
+      this.rotateBoneAboutAxis(b.spine, this.vRightAxis, 0.16 * prone);
+      this.rotateBoneAboutAxis(b.spine1, this.vRightAxis, 0.2 * prone);
+      this.rotateBoneAboutAxis(b.spine2, this.vRightAxis, 0.16 * prone);
+      this.rotateBoneAboutAxis(b.neck, this.vRightAxis, 0.4 * prone);
+      this.rotateBoneAboutAxis(b.head, this.vRightAxis, 0.34 * prone);
+      if (!armsOccupied) {
+        // Refresh clavicle/shoulder parents so arms inherit the arched chest pitch before bracing.
+        if (b.leftArm !== null && b.leftArm.parent !== null && b.leftArm.parent !== b.spine2) {
+          this.updateBoneMatrixWorld(b.leftArm.parent);
+        }
+        if (b.rightArm !== null && b.rightArm.parent !== null && b.rightArm.parent !== b.spine2) {
+          this.updateBoneMatrixWorld(b.rightArm.parent);
+        }
+        this.rotateBoneAboutAxis(b.leftArm, this.vRightAxis, 1.12 * prone);
+        this.rotateBoneAboutAxis(b.leftArm, this.vForwardAxis, 0.28 * prone);
+        this.rotateBoneAboutAxis(b.leftForeArm, this.vRightAxis, 0.52 * prone);
+        this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, 1.12 * prone);
+        this.rotateBoneAboutAxis(b.rightArm, this.vForwardAxis, -0.28 * prone);
+        this.rotateBoneAboutAxis(b.rightForeArm, this.vRightAxis, 0.52 * prone);
+      }
+    }
+
+    // Sprint / vault forward torso lean.
+    const fwdLean = sprint * 0.16 + (vaulting ? 0.32 : 0);
+    if (fwdLean > 0.005) {
+      this.rotateBoneAboutAxis(b.spine, this.vRightAxis, -fwdLean * 0.55);
+      this.rotateBoneAboutAxis(b.spine1, this.vRightAxis, -fwdLean * 0.45);
+      this.syncSpineChain();
+      this.rotateBoneAboutAxis(b.head, this.vRightAxis, fwdLean * 0.65);
+    }
+
+    // Tactical lean (Q = -1 left, E = +1 right): right-hand rule around vForwardAxis (-Z at yaw 0)
+    // means positive angle tilts +Y toward +X (right) and negative tilts +Y toward -X (left).
+    if (Math.abs(lean) > 0.005) {
+      this.rotateBoneAboutAxis(b.spine, this.vForwardAxis, lean * 0.14);
+      this.rotateBoneAboutAxis(b.spine1, this.vForwardAxis, lean * 0.17);
+      this.rotateBoneAboutAxis(b.spine2, this.vForwardAxis, lean * 0.11);
+      this.syncSpineChain();
+      this.rotateBoneAboutAxis(b.head, this.vForwardAxis, -lean * 0.18);
+    }
   }
 
   /** Rotate a bone by `angle` about the world up axis, expressed back in its parent's frame. */
   private twistAboutUp(bone: THREE.Object3D, angle: number): void {
     if (!Number.isFinite(angle) || Math.abs(angle) < 1e-6) return;
-    bone.getWorldQuaternion(this.qWorld);
+    if (bone.parent !== null) this.updateBoneMatrixWorld(bone);
+    bone.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
     this.qDelta.setFromAxisAngle(this.vUp, angle);
     this.qWorld.premultiply(this.qDelta);
     const parent = bone.parent;
     if (parent === null) {
       bone.quaternion.copy(this.qWorld);
+      this.updateBoneMatrixWorld(bone);
       return;
     }
-    parent.getWorldQuaternion(this.qParent);
+    parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     bone.quaternion.copy(this.qParent.invert()).multiply(this.qWorld);
+    this.updateBoneMatrixWorld(bone);
   }
 
   /**
@@ -816,14 +1204,14 @@ export class GltfCharacterBody implements PlayerBody {
     if (blend >= 1) this.qBlend.copy(this.qDelta);
     else this.qBlend.identity().slerp(this.qDelta, Math.max(blend, 0));
 
-    bone.getWorldQuaternion(this.qWorld);
+    bone.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
     this.qWorld.premultiply(this.qBlend);
     const parent = bone.parent;
     if (parent === null) {
       bone.quaternion.copy(this.qWorld);
       return;
     }
-    parent.getWorldQuaternion(this.qParent);
+    parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     bone.quaternion.copy(this.qParent.invert()).multiply(this.qWorld);
   }
 }

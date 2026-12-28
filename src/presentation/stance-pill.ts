@@ -15,6 +15,7 @@ export class StancePill {
   private readonly postureEl: HTMLSpanElement;
   private readonly tagsEl: HTMLSpanElement;
   private lastKey = '';
+  private lastVisible = true;
   private disposed = false;
 
   constructor(root: HTMLElement) {
@@ -45,7 +46,8 @@ export class StancePill {
   }
 
   setVisible(visible: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || this.lastVisible === visible) return;
+    this.lastVisible = visible;
     this.element.classList.toggle('gw-stance-pill--hidden', !visible);
   }
 

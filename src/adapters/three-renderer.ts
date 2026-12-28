@@ -112,6 +112,15 @@ export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
 /** Directional key light offset from the shadow bounds center. */
 export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
 
+/** Tight player-centered shadow map defaults (~2.34 cm/texel over 24 m with 4x less fill than 2048). */
+const KEY_SHADOW_MAP_SIZE = 1024;
+const KEY_SHADOW_HALF_EXTENT = 12;
+const KEY_SHADOW_CELL_SIZE = 2.0;
+const KEY_SHADOW_DYNAMIC_REFRESH_MS = 33;
+const KEY_SHADOW_DEGRADED_REFRESH_MS = 66;
+const KEY_SHADOW_MOVE_EPS = 0.05;
+const KEY_SHADOW_YAW_EPS = 0.12;
+
 export interface PracticalLightMount {
   readonly anchor: { readonly x: number; readonly z: number };
   readonly armY: number;
@@ -2176,7 +2185,8 @@ export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldMo
   'door-post',
   'control-panel',
   'bearing-block',
-  'stopcock-lever'
+  'stopcock-lever',
+  'staged-prop'
 ]);
 
 interface WorldModelSlot {
@@ -2344,6 +2354,14 @@ export class ThreeRenderer implements RenderPort {
   private keyLight: THREE.DirectionalLight | null = null;
   private keyShadowCenterX = Number.NaN;
   private keyShadowCenterZ = Number.NaN;
+  private keyShadowCameraConfigured = false;
+  private keyShadowDirty = true;
+  private keyShadowForceImmediate = true;
+  private keyShadowLastRefreshAt = 0;
+  private keyShadowPlayerX = Number.NaN;
+  private keyShadowPlayerZ = Number.NaN;
+  private keyShadowPlayerYaw = Number.NaN;
+  private keyShadowPlayerStance = -1;
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
   private pendingWorldModelBatches: Map<
@@ -2437,7 +2455,6 @@ export class ThreeRenderer implements RenderPort {
   private waypointDiamond: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial> | null = null;
   private waypointBeam: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial> | null = null;
   private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
-  private dustBaseY: Float32Array | null = null;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private regulatorCoreState: RegulatorCoreStageState = DEFAULT_REGULATOR_CORE_STATE;
   private regulatorCoreAngle = 0;
@@ -2529,6 +2546,19 @@ export class ThreeRenderer implements RenderPort {
   /** Scratch for aiming the weapon group — no allocation on the per-frame path. */
   private readonly muzzleScratch = new THREE.Vector3();
   private readonly aimScratch = new THREE.Vector3();
+  /** Scratch objects for world-model/wall-prop instancing — avoids hot-path allocations. */
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly scratchMatrix = new THREE.Matrix4();
+  private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchScale = new THREE.Vector3();
+  private readonly scratchYAxis = new THREE.Vector3(0, 1, 0);
+  private readonly scratchOffsetMatrix = new THREE.Matrix4();
+  /** Pooled `seen` sets reused every frame across renderer setters (zero GC churn). */
+  private readonly seenCarryables = new Set<string>();
+  private readonly seenMarkers = new Set<string>();
+  private readonly seenHazards = new Set<string>();
+  private readonly seenTargets = new Set<string>();
+  private readonly seenScanner = new Set<string>();
   private view: CameraPose | null = null;
 
   constructor(options: RendererOptions = {}) {
@@ -2705,6 +2735,8 @@ export class ThreeRenderer implements RenderPort {
     // so PCFShadowMap is the correct soft-ish filter here.
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.setClearColor(0x1b1d20, 1);
     this.renderer = renderer;
     this.disposed = false;
@@ -2839,6 +2871,8 @@ export class ThreeRenderer implements RenderPort {
           trimMesh.name = name;
           trimMesh.castShadow = false;
           trimMesh.receiveShadow = true;
+          trimMesh.matrixAutoUpdate = false;
+          trimMesh.updateMatrix();
           this.labGroup.add(trimMesh);
         }
         return;
@@ -2849,6 +2883,8 @@ export class ThreeRenderer implements RenderPort {
       trimMesh.name = name;
       trimMesh.castShadow = false;
       trimMesh.receiveShadow = true;
+      trimMesh.matrixAutoUpdate = false;
+      trimMesh.updateMatrix();
       this.labGroup.add(trimMesh);
     };
     addMergedTrim('room-wall-coping', copingGeoms, WALL_TRIM_SPECS.copingColor, 0.44, 0.62);
@@ -2987,6 +3023,8 @@ export class ThreeRenderer implements RenderPort {
           const mesh = new THREE.Mesh(geometry, material);
           mesh.castShadow = surface !== 'floor';
           mesh.receiveShadow = true;
+          mesh.matrixAutoUpdate = false;
+          mesh.updateMatrix();
           this.labGroup.add(mesh);
         }
         continue;
@@ -2996,6 +3034,8 @@ export class ThreeRenderer implements RenderPort {
       const mesh = new THREE.Mesh(merged, material);
       mesh.castShadow = surface !== 'floor';
       mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       this.labGroup.add(mesh);
     }
     this.flushWorldModelBatches(this.pendingWorldModelBatches);
@@ -3005,6 +3045,7 @@ export class ThreeRenderer implements RenderPort {
     this.mountWallValveStations(meshes);
     this.updateDoorBeacons(meshes);
     this.updateRegulatorCore(meshes);
+    this.markShadowDirty(true);
   }
 
   /** Player-body facts for tooling (the harness asserts the body is built, drawn and placed). */
@@ -3021,11 +3062,11 @@ export class ThreeRenderer implements RenderPort {
    * The procedural rig is kept (hidden, out of the scene) rather than disposed: it is the fallback,
    * and re-mounting it costs nothing but an object swap.
    */
-  async upgradePlayerBody(url: string): Promise<boolean> {
+  async upgradePlayerBody(url: string, animationUrls?: readonly string[]): Promise<boolean> {
     if (this.disposed || this.scene === null) return false;
     const { loadGltfCharacter } = await import('./gltf-character.ts');
     if (this.disposed || this.scene === null) return false;
-    const body = await loadGltfCharacter({ url });
+    const body = await loadGltfCharacter(animationUrls !== undefined ? { url, animationUrls } : { url });
     if (body === null) return false;
     if (this.disposed || this.scene === null) {
       body.dispose?.();
@@ -3034,6 +3075,7 @@ export class ThreeRenderer implements RenderPort {
     this.scene.remove(this.character.object);
     this.scene.add(body.object);
     this.body = body;
+    this.markShadowDirty(true);
     return true;
   }
 
@@ -3242,6 +3284,9 @@ export class ThreeRenderer implements RenderPort {
           this.wallGaugeClusterGeometry = g;
           for (const mesh of this.wallGaugeClusterMeshes) {
             mesh.geometry = g;
+            if (mesh instanceof THREE.InstancedMesh) {
+              mesh.computeBoundingSphere();
+            }
           }
         },
         { unitFit: true }
@@ -3252,6 +3297,9 @@ export class ThreeRenderer implements RenderPort {
           this.wallValveStationGeometry = g;
           for (const mesh of this.wallValveStationMeshes) {
             mesh.geometry = g;
+            if (mesh instanceof THREE.InstancedMesh) {
+              mesh.computeBoundingSphere();
+            }
           }
         },
         { unitFit: true }
@@ -3274,6 +3322,7 @@ export class ThreeRenderer implements RenderPort {
         );
       })
     ]);
+    if (loaded > 0) this.markShadowDirty(true);
     return loaded;
   }
 
@@ -3321,7 +3370,13 @@ export class ThreeRenderer implements RenderPort {
       view === null
         ? Number.POSITIVE_INFINITY
         : Math.hypot(view.eye.x - update.position.x, view.eye.y - update.position.y, view.eye.z - update.position.z);
-    this.updateKeyLightShadow(update.position.x, update.position.z);
+    const stanceMask =
+      (update.crouched ? 1 : 0) |
+      (update.prone ? 2 : 0) |
+      (update.carrying ? 4 : 0) |
+      (this.weaponDrawn ? 8 : 0) |
+      (update.grounded ? 16 : 0);
+    this.updateKeyLightShadow(update.position.x, update.position.z, update.facingYaw, stanceMask);
     this.body.update(update);
   }
 
@@ -3342,8 +3397,10 @@ export class ThreeRenderer implements RenderPort {
 
   setCarryables(states: ReadonlyArray<CarryableRenderState>): void {
     if (!this.scene) return;
-    const seen = new Set<string>();
+    const seen = this.seenCarryables;
+    seen.clear();
     let anyHeld = false;
+    let shadowChanged = false;
     for (const state of states) {
       const { center, halfExtents } = state;
       if (!isFinitePoint(center) || !isFinitePoint(halfExtents)) continue;
@@ -3367,8 +3424,23 @@ export class ThreeRenderer implements RenderPort {
                       : state.visual === 'plate' || state.visual === 'blanking-plate'
                         ? this.plateGeometry
                         : this.crateGeometry;
-      if (visual.mesh.geometry !== geometry) visual.mesh.geometry = geometry;
+      if (visual.mesh.geometry !== geometry) {
+        visual.mesh.geometry = geometry;
+        shadowChanged = true;
+      }
+      const prevX = visual.mesh.position.x;
+      const prevY = visual.mesh.position.y;
+      const prevZ = visual.mesh.position.z;
+      const wasVisible = visual.mesh.visible;
       visual.mesh.position.set(center.x, center.y, center.z);
+      if (
+        !wasVisible ||
+        Math.abs(center.x - prevX) > KEY_SHADOW_MOVE_EPS ||
+        Math.abs(center.y - prevY) > KEY_SHADOW_MOVE_EPS ||
+        Math.abs(center.z - prevZ) > KEY_SHADOW_MOVE_EPS
+      ) {
+        shadowChanged = true;
+      }
       visual.mesh.scale.set(
         Math.max(0.001, halfExtents.x * 2),
         Math.max(0.001, halfExtents.y * 2),
@@ -3443,8 +3515,12 @@ export class ThreeRenderer implements RenderPort {
     // A component that left the level's set is hidden, not destroyed: the pool is
     // keyed by id and reused if it comes back.
     for (const [id, visual] of this.carryableVisuals) {
-      if (!seen.has(id)) visual.mesh.visible = false;
+      if (!seen.has(id) && visual.mesh.visible) {
+        visual.mesh.visible = false;
+        shadowChanged = true;
+      }
     }
+    if (shadowChanged) this.markShadowDirty(false);
   }
 
   setReduceMotion(enabled: boolean): void {
@@ -3453,7 +3529,8 @@ export class ThreeRenderer implements RenderPort {
 
   setSnapMarkers(states: ReadonlyArray<SnapMarkerState>): void {
     if (!this.scene) return;
-    const seen = new Set<string>();
+    const seen = this.seenMarkers;
+    seen.clear();
     const pulse = this.reduceMotion ? 1 : 1 + 0.05 * Math.sin(performance.now() * 0.008);
     for (const state of states) {
       if (!isFinitePoint(state.center) || !isFinitePoint(state.halfExtents)) continue;
@@ -3545,7 +3622,6 @@ export class ThreeRenderer implements RenderPort {
   private mountAmbientDust(scene: THREE.Scene): void {
     const count = 120;
     const positions = new Float32Array(count * 3);
-    const baseY = new Float32Array(count);
     let seed = 1337;
     const rand = (): number => {
       seed = (seed * 16807) % 2147483647;
@@ -3553,10 +3629,8 @@ export class ThreeRenderer implements RenderPort {
     };
     for (let i = 0; i < count; i += 1) {
       positions[i * 3] = -20 + rand() * 44;
-      const y = 0.6 + rand() * 5.8;
-      positions[i * 3 + 1] = y;
+      positions[i * 3 + 1] = 0.6 + rand() * 5.8;
       positions[i * 3 + 2] = -20 + rand() * 52;
-      baseY[i] = y;
     }
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -3571,7 +3645,6 @@ export class ThreeRenderer implements RenderPort {
     scene.add(points);
     this.disposables.push(geom, mat);
     this.dustPoints = points;
-    this.dustBaseY = baseY;
   }
 
   private ensureHazardShared() {
@@ -3590,7 +3663,8 @@ export class ThreeRenderer implements RenderPort {
 
   setHazards(states: ReadonlyArray<HazardRenderState>): void {
     if (!this.scene) return;
-    const seen = new Set<string>();
+    const seen = this.seenHazards;
+    seen.clear();
     const shared = states.length > 0 ? this.ensureHazardShared() : null;
     for (const state of states) {
       if (!isFinitePoint(state.min) || !isFinitePoint(state.max)) continue;
@@ -3740,7 +3814,9 @@ export class ThreeRenderer implements RenderPort {
 
   setRangeTargets(states: ReadonlyArray<RangeTargetRenderState>): void {
     if (!this.scene) return;
-    const seen = new Set<string>();
+    const seen = this.seenTargets;
+    seen.clear();
+    let shadowChanged = false;
     for (const state of states) {
       if (!isFinitePoint(state.baseCenter)) continue;
       seen.add(state.id);
@@ -3760,20 +3836,32 @@ export class ThreeRenderer implements RenderPort {
         this.scene.add(mesh);
         visual = { mesh, material };
         this.targetVisuals.set(state.id, visual);
+        shadowChanged = true;
       }
       if (visual.mesh.geometry !== this.targetGeometry) {
         visual.mesh.geometry = this.targetGeometry;
+        shadowChanged = true;
       }
+      const prevRotX = visual.mesh.rotation.x;
+      const wasVisible = visual.mesh.visible;
       visual.mesh.position.set(state.baseCenter.x, state.baseCenter.y, state.baseCenter.z);
       const flash = clamp01Finite(state.hitFlash);
-      visual.mesh.rotation.x = -flash * 0.28;
+      const nextRotX = -flash * 0.28;
+      visual.mesh.rotation.x = nextRotX;
+      if (!wasVisible || Math.abs(nextRotX - prevRotX) > 0.02) {
+        shadowChanged = true;
+      }
       visual.material.emissive.setHex(flash > 0.05 ? 0xf2a63c : 0x30120c);
       visual.material.emissiveIntensity = 0.25 + flash * 0.95;
       visual.mesh.visible = true;
     }
     for (const [id, visual] of this.targetVisuals) {
-      if (!seen.has(id)) visual.mesh.visible = false;
+      if (!seen.has(id) && visual.mesh.visible) {
+        visual.mesh.visible = false;
+        shadowChanged = true;
+      }
     }
+    if (shadowChanged) this.markShadowDirty(false);
   }
 
   setFeedbackPulse(state: FeedbackPulseState | null): void {
@@ -3810,7 +3898,8 @@ export class ThreeRenderer implements RenderPort {
       return;
     }
 
-    const seen = new Set<string>();
+    const seen = this.seenScanner;
+    seen.clear();
     for (const target of state.targets) {
       if (!isFinitePoint(target.center) || !isFinitePoint(target.halfExtents)) {
         continue;
@@ -3976,12 +4065,12 @@ export class ThreeRenderer implements RenderPort {
       this.waypointDiamond.position.y = pulseY;
       this.waypointDiamond.rotation.y = this.reduceMotion ? 0 : now * 0.0022;
     }
-    if (this.dustPoints !== null && this.dustBaseY !== null && !this.reduceMotion) {
-      const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < this.dustBaseY.length; i += 1) {
-        attr.setY(i, this.dustBaseY[i]! + Math.sin(now * 0.0004 + i * 0.7) * 0.24);
-      }
-      attr.needsUpdate = true;
+    if (this.dustPoints !== null && !this.reduceMotion) {
+      this.dustPoints.position.set(
+        Math.sin(now * 0.00017) * 0.3,
+        Math.sin(now * 0.00038) * 0.22,
+        Math.cos(now * 0.00015) * 0.3
+      );
     }
     this.renderedFrames += 1;
     if (!this.degraded && this.renderedFrames > 180 && this.frameEmaMs > 24) {
@@ -3997,6 +4086,10 @@ export class ThreeRenderer implements RenderPort {
           light.shadow.needsUpdate = true;
         }
       }
+      if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+      this.keyShadowDirty = false;
+      this.keyShadowForceImmediate = false;
+      this.keyShadowLastRefreshAt = now;
       console.info(`[render] sustained ${this.frameEmaMs.toFixed(1)} ms frames — pixel ratio 1, shadow map 1024`);
     }
 
@@ -4027,6 +4120,21 @@ export class ThreeRenderer implements RenderPort {
           ? 1 + Math.sin(now * 0.0018) * coreState.pulseAmplitude
           : 1;
       this.regulatorCoreMesh.material.emissiveIntensity = coreState.emissiveIntensity * pulse;
+    }
+
+    if (this.keyLight !== null && this.keyShadowDirty) {
+      const intervalMs = this.degraded ? KEY_SHADOW_DEGRADED_REFRESH_MS : KEY_SHADOW_DYNAMIC_REFRESH_MS;
+      if (
+        this.keyShadowForceImmediate ||
+        this.keyShadowLastRefreshAt === 0 ||
+        now - this.keyShadowLastRefreshAt >= intervalMs
+      ) {
+        this.keyLight.shadow.needsUpdate = true;
+        if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+        this.keyShadowDirty = false;
+        this.keyShadowForceImmediate = false;
+        this.keyShadowLastRefreshAt = now;
+      }
     }
 
     renderer.render(scene, camera);
@@ -4182,6 +4290,19 @@ export class ThreeRenderer implements RenderPort {
     this.keyLight = null;
     this.keyShadowCenterX = Number.NaN;
     this.keyShadowCenterZ = Number.NaN;
+    this.keyShadowCameraConfigured = false;
+    this.keyShadowDirty = true;
+    this.keyShadowForceImmediate = true;
+    this.keyShadowLastRefreshAt = 0;
+    this.keyShadowPlayerX = Number.NaN;
+    this.keyShadowPlayerZ = Number.NaN;
+    this.keyShadowPlayerYaw = Number.NaN;
+    this.keyShadowPlayerStance = -1;
+    this.seenCarryables.clear();
+    this.seenMarkers.clear();
+    this.seenHazards.clear();
+    this.seenTargets.clear();
+    this.seenScanner.clear();
     this.character.dispose();
     if (this.body !== this.character) {
       this.body.dispose?.();
@@ -4221,7 +4342,6 @@ export class ThreeRenderer implements RenderPort {
     this.waypointDiamond = null;
     this.waypointBeam = null;
     this.dustPoints = null;
-    this.dustBaseY = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();
@@ -4299,9 +4419,9 @@ export class ThreeRenderer implements RenderPort {
     >
   ): void {
     const fallbackByModel = new Map<WorldModelId, THREE.BufferGeometry>();
-    const quat = new THREE.Quaternion();
-    const yAxis = new THREE.Vector3(0, 1, 0);
-    const matrix = new THREE.Matrix4();
+    const quat = this.scratchQuat;
+    const yAxis = this.scratchYAxis;
+    const matrix = this.scratchMatrix;
     for (const { modelId, color, glow, entries } of batches.values()) {
       const spec = WORLD_MODEL_SPECS[modelId];
       const slot = this.worldModelSlots[modelId];
@@ -4336,6 +4456,8 @@ export class ThreeRenderer implements RenderPort {
         instanced.computeBoundingSphere();
         instanced.castShadow = castShadow;
         instanced.receiveShadow = true;
+        instanced.matrixAutoUpdate = false;
+        instanced.updateMatrix();
         this.worldDisposables.push(instanced);
         this.labGroup.add(instanced);
         slot.meshes.push(instanced);
@@ -4348,37 +4470,84 @@ export class ThreeRenderer implements RenderPort {
         propMesh.scale.copy(entry.scale);
         propMesh.castShadow = castShadow;
         propMesh.receiveShadow = true;
+        propMesh.matrixAutoUpdate = false;
+        propMesh.updateMatrix();
         this.labGroup.add(propMesh);
         slot.meshes.push(propMesh);
       }
     }
   }
 
-  private updateKeyLightShadow(x: number, z: number): void {
+  private markShadowDirty(immediate: boolean): void {
+    this.keyShadowDirty = true;
+    if (immediate) {
+      this.keyShadowForceImmediate = true;
+      if (this.keyLight !== null) this.keyLight.shadow.needsUpdate = true;
+      if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  private updateKeyLightShadow(x: number, z: number, yaw = 0, stanceMask = 0): void {
     const key = this.keyLight;
     if (key === null) return;
+
+    const shadowCamera = key.shadow.camera;
     if (
-      Number.isFinite(this.keyShadowCenterX) &&
-      Number.isFinite(this.keyShadowCenterZ) &&
-      Math.abs(x - this.keyShadowCenterX) <= 0.25 &&
-      Math.abs(z - this.keyShadowCenterZ) <= 0.25
+      !this.keyShadowCameraConfigured ||
+      shadowCamera.left !== -KEY_SHADOW_HALF_EXTENT ||
+      shadowCamera.right !== KEY_SHADOW_HALF_EXTENT ||
+      shadowCamera.top !== KEY_SHADOW_HALF_EXTENT ||
+      shadowCamera.bottom !== -KEY_SHADOW_HALF_EXTENT ||
+      shadowCamera.near !== 1 ||
+      shadowCamera.far !== 60
     ) {
+      shadowCamera.left = -KEY_SHADOW_HALF_EXTENT;
+      shadowCamera.right = KEY_SHADOW_HALF_EXTENT;
+      shadowCamera.top = KEY_SHADOW_HALF_EXTENT;
+      shadowCamera.bottom = -KEY_SHADOW_HALF_EXTENT;
+      shadowCamera.near = 1;
+      shadowCamera.far = 60;
+      shadowCamera.updateProjectionMatrix();
+      this.keyShadowCameraConfigured = true;
+      this.markShadowDirty(true);
+    }
+
+    const snapX = Math.round(x / KEY_SHADOW_CELL_SIZE) * KEY_SHADOW_CELL_SIZE;
+    const snapZ = Math.round(z / KEY_SHADOW_CELL_SIZE) * KEY_SHADOW_CELL_SIZE;
+    const cellShifted =
+      !Number.isFinite(this.keyShadowCenterX) ||
+      !Number.isFinite(this.keyShadowCenterZ) ||
+      snapX !== this.keyShadowCenterX ||
+      snapZ !== this.keyShadowCenterZ;
+
+    if (cellShifted) {
+      this.keyShadowCenterX = snapX;
+      this.keyShadowCenterZ = snapZ;
+      key.target.position.set(snapX, 0, snapZ);
+      key.position.set(snapX + KEY_LIGHT_OFFSET.x, KEY_LIGHT_OFFSET.y, snapZ + KEY_LIGHT_OFFSET.z);
+      key.target.updateMatrixWorld();
+      this.keyShadowPlayerX = x;
+      this.keyShadowPlayerZ = z;
+      this.keyShadowPlayerYaw = yaw;
+      this.keyShadowPlayerStance = stanceMask;
+      this.markShadowDirty(true);
       return;
     }
-    this.keyShadowCenterX = x;
-    this.keyShadowCenterZ = z;
-    key.target.position.set(x, 0, z);
-    key.position.set(x + KEY_LIGHT_OFFSET.x, KEY_LIGHT_OFFSET.y, z + KEY_LIGHT_OFFSET.z);
-    key.target.updateMatrixWorld();
-    const shadowCamera = key.shadow.camera;
-    shadowCamera.left = -12;
-    shadowCamera.right = 12;
-    shadowCamera.top = 12;
-    shadowCamera.bottom = -12;
-    shadowCamera.near = 1;
-    shadowCamera.far = 60;
-    shadowCamera.updateProjectionMatrix();
-    key.shadow.needsUpdate = true;
+
+    const playerChanged =
+      !Number.isFinite(this.keyShadowPlayerX) ||
+      !Number.isFinite(this.keyShadowPlayerZ) ||
+      Math.abs(x - this.keyShadowPlayerX) > KEY_SHADOW_MOVE_EPS ||
+      Math.abs(z - this.keyShadowPlayerZ) > KEY_SHADOW_MOVE_EPS ||
+      Math.abs(yaw - this.keyShadowPlayerYaw) > KEY_SHADOW_YAW_EPS ||
+      stanceMask !== this.keyShadowPlayerStance;
+    if (playerChanged) {
+      this.keyShadowPlayerX = x;
+      this.keyShadowPlayerZ = z;
+      this.keyShadowPlayerYaw = yaw;
+      this.keyShadowPlayerStance = stanceMask;
+      this.markShadowDirty(false);
+    }
   }
 
   private ensureSurfaceTextures(): { floor: SurfaceTextureSet; wall: SurfaceTextureSet } {
@@ -4408,7 +4577,7 @@ export class ThreeRenderer implements RenderPort {
     key.position.set(shadowConfig.position.x, shadowConfig.position.y, shadowConfig.position.z);
     key.target.position.set(shadowConfig.target.x, shadowConfig.target.y, shadowConfig.target.z);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(KEY_SHADOW_MAP_SIZE, KEY_SHADOW_MAP_SIZE);
     const shadowCamera = key.shadow.camera;
     shadowCamera.left = shadowConfig.left;
     shadowCamera.right = shadowConfig.right;
@@ -4419,12 +4588,17 @@ export class ThreeRenderer implements RenderPort {
     shadowCamera.updateProjectionMatrix();
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.02;
+    key.shadow.needsUpdate = true;
     scene.add(key);
     scene.add(key.target);
     this.lights.push(key);
     this.keyLight = key;
     this.keyShadowCenterX = Number.NaN;
     this.keyShadowCenterZ = Number.NaN;
+    this.keyShadowCameraConfigured = false;
+    this.keyShadowDirty = true;
+    this.keyShadowForceImmediate = true;
+    this.keyShadowLastRefreshAt = 0;
 
     for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
       const point = new THREE.PointLight(spec.color, spec.intensity, spec.distance, spec.decay);
@@ -4445,6 +4619,51 @@ export class ThreeRenderer implements RenderPort {
     scene.environmentIntensity = 0.35;
     room.dispose();
     pmrem.dispose();
+  }
+
+  private buildWallPropInstancedMesh(
+    name: string,
+    placements: ReadonlyArray<WallGaugeClusterSpec>,
+    geometry: THREE.BufferGeometry,
+    material: THREE.MeshStandardMaterial,
+    width: number,
+    height: number,
+    depth: number
+  ): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+    const instanced = new THREE.InstancedMesh(geometry, material, placements.length);
+    instanced.name = name;
+    const localOffset = this.scratchOffsetMatrix;
+    this.scratchPos.set(0, 0, depth / 2);
+    this.scratchQuat.identity();
+    this.scratchScale.set(width, height, depth);
+    localOffset.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+
+    for (let i = 0; i < placements.length; i += 1) {
+      const spec = placements[i]!;
+      const rotY =
+        spec.normal === '+z'
+          ? 0
+          : spec.normal === '-z'
+            ? Math.PI
+            : spec.normal === '+x'
+              ? Math.PI / 2
+              : -Math.PI / 2;
+      this.scratchPos.set(spec.x, spec.y, spec.z);
+      this.scratchQuat.setFromAxisAngle(this.scratchYAxis, rotY);
+      this.scratchScale.set(1, 1, 1);
+      this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+      this.scratchMatrix.multiply(localOffset);
+      instanced.setMatrixAt(i, this.scratchMatrix);
+    }
+    instanced.instanceMatrix.needsUpdate = true;
+    instanced.computeBoundingSphere();
+    instanced.castShadow = false;
+    instanced.receiveShadow = true;
+    instanced.matrixAutoUpdate = false;
+    instanced.updateMatrix();
+    this.worldDisposables.push(instanced);
+    this.labGroup.add(instanced);
+    return instanced;
   }
 
   private mountWallGaugeClusters(meshes: ReadonlyArray<LabWorldMesh>): void {
@@ -4468,31 +4687,16 @@ export class ThreeRenderer implements RenderPort {
     const geometry = this.wallGaugeClusterGeometry ?? this.wallGaugeClusterFallbackGeometry;
     const material = this.wallGaugeClusterMaterial;
     const { width, height, depth } = WALL_GAUGE_CLUSTER_SPECS;
-
-    for (const spec of placements) {
-      const group = new THREE.Group();
-      group.name = `wall-gauge-${spec.id}-group`;
-      group.position.set(spec.x, spec.y, spec.z);
-      group.rotation.y =
-        spec.normal === '+z'
-          ? 0
-          : spec.normal === '-z'
-            ? Math.PI
-            : spec.normal === '+x'
-              ? Math.PI / 2
-              : -Math.PI / 2;
-
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = `wall-gauge-${spec.id}`;
-      mesh.scale.set(width, height, depth);
-      mesh.position.set(0, 0, depth / 2);
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-
-      this.labGroup.add(group);
-      this.wallGaugeClusterMeshes.push(mesh);
-    }
+    const instanced = this.buildWallPropInstancedMesh(
+      'wall-gauge-clusters',
+      placements,
+      geometry,
+      material,
+      width,
+      height,
+      depth
+    );
+    this.wallGaugeClusterMeshes.push(instanced);
     this.labGroup.visible = true;
   }
 
@@ -4517,31 +4721,16 @@ export class ThreeRenderer implements RenderPort {
     const geometry = this.wallValveStationGeometry ?? this.wallValveStationFallbackGeometry;
     const material = this.wallValveStationMaterial;
     const { width, height, depth } = WALL_VALVE_STATION_SPECS;
-
-    for (const spec of placements) {
-      const group = new THREE.Group();
-      group.name = `wall-valve-${spec.id}-group`;
-      group.position.set(spec.x, spec.y, spec.z);
-      group.rotation.y =
-        spec.normal === '+z'
-          ? 0
-          : spec.normal === '-z'
-            ? Math.PI
-            : spec.normal === '+x'
-              ? Math.PI / 2
-              : -Math.PI / 2;
-
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = `wall-valve-${spec.id}`;
-      mesh.scale.set(width, height, depth);
-      mesh.position.set(0, 0, depth / 2);
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-
-      this.labGroup.add(group);
-      this.wallValveStationMeshes.push(mesh);
-    }
+    const instanced = this.buildWallPropInstancedMesh(
+      'wall-valve-stations',
+      placements,
+      geometry,
+      material,
+      width,
+      height,
+      depth
+    );
+    this.wallValveStationMeshes.push(instanced);
     this.labGroup.visible = true;
   }
 
@@ -4577,6 +4766,8 @@ export class ThreeRenderer implements RenderPort {
       housing.position.set(spec.position.x, housingY, spec.position.z);
       housing.castShadow = false;
       housing.receiveShadow = false;
+      housing.matrixAutoUpdate = false;
+      housing.updateMatrix();
       scene.add(housing);
       this.pendantLampMeshes.push(housing);
 
@@ -4593,6 +4784,8 @@ export class ThreeRenderer implements RenderPort {
       bulb.position.set(spec.position.x, spec.position.y, spec.position.z);
       bulb.castShadow = false;
       bulb.receiveShadow = false;
+      bulb.matrixAutoUpdate = false;
+      bulb.updateMatrix();
       scene.add(bulb);
 
       const { anchor, armY } = spec.mount;
@@ -4604,6 +4797,8 @@ export class ThreeRenderer implements RenderPort {
       riser.scale.set(1, dropLen, 1);
       riser.castShadow = false;
       riser.receiveShadow = false;
+      riser.matrixAutoUpdate = false;
+      riser.updateMatrix();
       scene.add(riser);
 
       const elbow = new THREE.Mesh(elbowGeom, housingMat);
@@ -4611,6 +4806,8 @@ export class ThreeRenderer implements RenderPort {
       elbow.position.set(spec.position.x, armY, spec.position.z);
       elbow.castShadow = false;
       elbow.receiveShadow = false;
+      elbow.matrixAutoUpdate = false;
+      elbow.updateMatrix();
       scene.add(elbow);
 
       const dx = anchor.x - spec.position.x;
@@ -4634,6 +4831,8 @@ export class ThreeRenderer implements RenderPort {
         arm.quaternion.setFromUnitVectors(up, dir);
         arm.castShadow = false;
         arm.receiveShadow = false;
+        arm.matrixAutoUpdate = false;
+        arm.updateMatrix();
         scene.add(arm);
 
         const flange = new THREE.Mesh(flangeGeom, housingMat);
@@ -4646,6 +4845,8 @@ export class ThreeRenderer implements RenderPort {
         flange.quaternion.setFromUnitVectors(fwd, negDir);
         flange.castShadow = false;
         flange.receiveShadow = false;
+        flange.matrixAutoUpdate = false;
+        flange.updateMatrix();
         scene.add(flange);
       }
     }
@@ -4717,6 +4918,8 @@ export class ThreeRenderer implements RenderPort {
       housing.position.set(0, 0, housingDepth / 2);
       housing.castShadow = false;
       housing.receiveShadow = false;
+      housing.matrixAutoUpdate = false;
+      housing.updateMatrix();
       group.add(housing);
 
       const signTex = createSignboardTexture(spec.label, spec.accent);
@@ -4735,6 +4938,8 @@ export class ThreeRenderer implements RenderPort {
       face.position.set(0, 0, housingDepth + 0.002);
       face.castShadow = false;
       face.receiveShadow = false;
+      face.matrixAutoUpdate = false;
+      face.updateMatrix();
       group.add(face);
 
       if (doorBeaconIds.has(spec.id)) {
@@ -4761,6 +4966,8 @@ export class ThreeRenderer implements RenderPort {
           bezel.position.set(0, 0, DOOR_BEACON_BEZEL_DEPTH / 2);
           bezel.castShadow = false;
           bezel.receiveShadow = false;
+          bezel.matrixAutoUpdate = false;
+          bezel.updateMatrix();
           beacon.add(bezel);
 
           const collar = new THREE.Mesh(beaconCollarGeom, housingMat);
@@ -4768,6 +4975,8 @@ export class ThreeRenderer implements RenderPort {
           collar.position.set(0, 0, 0.055);
           collar.castShadow = false;
           collar.receiveShadow = false;
+          collar.matrixAutoUpdate = false;
+          collar.updateMatrix();
           beacon.add(collar);
 
           const lens = new THREE.Mesh(beaconLensGeom, lensMat);
@@ -4775,12 +4984,18 @@ export class ThreeRenderer implements RenderPort {
           lens.position.set(0, 0, 0.056);
           lens.castShadow = false;
           lens.receiveShadow = false;
+          lens.matrixAutoUpdate = false;
+          lens.updateMatrix();
           beacon.add(lens);
 
+          beacon.matrixAutoUpdate = false;
+          beacon.updateMatrix();
           group.add(beacon);
         }
       }
 
+      group.matrixAutoUpdate = false;
+      group.updateMatrix();
       scene.add(group);
 
       const fm = spec.floorMarking;
@@ -4801,6 +5016,8 @@ export class ThreeRenderer implements RenderPort {
       threshold.position.set(fm.x, 0.006, fm.z);
       threshold.castShadow = false;
       threshold.receiveShadow = true;
+      threshold.matrixAutoUpdate = false;
+      threshold.updateMatrix();
       scene.add(threshold);
     }
   }

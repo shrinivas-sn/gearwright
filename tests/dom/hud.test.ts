@@ -415,6 +415,21 @@ describe('Hud — toasts (§33.1)', () => {
     root.remove();
   });
 
+  it('compacts verbose pointer-lock refusal toasts into a sleek pill chip with raw error tooltip', () => {
+    const { root, hud } = mountHud();
+    const raw =
+      'Mouse capture unavailable (NotAllowedError: A user gesture is required to request Pointer Lock.) — look still works over the canvas.';
+    hud.toast(raw, 'warn');
+
+    const toast = root.querySelector<HTMLElement>('.gw-hud-toast');
+    expect(toast).not.toBeNull();
+    expect(toast?.dataset['compact']).toBe('true');
+    expect(toast?.title).toBe(raw);
+    expect(toast?.querySelector('.gw-hud-toast-kind')?.textContent).toBe('Mouse');
+    expect(toast?.querySelector('.gw-hud-toast-text')?.textContent).toBe('Pointer lock off — move mouse to look');
+    root.remove();
+  });
+
   it('caps the visible buffer at four, dropping the oldest', () => {
     const { root, hud } = mountHud();
     for (let index = 0; index < 6; index += 1) hud.toast(`notice ${index}`);

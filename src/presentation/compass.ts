@@ -78,7 +78,19 @@ export class CompassBar {
   private readonly markerIcon: HTMLSpanElement;
   private readonly markerDist: HTMLSpanElement;
   private readonly markerLabel: HTMLDivElement;
-  private readonly cardinalEls: Array<{ deg: number; el: HTMLSpanElement }> = [];
+  private readonly cardinalEls: Array<{
+    deg: number;
+    el: HTMLSpanElement;
+    lastLeft: string;
+    lastOpacity: string;
+  }> = [];
+  private lastMarkerVisible = false;
+  private lastMarkerLeft = '';
+  private lastMarkerKind = '';
+  private lastIconText = '';
+  private lastDistText = '';
+  private lastLabelText = '';
+  private lastVisible = true;
   private disposed = false;
 
   constructor(root: HTMLElement) {
@@ -94,7 +106,7 @@ export class CompassBar {
       span.className = c.label.length === 1 ? 'gw-compass-cardinal' : 'gw-compass-intercardinal';
       span.textContent = c.label;
       this.ticks.appendChild(span);
-      this.cardinalEls.push({ deg: c.deg, el: span });
+      this.cardinalEls.push({ deg: c.deg, el: span, lastLeft: '', lastOpacity: '' });
     }
 
     const centerPip = doc.createElement('div');
@@ -123,39 +135,75 @@ export class CompassBar {
     if (this.disposed) return;
     // Camera heading degrees clockwise from North (-Z): 0=N, 90=E, 180=S, -90=W.
     const headingDeg = wrapDeg(-cameraYaw * RAD_TO_DEG);
-    for (const entry of this.cardinalEls) {
+    for (let i = 0; i < this.cardinalEls.length; i += 1) {
+      const entry = this.cardinalEls[i]!;
       const rel = wrapDeg(entry.deg - headingDeg);
       if (Math.abs(rel) > STRIP_HALF_FOV_DEG) {
-        entry.el.style.opacity = '0';
+        if (entry.lastOpacity !== '0') {
+          entry.lastOpacity = '0';
+          entry.el.style.opacity = '0';
+        }
       } else {
-        const pct = 50 + (rel / STRIP_HALF_FOV_DEG) * 46;
-        entry.el.style.left = `${pct.toFixed(1)}%`;
-        entry.el.style.opacity = String(Math.max(0.25, 1 - Math.abs(rel) / (STRIP_HALF_FOV_DEG + 10)));
+        const left = `${(50 + (rel / STRIP_HALF_FOV_DEG) * 46).toFixed(1)}%`;
+        const opacity = Math.max(0.25, 1 - Math.abs(rel) / (STRIP_HALF_FOV_DEG + 10)).toFixed(2);
+        if (entry.lastLeft !== left) {
+          entry.lastLeft = left;
+          entry.el.style.left = left;
+        }
+        if (entry.lastOpacity !== opacity) {
+          entry.lastOpacity = opacity;
+          entry.el.style.opacity = opacity;
+        }
       }
     }
 
     if (waypoint === null) {
-      this.marker.classList.add('gw-compass--hidden');
-      this.markerLabel.classList.add('gw-compass--hidden');
+      if (this.lastMarkerVisible) {
+        this.lastMarkerVisible = false;
+        this.marker.classList.add('gw-compass--hidden');
+        this.markerLabel.classList.add('gw-compass--hidden');
+      }
       return;
     }
 
     const bearing = computeBearing(player, waypoint, cameraYaw);
     const clampedRel = Math.max(-STRIP_HALF_FOV_DEG, Math.min(STRIP_HALF_FOV_DEG, bearing.relDeg));
-    const pct = 50 + (clampedRel / STRIP_HALF_FOV_DEG) * 46;
-    this.marker.style.left = `${pct.toFixed(1)}%`;
-    this.marker.dataset.kind = waypoint.kind;
-    this.markerIcon.textContent = KIND_SYMBOL[waypoint.kind];
-    this.markerDist.textContent = `${Math.max(0, Math.round(bearing.distanceM))} m`;
-    this.marker.classList.remove('gw-compass--hidden');
-
-    this.markerLabel.textContent = `${KIND_SYMBOL[waypoint.kind]} ${waypoint.label} · ${Math.max(0, Math.round(bearing.distanceM))} m`;
-    this.markerLabel.dataset.kind = waypoint.kind;
-    this.markerLabel.classList.remove('gw-compass--hidden');
+    const markerLeft = `${(50 + (clampedRel / STRIP_HALF_FOV_DEG) * 46).toFixed(1)}%`;
+    if (markerLeft !== this.lastMarkerLeft) {
+      this.lastMarkerLeft = markerLeft;
+      this.marker.style.left = markerLeft;
+    }
+    if (waypoint.kind !== this.lastMarkerKind) {
+      this.lastMarkerKind = waypoint.kind;
+      this.marker.dataset.kind = waypoint.kind;
+      this.markerLabel.dataset.kind = waypoint.kind;
+    }
+    const symbol = KIND_SYMBOL[waypoint.kind];
+    if (symbol !== this.lastIconText) {
+      this.lastIconText = symbol;
+      this.markerIcon.textContent = symbol;
+    }
+    const roundedDist = Math.max(0, Math.round(bearing.distanceM));
+    const distText = `${roundedDist} m`;
+    if (distText !== this.lastDistText) {
+      this.lastDistText = distText;
+      this.markerDist.textContent = distText;
+    }
+    const labelText = `${symbol} ${waypoint.label} · ${roundedDist} m`;
+    if (labelText !== this.lastLabelText) {
+      this.lastLabelText = labelText;
+      this.markerLabel.textContent = labelText;
+    }
+    if (!this.lastMarkerVisible) {
+      this.lastMarkerVisible = true;
+      this.marker.classList.remove('gw-compass--hidden');
+      this.markerLabel.classList.remove('gw-compass--hidden');
+    }
   }
 
   setVisible(visible: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || this.lastVisible === visible) return;
+    this.lastVisible = visible;
     this.element.classList.toggle('gw-compass--hidden', !visible);
   }
 

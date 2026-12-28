@@ -58,4 +58,11 @@ describe('W3 Turbine and latched cage', () => {
     openPhysics.setStaticColliders(w3CageBoxes(true).colliders);
     expect(openPhysics.castRay({ x: 16.5, y: 1, z: -3 }, { x: 0, y: 0, z: -1 }, 3)).toBeNull();
   });
+
+  it('builds layered cylindrical latch hardware on top of the closed cage', () => {
+    const closed = w3CageBoxes(false);
+    const cylinders = closed.meshes.filter((m) => m.kind === 'cylinder-y' || m.kind === 'cylinder-z');
+    expect(cylinders.length).toBeGreaterThanOrEqual(5);
+    expect(w3CageBoxes(true).meshes).toHaveLength(0);
+  });
 });

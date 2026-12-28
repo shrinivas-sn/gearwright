@@ -3454,12 +3454,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
     // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged floor grate/hatch meshes (recess, steel) + 2 wall gauge clusters + 2 wall valve stations backed by the south wall.
-    expect(internal.labGroup.children.length).toBe(13);
-    expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-w-group')).toBeInstanceOf(THREE.Group);
-    expect(internal.labGroup.getObjectByName('wall-gauge-gallery-south-e-group')).toBeInstanceOf(THREE.Group);
-    expect(internal.labGroup.getObjectByName('wall-valve-gallery-south-w-group')).toBeInstanceOf(THREE.Group);
-    expect(internal.labGroup.getObjectByName('wall-valve-gallery-south-e-group')).toBeInstanceOf(THREE.Group);
+    // + 2 merged floor grate/hatch meshes (recess, steel) + 1 instanced wall-gauge mesh + 1 instanced wall-valve mesh.
+    expect(internal.labGroup.children.length).toBe(11);
+    expect(internal.labGroup.getObjectByName('wall-gauge-clusters')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(internal.labGroup.getObjectByName('wall-valve-stations')).toBeInstanceOf(THREE.InstancedMesh);
     expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
     expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
@@ -3762,8 +3760,15 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
     // Floor + wall + 4 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged non-shadow-casting floor grate/hatch meshes (recess, steel).
-    expect(meshes).toHaveLength(8);
+    // + 2 merged non-shadow-casting floor grate/hatch meshes (recess, steel)
+    // + 2 instanced non-shadow-casting wall-prop meshes (wall-gauge-clusters, wall-valve-stations).
+    expect(meshes).toHaveLength(10);
+    const gaugeInst = meshes.find((m) => m.name === 'wall-gauge-clusters')!;
+    const valveInst = meshes.find((m) => m.name === 'wall-valve-stations')!;
+    expect(gaugeInst.castShadow).toBe(false);
+    expect(gaugeInst.receiveShadow).toBe(true);
+    expect(valveInst.castShadow).toBe(false);
+    expect(valveInst.receiveShadow).toBe(true);
     const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
     const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
     const pilasters = meshes.find((m) => m.name === 'room-wall-pilasters')!;
@@ -5444,25 +5449,42 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.wallGaugeClusterMeshes).toHaveLength(0);
 
     renderer.setLabWorld(worldMeshes);
-    expect(internal.wallGaugeClusterMeshes).toHaveLength(12);
-    for (const mesh of internal.wallGaugeClusterMeshes) {
-      expect(mesh.castShadow).toBe(false);
-      expect(mesh.receiveShadow).toBe(true);
-      expect(mesh.scale.x).toBeCloseTo(w, 5);
-      expect(mesh.scale.y).toBeCloseTo(h, 5);
-      expect(mesh.scale.z).toBeCloseTo(d, 5);
-      expect(mesh.position.z).toBeCloseTo(d / 2, 5);
-    }
-    const firstSharedGeom = internal.wallGaugeClusterMeshes[0]!.geometry;
-    const firstSharedMat = internal.wallGaugeClusterMeshes[0]!.material;
+    expect(internal.wallGaugeClusterMeshes).toHaveLength(1);
+    const gaugeInst = internal.wallGaugeClusterMeshes[0] as THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >;
+    expect(gaugeInst).toBeInstanceOf(THREE.InstancedMesh);
+    expect(gaugeInst.count).toBe(12);
+    expect(gaugeInst.castShadow).toBe(false);
+    expect(gaugeInst.receiveShadow).toBe(true);
+    expect(gaugeInst.matrixAutoUpdate).toBe(false);
+    const firstMatrix = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    gaugeInst.getMatrixAt(0, firstMatrix);
+    firstMatrix.decompose(pos, quat, scale);
+    expect(scale.x).toBeCloseTo(w, 5);
+    expect(scale.y).toBeCloseTo(h, 5);
+    expect(scale.z).toBeCloseTo(d, 5);
+    const firstSharedGeom = gaugeInst.geometry;
+    const firstSharedMat = gaugeInst.material;
     const geomDispose = vi.spyOn(firstSharedGeom, 'dispose');
     const matDispose = vi.spyOn(firstSharedMat, 'dispose');
+    const firstInstDispose = vi.spyOn(gaugeInst, 'dispose');
 
-    // Rebuild reuses shared fallback geometry & material without disposing them mid-session.
+    // Rebuild disposes the old InstancedMesh and reuses shared fallback geometry & material.
     renderer.setLabWorld(worldMeshes);
-    expect(internal.wallGaugeClusterMeshes).toHaveLength(12);
+    expect(internal.wallGaugeClusterMeshes).toHaveLength(1);
+    expect(firstInstDispose).toHaveBeenCalledTimes(1);
     expect(geomDispose).toHaveBeenCalledTimes(0);
     expect(matDispose).toHaveBeenCalledTimes(0);
+    const secondInst = internal.wallGaugeClusterMeshes[0] as THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >;
+    const secondInstDispose = vi.spyOn(secondInst, 'dispose');
 
     const glbGeom = new THREE.BoxGeometry(1, 1, 1);
     const glbDispose = vi.spyOn(glbGeom, 'dispose');
@@ -5479,6 +5501,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     expect(internal.wallGaugeClusterGeometry).toBeNull();
     expect(internal.wallGaugeClusterMeshes).toEqual([]);
+    expect(secondInstDispose).toHaveBeenCalledTimes(1);
     expect(geomDispose).toHaveBeenCalledTimes(1);
     expect(matDispose).toHaveBeenCalledTimes(1);
     expect(glbDispose).toHaveBeenCalledTimes(1);
@@ -5636,25 +5659,42 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.wallValveStationMeshes).toHaveLength(0);
 
     renderer.setLabWorld(worldMeshes);
-    expect(internal.wallValveStationMeshes).toHaveLength(12);
-    for (const mesh of internal.wallValveStationMeshes) {
-      expect(mesh.castShadow).toBe(false);
-      expect(mesh.receiveShadow).toBe(true);
-      expect(mesh.scale.x).toBeCloseTo(w, 5);
-      expect(mesh.scale.y).toBeCloseTo(h, 5);
-      expect(mesh.scale.z).toBeCloseTo(d, 5);
-      expect(mesh.position.z).toBeCloseTo(d / 2, 5);
-    }
-    const firstSharedGeom = internal.wallValveStationMeshes[0]!.geometry;
-    const firstSharedMat = internal.wallValveStationMeshes[0]!.material;
+    expect(internal.wallValveStationMeshes).toHaveLength(1);
+    const valveInst = internal.wallValveStationMeshes[0] as THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >;
+    expect(valveInst).toBeInstanceOf(THREE.InstancedMesh);
+    expect(valveInst.count).toBe(12);
+    expect(valveInst.castShadow).toBe(false);
+    expect(valveInst.receiveShadow).toBe(true);
+    expect(valveInst.matrixAutoUpdate).toBe(false);
+    const firstMatrix = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    valveInst.getMatrixAt(0, firstMatrix);
+    firstMatrix.decompose(pos, quat, scale);
+    expect(scale.x).toBeCloseTo(w, 5);
+    expect(scale.y).toBeCloseTo(h, 5);
+    expect(scale.z).toBeCloseTo(d, 5);
+    const firstSharedGeom = valveInst.geometry;
+    const firstSharedMat = valveInst.material;
     const geomDispose = vi.spyOn(firstSharedGeom, 'dispose');
     const matDispose = vi.spyOn(firstSharedMat, 'dispose');
+    const firstInstDispose = vi.spyOn(valveInst, 'dispose');
 
-    // Rebuild reuses shared fallback geometry & material without disposing them mid-session.
+    // Rebuild disposes the old InstancedMesh and reuses shared fallback geometry & material.
     renderer.setLabWorld(worldMeshes);
-    expect(internal.wallValveStationMeshes).toHaveLength(12);
+    expect(internal.wallValveStationMeshes).toHaveLength(1);
+    expect(firstInstDispose).toHaveBeenCalledTimes(1);
     expect(geomDispose).toHaveBeenCalledTimes(0);
     expect(matDispose).toHaveBeenCalledTimes(0);
+    const secondInst = internal.wallValveStationMeshes[0] as THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >;
+    const secondInstDispose = vi.spyOn(secondInst, 'dispose');
 
     const glbGeom = new THREE.BoxGeometry(1, 1, 1);
     const glbDispose = vi.spyOn(glbGeom, 'dispose');
@@ -5671,6 +5711,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
     expect(internal.wallValveStationGeometry).toBeNull();
     expect(internal.wallValveStationMeshes).toEqual([]);
+    expect(secondInstDispose).toHaveBeenCalledTimes(1);
     expect(geomDispose).toHaveBeenCalledTimes(1);
     expect(matDispose).toHaveBeenCalledTimes(1);
     expect(glbDispose).toHaveBeenCalledTimes(1);
@@ -6089,6 +6130,114 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(key.shadow.camera.right).toBe(12);
     expect(key.shadow.camera.top).toBe(12);
     expect(key.shadow.camera.bottom).toBe(-12);
+    renderer.dispose();
+  });
+
+  it('snaps key-light shadow target to 2 m cells and avoids redundant projection matrix updates on sub-cell moves', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      keyLight: THREE.DirectionalLight | null;
+      lights: THREE.Light[];
+    };
+    const key = new THREE.DirectionalLight(0xfff4e6, 2.0);
+    key.castShadow = true;
+    internal.keyLight = key;
+    internal.lights.push(key);
+
+    const projSpy = vi.spyOn(key.shadow.camera, 'updateProjectionMatrix');
+    renderer.syncPlayerMarker({
+      position: { x: 10.0, y: 0, z: 20.0 },
+      facingYaw: 0,
+      speed: 0,
+      walkSpeed: 4,
+      runSpeed: 8,
+      grounded: true
+    });
+    expect(projSpy).toHaveBeenCalledTimes(1);
+    expect(key.target.position.x).toBe(10);
+    expect(key.target.position.z).toBe(20);
+
+    // Move 0.8 m inside the same 2 m cell: target stays snapped, projection matrix is untouched.
+    renderer.syncPlayerMarker({
+      position: { x: 10.8, y: 0, z: 19.3 },
+      facingYaw: 0,
+      speed: 2,
+      walkSpeed: 4,
+      runSpeed: 8,
+      grounded: true
+    });
+    expect(projSpy).toHaveBeenCalledTimes(1);
+    expect(key.target.position.x).toBe(10);
+    expect(key.target.position.z).toBe(20);
+
+    // Move past the cell boundary: target snaps to 12, projection matrix still untouched.
+    renderer.syncPlayerMarker({
+      position: { x: 11.4, y: 0, z: 20.0 },
+      facingYaw: 0,
+      speed: 2,
+      walkSpeed: 4,
+      runSpeed: 8,
+      grounded: true
+    });
+    expect(projSpy).toHaveBeenCalledTimes(1);
+    expect(key.target.position.x).toBe(12);
+    expect(key.target.position.z).toBe(20);
+    renderer.dispose();
+  });
+
+  it('drifts ambient dust via object transform without per-frame GPU vertex buffer uploads', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      renderer: {
+        render: ReturnType<typeof vi.fn>;
+        setPixelRatio: ReturnType<typeof vi.fn>;
+        setSize: ReturnType<typeof vi.fn>;
+        dispose: ReturnType<typeof vi.fn>;
+        shadowMap: { autoUpdate: boolean; needsUpdate: boolean };
+      } | null;
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null;
+      mountAmbientDust: (scene: THREE.Scene) => void;
+    };
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    internal.renderer = {
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn(),
+      shadowMap: { autoUpdate: false, needsUpdate: false }
+    };
+    internal.scene = scene;
+    internal.camera = camera;
+    internal.mountAmbientDust(scene);
+
+    const posAttr = internal.dustPoints!.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const versionBefore = posAttr.version;
+
+    renderer.render(1);
+    renderer.render(1);
+
+    expect(posAttr.version).toBe(versionBefore);
+    expect(internal.dustPoints!.position.y).not.toBe(0);
+    renderer.dispose();
+  });
+
+  it('disables matrixAutoUpdate on static lab meshes and skips shadow casting for staged-prop', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      labGroup: THREE.Group;
+      worldModelSlots: Record<string, { meshes: THREE.Mesh[] }>;
+    };
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: -20, y: -1, z: -20 }, max: { x: 20, y: 0, z: 20 }, color: 0x3a3f45 },
+      { kind: 'box', min: { x: 0, y: 1, z: 0 }, max: { x: 0.4, y: 1.4, z: 0.4 }, color: 0x2f3439, model: 'staged-prop' }
+    ]);
+    for (const child of internal.labGroup.children) {
+      expect(child.matrixAutoUpdate).toBe(false);
+    }
+    expect(internal.worldModelSlots['staged-prop']!.meshes[0]!.castShadow).toBe(false);
     renderer.dispose();
   });
 });

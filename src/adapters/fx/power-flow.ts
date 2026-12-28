@@ -89,6 +89,7 @@ export class PowerFlowLayer {
 
   private writeMatrices(mesh: THREE.InstancedMesh, beads: ReadonlyArray<PlacedBead>): void {
     mesh.count = beads.length;
+    if (beads.length === 0) return;
     for (let i = 0; i < beads.length; i += 1) {
       const b = beads[i]!;
       const progress = (b.phaseOffset + (this.elapsed * BEAD_SPEED) / b.length) % 1;

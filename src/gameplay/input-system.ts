@@ -172,6 +172,18 @@ export const DEFAULT_BINDINGS: InputBindings = {
   maxLookDeltaPerStep: 1000
 };
 
+/** Maximum elapsed ms between two fresh presses of the same direction key to latch sprint. */
+export const DOUBLE_TAP_WINDOW_MS = 280;
+/** Default fixed-step clock advance when callers omit `nowMs` (matches loop.ts 1/30 s). */
+const DEFAULT_STEP_MS = 1000 / 30;
+
+const ARROW_FOR_DIRECTION = {
+  forward: 'ArrowUp',
+  back: 'ArrowDown',
+  left: 'ArrowLeft',
+  right: 'ArrowRight'
+} as const;
+
 export interface InputOptions {
   bindings?: Partial<InputBindings>;
   context?: InputContext;
@@ -189,6 +201,12 @@ export class InputSystem {
   private crouchLatched = false;
   private runLatched = false;
   private proneLatched = false;
+  /** Deterministic step clock (ms) used when `sample(raw)` omits `nowMs`. */
+  private clockMs = 0;
+  /** Timestamp (ms) of the last fresh tap per direction key code. */
+  private readonly lastTapMs = new Map<string, number>();
+  /** Direction key codes currently latched into double-tap sprint. */
+  private readonly doubleTapLatched = new Set<string>();
 
   constructor(options: InputOptions = {}) {
     const merged = { ...DEFAULT_BINDINGS, ...options.bindings };
@@ -230,6 +248,8 @@ export class InputSystem {
     this.crouchLatched = false;
     this.runLatched = false;
     this.proneLatched = false;
+    this.lastTapMs.clear();
+    this.doubleTapLatched.clear();
   }
 
   get actions(): ActionState {
@@ -243,6 +263,8 @@ export class InputSystem {
         ? merged.maxLookDeltaPerStep
         : DEFAULT_BINDINGS.maxLookDeltaPerStep;
     this.bindings = { ...merged, maxLookDeltaPerStep };
+    this.lastTapMs.clear();
+    this.doubleTapLatched.clear();
   }
 
   get bindingSnapshot(): InputBindings {
@@ -252,8 +274,15 @@ export class InputSystem {
   /**
    * Build this step's action state from a raw sample. Call once per fixed step;
    * call `clearSnapshot()` instead when input is unavailable (blur, hidden tab).
+   *
+   * `nowMs` is optional for backward compatibility: tests or callers with an
+   * explicit step clock may pass milliseconds; when omitted, an internal
+   * deterministic fixed-step clock advances by `1000 / 30` ms per call.
    */
-  sample(raw: RawInputSample): ActionState {
+  sample(raw: RawInputSample, nowMs?: number): ActionState {
+    const stepMs =
+      nowMs !== undefined && Number.isFinite(nowMs) ? nowMs : this.clockMs + DEFAULT_STEP_MS;
+    this.clockMs = stepMs;
     const look = this.clampedLook(raw);
 
     if (this.context === 'Paused' || this.context === 'UIMenu') {
@@ -274,40 +303,48 @@ export class InputSystem {
       // secondary key, and confirm is `E` or the mouse button. Pause is not
       // routed: `Esc` is handled at the platform edge so it never leaks as cancel.
       const held = raw.held;
-      const moveX = clampAxis((held.has(this.bindings.right) ? 1 : 0) - (held.has(this.bindings.left) ? 1 : 0));
-      const moveZ = clampAxis((held.has(this.bindings.forward) ? 1 : 0) - (held.has(this.bindings.back) ? 1 : 0));
-        if (this.runToggle && raw.pressed.has(this.bindings.run)) {
-          this.runLatched = !this.runLatched;
-        }
-        this.current = {
-          hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
-          jump: false,
-          crouch: false,
-          prone: false,
-          freeLook: held.has(this.bindings.freeLook) || held.has('AltRight'),
-          shoulderSwap: raw.pressed.has(this.bindings.shoulderSwap),
-          lean: 0,
-          holster: false,
-          fire: false,
-          fireHeld: false,
-          ads: false,
-          reload: false,
-          weaponNext: false,
-          fireModeNext: false,
-          weaponSlot: null,
-          moveX,
-          moveZ,
-          run: this.runToggle ? this.runLatched : held.has(this.bindings.run),
-          lookDeltaX: look.x,
-          lookDeltaY: look.y,
-          primary: raw.primaryPressed || raw.pressed.has(this.bindings.primary),
-          secondary: raw.pressed.has(this.bindings.secondary),
-          cancel: raw.pressed.has(this.bindings.cancel),
-          pause: false,
-          rotate: clampAxis(
-            (held.has(this.bindings.rotateRight) ? 1 : 0) - (held.has(this.bindings.rotateLeft) ? 1 : 0)
-          )
-        };
+      const moveX = clampAxis(
+        (this.hasDirection(held, this.bindings.right, ARROW_FOR_DIRECTION.right) ? 1 : 0) -
+          (this.hasDirection(held, this.bindings.left, ARROW_FOR_DIRECTION.left) ? 1 : 0)
+      );
+      const moveZ = clampAxis(
+        (this.hasDirection(held, this.bindings.forward, ARROW_FOR_DIRECTION.forward) ? 1 : 0) -
+          (this.hasDirection(held, this.bindings.back, ARROW_FOR_DIRECTION.back) ? 1 : 0)
+      );
+      if (this.runToggle && raw.pressed.has(this.bindings.run)) {
+        this.runLatched = !this.runLatched;
+      }
+      const doubleTapRun = this.updateDoubleTap(raw, stepMs);
+      const shiftRun = this.runToggle ? this.runLatched : held.has(this.bindings.run);
+      this.current = {
+        hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
+        jump: false,
+        crouch: false,
+        prone: false,
+        freeLook: held.has(this.bindings.freeLook) || held.has('AltRight'),
+        shoulderSwap: raw.pressed.has(this.bindings.shoulderSwap),
+        lean: 0,
+        holster: false,
+        fire: false,
+        fireHeld: false,
+        ads: false,
+        reload: false,
+        weaponNext: false,
+        fireModeNext: false,
+        weaponSlot: null,
+        moveX,
+        moveZ,
+        run: shiftRun || doubleTapRun,
+        lookDeltaX: look.x,
+        lookDeltaY: look.y,
+        primary: raw.primaryPressed || raw.pressed.has(this.bindings.primary),
+        secondary: raw.pressed.has(this.bindings.secondary),
+        cancel: raw.pressed.has(this.bindings.cancel),
+        pause: false,
+        rotate: clampAxis(
+          (held.has(this.bindings.rotateRight) ? 1 : 0) - (held.has(this.bindings.rotateLeft) ? 1 : 0)
+        )
+      };
       return this.current;
     }
 
@@ -318,8 +355,14 @@ export class InputSystem {
     // looking at the world, not while carrying a part (Q/E belong to the carry).
     const hint = raw.pressed.has(this.bindings.hint);
     const jump = raw.pressed.has(this.bindings.jump);
-    const moveX = clampAxis((held.has(this.bindings.right) ? 1 : 0) - (held.has(this.bindings.left) ? 1 : 0));
-    const moveZ = clampAxis((held.has(this.bindings.forward) ? 1 : 0) - (held.has(this.bindings.back) ? 1 : 0));
+    const moveX = clampAxis(
+      (this.hasDirection(held, this.bindings.right, ARROW_FOR_DIRECTION.right) ? 1 : 0) -
+        (this.hasDirection(held, this.bindings.left, ARROW_FOR_DIRECTION.left) ? 1 : 0)
+    );
+    const moveZ = clampAxis(
+      (this.hasDirection(held, this.bindings.forward, ARROW_FOR_DIRECTION.forward) ? 1 : 0) -
+        (this.hasDirection(held, this.bindings.back, ARROW_FOR_DIRECTION.back) ? 1 : 0)
+    );
 
     if (this.crouchToggle && raw.pressed.has(this.bindings.crouch)) {
       this.crouchLatched = !this.crouchLatched;
@@ -332,7 +375,10 @@ export class InputSystem {
       if (this.proneLatched) this.crouchLatched = false;
     }
     const crouchHeld = this.crouchToggle ? this.crouchLatched : held.has(this.bindings.crouch);
-    const runHeld = this.runToggle ? this.runLatched : held.has(this.bindings.run);
+    const doubleTapRun = this.updateDoubleTap(raw, stepMs);
+    if (crouchHeld) this.doubleTapLatched.clear();
+    const shiftRun = this.runToggle ? this.runLatched : held.has(this.bindings.run);
+    const runHeld = shiftRun || (doubleTapRun && !crouchHeld);
     if (crouchHeld || runHeld || jump) this.proneLatched = false;
     const adsHeld = raw.secondaryHeld;
     // Tactical lean: Q/E while ADS (zero conflict with E grab or Q/F carry rotate).
@@ -382,6 +428,78 @@ export class InputSystem {
   /** Clear the visible snapshot (blur / visibilitychange — EC-BRN-05). */
   clearSnapshot(): void {
     this.current = EMPTY_ACTIONS;
+    this.lastTapMs.clear();
+    this.doubleTapLatched.clear();
+  }
+
+  private directionCodes(): ReadonlyArray<string> {
+    const b = this.bindings;
+    const codes: string[] = [b.forward, b.back, b.left, b.right];
+    const arrows = [
+      ARROW_FOR_DIRECTION.forward,
+      ARROW_FOR_DIRECTION.back,
+      ARROW_FOR_DIRECTION.left,
+      ARROW_FOR_DIRECTION.right
+    ];
+    for (const arrow of arrows) {
+      if (!codes.includes(arrow)) codes.push(arrow);
+    }
+    return codes;
+  }
+
+  private hasDirection(set: ReadonlySet<string>, primary: string, arrowAlias: string): boolean {
+    if (set.has(primary)) return true;
+    const b = this.bindings;
+    return (
+      arrowAlias !== b.forward &&
+      arrowAlias !== b.back &&
+      arrowAlias !== b.left &&
+      arrowAlias !== b.right &&
+      set.has(arrowAlias)
+    );
+  }
+
+  private updateDoubleTap(raw: RawInputSample, nowMs: number): boolean {
+    const held = raw.held;
+    const released = raw.released;
+    const pressed = raw.pressed;
+
+    // Drop any latch whose key was released this step or is no longer held.
+    for (const key of this.doubleTapLatched) {
+      if (!held.has(key) || released.has(key)) {
+        this.doubleTapLatched.delete(key);
+      }
+    }
+
+    const dirs = this.directionCodes();
+    let triggeredThisStep = false;
+    let freshDirectionPressed = false;
+    const freshKeys: string[] = [];
+    for (const code of dirs) {
+      if (!pressed.has(code)) continue;
+      freshDirectionPressed = true;
+      freshKeys.push(code);
+      const prev = this.lastTapMs.get(code);
+      if (prev !== undefined && nowMs >= prev && nowMs - prev <= DOUBLE_TAP_WINDOW_MS) {
+        triggeredThisStep = true;
+        if (held.has(code)) {
+          this.doubleTapLatched.add(code);
+        }
+      }
+    }
+
+    if (triggeredThisStep) {
+      // Consume the tap pair so a later single tap starts fresh.
+      this.lastTapMs.clear();
+    } else if (freshDirectionPressed) {
+      // Switching to another direction key cancels the prior pending tap.
+      this.lastTapMs.clear();
+      for (const code of freshKeys) {
+        this.lastTapMs.set(code, nowMs);
+      }
+    }
+
+    return triggeredThisStep || this.doubleTapLatched.size > 0;
   }
 
   private clampedLook(raw: RawInputSample): { x: number; y: number } {

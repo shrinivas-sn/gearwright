@@ -69,9 +69,11 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   // responsiveness pass, not a shooter-speed one.
   walkSpeed: 4.0,
   runSpeed: 8.0,
-  // v2.0.0 PUBG-style weighted inertia: responsive ramp with tactile foot-plant deceleration.
-  accelerationTime: 0.11,
-  decelerationTime: 0.085,
+  // v3.0.0 movement feel pass: crisp, grounded acceleration and foot-plant stop
+  // without the sluggish 110 ms/85 ms drift from v2.0.0 (95% speed in ~185 ms,
+  // 95% stop in ~145 ms, clean zero-snap below stop threshold).
+  accelerationTime: 0.062,
+  decelerationTime: 0.048,
   capsule: { radius: 0.32, height: 1.7, stepHeight: 0.35 },
   crouchCapsule: { radius: 0.32, height: 1.15, stepHeight: 0.35 },
   crouchSpeedScale: 0.5,
@@ -258,19 +260,27 @@ export class PlayerController {
     const intentLength = Math.hypot(intentX, intentZ);
     const hasIntent = Number.isFinite(intentLength) && intentLength > 1e-6;
 
-    // Sprinting is a standing stance only.
-    const sprinting = input.run && !this.crouched && !this.prone && input.moveZ > -0.1;
+    // Sprinting is a standing stance only; any direction key (including Arrow keys
+    // or double-tap back/strafe) may sprint since the character turns to face travel.
+    const sprinting = input.run && !this.crouched && !this.prone;
     const stanceScale = this.prone
       ? this.tuning.proneSpeedScale
       : this.crouched
         ? this.tuning.crouchSpeedScale
         : 1;
+    // Continuous directional curve (no step jumps across diagonal angles).
+    const inputLen = Math.hypot(input.moveX, input.moveZ);
     let dirScale = 1;
-    if (hasIntent && !sprinting) {
-      const fwdDot = (input.moveZ) / Math.hypot(input.moveX, input.moveZ);
-      if (fwdDot < -0.25) dirScale = this.tuning.backSpeedScale;
-      else if (Math.abs(fwdDot) <= 0.35) dirScale = this.tuning.strafeSpeedScale;
-      else if (fwdDot < 0.85) dirScale = 0.5 + 0.5 * (this.tuning.strafeSpeedScale + 0.15 * Math.max(0, fwdDot));
+    if (hasIntent && !sprinting && Number.isFinite(inputLen) && inputLen > 1e-6) {
+      const fwdDot = input.moveZ / inputLen;
+      if (fwdDot >= 0) {
+        dirScale =
+          this.tuning.strafeSpeedScale + (1 - this.tuning.strafeSpeedScale) * fwdDot;
+      } else {
+        dirScale =
+          this.tuning.strafeSpeedScale +
+          (this.tuning.strafeSpeedScale - this.tuning.backSpeedScale) * fwdDot;
+      }
     }
     const maxSpeed =
       (sprinting ? this.tuning.runSpeed : this.tuning.walkSpeed) *
@@ -288,29 +298,37 @@ export class PlayerController {
       vec3Set(this.horizontal, 0, 0, 0);
     }
 
-    // 2. Horizontal velocity approaches target with weighted PUBG inertia
-    //    and slightly crisper counter-strafe response when reversing direction.
+    // 2. Horizontal velocity approaches target with crisp grounded response,
+    //    faster counter-strafe reversals, and clean settle to zero (no micro-slide).
     const reversing =
       hasIntent &&
       this.velocity.x * this.horizontal.x + this.velocity.z * this.horizontal.z < -0.1;
     const responseTime = hasIntent
       ? reversing
-        ? this.tuning.decelerationTime * 0.85
+        ? this.tuning.decelerationTime * 0.72
         : this.tuning.accelerationTime
       : this.tuning.decelerationTime;
     const blend = 1 - Math.exp(-clampedDt / Math.max(responseTime, 1e-4));
     this.velocity.x += (this.horizontal.x - this.velocity.x) * blend;
     this.velocity.z += (this.horizontal.z - this.velocity.z) * blend;
+    if (!hasIntent && Math.hypot(this.velocity.x, this.velocity.z) < STOP_EPSILON_SPEED) {
+      this.velocity.x = 0;
+      this.velocity.z = 0;
+    }
 
-    // 3. Face the direction of travel at a capped turn rate (no snapping).
-    const currentSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    if (Number.isFinite(currentSpeed) && currentSpeed > 0.4) {
-      const targetYaw = Math.atan2(-this.velocity.x, -this.velocity.z);
+    // 3. Face the intended travel direction smoothly at a capped turn rate:
+    //    no snapping, no stall when reversing through zero velocity, and no wobble
+    //    during short deceleration coast-down.
+    if (hasIntent) {
+      const targetYaw = Math.atan2(-intentX, -intentZ);
       let diff = targetYaw - this.facingYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       const maxTurn = PLAYER_TURN_RATE * clampedDt;
-      this.facingYaw += Math.min(Math.max(diff, -maxTurn), maxTurn);
+      const easedTurn = diff * (1 - Math.exp(-clampedDt / PLAYER_TURN_SMOOTH_TIME));
+      this.facingYaw += Math.min(Math.max(easedTurn, -maxTurn), maxTurn);
+      while (this.facingYaw > Math.PI) this.facingYaw -= Math.PI * 2;
+      while (this.facingYaw < -Math.PI) this.facingYaw += Math.PI * 2;
     }
 
     // 4. Vertical: stick down while supported; otherwise fall with a terminal speed.
@@ -422,7 +440,11 @@ export class PlayerController {
   /** Apply an external displacement (e.g. hazard pushback) through the physics capsule. */
   nudge(delta: Vec3): void {
     if (!isFiniteVec3(delta)) return;
-    const capsule = this.crouched ? this.tuning.crouchCapsule : this.tuning.capsule;
+    const capsule = this.prone
+      ? this.tuning.proneCapsule
+      : this.crouched
+        ? this.tuning.crouchCapsule
+        : this.tuning.capsule;
     this.physics.moveAndSlide(this.position, delta, capsule, this.resolved);
     vec3Sanitize(this.resolved, this.resolved, this.spawn);
     this.position.x = this.resolved.x;
@@ -523,5 +545,9 @@ function clampSpeedScale(scale: number | undefined): number {
 // keeps the turn visibly eased (no snapping) while the feet follow the input inside one
 // stride.
 const PLAYER_TURN_RATE = 18;
+// Exponential smoothing time constant (s) for eased yaw convergence inside the rate cap.
+const PLAYER_TURN_SMOOTH_TIME = 0.055;
+// Horizontal speed below which coasting snaps cleanly to rest (no micro-slide drift).
+const STOP_EPSILON_SPEED = 0.04;
 // Downward stick speed applied while grounded so contact is never marginal.
 const GROUNDED_STICK_SPEED = 1;

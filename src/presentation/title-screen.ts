@@ -5,7 +5,7 @@
 
 const TITLE_MARKUP = `
 <div class="gw-title-panel">
-  <div class="gw-title-eyebrow">INDUSTRIAL RESTORATION · VERSION 2.0</div>
+  <div class="gw-title-eyebrow">INDUSTRIAL RESTORATION · VERSION 3.0</div>
   <h1 class="gw-title-name">GEARWRIGHT</h1>
   <p class="gw-title-tagline">The Great Regulator has stopped and every line it drove is going cold. Restore all four wings of the facility and set the drive turning again.</p>
   <div class="gw-title-roadmap">
@@ -20,13 +20,13 @@ const TITLE_MARKUP = `
     <button type="button" class="gw-title-controls-toggle">Controls</button>
   </div>
   <div class="gw-title-keys">
-    <span><kbd>WASD</kbd> Move</span>
-    <span><kbd>Shift</kbd> Sprint</span>
+    <span><kbd>WASD</kbd>/<kbd>Arrows</kbd> Walk</span>
+    <span><kbd>2×</kbd>/<kbd>Shift</kbd> Run</span>
     <span><kbd>Space</kbd> Jump / Vault</span>
     <span><kbd>C</kbd>/<kbd>Z</kbd> Crouch / Prone</span>
-    <span><kbd>Alt</kbd> Free look</span>
-    <span><kbd>V</kbd> Shoulder</span>
     <span><kbd>E</kbd> Grab</span>
+    <span><kbd>Q</kbd>/<kbd>F</kbd> Rotate</span>
+    <span><kbd>R</kbd> Drop</span>
     <span><kbd>H</kbd> Hint</span>
   </div>
   <div class="gw-title-controls gw-title--hidden"></div>

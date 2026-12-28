@@ -15,6 +15,11 @@ export class MissionTracker {
   private readonly summary: HTMLDivElement;
   private readonly fill: HTMLDivElement;
   private readonly actsRow: HTMLDivElement;
+  private readonly chipPool: HTMLSpanElement[] = [];
+  private lastKey = '';
+  private lastSummary = '';
+  private lastPct = '';
+  private lastVisible = true;
   private disposed = false;
 
   constructor(root: HTMLElement) {
@@ -44,32 +49,67 @@ export class MissionTracker {
 
   update(totalDone: number, totalGoal: number, acts: ReadonlyArray<ActProgress>): void {
     if (this.disposed) return;
-    this.summary.textContent = `${totalDone} / ${totalGoal} machines restored`;
-    const pct = totalGoal > 0 ? Math.min(100, Math.round((totalDone / totalGoal) * 100)) : 0;
-    this.fill.style.width = `${pct}%`;
+    let key = `${totalDone}/${totalGoal}`;
+    for (let i = 0; i < acts.length; i += 1) {
+      const a = acts[i]!;
+      const state = a.done >= a.total && a.total > 0 ? 'done' : a.active ? 'active' : a.unlocked ? 'open' : 'locked';
+      key += `|${a.label}:${a.done}/${a.total}:${state}`;
+    }
+    if (key === this.lastKey) return;
+    this.lastKey = key;
 
+    const summaryText = `${totalDone} / ${totalGoal} machines restored`;
+    if (summaryText !== this.lastSummary) {
+      this.lastSummary = summaryText;
+      this.summary.textContent = summaryText;
+    }
+
+    const pct = `${totalGoal > 0 ? Math.min(100, Math.round((totalDone / totalGoal) * 100)) : 0}%`;
+    if (pct !== this.lastPct) {
+      this.lastPct = pct;
+      this.fill.style.width = pct;
+    }
+
+    // Pool and reuse chip nodes instead of replaceChildren() to avoid layout/paint thrashing.
     const doc = this.element.ownerDocument;
-    this.actsRow.replaceChildren();
-    for (const act of acts) {
-      const chip = doc.createElement('span');
-      chip.className = 'gw-tracker-chip';
-      if (act.done >= act.total && act.total > 0) chip.dataset.state = 'done';
-      else if (act.active) chip.dataset.state = 'active';
-      else if (act.unlocked) chip.dataset.state = 'open';
-      else chip.dataset.state = 'locked';
-      chip.textContent = `${act.label} ${act.done}/${act.total}`;
-      this.actsRow.appendChild(chip);
+    for (let i = 0; i < acts.length; i += 1) {
+      const act = acts[i]!;
+      let chip = this.chipPool[i];
+      if (chip === undefined) {
+        chip = doc.createElement('span');
+        chip.className = 'gw-tracker-chip';
+        this.chipPool.push(chip);
+        this.actsRow.appendChild(chip);
+      }
+      const nextState =
+        act.done >= act.total && act.total > 0
+          ? 'done'
+          : act.active
+            ? 'active'
+            : act.unlocked
+              ? 'open'
+              : 'locked';
+      if (chip.dataset.state !== nextState) chip.dataset.state = nextState;
+      const chipText = `${act.label} ${act.done}/${act.total}`;
+      if (chip.textContent !== chipText) chip.textContent = chipText;
+      if (chip.hidden) chip.hidden = false;
+    }
+    for (let i = acts.length; i < this.chipPool.length; i += 1) {
+      const chip = this.chipPool[i]!;
+      if (!chip.hidden) chip.hidden = true;
     }
   }
 
   setVisible(visible: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || this.lastVisible === visible) return;
+    this.lastVisible = visible;
     this.element.classList.toggle('gw-tracker--hidden', !visible);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.chipPool.length = 0;
     this.element.remove();
   }
 }

@@ -24,6 +24,7 @@ export class HintCard {
   private readonly footer: HTMLDivElement;
   private readonly closeBtn: HTMLButtonElement;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastKey = '';
   private disposed = false;
 
   constructor(root: HTMLElement) {
@@ -62,16 +63,36 @@ export class HintCard {
   show(model: HintCardModel, autoHideMs = 12_000): void {
     if (this.disposed) return;
     if (this.hideTimer !== null) clearTimeout(this.hideTimer);
-    this.header.textContent = model.actLabel;
-    this.tierBadge.textContent = `HINT ${model.tier} / ${model.maxTier}`;
-    this.title.textContent = model.puzzleTitle;
-    this.goal.textContent = model.goalText;
-    this.body.textContent = model.hintText;
-    this.footer.textContent =
-      model.tier < model.maxTier
-        ? `Press ${model.hintKey} again for the next clue · ${model.grabKey} to grab/use`
-        : `Follow the compass beacon ◆/◇ · ${model.grabKey} to grab/use`;
-    this.element.classList.remove('gw-hint-card--hidden');
+    const maxTier = Math.max(1, Math.floor(model.maxTier));
+    const tier = Math.max(1, Math.min(maxTier, Math.floor(model.tier)));
+    const goalText = model.goalText.trim();
+    const hintText = model.hintText.trim();
+    // Never duplicate identical goal/hint copy (e.g. when the caller falls back to goalText).
+    const sameCopy =
+      goalText.length > 0 &&
+      hintText.length > 0 &&
+      goalText.toLowerCase() === hintText.toLowerCase();
+    const displayGoal = sameCopy || goalText.length === 0 ? '' : goalText;
+    const displayBody = hintText.length > 0 ? hintText : goalText;
+    const footerText =
+      tier < maxTier
+        ? `${model.hintKey} next clue · ${model.grabKey} grab/use`
+        : `Follow compass ◆/◇ · ${model.grabKey} grab/use`;
+    const key = `${model.actLabel}|${tier}/${maxTier}|${model.puzzleTitle}|${displayGoal}|${displayBody}|${footerText}`;
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      this.header.textContent = model.actLabel;
+      this.tierBadge.textContent = `HINT ${tier} / ${maxTier}`;
+      this.title.textContent = model.puzzleTitle;
+      this.goal.textContent = displayGoal;
+      this.goal.classList.toggle('gw-hint-card-goal--hidden', displayGoal.length === 0);
+      this.body.textContent = displayBody;
+      this.body.classList.toggle('gw-hint-card-body--hidden', displayBody.length === 0);
+      this.footer.textContent = footerText;
+    }
+    if (this.element.classList.contains('gw-hint-card--hidden')) {
+      this.element.classList.remove('gw-hint-card--hidden');
+    }
     if (autoHideMs > 0) {
       this.hideTimer = setTimeout(() => this.hide(), autoHideMs);
     }

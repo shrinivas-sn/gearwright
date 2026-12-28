@@ -48,20 +48,27 @@ import {
 import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
 
-/** Palette: a workshop worker who belongs in the level — cloth/skin/leather, brass only as accent. */
-const SKIN_COLOR = 0xc68a5e;
-const SKIN_SHADOW_COLOR = 0xa96f45;
-const HAIR_COLOR = 0x2c2420;
-const JACKET_COLOR = 0x4b5d6e;
-const JACKET_DARK_COLOR = 0x3a4755;
-const SHIRT_COLOR = 0x8d969f;
-const PANTS_COLOR = 0x3a4149;
-const PANTS_DARK_COLOR = 0x2e343b;
-const BOOT_COLOR = 0x33291f;
-const SOLE_COLOR = 0x191512;
-const GLOVE_COLOR = 0x54483c;
-const STRAP_COLOR = 0xb0863f;
-const EYE_COLOR = 0x201914;
+/** Palette: a grounded human workshop worker — warm skin, olive canvas vest, rolled cream shirt, leather & brass. */
+const SKIN_COLOR = 0xd1976b;
+const SKIN_SHADOW_COLOR = 0xb5794f;
+const HAIR_COLOR = 0x2d2118;
+const HAIR_HIGHLIGHT_COLOR = 0x453224;
+const VEST_COLOR = 0x4e5f4d;
+const VEST_DARK_COLOR = 0x3b493a;
+const SHIRT_COLOR = 0xc9c0af;
+const SHIRT_SHADOW_COLOR = 0xa99f8e;
+const PANTS_COLOR = 0x383e45;
+const PANTS_DARK_COLOR = 0x2b3036;
+const KNEEPAD_COLOR = 0x4a3c30;
+const BOOT_COLOR = 0x3d2b1e;
+const SOLE_COLOR = 0x1a1613;
+const GLOVE_COLOR = 0x62442d;
+const GLOVE_CUFF_COLOR = 0x8b6743;
+const BELT_COLOR = 0x5c3c24;
+const STRAP_COLOR = 0xc19344;
+const EYE_COLOR = 0x1e1713;
+const EYE_WHITE_COLOR = 0xe8e2d8;
+const BAND_COLOR = 0x2a241f;
 
 /** Below this camera distance the body would fill the view (spring arm pulled in by a wall). */
 const HIDE_BELOW_CAMERA_DISTANCE = 1.1;
@@ -292,6 +299,12 @@ export class CharacterRig implements PlayerBody {
    * Read-only tooling fact — the harness and the rig tests ask "is this foot planted?".
    */
   private readonly plantWeight = { L: 0, R: 0 };
+  /** Reusable scratch buffer for `stepFootPlant` (zero per-frame allocations). */
+  private readonly plantWeightTarget = { L: 0, R: 0 };
+  /** Tracks whether `this.object.updateMatrixWorld(true)` already ran this frame. */
+  private matricesUpdatedThisFrame = false;
+  private readonly scratchDecompPos = new THREE.Vector3();
+  private readonly scratchDecompScale = new THREE.Vector3();
   private headBlend = 0;
   private footPlant = 0;
   /** Hip height actually used this frame (pose bob minus whatever the foot plant needs). */
@@ -342,10 +355,10 @@ export class CharacterRig implements PlayerBody {
     this.geometry = this.buildBodyGeometry();
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.72,
-      metalness: 0.08,
-      emissive: 0x2a1f14,
-      emissiveIntensity: 0.22
+      roughness: 0.8,
+      metalness: 0.04,
+      emissive: 0x261c12,
+      emissiveIntensity: 0.14
     });
     this.mesh = new THREE.SkinnedMesh(this.geometry, this.material);
     this.mesh.castShadow = true;
@@ -417,6 +430,9 @@ export class CharacterRig implements PlayerBody {
       bone.rotation.set(angles.x, angles.y, angles.z);
     }
 
+    // Reset the per-frame matrix refresh guard so `updateMatrixWorld(true)` runs at most once.
+    this.matricesUpdatedThisFrame = false;
+
     // Feet first: they settle the hip height, which the shoulders (and therefore the grip)
     // ride on. Everything after the pose is presentation-only.
     this.stepFootPlant(state.footGroundY, state.grounded, dt);
@@ -459,10 +475,10 @@ export class CharacterRig implements PlayerBody {
 
     this.stepHeadLook(state.lookTarget, dt);
 
-    // Material feedback: the same "running" and "carrying" reads the marker used to have.
+    // Subtle material feedback without making the worker glow like plastic metal.
     const running = speed > walkSpeed + (runSpeed - walkSpeed) * 0.5;
-    this.material.emissiveIntensity = state.carrying ? 0.55 : running ? 0.45 : 0.22;
-    this.material.emissive.setHex(state.carrying ? 0x6b4d12 : 0x2a1f14);
+    this.material.emissiveIntensity = state.carrying ? 0.34 : running ? 0.24 : 0.14;
+    this.material.emissive.setHex(state.carrying ? 0x5c4212 : 0x261c12);
 
     // A spring arm pulled inside the body would show the inside of the head.
     this.mesh.visible = !(Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
@@ -541,7 +557,9 @@ export class CharacterRig implements PlayerBody {
     const gaitWeight = this.pose.gaitWeight;
 
     // 1. Follow the surface under each foot, and work out the plant weight for this frame.
-    const weight: Record<'L' | 'R', number> = { L: 0, R: 0 };
+    const weight = this.plantWeightTarget;
+    weight.L = 0;
+    weight.R = 0;
     for (const side of ['L', 'R'] as const) {
       const target = ground === null ? null : side === 'L' ? ground.left : ground.right;
       const current = side === 'L' ? this.smoothedGround.left : this.smoothedGround.right;
@@ -599,17 +617,29 @@ export class CharacterRig implements PlayerBody {
     }
   }
 
+  /** Refresh the full rig matrix hierarchy at most once per `update()` frame. */
+  private syncMatricesOnce(): void {
+    if (this.matricesUpdatedThisFrame) return;
+    this.object.updateMatrixWorld(true);
+    this.matricesUpdatedThisFrame = true;
+  }
+
+  /** Recompute one bone's `matrixWorld` from its already-fresh parent (O(1), zero subtree walk). */
+  private updateBoneMatrixWorld(bone: THREE.Object3D): void {
+    bone.updateMatrix();
+    if (bone.parent === null) bone.matrixWorld.copy(bone.matrix);
+    else bone.matrixWorld.multiplyMatrices(bone.parent.matrixWorld, bone.matrix);
+  }
+
   /**
    * Read one foot's posed position back into character space, so the plant can solve onto the
-   * surface *where the stride put it*. The bones already hold this frame's pose (the root
-   * transform and every joint rotation are set before the feet are attended to), so this is the
-   * real stride position, not a cached guess. Cheap: four matrix compositions per foot.
+   * surface *where the stride put it*. Uses the single cached full-tree refresh per frame.
    */
   private captureStrideFoot(side: 'L' | 'R'): void {
     const foot = this.bones.get(side === 'L' ? 'footL' : 'footR');
     if (foot === undefined) return;
-    foot.updateWorldMatrix(true, false);
-    foot.getWorldPosition(this.scratchFootWorld);
+    this.syncMatricesOnce();
+    this.scratchFootWorld.setFromMatrixPosition(foot.matrixWorld);
     const cos = Math.cos(this.rootYaw);
     const sin = Math.sin(this.rootYaw);
     const dx = this.scratchFootWorld.x - this.rootPosition.x;
@@ -754,16 +784,25 @@ export class CharacterRig implements PlayerBody {
    * *aimed at* with the arm at its length instead of the solve inventing a pose.
    */
   private applyHandAim(targetL: Vec3, targetR: Vec3, blend: number): void {
-    // One subtree refresh for both arms: the shoulder bones above them are already posed.
-    this.object.updateMatrixWorld(true);
+    // At most one full-tree refresh per frame; then update only the small torso→shoulder chains.
+    this.syncMatricesOnce();
+    const hips = this.bones.get('hips');
+    const spine = this.bones.get('spine');
+    const chest = this.bones.get('chest');
+    if (hips !== undefined) this.updateBoneMatrixWorld(hips);
+    if (spine !== undefined) this.updateBoneMatrixWorld(spine);
+    if (chest !== undefined) this.updateBoneMatrixWorld(chest);
     for (const side of ['L', 'R'] as const) {
       const targetWorld = side === 'L' ? targetL : targetR;
+      const shoulder = this.bones.get(side === 'L' ? 'shoulderL' : 'shoulderR');
       const upperArm = this.bones.get(side === 'L' ? 'upperArmL' : 'upperArmR');
       const foreArm = this.bones.get(side === 'L' ? 'foreArmL' : 'foreArmR');
       const hand = this.bones.get(side === 'L' ? 'handL' : 'handR');
       if (upperArm === undefined || foreArm === undefined) continue;
+      if (shoulder !== undefined) this.updateBoneMatrixWorld(shoulder);
+      this.updateBoneMatrixWorld(upperArm);
 
-      upperArm.getWorldPosition(this.scratchShoulder);
+      this.scratchShoulder.setFromMatrixPosition(upperArm.matrixWorld);
       const reach = clampGripTarget(
         this.scratchShoulder,
         targetWorld,
@@ -793,7 +832,7 @@ export class CharacterRig implements PlayerBody {
       // Express the solved world orientation in the *actual* parent frame (shoulder bone, posed).
       const parent = upperArm.parent;
       if (parent !== null) {
-        parent.getWorldQuaternion(this.parentQuaternion);
+        parent.matrixWorld.decompose(this.scratchDecompPos, this.parentQuaternion, this.scratchDecompScale);
         this.worldQuaternion.premultiply(this.parentQuaternion.invert());
       }
       this.poseQuaternion.setFromEuler(upperArm.rotation);
@@ -844,44 +883,64 @@ export class CharacterRig implements PlayerBody {
     const box = (width: number, height: number, depth: number): THREE.BufferGeometry =>
       new THREE.BoxGeometry(width, height, depth);
 
-    // Pelvis + trousers: seat, belt line and a brass buckle facing the camera (-Z is front).
-    add('hips', tapered(0.155, 0.14, 0.17, 14), PANTS_DARK_COLOR, [0, -0.035, 0], [1.18, 1, 0.82]);
-    add('hips', box(0.3, 0.045, 0.21), STRAP_COLOR, [0, 0.045, 0]);
-    add('hips', box(0.06, 0.035, 0.02), EYE_COLOR, [0, 0.045, -0.105]);
-    add('spine', tapered(0.15, 0.155, 0.16, 14), JACKET_DARK_COLOR, [0, -0.075, 0], [1.15, 1, 0.78]);
-    // Jacket skirt flares over the hips so the waist never pinches when the legs swing.
-    add('spine', tapered(0.155, 0.175, 0.09, 14), JACKET_DARK_COLOR, [0, -0.15, 0.01], [1.18, 1, 0.85]);
-    // Chest: broad jacket shoulders tapering to the waist, open collar with shirt beneath.
-    add('chest', tapered(0.185, 0.15, 0.22, 16), JACKET_COLOR, [0, -0.1, 0], [1.22, 1, 0.8]);
-    add('chest', tapered(0.165, 0.145, 0.2, 14), JACKET_DARK_COLOR, [0, -0.1, 0.045], [1.18, 1, 0.72]);
-    add('chest', tapered(0.105, 0.125, 0.17, 12), SHIRT_COLOR, [0, -0.1, -0.055], [1, 1, 0.55]);
-    add('chest', box(0.055, 0.09, 0.025), SHIRT_COLOR, [0, -0.035, -0.115]);
-    add('chest', tapered(0.035, 0.05, 0.1, 10), STRAP_COLOR, [0, -0.13, -0.115], [1.4, 1, 0.5]);
-    // Collar rolls around the neck base; a brass badge catches the light on the back.
-    add('chest', tapered(0.075, 0.095, 0.06, 12), JACKET_DARK_COLOR, [0, 0.02, 0.02], [1.25, 1, 1]);
-    add('chest', box(0.05, 0.06, 0.015), STRAP_COLOR, [0, -0.06, 0.1]);
-    // Backpack straps over the shoulders + waist strap: the TPP camera lives behind the
-    // worker, so the back gets its own read — brass buckles, dark leather bands.
-    add('chest', box(0.05, 0.2, 0.02), PANTS_DARK_COLOR, [-0.11, -0.1, 0.075]);
-    add('chest', box(0.05, 0.2, 0.02), PANTS_DARK_COLOR, [0.11, -0.1, 0.075]);
-    add('chest', box(0.055, 0.03, 0.025), STRAP_COLOR, [-0.11, -0.16, 0.075]);
-    add('chest', box(0.055, 0.03, 0.025), STRAP_COLOR, [0.11, -0.16, 0.075]);
-    add('spine', box(0.26, 0.035, 0.19), STRAP_COLOR, [0, -0.03, 0.01]);
-    // Neck + trapezius wedge so the head never floats above the shoulders.
-    add('neck', tapered(0.062, 0.085, 0.12, 12), SKIN_SHADOW_COLOR, [0, -0.09, 0.005], [1.35, 1, 0.95]);
-    // Head: cranium, tapered jaw, nose, ears, hair cap + bun, brows/eyes/mouth on -Z face.
-    add('head', ball(0.105, 16, 12), SKIN_COLOR, [0, -0.075, -0.005], [0.92, 1.08, 0.98]);
-    add('head', tapered(0.085, 0.055, 0.1, 12), SKIN_COLOR, [0, -0.16, -0.035], [1, 1, 0.92]);
-    add('head', box(0.035, 0.055, 0.04), SKIN_SHADOW_COLOR, [0, -0.135, -0.1]);
-    add('head', ball(0.022, 8, 6), SKIN_SHADOW_COLOR, [-0.098, -0.085, 0.005], [0.55, 1, 0.8]);
-    add('head', ball(0.022, 8, 6), SKIN_SHADOW_COLOR, [0.098, -0.085, 0.005], [0.55, 1, 0.8]);
-    add('head', ball(0.108, 16, 10), HAIR_COLOR, [0, -0.045, 0.028], [0.96, 0.92, 1.0]);
-    add('head', ball(0.045, 10, 8), HAIR_COLOR, [0, -0.02, 0.115], [1, 1, 1]);
-    add('head', box(0.032, 0.012, 0.012), HAIR_COLOR, [-0.048, -0.085, -0.088]);
-    add('head', box(0.032, 0.012, 0.012), HAIR_COLOR, [0.048, -0.085, -0.088]);
-    add('head', ball(0.013, 8, 6), EYE_COLOR, [-0.042, -0.1, -0.093], [1, 1, 0.55]);
-    add('head', ball(0.013, 8, 6), EYE_COLOR, [0.042, -0.1, -0.093], [1, 1, 0.55]);
-    add('head', box(0.028, 0.008, 0.01), SKIN_SHADOW_COLOR, [0, -0.155, -0.095]);
+    // Pelvis + tailored work trousers + leather tool belt + brass buckle + hip tool pouch.
+    add('hips', tapered(0.148, 0.136, 0.165, 16), PANTS_DARK_COLOR, [0, -0.032, 0], [1.14, 1, 0.8]);
+    add('hips', tapered(0.152, 0.152, 0.042, 16), BELT_COLOR, [0, 0.046, 0], [1.15, 1, 0.83]);
+    add('hips', box(0.052, 0.038, 0.018), STRAP_COLOR, [0, 0.046, -0.125]);
+    add('hips', ball(0.052, 10, 8), BELT_COLOR, [0.165, -0.01, 0.015], [0.65, 1.15, 1.05]);
+    add('hips', box(0.034, 0.014, 0.055), STRAP_COLOR, [0.185, 0.025, 0.015]);
+
+    // Natural waist & ribcage: rolled cream work shirt beneath a contoured olive canvas utility vest.
+    add('spine', tapered(0.142, 0.148, 0.155, 16), VEST_DARK_COLOR, [0, -0.075, 0], [1.12, 1, 0.77]);
+    add('spine', tapered(0.148, 0.156, 0.065, 16), VEST_DARK_COLOR, [0, -0.145, 0.006], [1.14, 1, 0.8]);
+    // Back utility belt strip & subtle brass rivet snaps.
+    add('spine', tapered(0.148, 0.148, 0.028, 14), BELT_COLOR, [0, -0.11, 0.008], [1.13, 1, 0.8]);
+
+    // Chest: athletic V-taper shirt torso with fitted olive canvas vest panels (zero boxy blocks).
+    add('chest', tapered(0.172, 0.142, 0.22, 16), SHIRT_COLOR, [0, -0.1, 0], [1.16, 1, 0.78]);
+    // Left & right sculpted vest fronts leaving a natural open shirt V-neck down the center (-Z).
+    add('chest', tapered(0.088, 0.078, 0.215, 12), VEST_COLOR, [-0.095, -0.1, -0.018], [1.05, 1, 1.18]);
+    add('chest', tapered(0.088, 0.078, 0.215, 12), VEST_COLOR, [0.095, -0.1, -0.018], [1.05, 1, 1.18]);
+    // Fitted vest back panel curving over the shoulder blades.
+    add('chest', tapered(0.175, 0.148, 0.215, 16), VEST_COLOR, [0, -0.1, 0.025], [1.14, 1, 0.68]);
+    // Low-profile chest pockets & brass snap dots.
+    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [-0.092, -0.095, -0.106]);
+    add('chest', box(0.068, 0.062, 0.018), VEST_DARK_COLOR, [0.092, -0.095, -0.106]);
+    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [-0.092, -0.074, -0.116]);
+    add('chest', ball(0.007, 6, 5), STRAP_COLOR, [0.092, -0.074, -0.116]);
+    // Soft folded shirt collar around the neck base (no grey plate).
+    add('chest', tapered(0.072, 0.092, 0.055, 14), SHIRT_SHADOW_COLOR, [0, 0.015, 0.008], [1.22, 1, 0.96]);
+    // Cross-harness leather straps on the back for rich third-person silhouette behind the worker.
+    add('chest', tapered(0.022, 0.022, 0.22, 8), BELT_COLOR, [-0.098, -0.098, 0.112], [1.4, 1, 0.45]);
+    add('chest', tapered(0.022, 0.022, 0.22, 8), BELT_COLOR, [0.098, -0.098, 0.112], [1.4, 1, 0.45]);
+    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [-0.098, -0.155, 0.118], [1, 0.85, 0.5]);
+    add('chest', ball(0.018, 8, 6), STRAP_COLOR, [0.098, -0.155, 0.118], [1, 0.85, 0.5]);
+    // Subtle rolled brass-rimmed tool tube tucked along the upper back.
+    add('chest', tapered(0.026, 0.026, 0.16, 10), VEST_DARK_COLOR, [0, -0.06, 0.125], [1.2, 1, 0.72]);
+
+    // Neck + natural trapezius slope.
+    add('neck', tapered(0.056, 0.082, 0.12, 14), SKIN_SHADOW_COLOR, [0, -0.088, 0.002], [1.28, 1, 0.92]);
+
+    // Head: sculpted human oval cranium, jaw/chin, nose, ears, layered swept hair, expressive eyes & brows.
+    add('head', ball(0.102, 18, 14), SKIN_COLOR, [0, -0.072, -0.004], [0.9, 1.08, 0.97]);
+    add('head', tapered(0.078, 0.048, 0.095, 14), SKIN_COLOR, [0, -0.154, -0.03], [0.96, 1, 0.88]);
+    add('head', ball(0.022, 10, 8), SKIN_SHADOW_COLOR, [0, -0.128, -0.098], [0.72, 1.15, 0.88]);
+    add('head', ball(0.02, 8, 6), SKIN_SHADOW_COLOR, [-0.092, -0.082, 0.004], [0.5, 1, 0.75]);
+    add('head', ball(0.02, 8, 6), SKIN_SHADOW_COLOR, [0.092, -0.082, 0.004], [0.5, 1, 0.75]);
+    // Layered swept dark brown hair (crown, back taper, swept front fringe & sideburns).
+    add('head', ball(0.106, 18, 12), HAIR_COLOR, [0, -0.036, 0.022], [0.94, 0.88, 0.99]);
+    add('head', ball(0.088, 14, 10), HAIR_HIGHLIGHT_COLOR, [-0.015, 0.01, -0.015], [0.98, 0.56, 0.92]);
+    add('head', ball(0.068, 12, 9), HAIR_COLOR, [0, -0.078, 0.078], [1.1, 1.15, 0.58]);
+    add('head', ball(0.038, 10, 7), HAIR_COLOR, [-0.08, -0.062, -0.02], [0.4, 1.05, 0.7]);
+    add('head', ball(0.038, 10, 7), HAIR_COLOR, [0.08, -0.062, -0.02], [0.4, 1.05, 0.7]);
+    // Brows, eyes with sclera highlight, and subtle mouth.
+    add('head', box(0.03, 0.009, 0.01), HAIR_COLOR, [-0.04, -0.078, -0.088]);
+    add('head', box(0.03, 0.009, 0.01), HAIR_COLOR, [0.04, -0.078, -0.088]);
+    add('head', ball(0.014, 8, 6), EYE_WHITE_COLOR, [-0.038, -0.098, -0.089], [1.15, 0.82, 0.45]);
+    add('head', ball(0.014, 8, 6), EYE_WHITE_COLOR, [0.038, -0.098, -0.089], [1.15, 0.82, 0.45]);
+    add('head', ball(0.008, 8, 6), EYE_COLOR, [-0.038, -0.098, -0.095], [1, 1, 0.55]);
+    add('head', ball(0.008, 8, 6), EYE_COLOR, [0.038, -0.098, -0.095], [1, 1, 0.55]);
+    add('head', box(0.026, 0.006, 0.008), SKIN_SHADOW_COLOR, [0, -0.152, -0.088]);
 
     for (const side of ['L', 'R'] as const) {
       const sign = side === 'L' ? -1 : 1;
@@ -893,52 +952,64 @@ export class CharacterRig implements PlayerBody {
       const shin: CharacterJointId = side === 'L' ? 'shinL' : 'shinR';
       const foot: CharacterJointId = side === 'L' ? 'footL' : 'footR';
 
-      // Shoulder cap + jacket sleeve, skin wrist, gloved hand with fingers + thumb.
-      add(shoulder, ball(0.075, 12, 9), JACKET_COLOR, [sign * 0.02, -0.01, 0], [1, 1.05, 1]);
+      // Smooth rounded human shoulder cap, short rolled-up cream shirt sleeve, bare skin forearm,
+      // wristwatch on left wrist, and contoured leather work glove with tapered fingers.
+      add(shoulder, ball(0.064, 14, 10), SHIRT_COLOR, [sign * 0.018, -0.012, 0], [1.05, 0.98, 0.96]);
       add(
         upperArm,
-        tapered(0.062, 0.052, CHARACTER_ARM.upper, 12),
-        JACKET_COLOR,
-        [0, -CHARACTER_ARM.upper / 2, 0],
+        tapered(0.056, 0.048, CHARACTER_ARM.upper * 0.62, 14),
+        SHIRT_COLOR,
+        [0, -CHARACTER_ARM.upper * 0.31, 0],
         null,
         { from: 0.02, to: -0.06, second: shoulder },
       );
-      add(upperArm, tapered(0.056, 0.047, 0.07, 10), JACKET_DARK_COLOR, [0, -CHARACTER_ARM.upper + 0.035, 0]);
-      add(foreArm, ball(0.052, 10, 8), JACKET_COLOR, [0, -0.01, 0], [1, 1.1, 1]);
+      // Rolled-up sleeve cuff ring + bare warm skin bicep below it.
+      add(upperArm, tapered(0.056, 0.054, 0.042, 14), SHIRT_SHADOW_COLOR, [0, -CHARACTER_ARM.upper * 0.62, 0]);
+      add(upperArm, tapered(0.048, 0.043, CHARACTER_ARM.upper * 0.42, 12), SKIN_COLOR, [0, -CHARACTER_ARM.upper * 0.81, 0]);
+      // Rounded bare elbow + tapered human forearm.
+      add(foreArm, ball(0.043, 12, 9), SKIN_SHADOW_COLOR, [0, -0.006, 0.004], [0.96, 1.05, 0.96]);
       add(
         foreArm,
-        tapered(0.05, 0.038, CHARACTER_ARM.fore, 12),
+        tapered(0.044, 0.032, CHARACTER_ARM.fore - 0.02, 14),
         SKIN_COLOR,
-        [0, -CHARACTER_ARM.fore / 2 - 0.01, 0],
+        [0, -CHARACTER_ARM.fore / 2, 0],
         null,
         { from: 0.02, to: -0.05, second: upperArm },
       );
-      add(hand, box(0.075, 0.1, 0.05), GLOVE_COLOR, [0, -0.045, -0.005]);
-      add(hand, box(0.018, 0.055, 0.02), GLOVE_COLOR, [-0.028, -0.1, -0.005]);
-      add(hand, box(0.018, 0.055, 0.02), GLOVE_COLOR, [-0.009, -0.103, -0.005]);
-      add(hand, box(0.018, 0.055, 0.02), GLOVE_COLOR, [0.009, -0.103, -0.005]);
-      add(hand, box(0.018, 0.055, 0.02), GLOVE_COLOR, [0.028, -0.1, -0.005]);
-      add(hand, box(0.02, 0.05, 0.022), GLOVE_COLOR, [sign * -0.045, -0.05, -0.015], [1, 1, 1]);
+      // Leather watch strap on the left wrist for subtle craft detail.
+      if (side === 'L') {
+        add(foreArm, tapered(0.036, 0.035, 0.02, 12), BAND_COLOR, [0, -CHARACTER_ARM.fore + 0.035, 0]);
+        add(foreArm, ball(0.011, 8, 6), STRAP_COLOR, [0, -CHARACTER_ARM.fore + 0.035, -0.034], [1, 1, 0.45]);
+      }
+      // Contoured leather work glove: wrist cuff, rounded palm, tapered fingers, opposable thumb.
+      add(hand, tapered(0.037, 0.035, 0.032, 12), GLOVE_CUFF_COLOR, [0, -0.008, 0]);
+      add(hand, ball(0.042, 12, 10), GLOVE_COLOR, [0, -0.048, -0.004], [0.95, 1.05, 0.56]);
+      add(hand, tapered(0.009, 0.007, 0.052, 8), GLOVE_COLOR, [-0.026, -0.095, -0.006]);
+      add(hand, tapered(0.0095, 0.007, 0.058, 8), GLOVE_COLOR, [-0.009, -0.098, -0.007]);
+      add(hand, tapered(0.0095, 0.007, 0.056, 8), GLOVE_COLOR, [0.009, -0.097, -0.007]);
+      add(hand, tapered(0.0085, 0.0065, 0.048, 8), GLOVE_COLOR, [0.026, -0.093, -0.005]);
+      add(hand, tapered(0.01, 0.008, 0.044, 8), GLOVE_COLOR, [sign * -0.041, -0.054, -0.018]);
 
-      // Thigh + knee, shin + calf, cuffed boot. The sole still sits exactly one ankle-height
-      // below the ankle — the height the leg IK plants.
-      add(thigh, ball(0.088, 12, 9), PANTS_COLOR, [0, -0.01, 0], [1, 1.1, 1]);
-      add(thigh, tapered(0.085, 0.062, 0.42, 12), PANTS_COLOR, [0, -0.23, 0]);
-      add(shin, ball(0.06, 10, 8), PANTS_DARK_COLOR, [0, -0.01, 0], [1, 1, 1]);
+      // Tailored work trousers: natural thigh taper, subtle leather knee pad, cuff & lace-up boot.
+      add(thigh, ball(0.08, 12, 9), PANTS_COLOR, [0, -0.01, 0], [0.98, 1.05, 0.96]);
+      add(thigh, tapered(0.082, 0.059, 0.42, 14), PANTS_COLOR, [0, -0.23, 0]);
+      add(shin, ball(0.058, 12, 9), PANTS_DARK_COLOR, [0, -0.01, 0], [0.96, 1.02, 0.98]);
+      // Subtle contoured knee pad on front of shin joint.
+      add(shin, ball(0.042, 10, 8), KNEEPAD_COLOR, [0, -0.015, -0.044], [0.92, 1.08, 0.42]);
       add(
         shin,
-        tapered(0.06, 0.048, 0.3, 12),
+        tapered(0.058, 0.046, 0.3, 14),
         PANTS_COLOR,
         [0, -0.16, 0.005],
         null,
         { from: 0.02, to: -0.08, second: thigh },
       );
-      add(shin, tapered(0.055, 0.062, 0.12, 12), PANTS_DARK_COLOR, [0, -0.36, 0.005]);
-      // The foot reaches forward (-Z) so the character has a visible stance direction, and its
-      // sole sits exactly `CHARACTER_ANKLE_HEIGHT` below the ankle — the height the leg IK plants.
-      add(foot, box(0.11, FOOT_HEIGHT - 0.02, 0.25), BOOT_COLOR, [0, -(CHARACTER_ANKLE_HEIGHT - (FOOT_HEIGHT - 0.02) / 2) + 0.01, -0.05]);
-      add(foot, box(0.115, 0.02, 0.255), SOLE_COLOR, [0, -(CHARACTER_ANKLE_HEIGHT - 0.01), -0.05]);
-      add(foot, tapered(0.055, 0.058, 0.09, 10), BOOT_COLOR, [0, 0.045, 0.045], [1, 1, 1]);
+      add(shin, tapered(0.051, 0.057, 0.11, 14), PANTS_DARK_COLOR, [0, -0.36, 0.005]);
+      // Contoured lace-up work boot: rounded toe box + flat lugged sole at exact `CHARACTER_ANKLE_HEIGHT`.
+      add(foot, box(0.102, FOOT_HEIGHT - 0.02, 0.21), BOOT_COLOR, [0, -(CHARACTER_ANKLE_HEIGHT - (FOOT_HEIGHT - 0.02) / 2) + 0.01, -0.032]);
+      add(foot, ball(0.05, 10, 8), BOOT_COLOR, [0, -(CHARACTER_ANKLE_HEIGHT - 0.036), -0.132], [1.02, 0.68, 0.92]);
+      add(foot, box(0.108, 0.02, 0.248), SOLE_COLOR, [0, -(CHARACTER_ANKLE_HEIGHT - 0.01), -0.05]);
+      add(foot, tapered(0.052, 0.056, 0.095, 12), BOOT_COLOR, [0, 0.045, 0.038], [0.98, 1, 0.98]);
     }
 
     const merged = mergeGeometries(parts, false);

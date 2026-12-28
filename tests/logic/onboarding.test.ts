@@ -13,9 +13,9 @@ describe('onboarding', () => {
 
   it('uses the supplied binding key names in prompts', () => {
     const keys = { move: 'I J K L', grab: 'G' };
-    expect(promptFor('move', keys)).toBe('Move with I J K L');
-    expect(promptFor('pickup', keys)).toBe('Look at a loose part and press G to pick it up');
-    expect(promptFor('fit', keys)).toBe('Carry it to a faint shape and press G to fit it');
+    expect(promptFor('move', keys)).toBe('Move with I J K L / Arrows · double-tap or Shift to run');
+    expect(promptFor('pickup', keys)).toBe('Look at a loose part and press G to grab');
+    expect(promptFor('fit', keys)).toBe('Carry to a faint shape · G fit · Q/F rotate · R drop');
     expect(promptFor('done', keys)).toBeNull();
   });
 });

@@ -26,11 +26,11 @@ export function nextStep(step: Step, facts: OnboardingFacts): Step {
 export function promptFor(step: Step, keys: OnboardingKeys): string | null {
   switch (step) {
     case 'move':
-      return `Move with ${keys.move}`;
+      return `Move with ${keys.move} / Arrows · double-tap or Shift to run`;
     case 'pickup':
-      return `Look at a loose part and press ${keys.grab} to pick it up`;
+      return `Look at a loose part and press ${keys.grab} to grab`;
     case 'fit':
-      return `Carry it to a faint shape and press ${keys.grab} to fit it`;
+      return `Carry to a faint shape · ${keys.grab} fit · Q/F rotate · R drop`;
     case 'done':
       return null;
   }
