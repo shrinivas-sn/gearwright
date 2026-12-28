@@ -1,32 +1,60 @@
 # Gearwright
 
 A third-person 3D mechanical puzzle game built with TypeScript, Three.js, and custom kinematic physics.
-Restore power through physical gear trains, valve manifolds, and pressure networks in the Pressure Gallery.
+The Great Regulator has stopped and every line it drove went cold. Restart the three facility lines, rebuild the Regulator's drive, and watch the works wake.
 
 **Live Game:** https://shrinivas-sn.github.io/gearwright/
 
+## How to Play
+
+Look at a dead machine, work out its rule, carry parts into matching sockets, set levers, and watch it run. Every repaired machine stays lit, moving, and audible for the rest of the session.
+
+- **Act 1 — Pressure Gallery** (`P1`, `P2`, `P3`, `BM-1`): mount parts to conduct, reverse direction with an idler, pipe steam, prime and engage.
+- **Act 2 — Thermal Line & Great Crucible** (`B1`–`BM-2`, `C1`–`CM-3`): route shared feeds and keep pressure under machine ceilings.
+- **Act 3 — Regulator Works** (`W1`–`W3`): gear sizes change rotation speed, stopcock levers isolate lines, turbines convert steam to rotation, and a latched cage can be released by shot (or by hand via Settings, or auto-open with `?guns=0`).
+- **Finale — Regulator Drive** (`F1`): bring every mechanic together to wake the Great Regulator and reach the ending.
+
 ## Controls
 
-| Action | Key / Input |
+All keyboard bindings can be remapped inside **Pause (`Esc` / `P`) → Change keys**.
+
+| Action | Default Key / Input |
 |---|---|
-| Move | W A S D |
-| Run | Shift |
+| Move | `W` `A` `S` `D` |
+| Run | `Shift` (optional toggle in Settings) |
+| Jump | `Space` |
+| Crouch | `C` (optional toggle in Settings) |
 | Look | Mouse |
-| Grab · use · confirm | E / Left click |
-| Rotate held part | Q / F |
-| Drop held part | R |
-| Remove a mounted part | E, then E again |
-| Hint | H |
-| Pause · release mouse | Esc |
+| Grab · use · confirm | `E` |
+| Rotate held part | `Q` / `F` |
+| Drop held part | `R` |
+| Hint | `H` |
+| Pause · release mouse | `Esc` or `P` |
+| Draw / stow tool-weapons | `1`–`5` (`LMB` fire, `RMB` aim, `R` reload) |
+
+## Supported Browsers
+
+- Desktop **Google Chrome**
+- Desktop **Microsoft Edge**
+- Desktop **Mozilla Firefox**
+
+## Backing Up a Save
+
+Progress saves automatically in browser storage. To move or back up progress:
+
+1. Open **Pause (`Esc` / `P`) → Save code**.
+2. Click **Copy save code** and store the `GW1.` code somewhere safe.
+3. To restore, paste the code into the box and click **Load this code** twice to confirm.
 
 ## Development
 
 ```bash
 npm install        # Install dependencies
 npm run dev        # Start local development server (http://localhost:5199)
-npm test           # Run Vitest test suite (49 test files, 595 tests)
-npm run typecheck  # TypeScript typecheck
-npm run build      # Build production bundle to dist/
+npm run typecheck  # TypeScript strict typecheck
+npm test           # Run Vitest unit and DOM test suites
+npm run build      # Typecheck and build production bundle to dist/
+npm run package    # Build and package release/gearwright-<version>.zip
 ```
 
 ## Browser Verification Harness
@@ -37,21 +65,9 @@ The committed CDP harness runs headless Chrome scenarios against the game:
 npm run check:browser -- <scenario>
 ```
 
-Available scenarios: `boot`, `title`, `hold`, `focus`, `branch`, `bm1`, `press`.
-Supports `--production` for local bundle checks and `--url=<URL>` for live deployment verification.
+Key scenarios: `boot`, `title`, `focus`, `perf`, `hold`, `dock`, `bm1`, `b2audit`, `crucible`, `forge`, `decoy`, `guns`, `arms`, `branch`.
+Pass `--production` to run against the built `dist/` bundle.
 
-## Deployment
+## Notices
 
-Deployments to GitHub Pages run automatically via GitHub Actions upon pushing to the `main` branch.
-
-## Forge consumer (in progress)
-
-A reward-material consumer was built on `main` in the 2026-10-27 session and left as the session's
-continuation point: an additive upgrade projection (`src/game-state/upgrade-system.ts`), an upgrade
-catalogue (`src/data/upgrades.ts`), a forge view and upgrade rows in the HUD (`src/presentation/
-hud.ts`), a forge interactable on the hub (`src/levels/hub.ts`), and the runtime wiring (`src/main.
-ts`, `src/gameplay/interaction-system.ts`, `src/gameplay/phase-world.ts`, the save codec and save
-system). The live forge scenario passed end-to-end with `problems: []` before the session ended; the
-full CI (typecheck, suite, build, `browser-check.mjs forge/branch/decoy`) is the next thing to run.
-See [DOCS/STATUS.md](DOCS/STATUS.md) for the exact continuation point and the probe defect that was
-patched mid-session.
+See [CREDITS.md](CREDITS.md) and [LICENSE](LICENSE). Playtest notes live in [DOCS/PLAYTEST.md](DOCS/PLAYTEST.md).

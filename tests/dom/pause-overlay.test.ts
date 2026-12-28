@@ -68,4 +68,12 @@ describe('PauseOverlay (PLAN T1.2)', () => {
     overlay.show('pointer');
     expect(overlay.visible).toBe(false);
   });
+
+  it('shows the given version text at the foot of the pause panel', () => {
+    const root = document.createElement('div');
+    const overlay = new PauseOverlay(root, '1.0.0');
+    const footer = root.querySelector('.gw-pause-version');
+    expect(footer?.textContent).toBe('Version 1.0.0');
+    overlay.dispose();
+  });
 });

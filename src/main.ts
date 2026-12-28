@@ -51,6 +51,7 @@ import { CheckpointSystem, type CheckpointDefinition } from './game-state/checkp
 import { ProgressionSystem, type BranchState } from './game-state/progression-system.ts';
 import { RewardSystem } from './gameplay/reward-system.ts';
 import { SaveSystem, type SaveWorldView } from './gameplay/save-system.ts';
+import { SAVE_GAME_VERSION } from './game-state/save-codec.ts';
 import { LocalStorageAdapter } from './adapters/storage-local.ts';
 import { REWARD_DEFINITIONS, SCANNER_BLUEPRINT } from './data/rewards.ts';
 import { BRANCH_DEFINITIONS } from './data/branches.ts';
@@ -1378,7 +1379,7 @@ function boot(): void {
   window.addEventListener('unhandledrejection', handleUnhandledRejection);
 
   // PLAN T1.2: a paused game shows why it is paused and resumes on a click.
-  const pauseOverlay = new PauseOverlay(document.body);
+  const pauseOverlay = new PauseOverlay(document.body, SAVE_GAME_VERSION);
   // PLAN T6.2: title screen shown at boot; ?skipTitle bypasses it for tests and automation.
   const skipTitle = new URLSearchParams(window.location.search).has('skipTitle');
   const titleScreen = skipTitle

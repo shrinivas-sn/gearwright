@@ -257,9 +257,9 @@ A new session may start here.
 **Why:** The three.js licence requires its notice; bug reports need a version.
 **Where:** new `CREDITS.md`, new `LICENSE`, `assets/characters/PROVENANCE.md`, `src/presentation/pause-overlay.ts` (search text: `gw-pause-extra`), `src/game-state/save-codec.ts` (search text: `export const SAVE_GAME_VERSION`), `package.json`
 **Do:**
-- [ ] `CREDITS.md`: the full MIT notice copied from `node_modules/three/LICENSE`; the body model row from `PROVENANCE.md`; "3D models made with Sculta 3D."
-- [ ] `LICENSE`: "Copyright (c) 2026 the Gearwright author. All rights reserved." unless the owner chose otherwise.
-- [ ] Show `Version` and `SAVE_GAME_VERSION` at the foot of the pause panel.
+- [x] `CREDITS.md`: the full MIT notice copied from `node_modules/three/LICENSE`; the body model row from `PROVENANCE.md`; "3D models made with Sculta 3D."
+- [x] `LICENSE`: "Copyright (c) 2026 the Gearwright author. All rights reserved." unless the owner chose otherwise.
+- [x] Show `Version` and `SAVE_GAME_VERSION` at the foot of the pause panel.
 **Test first:** in `tests/dom/pause-overlay.test.ts`, the panel shows the given version text.
 **Verify:** `npx vitest run tests/dom/pause-overlay.test.ts` → passes; `CREDITS.md` contains "MIT".
 **Don't touch:** the licence text of dependencies.
@@ -272,10 +272,10 @@ A new session may start here.
 **Why:** Release must be repeatable.
 **Where:** new `scripts/package-release.mjs`, `package.json`, `.gitignore`, `README.md`
 **Do:**
-- [ ] The script: run `npm run build`; fail if `dist/index.html` is missing, if there are more than 1,000 files, or if the total is over 500 MB.
-- [ ] Zip the contents of `dist` (not the folder) to `release/gearwright-VERSION.zip`: on Windows with `%SystemRoot%\System32\tar.exe -a -c -f`, elsewhere with `zip -r`, naming each top-level entry.
-- [ ] Add `release/` to `.gitignore` and `"package": "node scripts/package-release.mjs"` to scripts.
-- [ ] README: what the game is, how to play, controls, browsers (desktop Chrome, Edge, Firefox), how to build, how to back up a save.
+- [x] The script: run `npm run build`; fail if `dist/index.html` is missing, if there are more than 1,000 files, or if the total is over 500 MB.
+- [x] Zip the contents of `dist` (not the folder) to `release/gearwright-VERSION.zip`: on Windows with `%SystemRoot%\System32\tar.exe -a -c -f`, elsewhere with `zip -r`, naming each top-level entry.
+- [x] Add `release/` to `.gitignore` and `"package": "node scripts/package-release.mjs"` to scripts.
+- [x] README: what the game is, how to play, controls, browsers (desktop Chrome, Edge, Firefox), how to build, how to back up a save.
 **Test first:** n/a — build script; listing the archive is the check.
 **Verify:** `node scripts/package-release.mjs` → zip exists; `tar -t -f` on it lists `index.html` with no leading folder.
 **Don't touch:** the CI workflow.
@@ -288,9 +288,9 @@ A new session may start here.
 **Why:** Only a new player can show what is unclear.
 **Where:** new `DOCS/PLAYTEST.md`
 **Do:**
-- [ ] Write a one-page protocol: 5 players who have not seen the game; say nothing while they play; note for each puzzle the minutes taken, hints asked, resets, and the first moment of confusion.
-- [ ] Rule: a puzzle where 3 of 5 ask for the solution-level hint, or take over 15 minutes, goes to **Plan issues** in `PLAN.md` with a proposed change.
-- [ ] Add an empty results table.
+- [x] Write a one-page protocol: 5 players who have not seen the game; say nothing while they play; note for each puzzle the minutes taken, hints asked, resets, and the first moment of confusion.
+- [x] Rule: a puzzle where 3 of 5 ask for the solution-level hint, or take over 15 minutes, goes to **Plan issues** in `PLAN.md` with a proposed change.
+- [x] Add an empty results table.
 **Test first:** n/a — a document.
 **Verify:** Manual: the owner can run a session from the page alone.
 **Don't touch:** game code.
@@ -299,10 +299,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 4
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/package-release.mjs`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs title --production`, `node scripts/browser-check.mjs perf` → all pass.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: ready for release 1.0.0 in `PLAN.md`.
-- [ ] Progress Log entry added.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/package-release.mjs`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs title --production`, `node scripts/browser-check.mjs perf` → all pass.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: ready for release 1.0.0 in `PLAN.md`.
+- [x] Progress Log entry added.
 
 ---
 
@@ -346,3 +346,4 @@ A new session may start here.
   - `works-south`: 432/719468 → A 344/595458 → B 261/693426 → C **192/566124**
   - `finale-north`: 324/563218 → A 236/439208 → B 177/538258 → C **86/377800**
   - `finale-south`: 513/813532 → A 425/689522 → B 325/756140 → C **233/595618**
+- **2026-12-28 — Phase 4 (Tasks 4.1–4.3):** Added `CREDITS.md` (three.js MIT, Mixamo provenance, Sculta 3D), `LICENSE`, visible `Version <SAVE_GAME_VERSION>` footer on `PauseOverlay` (with TDD test), `scripts/package-release.mjs` (`release/` gitignored, `npm run package`), updated `README.md`, and `DOCS/PLAYTEST.md` (not yet playtested with external players). `release/gearwright-0.3.0.zip`: 48 files, 5.48 MB unpacked, 2.24 MB zipped.

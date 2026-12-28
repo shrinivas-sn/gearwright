@@ -829,6 +829,13 @@ body {
   color: var(--gw-muted);
 }
 
+.gw-pause-version {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--gw-muted);
+  opacity: 0.78;
+}
+
 .gw-pause-extra {
   margin-top: 12px;
   text-align: left;

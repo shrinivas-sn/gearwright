@@ -45,7 +45,7 @@ export class PauseOverlay {
     this.resumeHandler?.();
   };
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, version?: string) {
     const doc = root.ownerDocument;
     this.element = doc.createElement('div');
     this.element.className = 'gw-pause gw-pause--hidden';
@@ -56,6 +56,15 @@ export class PauseOverlay {
     if (detail === null || extra === null) throw new Error('ERR-PAUSE-01: pause skeleton incomplete');
     this.detail = detail;
     this.extra = extra;
+    if (version !== undefined && version.length > 0) {
+      const panel = this.element.querySelector<HTMLElement>('.gw-pause-panel');
+      if (panel !== null) {
+        const footer = doc.createElement('p');
+        footer.className = 'gw-pause-version';
+        footer.textContent = `Version ${version}`;
+        panel.appendChild(footer);
+      }
+    }
     this.element.addEventListener('click', this.handleClick);
   }
 
