@@ -28,11 +28,11 @@ describe('levers', () => {
     expect(targets[0]!.max.y).toBeCloseTo(1.45, 5);
   });
 
-  it('renders staged-prop meshes coloured by on/off state and posts underneath', () => {
+  it('renders stopcock-lever meshes coloured by on/off state and posts underneath', () => {
     const meshes = leverMeshes(specs, (id) => id === 'gate/w2-1');
     expect(meshes).toHaveLength(2);
-    expect(meshes[0]).toMatchObject({ model: 'staged-prop', color: 0xc06a4a });
-    expect(meshes[1]).toMatchObject({ model: 'staged-prop', color: 0x2f3439 });
+    expect(meshes[0]).toMatchObject({ model: 'stopcock-lever', color: 0xc06a4a });
+    expect(meshes[1]).toMatchObject({ model: 'stopcock-lever', color: 0x2f3439 });
 
     const colliders = leverColliders(specs);
     expect(colliders).toHaveLength(2);

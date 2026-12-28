@@ -31,6 +31,12 @@ export interface ActionState {
    * whether releasing it may actually stand the player up.
    */
   readonly crouch: boolean;
+  /** v2.0.0 PUBG-style controls (default false/0 for backward compatibility). */
+  readonly prone: boolean;
+  readonly freeLook: boolean;
+  readonly shoulderSwap: boolean;
+  readonly lean: number;
+  readonly holster: boolean;
   /**
    * Weapons pass: the left mouse button. `fire` is the *edge* (one shot per press for
    * semi-auto weapons) and `fireHeld` the level (an automatic weapon keeps cycling while
@@ -70,6 +76,11 @@ export const EMPTY_ACTIONS: ActionState = {
   hint: false,
   jump: false,
   crouch: false,
+  prone: false,
+  freeLook: false,
+  shoulderSwap: false,
+  lean: 0,
+  holster: false,
   fire: false,
   fireHeld: false,
   ads: false,
@@ -108,6 +119,11 @@ export interface InputBindings {
   readonly jump: string;
   /** Crouch hold (stance pass). `KeyC`, the convention PC shooters use. */
   readonly crouch: string;
+  /** v2.0.0 PUBG-style controls: prone toggle (`Z`), free-look (`Alt`), shoulder swap (`V`), holster (`X`). */
+  readonly prone: string;
+  readonly freeLook: string;
+  readonly shoulderSwap: string;
+  readonly holster: string;
   /**
    * Weapons pass (16/10/2026). The trigger and the sights are the two mouse buttons, so
    * they have no entry here — they arrive through `RawInputSample`'s button fields. These
@@ -143,6 +159,10 @@ export const DEFAULT_BINDINGS: InputBindings = {
   hint: 'KeyH',
   jump: 'Space',
   crouch: 'KeyC',
+  prone: 'KeyZ',
+  freeLook: 'AltLeft',
+  shoulderSwap: 'KeyV',
+  holster: 'KeyX',
   reload: 'KeyR',
   weaponNext: 'KeyQ',
   fireMode: 'KeyB',
@@ -168,6 +188,7 @@ export class InputSystem {
   private runToggle = false;
   private crouchLatched = false;
   private runLatched = false;
+  private proneLatched = false;
 
   constructor(options: InputOptions = {}) {
     const merged = { ...DEFAULT_BINDINGS, ...options.bindings };
@@ -208,6 +229,7 @@ export class InputSystem {
     this.current = EMPTY_ACTIONS;
     this.crouchLatched = false;
     this.runLatched = false;
+    this.proneLatched = false;
   }
 
   get actions(): ActionState {
@@ -261,6 +283,11 @@ export class InputSystem {
           hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
           jump: false,
           crouch: false,
+          prone: false,
+          freeLook: held.has(this.bindings.freeLook) || held.has('AltRight'),
+          shoulderSwap: raw.pressed.has(this.bindings.shoulderSwap),
+          lean: 0,
+          holster: false,
           fire: false,
           fireHeld: false,
           ads: false,
@@ -300,27 +327,40 @@ export class InputSystem {
     if (this.runToggle && raw.pressed.has(this.bindings.run)) {
       this.runLatched = !this.runLatched;
     }
+    if (raw.pressed.has(this.bindings.prone)) {
+      this.proneLatched = !this.proneLatched;
+      if (this.proneLatched) this.crouchLatched = false;
+    }
+    const crouchHeld = this.crouchToggle ? this.crouchLatched : held.has(this.bindings.crouch);
+    const runHeld = this.runToggle ? this.runLatched : held.has(this.bindings.run);
+    if (crouchHeld || runHeld || jump) this.proneLatched = false;
+    const adsHeld = raw.secondaryHeld;
+    // Tactical lean: Q/E while ADS (zero conflict with E grab or Q/F carry rotate).
+    const lean = adsHeld
+      ? (held.has('KeyE') ? 1 : 0) - (held.has('KeyQ') ? 1 : 0)
+      : 0;
     this.current = {
       hint,
       jump,
-      crouch: this.crouchToggle ? this.crouchLatched : held.has(this.bindings.crouch),
-      // The trigger is the left mouse button alone. `primary` used to accept it as a
-      // second grab key; it no longer does (weapons pass, Plan issue #2): holding the
-      // trigger must never also mean "grab whatever is under the reticle", and the HUD's
-      // focus prompt has always read `[E] Grab`, so nothing the player reads is wrong.
+      crouch: crouchHeld,
+      prone: this.proneLatched,
+      freeLook: held.has(this.bindings.freeLook) || held.has('AltRight'),
+      shoulderSwap: raw.pressed.has(this.bindings.shoulderSwap),
+      lean,
+      holster: raw.pressed.has(this.bindings.holster),
       fire: raw.primaryPressed,
       fireHeld: raw.primaryHeld,
-      ads: raw.secondaryHeld,
+      ads: adsHeld,
       reload: raw.pressed.has(this.bindings.reload),
-      weaponNext: raw.pressed.has(this.bindings.weaponNext),
+      weaponNext: adsHeld ? false : raw.pressed.has(this.bindings.weaponNext),
       fireModeNext: raw.pressed.has(this.bindings.fireMode),
       weaponSlot: this.slotFrom(raw),
       moveX,
       moveZ,
-      run: this.runToggle ? this.runLatched : held.has(this.bindings.run),
+      run: runHeld,
       lookDeltaX: look.x,
       lookDeltaY: look.y,
-      primary: raw.pressed.has(this.bindings.primary),
+      primary: adsHeld ? false : raw.pressed.has(this.bindings.primary),
       secondary: raw.pressed.has(this.bindings.secondary),
       cancel: raw.pressed.has(this.bindings.cancel),
       pause: raw.pressed.has(this.bindings.pause),

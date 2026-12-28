@@ -1,0 +1,7 @@
+# Precision 10-tooth small speed pinion gear (2x multiplier)
+# Z-up in Sculta -> Y-up in glTF
+teeth = gear(10, m=0.042, h=0.14, bore=0.065)
+collar_t = pipe(ro=0.105, ri=0.062, h=0.04, segs=20) | move(0, 0, 0.08)
+collar_b = pipe(ro=0.105, ri=0.062, h=0.04, segs=20) | move(0, 0, -0.08)
+hub_ring = pipe(ro=0.13, ri=0.07, h=0.15, segs=12)
+body = teeth | add(hub_ring) | add(collar_t) | add(collar_b) | mat("pinion_brass", color=(0.86, 0.72, 0.34), metallic=0.84, roughness=0.28)

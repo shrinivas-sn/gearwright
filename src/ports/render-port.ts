@@ -33,6 +33,8 @@ export interface CameraPose {
   readonly target: { readonly x: number; readonly y: number; readonly z: number };
   /** Vertical field of view in degrees. */
   readonly fov: number;
+  /** Optional roll angle in radians (tactical lean / strafe bank). Absent = 0. */
+  readonly roll?: number | undefined;
 }
 
 /**
@@ -70,7 +72,8 @@ export interface LabWorldMesh {
     | 'regulator-column'
     | 'regulator-cap'
     | 'regulator-plinth'
-    | 'turbine';
+    | 'turbine'
+    | 'stopcock-lever';
   readonly min: { readonly x: number; readonly y: number; readonly z: number };
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
   readonly color: number;
@@ -95,6 +98,13 @@ export interface PlayerMarkerState {
    * planting, and the legs keep their authored gait pose.
    */
   readonly footGroundY?: { readonly left: number | null; readonly right: number | null } | undefined;
+  /** v2.0.0 PUBG-grade locomotion visual signals (all optional for backward compatibility). */
+  readonly crouched?: boolean | undefined;
+  readonly prone?: boolean | undefined;
+  readonly sprinting?: boolean | undefined;
+  readonly lean?: number | undefined;
+  readonly vaulting?: boolean | undefined;
+  readonly landDip?: number | undefined;
 }
 
 /**
@@ -165,7 +175,18 @@ export interface CarryableRenderState {
   /** Docked in a socket (M4): the socket pose is canonical for it now. */
   readonly attached: boolean;
   /** Visual shape (PLAN T5.2; expanded with Sculta GLB props). Absent = box. */
-  readonly visual?: 'box' | 'gear' | 'pipe' | 'valve' | 'plate' | undefined;
+  readonly visual?:
+    | 'box'
+    | 'gear'
+    | 'gear-small'
+    | 'gear-large'
+    | 'gear-idler'
+    | 'pipe'
+    | 'valve'
+    | 'valve-shutoff'
+    | 'plate'
+    | 'blanking-plate'
+    | undefined;
   /** Part of a machine that is running right now (glow). Absent = false. */
   readonly powered?: boolean | undefined;
   /**
@@ -318,6 +339,12 @@ export interface HazardRenderState {
   readonly max: { readonly x: number; readonly y: number; readonly z: number };
 }
 
+export interface WaypointBeaconState {
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly kind: 'part' | 'socket' | 'action' | 'goal';
+  readonly label?: string | undefined;
+}
+
 export interface RenderPort {
   /** Stable identifier for diagnostics/debug panels (e.g. `three`). */
   readonly kind: string;
@@ -413,6 +440,9 @@ export interface RenderPort {
 
   /** Stop decorative motion (such as socket pulses) when reduced motion is enabled. Optional. */
   setReduceMotion?(enabled: boolean): void;
+
+  /** Draw the diegetic 3D objective waypoint beacon above the active target. Optional. */
+  setWaypointBeacon?(state: WaypointBeaconState | null): void;
 
   stats(): RenderStats;
 

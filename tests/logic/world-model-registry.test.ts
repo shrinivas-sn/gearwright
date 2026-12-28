@@ -33,11 +33,12 @@ const EXPECTED_WORLD_MODELS: ReadonlyArray<WorldModelId> = [
   'regulator-cap',
   'regulator-plinth',
   'clue-plate',
-  'turbine'
+  'turbine',
+  'stopcock-lever'
 ];
 
 describe('WORLD_MODEL_SPECS registry', () => {
-  it('covers all 22 authored world models with unique urlKeys and valid PBR ranges', () => {
+  it('covers all 23 authored world models with unique urlKeys and valid PBR ranges', () => {
     const ids = Object.keys(WORLD_MODEL_SPECS) as WorldModelId[];
     expect(ids.sort()).toEqual([...EXPECTED_WORLD_MODELS].sort());
 

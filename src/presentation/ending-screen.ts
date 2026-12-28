@@ -17,14 +17,23 @@ export function formatPlayTime(seconds: number): string {
 
 const ENDING_MARKUP = `
 <div class="gw-ending-panel" role="dialog" aria-modal="true" aria-labelledby="gw-ending-title">
+  <div class="gw-ending-eyebrow">FACILITY RESTORATION COMPLETE</div>
   <h1 class="gw-ending-name" id="gw-ending-title">The Great Regulator turns again</h1>
-  <p class="gw-ending-body">Pressure holds. The drive is turning. The works are yours.</p>
+  <div class="gw-ending-rank"></div>
+  <p class="gw-ending-body">Pressure holds. Every turbine spins. All three lines feed the drive. The works are yours.</p>
+  <div class="gw-ending-acts">
+    <span>✓ Pressure Gallery</span>
+    <span>✓ Thermal Line</span>
+    <span>✓ Great Crucible</span>
+    <span>✓ Regulator Works</span>
+    <span>✓ Great Regulator</span>
+  </div>
   <div class="gw-ending-stats">
     <p class="gw-ending-time"></p>
     <p class="gw-ending-hints"></p>
     <p class="gw-ending-machines"></p>
   </div>
-  <p class="gw-ending-credits">Built with Three.js. Full notices in CREDITS.md.</p>
+  <p class="gw-ending-credits">Built with Three.js &amp; Sculta 3D. Full notices in CREDITS.md.</p>
   <div class="gw-ending-actions">
     <button type="button" class="gw-ending-continue">Keep exploring</button>
     <button type="button" class="gw-ending-new">New game</button>
@@ -102,6 +111,15 @@ export class EndingScreen {
     this.timeLine.textContent = `Time: ${formatPlayTime(stats.playtimeSec)}`;
     this.hintsLine.textContent = `Hints asked: ${stats.hintsAsked}`;
     this.machinesLine.textContent = `Machines restored: ${stats.machinesRestored}`;
+    const rankEl = this.element.querySelector<HTMLElement>('.gw-ending-rank');
+    if (rankEl !== null) {
+      rankEl.textContent =
+        stats.hintsAsked <= 3
+          ? 'RANK: MASTER GEARWRIGHT'
+          : stats.hintsAsked <= 9
+            ? 'RANK: SENIOR GEARWRIGHT'
+            : 'RANK: SHIFT GEARWRIGHT';
+    }
     this.element.classList.remove('gw-ending--hidden');
   }
 

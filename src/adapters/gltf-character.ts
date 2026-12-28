@@ -179,6 +179,12 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly twistBones: ReadonlyArray<{ bone: THREE.Object3D; share: number }>;
   /** Smoothed twist, radians in character-space yaw. */
   private aimTwist = 0;
+  /** v2.0.0 PUBG-style smoothed stance overlays. */
+  private crouchBlend = 0;
+  private proneBlend = 0;
+  private leanBlend = 0;
+  private sprintBlend = 0;
+  private landDipBlend = 0;
   /** The character's world right axis, from the *game* facing yaw (not the model's own offset). */
   private bodyRightX = 1;
   private bodyRightZ = 0;
@@ -370,9 +376,28 @@ export class GltfCharacterBody implements PlayerBody {
       Number.isFinite(state.walkSpeed) && state.walkSpeed > 0 ? state.walkSpeed : 1.8;
     const speedFactor = Math.min(Math.max(speed, 0), runSpeed) / runSpeed;
 
-    this.object.position.set(px, py, pz);
+    this.object.rotation.order = 'YXZ';
+    const rate = dt > 0 ? 1 - Math.exp(-11 * dt) : 1;
+    this.crouchBlend += ((state.crouched ? 1 : 0) - this.crouchBlend) * rate;
+    this.proneBlend += ((state.prone ? 1 : 0) - this.proneBlend) * rate;
+    const leanGoal = state.lean !== undefined && Number.isFinite(state.lean) ? Math.max(-1, Math.min(1, state.lean)) : 0;
+    this.leanBlend += (leanGoal - this.leanBlend) * rate;
+    this.sprintBlend += ((state.sprinting ? 1 : 0) - this.sprintBlend) * rate;
+    const dipGoal = state.landDip !== undefined && Number.isFinite(state.landDip) ? Math.max(0, Math.min(1, state.landDip)) : 0;
+    this.landDipBlend += (dipGoal - this.landDipBlend) * (dt > 0 ? 1 - Math.exp(-18 * dt) : 1);
+
+    const stanceDrop = this.crouchBlend * 0.28 + this.landDipBlend * 0.14;
+    const proneLift = this.proneBlend * 0.22;
+    this.object.position.set(px, py - stanceDrop + proneLift, pz);
     const facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : 0;
     this.object.rotation.y = facingYaw + this.yawOffset;
+    // Prone pitches forward onto belly; sprint/vault leans forward; tactical lean rolls laterally.
+    const pitchDir = this.yawOffset > Math.PI * 0.5 ? 1 : -1;
+    this.object.rotation.x =
+      pitchDir * (this.proneBlend * 1.42 + this.sprintBlend * 0.1 + (state.vaulting ? 0.25 : 0));
+    this.object.rotation.z = -pitchDir * this.leanBlend * 0.22;
+    const scaleY = 1 - this.crouchBlend * 0.16 - this.landDipBlend * 0.08;
+    this.object.scale.set(1, scaleY, 1);
     // The *game's* lateral axis, not the model's (the file may be facing +Z): the elbow poles
     // are laid out from this, so they cannot depend on which way the asset was authored.
     this.bodyRightX = Math.cos(facingYaw);

@@ -1,0 +1,7 @@
+# Reversing double-collar idler gear (flips direction)
+# Z-up in Sculta -> Y-up in glTF
+teeth = gear(14, m=0.040, h=0.13, bore=0.07)
+rim_l = pipe(ro=0.22, ri=0.145, h=0.17, segs=24)
+hub = pipe(ro=0.115, ri=0.068, h=0.22, segs=20) | bevel(top_rim, 0.01) | bevel(bottom_rim, 0.01)
+slot = box(0.028, 0.09, 0.24) | move(0.18, 0, 0) | radial(4, r=0, axis=z)
+body = teeth | add(rim_l) | add(hub) | cut(slot) | mat("idler_copper", color=(0.82, 0.46, 0.28), metallic=0.80, roughness=0.34)

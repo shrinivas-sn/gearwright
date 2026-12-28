@@ -38,6 +38,17 @@ export interface PlayerTuning {
   readonly crouchCapsule: CapsuleSpec;
   /** Multiplier on walk speed while crouched (sprinting is unavailable crouched). */
   readonly crouchSpeedScale: number;
+  /** v2.0.0: prone capsule (same feet, belly-crawl height). */
+  readonly proneCapsule: CapsuleSpec;
+  /** Multiplier on walk speed while prone. */
+  readonly proneSpeedScale: number;
+  /** v2.0.0: PUBG-style directional speed multipliers relative to camera forward. */
+  readonly strafeSpeedScale: number;
+  readonly backSpeedScale: number;
+  /** v2.0.0: contextual vault / mantle bounds (metres above feet). */
+  readonly vaultMinHeight: number;
+  readonly vaultMaxHeight: number;
+  readonly vaultDuration: number;
   readonly gravity: number;
   /** Terminal fall speed. */
   readonly maxFallSpeed: number;
@@ -58,14 +69,19 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   // responsiveness pass, not a shooter-speed one.
   walkSpeed: 4.0,
   runSpeed: 8.0,
-  accelerationTime: 0.055,
-  decelerationTime: 0.045,
+  // v2.0.0 PUBG-style weighted inertia: responsive ramp with tactile foot-plant deceleration.
+  accelerationTime: 0.11,
+  decelerationTime: 0.085,
   capsule: { radius: 0.32, height: 1.7, stepHeight: 0.35 },
-  // Crouch: head roughly a metre lower, half pace. The radius is unchanged on purpose —
-  // a crouched player is shorter, never thinner, so a crouch cannot squeeze through a gap
-  // that a stand-up check would then refuse to let them leave.
   crouchCapsule: { radius: 0.32, height: 1.15, stepHeight: 0.35 },
   crouchSpeedScale: 0.5,
+  proneCapsule: { radius: 0.32, height: 0.58, stepHeight: 0.2 },
+  proneSpeedScale: 0.35,
+  strafeSpeedScale: 0.85,
+  backSpeedScale: 0.72,
+  vaultMinHeight: 0.42,
+  vaultMaxHeight: 1.35,
+  vaultDuration: 0.38,
   gravity: 16,
   maxFallSpeed: 14,
   jumpSpeed: 4.6,
@@ -82,6 +98,12 @@ export interface PlayerDynamicState {
   readonly speed: number;
   /** Stance pass: true while the crouched capsule is the one being simulated. */
   readonly crouched: boolean;
+  /** v2.0.0: true while prone (belly-crawl stance). */
+  readonly prone: boolean;
+  /** v2.0.0: true while actively vaulting/mantling onto a low ledge. */
+  readonly vaulting: boolean;
+  /** v2.0.0: 0..1 landing compression dip decaying smoothly after touchdown. */
+  readonly landDip: number;
   /**
    * Weapons pass (16/10/2026): the speed this controller calls a *walk*, so a consumer can
    * speak in fractions of it (the weapon layer's moving-bloom term) instead of guessing a
@@ -117,6 +139,8 @@ export interface PlayerStepInput {
    * the key only stands the player up where standing is legal.
    */
   readonly crouch: boolean;
+  /** v2.0.0: optional prone intent (toggle handled by InputSystem). */
+  readonly prone?: boolean | undefined;
 }
 
 export class PlayerController {
@@ -134,6 +158,11 @@ export class PlayerController {
   private spawn: Vec3;
   /** Stance pass: true while the crouched capsule is the one being simulated. */
   private crouched = false;
+  private prone = false;
+  private vaultTimer = 0;
+  private vaultStart = vec3();
+  private vaultEnd = vec3();
+  private landDip = 0;
 
   // GOD-MODE ADR-019 hop state: grounded-only, coyote/buffer assisted, one hop per press.
   private timeSinceGrounded = 0;
@@ -144,7 +173,9 @@ export class PlayerController {
     const merged: PlayerTuning = {
       ...DEFAULT_PLAYER_TUNING,
       ...tuning,
-      capsule: { ...DEFAULT_PLAYER_TUNING.capsule, ...tuning.capsule }
+      capsule: { ...DEFAULT_PLAYER_TUNING.capsule, ...tuning.capsule },
+      crouchCapsule: { ...DEFAULT_PLAYER_TUNING.crouchCapsule, ...tuning.crouchCapsule },
+      proneCapsule: { ...DEFAULT_PLAYER_TUNING.proneCapsule, ...tuning.proneCapsule }
     };
     if (!(merged.walkSpeed > 0) || !(merged.runSpeed >= merged.walkSpeed)) {
       throw new RangeError('PlayerController: runSpeed must be >= walkSpeed > 0');
@@ -168,19 +199,58 @@ export class PlayerController {
     vec3Sanitize(this.position, this.position, this.spawn);
     vec3Sanitize(this.velocity, this.velocity, vec3());
 
-    // 0. Stance (16/10/2026): resolve the capsule *before* any motion, so the step is
-    //    simulated in exactly one shape. Crouch is held; releasing it stands the player
-    //    up only where standing is legal, which is checked against the port's own
-    //    `isPoseValid` rather than a second collision implementation.
-    const wantsCrouch = input.crouch === true;
-    if (wantsCrouch) this.crouched = true;
-    else if (this.crouched && this.canStand()) this.crouched = false;
-    const capsule = this.crouched ? this.tuning.crouchCapsule : this.tuning.capsule;
+    // Decay landing recovery compression dip.
+    if (this.landDip > 0) {
+      this.landDip = Math.max(0, this.landDip - clampedDt * 3.8);
+    }
 
-    // 1. Intent -> camera-relative horizontal direction.
+    // Active contextual vault / mantle interpolation (deterministic at fixed dt).
+    if (this.vaultTimer > 0) {
+      this.vaultTimer = Math.max(0, this.vaultTimer - clampedDt);
+      const t = 1 - this.vaultTimer / this.tuning.vaultDuration;
+      const smooth = t * t * (3 - 2 * t);
+      const arc = Math.sin(t * Math.PI) * 0.22;
+      this.position.x = this.vaultStart.x + (this.vaultEnd.x - this.vaultStart.x) * smooth;
+      this.position.z = this.vaultStart.z + (this.vaultEnd.z - this.vaultStart.z) * smooth;
+      this.position.y = this.vaultStart.y + (this.vaultEnd.y - this.vaultStart.y) * smooth + arc;
+      vec3Set(this.velocity, 0, 0, 0);
+      if (this.vaultTimer === 0) {
+        this.grounded = true;
+        this.groundY = this.vaultEnd.y;
+        this.landDip = Math.max(this.landDip, 0.28);
+      }
+      return this.snapshot();
+    }
+
+    // 0. Stance (stand / crouch / prone): resolve capsule *before* motion.
+    const wantsCrouch = input.crouch === true;
+    const wantsProne = input.prone === true && !input.run && !input.jump;
+    if (wantsCrouch) {
+      this.crouched = true;
+      this.prone = false;
+    } else if (wantsProne) {
+      this.prone = true;
+      this.crouched = false;
+    } else {
+      if (this.prone) {
+        if (this.canStand()) {
+          this.prone = false;
+        } else if (this.physics.isPoseValid(this.position, this.tuning.crouchCapsule)) {
+          this.prone = false;
+          this.crouched = true;
+        }
+      }
+      if (this.crouched && this.canStand()) this.crouched = false;
+    }
+    const capsule = this.prone
+      ? this.tuning.proneCapsule
+      : this.crouched
+        ? this.tuning.crouchCapsule
+        : this.tuning.capsule;
+
+    // 1. Intent -> camera-relative horizontal direction with PUBG directional ratios.
     const sin = Math.sin(input.cameraYaw);
     const cos = Math.cos(input.cameraYaw);
-    // Camera forward on the XZ plane is (-sin(yaw), -cos(yaw)); right is (cos, -sin).
     const forwardX = -sin;
     const forwardZ = -cos;
     const intentX = forwardX * input.moveZ + cos * input.moveX;
@@ -188,13 +258,24 @@ export class PlayerController {
     const intentLength = Math.hypot(intentX, intentZ);
     const hasIntent = Number.isFinite(intentLength) && intentLength > 1e-6;
 
-    // Sprinting is a standing stance: crouched, the run modifier is simply ignored
-    // rather than scaled, so "crouch-walk" is one unambiguous speed.
-    const sprinting = input.run && !this.crouched;
-    const stanceScale = this.crouched ? this.tuning.crouchSpeedScale : 1;
+    // Sprinting is a standing stance only.
+    const sprinting = input.run && !this.crouched && !this.prone && input.moveZ > -0.1;
+    const stanceScale = this.prone
+      ? this.tuning.proneSpeedScale
+      : this.crouched
+        ? this.tuning.crouchSpeedScale
+        : 1;
+    let dirScale = 1;
+    if (hasIntent && !sprinting) {
+      const fwdDot = (input.moveZ) / Math.hypot(input.moveX, input.moveZ);
+      if (fwdDot < -0.25) dirScale = this.tuning.backSpeedScale;
+      else if (Math.abs(fwdDot) <= 0.35) dirScale = this.tuning.strafeSpeedScale;
+      else if (fwdDot < 0.85) dirScale = 0.5 + 0.5 * (this.tuning.strafeSpeedScale + 0.15 * Math.max(0, fwdDot));
+    }
     const maxSpeed =
       (sprinting ? this.tuning.runSpeed : this.tuning.walkSpeed) *
       stanceScale *
+      dirScale *
       clampSpeedScale(input.speedScale);
     if (hasIntent) {
       vec3Set(
@@ -207,9 +288,16 @@ export class PlayerController {
       vec3Set(this.horizontal, 0, 0, 0);
     }
 
-    // 2. Horizontal velocity approaches the target with an exponential blend
-    // (frame-rate-correct smoothing, not a per-frame lerp factor).
-    const responseTime = hasIntent ? this.tuning.accelerationTime : this.tuning.decelerationTime;
+    // 2. Horizontal velocity approaches target with weighted PUBG inertia
+    //    and slightly crisper counter-strafe response when reversing direction.
+    const reversing =
+      hasIntent &&
+      this.velocity.x * this.horizontal.x + this.velocity.z * this.horizontal.z < -0.1;
+    const responseTime = hasIntent
+      ? reversing
+        ? this.tuning.decelerationTime * 0.85
+        : this.tuning.accelerationTime
+      : this.tuning.decelerationTime;
     const blend = 1 - Math.exp(-clampedDt / Math.max(responseTime, 1e-4));
     this.velocity.x += (this.horizontal.x - this.velocity.x) * blend;
     this.velocity.z += (this.horizontal.z - this.velocity.z) * blend;
@@ -293,10 +381,16 @@ export class PlayerController {
       // not a parkour system, so a hard clamp to the grounded stick on landing is the right shape —
       // it feels like the floor catching you, not a bounce.
       if (this.velocity.y < -GROUNDED_STICK_SPEED) {
+        if (!wasGrounded && this.velocity.y < -3.2) {
+          this.landDip = Math.min(1, Math.max(this.landDip, (-this.velocity.y - 2.5) / 10));
+        }
         this.velocity.y = -GROUNDED_STICK_SPEED;
       }
 
       if (input.jump && this.jumpCooldown <= 0) {
+        if (hasIntent && result.hitWall && this.tryStartVault(intentX / intentLength, intentZ / intentLength)) {
+          return this.snapshot();
+        }
         this.velocity.y = this.tuning.jumpSpeed;
         this.jumpCooldown = 1e-3;
       }
@@ -351,6 +445,36 @@ export class PlayerController {
     // A respawn is a fresh stance: keeping a crouch across a teleport could strand the
     // player crouched in a tight spot they never crouched into.
     this.crouched = false;
+    this.prone = false;
+    this.vaultTimer = 0;
+    this.landDip = 0;
+  }
+
+  /**
+   * Contextual vault/mantle: checks forward at chest-to-waist heights via `isPoseValid`
+   * only (zero secondary collision math). Climbs clean ledges between vaultMinHeight and
+   * vaultMaxHeight when the landing spot on top is valid.
+   */
+  private tryStartVault(dirX: number, dirZ: number): boolean {
+    const forwardDist = 0.72;
+    const destX = this.position.x + dirX * forwardDist;
+    const destZ = this.position.z + dirZ * forwardDist;
+    for (let h = this.tuning.vaultMinHeight; h <= this.tuning.vaultMaxHeight + 0.001; h += 0.1) {
+      const candidate = vec3(destX, this.position.y + h, destZ);
+      const below = vec3(destX, this.position.y + h - 0.14, destZ);
+      if (
+        this.physics.isPoseValid(candidate, this.tuning.crouchCapsule) &&
+        !this.physics.isPoseValid(below, this.tuning.crouchCapsule)
+      ) {
+        this.vaultStart = vec3(this.position.x, this.position.y, this.position.z);
+        this.vaultEnd = candidate;
+        this.vaultTimer = this.tuning.vaultDuration;
+        this.crouched = false;
+        this.prone = false;
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -375,6 +499,9 @@ export class PlayerController {
       groundY: this.groundY,
       speed: vec3Length(this.velocity),
       crouched: this.crouched,
+      prone: this.prone,
+      vaulting: this.vaultTimer > 0,
+      landDip: this.landDip,
       walkSpeed: this.tuning.walkSpeed
     };
   }

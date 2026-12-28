@@ -1182,3 +1182,376 @@ body {
   margin: 6px 0 0;
 }
 
+
+/* === v2.0.0 — Compass, Hint Card, Mission Tracker, Act Banner, Stance Pill, Title/Ending === */
+
+.gw-compass {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 68vw);
+  height: 48px;
+  pointer-events: none;
+  z-index: 12;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.gw-compass--hidden {
+  display: none;
+}
+
+.gw-compass-ticks {
+  position: relative;
+  height: 24px;
+  background: linear-gradient(90deg, transparent, rgb(12 14 16 / 74%) 14%, rgb(12 14 16 / 74%) 86%, transparent);
+  border-bottom: 1px solid rgb(232 178 58 / 38%);
+  overflow: hidden;
+}
+
+.gw-compass-cardinal,
+.gw-compass-intercardinal {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: rgb(232 238 244 / 88%);
+  font-weight: 700;
+}
+
+.gw-compass-intercardinal {
+  font-size: 14px;
+  color: rgb(168 178 188 / 72%);
+  font-weight: 400;
+}
+
+.gw-compass-center {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 26px;
+  background: #e8b23a;
+}
+
+.gw-compass-waypoint {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  background: rgb(12 14 16 / 88%);
+  border: 1px solid currentcolor;
+  color: #e8b23a;
+  white-space: nowrap;
+}
+
+.gw-compass-waypoint[data-kind='socket'] { color: #6be86b; }
+.gw-compass-waypoint[data-kind='action'] { color: #5fb8e8; }
+.gw-compass-waypoint[data-kind='goal'] { color: #ffd268; }
+
+.gw-compass-label {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 14px;
+  white-space: nowrap;
+  color: #f0e6cc;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 90%);
+  letter-spacing: 0.03em;
+}
+
+.gw-compass-label[data-kind='socket'] { color: #a7f5a7; }
+.gw-compass-label[data-kind='action'] { color: #9ad8fa; }
+.gw-compass-label[data-kind='goal'] { color: #ffe08a; }
+
+.gw-tracker {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  z-index: 12;
+  min-width: 228px;
+  padding: 8px 12px;
+  background: rgb(12 14 16 / 74%);
+  border: 1px solid rgb(232 178 58 / 30%);
+  border-left: 3px solid #e8b23a;
+  border-radius: 4px;
+  pointer-events: none;
+  color: #eef2f6;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.gw-tracker--hidden { display: none; }
+
+.gw-tracker-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #e8b23a;
+}
+
+.gw-tracker-summary {
+  font-size: 14px;
+  color: rgb(225 232 239 / 88%);
+  margin-top: 2px;
+}
+
+.gw-tracker-bar {
+  height: 5px;
+  background: rgb(255 255 255 / 12%);
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.gw-tracker-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #5fb8a6, #e8b23a);
+  transition: width 260ms ease;
+}
+
+.gw-tracker-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gw-tracker-chip {
+  font-size: 14px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  color: rgb(175 184 194 / 75%);
+}
+
+.gw-tracker-chip[data-state='done'] { border-color: #5fb8a6; color: #96f2c7; background: rgb(95 184 166 / 16%); }
+.gw-tracker-chip[data-state='active'] { border-color: #e8b23a; color: #ffe08a; background: rgb(232 178 58 / 18%); }
+.gw-tracker-chip[data-state='open'] { border-color: rgb(255 255 255 / 32%); color: #eef2f6; }
+
+.gw-hint-card {
+  position: fixed;
+  right: 16px;
+  bottom: 84px;
+  width: min(360px, calc(100vw - 32px));
+  z-index: 15;
+  padding: 12px 14px;
+  background: rgb(14 17 21 / 92%);
+  border: 1px solid #e8b23a;
+  border-radius: 6px;
+  color: #f0f4f8;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 48%);
+  pointer-events: auto;
+}
+
+.gw-hint-card--hidden { display: none; }
+
+.gw-hint-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gw-hint-card-act {
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #96f2c7;
+  flex: 1;
+}
+
+.gw-hint-card-tier {
+  font-size: 14px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: rgb(232 178 58 / 20%);
+  color: #ffe08a;
+  font-weight: 700;
+}
+
+.gw-hint-card-close {
+  border: 0;
+  background: transparent;
+  color: #cfd6de;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gw-hint-card-title {
+  margin-top: 6px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.gw-hint-card-goal {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #b7c3cf;
+}
+
+.gw-hint-card-body {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #ffe8a6;
+}
+
+.gw-hint-card-footer {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+  font-size: 14px;
+  color: #9fb0c0;
+}
+
+.gw-banner {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  min-width: 320px;
+  max-width: min(560px, 88vw);
+  padding: 10px 20px;
+  text-align: center;
+  background: rgb(14 17 21 / 90%);
+  border: 1px solid #e8b23a;
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+  pointer-events: none;
+  color: #f4f7fa;
+}
+
+.gw-banner[data-tone='complete'] { border-color: #6be86b; }
+.gw-banner[data-tone='unlock'] { border-color: #5fb8e8; }
+.gw-banner--hidden { display: none; }
+
+.gw-banner-eyebrow {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: #e8b23a;
+  font-weight: 700;
+}
+
+.gw-banner[data-tone='complete'] .gw-banner-eyebrow { color: #84f584; }
+.gw-banner[data-tone='unlock'] .gw-banner-eyebrow { color: #86d4fc; }
+
+.gw-banner-headline {
+  font-size: 20px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.gw-banner-detail {
+  font-size: 14px;
+  color: #c2cdd8;
+  margin-top: 2px;
+}
+
+.gw-stance-pill {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 11px;
+  border-radius: 4px;
+  background: rgb(12 14 16 / 78%);
+  border: 1px solid rgb(255 255 255 / 18%);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 14px;
+  color: #eef2f6;
+  pointer-events: none;
+}
+
+.gw-stance-pill--hidden { display: none; }
+.gw-stance-posture { font-weight: 700; color: #e8b23a; letter-spacing: 0.08em; }
+.gw-stance-pill[data-posture='prone'] .gw-stance-posture { color: #5fb8a6; }
+.gw-stance-pill[data-posture='vault'] .gw-stance-posture { color: #86d4fc; }
+.gw-stance-tags { color: rgb(208 216 224 / 86%); }
+
+.gw-title-eyebrow,
+.gw-ending-eyebrow {
+  font-size: 14px;
+  letter-spacing: 0.2em;
+  color: #e8b23a;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.gw-title-roadmap {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+
+.gw-title-act {
+  padding: 8px 6px;
+  border-radius: 4px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 4%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.gw-title-act strong { color: #96f2c7; letter-spacing: 0.08em; }
+.gw-title-act span { color: #cfd6de; }
+.gw-title-act--goal { border-color: rgb(232 178 58 / 55%); background: rgb(232 178 58 / 12%); }
+.gw-title-act--goal strong { color: #ffe08a; }
+
+.gw-title-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 12px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: #b7c3cf;
+}
+
+.gw-title-keys kbd {
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgb(255 255 255 / 26%);
+  background: rgb(255 255 255 / 8%);
+  color: #f4f7fa;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.gw-ending-rank {
+  display: inline-block;
+  margin: 4px 0 10px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgb(232 178 58 / 18%);
+  border: 1px solid #e8b23a;
+  color: #ffe08a;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  font-size: 14px;
+}
+
+.gw-ending-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 10px;
+  margin: 12px 0;
+  font-size: 14px;
+  color: #84f584;
+}

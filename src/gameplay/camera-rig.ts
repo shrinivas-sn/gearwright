@@ -16,6 +16,8 @@ export interface CameraPoseState {
   readonly eye: Vec3;
   readonly target: Vec3;
   readonly fov: number;
+  /** v2.0.0: camera roll in radians (tactical lean / strafe tilt). */
+  readonly roll: number;
 }
 
 export interface CameraPlayerState {
@@ -139,6 +141,23 @@ export interface CameraStepInput {
   readonly recoil?: { readonly pitch: number; readonly yaw: number } | undefined;
   /** Weapons pass: aim-down-sights state, or absent when not aiming. */
   readonly ads?: CameraAdsState | undefined;
+  /** v2.0.0 PUBG-style camera controls (all optional). */
+  readonly freeLook?: boolean | undefined;
+  readonly shoulderSide?: -1 | 1 | undefined;
+  readonly lean?: number | undefined;
+  readonly sprinting?: boolean | undefined;
+  readonly crouched?: boolean | undefined;
+  readonly prone?: boolean | undefined;
+  readonly landDip?: number | undefined;
+  readonly reduceMotion?: boolean | undefined;
+}
+
+export interface OrbitConfig {
+  readonly center: Vec3;
+  readonly radius: number;
+  readonly height: number;
+  readonly speed: number;
+  readonly fov?: number;
 }
 
 const FULL_CIRCLE = Math.PI * 2;
@@ -180,6 +199,18 @@ export class CameraRig {
   private adsBlend = 0;
   private adsFovScale = 1;
   private baseFov: number;
+  /** v2.0.0 PUBG camera state. */
+  private freeLookYaw = 0;
+  private freeLookPitch = 0;
+  private shoulderBlend = 1;
+  private leanBlend = 0;
+  private sprintFovBlend = 0;
+  private stanceHeightOffset = 0;
+  private landDipBlend = 0;
+  private breathTime = 0;
+  private roll = 0;
+  private orbit: OrbitConfig | null = null;
+  private orbitAngle = 0.6;
   private initialised = false;
 
   constructor(physics: PhysicsPort, tuning: Partial<CameraTuning> = {}) {
@@ -205,20 +236,56 @@ export class CameraRig {
    */
   step(dt: number, input: CameraStepInput): CameraPoseState {
     const clampedDt = Number.isFinite(dt) && dt > 0 && dt <= 0.25 ? dt : 1 / 30;
+    this.breathTime += clampedDt;
+
+    if (this.orbit !== null) {
+      this.orbitAngle = wrapAngle(this.orbitAngle + this.orbit.speed * clampedDt);
+      const goalX = this.orbit.center.x + Math.sin(this.orbitAngle) * this.orbit.radius;
+      const goalY = this.orbit.center.y + this.orbit.height;
+      const goalZ = this.orbit.center.z + Math.cos(this.orbitAngle) * this.orbit.radius;
+      this.desired.x = goalX;
+      this.desired.y = goalY;
+      this.desired.z = goalZ;
+      this.desiredTarget.x = this.orbit.center.x;
+      this.desiredTarget.y = this.orbit.center.y;
+      this.desiredTarget.z = this.orbit.center.z;
+      this.roll = 0;
+      if (!this.initialised) {
+        this.eye.x = goalX;
+        this.eye.y = goalY;
+        this.eye.z = goalZ;
+        this.target.x = this.orbit.center.x;
+        this.target.y = this.orbit.center.y;
+        this.target.z = this.orbit.center.z;
+        this.initialised = true;
+      } else {
+        this.damp(this.eye, this.desired, 4, clampedDt);
+        this.damp(this.target, this.desiredTarget, 5, clampedDt);
+      }
+      return this.snapshot();
+    }
 
     this.applyRecoil(input, clampedDt);
     this.integrateLook(input, clampedDt);
     this.applyAds(input);
-    this.recentreBehindPlayer(input, clampedDt);
+    this.advanceCameraFeel(input, clampedDt);
+    if (!input.freeLook) this.recentreBehindPlayer(input, clampedDt);
     this.advanceModeBlend(input, clampedDt);
     this.solveDistances();
     if (Number.isFinite(input.player.position.x)) this.lastPlayerPosition.x = input.player.position.x;
     if (Number.isFinite(input.player.position.y)) this.lastPlayerPosition.y = input.player.position.y;
     if (Number.isFinite(input.player.position.z)) this.lastPlayerPosition.z = input.player.position.z;
+    const breathY =
+      this.adsBlend > 0.05 && !input.reduceMotion
+        ? Math.sin(this.breathTime * 2.1) * 0.012 * this.adsBlend
+        : 0;
     this.desiredTarget.x = this.lastPlayerPosition.x;
     this.desiredTarget.y =
       this.lastPlayerPosition.y +
       this.tuning.targetHeight +
+      this.stanceHeightOffset -
+      this.landDipBlend * 0.22 +
+      breathY +
       this.tuning.manipulationLift * this.modeBlend +
       this.tuning.adsTargetLift * this.adsBlend;
     this.desiredTarget.z = this.lastPlayerPosition.z;
@@ -241,11 +308,18 @@ export class CameraRig {
     return this.snapshot();
   }
 
+  /** Activate or clear cinematic orbit mode (Title / Ending screens). */
+  setOrbitMode(config: OrbitConfig | null): void {
+    this.orbit = config;
+    if (config !== null) this.roll = 0;
+  }
+
   snapshot(): CameraPoseState {
     return {
       eye: { x: this.eye.x, y: this.eye.y, z: this.eye.z },
       target: { x: this.target.x, y: this.target.y, z: this.target.z },
-      fov: this.currentFov()
+      fov: this.currentFov(),
+      roll: this.roll
     };
   }
 
@@ -269,7 +343,9 @@ export class CameraRig {
   }
 
   currentFov(): number {
-    return this.baseFov * (1 + (this.adsFovScale - 1) * this.adsBlend);
+    if (this.orbit?.fov !== undefined) return this.orbit.fov;
+    const base = this.baseFov + this.sprintFovBlend * 5;
+    return base * (1 + (this.adsFovScale - 1) * this.adsBlend);
   }
 
   /**
@@ -289,10 +365,10 @@ export class CameraRig {
     const lookY = Number.isFinite(input.pendingLookY) ? input.pendingLookY : 0;
     // The pending look *and* the recoil offset the next step has not consumed yet, so the
     // drawn frame shows the kick as it happens rather than one step late.
-    const yaw = wrapAngle(this.yaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw);
+    const yaw = wrapAngle(this.yaw + this.freeLookYaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw);
     // Same vertical mapping as `integrateLook`: mouse-down raises the view (inverted).
     const pitch = clamp(
-      this.pitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch,
+      this.pitch + this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch,
       this.tuning.minPitch,
       this.tuning.maxPitch
     );
@@ -312,7 +388,8 @@ export class CameraRig {
         z: input.anchor.z + direction.z * arm
       },
       target: { x: input.anchor.x, y: input.anchor.y, z: input.anchor.z },
-      fov: this.currentFov()
+      fov: this.currentFov(),
+      roll: this.roll
     };
   }
 
@@ -349,20 +426,43 @@ export class CameraRig {
   /** The pitch the view is actually solved at: the player's look plus the recoil offset. */
   private viewPitch(): number {
     return clamp(
-      this.pitch + this.recoilPitch,
+      this.pitch + this.freeLookPitch + this.recoilPitch,
       this.tuning.minPitch,
       this.tuning.maxPitch
     );
   }
 
+  private advanceCameraFeel(input: CameraStepInput, dt: number): void {
+    const shoulderGoal = input.shoulderSide === -1 ? -1 : 1;
+    this.shoulderBlend += (shoulderGoal - this.shoulderBlend) * (1 - Math.exp(-10 * dt));
+    const leanGoal = clamp(Number.isFinite(input.lean) ? (input.lean ?? 0) : 0, -1, 1);
+    this.leanBlend += (leanGoal - this.leanBlend) * (1 - Math.exp(-11 * dt));
+    this.roll = input.reduceMotion ? 0 : -this.leanBlend * 0.105;
+    const sprintGoal = input.sprinting && !input.reduceMotion && this.adsBlend < 0.1 ? 1 : 0;
+    this.sprintFovBlend += (sprintGoal - this.sprintFovBlend) * (1 - Math.exp(-7 * dt));
+    const stanceGoal = input.prone ? -0.92 : input.crouched ? -0.45 : 0;
+    this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-10 * dt));
+    const dipGoal = clamp(Number.isFinite(input.landDip) ? (input.landDip ?? 0) : 0, 0, 1);
+    this.landDipBlend += (dipGoal - this.landDipBlend) * (1 - Math.exp(-16 * dt));
+  }
+
   private integrateLook(input: CameraStepInput, dt: number): void {
-    // Raw screen deltas: `+lookDeltaY` is the mouse moving *down*. The vertical axis is
-    // deliberate inverted-mouse (player request, 15/10/2026): moving the mouse down pushes
-    // the pitch UP (`+`), so the view rises. Pitch is still the *view* angle (negative looks
-    // down), so the clamps are unchanged; `invertY` in `InputSystem.setLookScale` flips this
-    // one layer down for players who want the conventional mapping.
     const lookX = Number.isFinite(input.lookDeltaX) ? input.lookDeltaX : 0;
     const lookY = Number.isFinite(input.lookDeltaY) ? input.lookDeltaY : 0;
+    if (input.freeLook) {
+      this.freeLookYaw = wrapAngle(this.freeLookYaw - lookX * this.tuning.yawSpeed * dt);
+      this.freeLookPitch = clamp(
+        this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt,
+        this.tuning.minPitch - this.pitch,
+        this.tuning.maxPitch - this.pitch
+      );
+      return;
+    }
+    const spring = Math.exp(-12 * dt);
+    this.freeLookYaw *= spring;
+    this.freeLookPitch *= spring;
+    if (Math.abs(this.freeLookYaw) < 1e-4) this.freeLookYaw = 0;
+    if (Math.abs(this.freeLookPitch) < 1e-4) this.freeLookPitch = 0;
     this.yaw = wrapAngle(this.yaw - lookX * this.tuning.yawSpeed * dt);
     const nextPitch = this.pitch + lookY * this.tuning.pitchSpeed * dt;
     this.pitch = Math.min(this.tuning.maxPitch, Math.max(this.tuning.minPitch, nextPitch));
@@ -380,22 +480,24 @@ export class CameraRig {
     this.yaw = wrapAngle(this.yaw + Math.min(Math.max(diff, -maxStep), maxStep));
   }
 
-  /** Over-the-shoulder framing, pulled in if a wall sits on the camera's right. */
+  /** Over-the-shoulder + tactical lean offset, pulled in if a wall sits to the side. */
   private applyShoulderOffset(): void {
-    const shoulder = this.tuning.shoulderOffset ?? 0;
-    if (!(shoulder > 0)) return;
-    // Camera-right on the ground plane: yaw 0 looks toward -Z, so right is +X.
-    const viewYaw = wrapAngle(this.yaw + this.recoilYaw);
-    this.scratchRight.x = Math.cos(viewYaw);
+    const baseShoulder = this.tuning.shoulderOffset ?? 0;
+    const rawOffset = baseShoulder * this.shoulderBlend + this.leanBlend * 0.42;
+    if (Math.abs(rawOffset) < 1e-4) return;
+    const sign = rawOffset >= 0 ? 1 : -1;
+    const mag = Math.abs(rawOffset);
+    const viewYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw);
+    this.scratchRight.x = Math.cos(viewYaw) * sign;
     this.scratchRight.y = 0;
-    this.scratchRight.z = -Math.sin(viewYaw);
+    this.scratchRight.z = -Math.sin(viewYaw) * sign;
     const hit = this.physics.castSphere(
       this.desiredTarget,
       this.tuning.collisionRadius * 0.5,
       this.scratchRight,
-      shoulder + this.tuning.skin
+      mag + this.tuning.skin
     );
-    const offset = hit && Number.isFinite(hit.distance) ? Math.max(0, hit.distance - this.tuning.skin) : shoulder;
+    const offset = hit && Number.isFinite(hit.distance) ? Math.max(0, hit.distance - this.tuning.skin) : mag;
     this.desiredTarget.x += this.scratchRight.x * offset;
     this.desiredTarget.z += this.scratchRight.z * offset;
   }
@@ -423,7 +525,7 @@ export class CameraRig {
     // The view angle solved here is the base look *plus* recoil: the kick is a temporary
     // offset owned by this rig, never a write into the player's aim.
     const viewPitch = this.viewPitch();
-    const viewYaw = wrapAngle(this.yaw + this.recoilYaw);
+    const viewYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw);
     const cosPitch = Math.cos(viewPitch);
     const sinPitch = Math.sin(viewPitch);
 

@@ -164,6 +164,7 @@ export class PhaseWorld {
    */
   private readonly pendingRecoil = { pitch: 0, yaw: 0 };
   private reduceMotion = false;
+  private shoulderSide: -1 | 1 = 1;
   private readonly cameraAds = { blend: 0, fovScale: 1 };
   /** The weapon's ADS locomotion scale, applied to the player on the following step. */
   private weaponMoveScale = 1;
@@ -182,6 +183,10 @@ export class PhaseWorld {
 
   constructor(systems: WorldSystems) {
     this.systems = systems;
+  }
+
+  get currentShoulderSide(): -1 | 1 {
+    return this.shoulderSide;
   }
 
   setReduceMotion(enabled: boolean): void {
@@ -245,6 +250,9 @@ export class PhaseWorld {
 
     const actions = this.systems.input.sample(raw);
 
+    if (actions.shoulderSwap) {
+      this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
+    }
     const player = this.systems.player.step(dt, {
       moveX: actions.moveX,
       moveZ: actions.moveZ,
@@ -258,9 +266,9 @@ export class PhaseWorld {
         ? this.carrySpeedFor(actions.run ? CARRY_RUN_SCALE : CARRY_WALK_SCALE)
         : this.weaponMoveScale,
       jump: actions.jump,
-      // Stance pass: crouch is locomotion state, so it goes to the player owner with the
-      // rest of the stance — the weapon layer only *reads* the resulting stance.
-      crouch: actions.crouch
+      // Stance pass: crouch & prone are locomotion state, so they go to the player owner.
+      crouch: actions.crouch,
+      prone: actions.prone
     });
 
     // GOD-MODE ADR-019: the Space hop edge is routed to the player controller through actions.jump.
@@ -280,7 +288,19 @@ export class PhaseWorld {
       // The previous shot's kick and the aim blend, in the shape the rig's single answer
       // for "what is my own pose" takes: a request plus a blend, never a pose write.
       recoil: this.reduceMotion ? { pitch: 0, yaw: 0 } : this.pendingRecoil,
-      ads: this.cameraAds
+      ads: this.cameraAds,
+      freeLook: actions.freeLook,
+      shoulderSide: this.shoulderSide,
+      lean: actions.lean,
+      sprinting:
+        actions.run &&
+        !player.crouched &&
+        !player.prone &&
+        Math.hypot(player.velocity.x, player.velocity.z) > 4.5,
+      crouched: player.crouched,
+      prone: player.prone,
+      landDip: player.landDip,
+      reduceMotion: this.reduceMotion
     });
 
     // Weapons (ARCH §14 order, weapons pass): after the player and the camera, so a shot

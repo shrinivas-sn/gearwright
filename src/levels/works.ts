@@ -178,18 +178,18 @@ export const W1_SOCKETS: ReadonlyArray<SocketInstance> = [
 ];
 
 const W1_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [-17.3, 0, 16.6], max: [-16.7, 0.84, 17.4], color: WORKS_IRON, solid: true },
-  { min: [-14.9, 0, 16.6], max: [-14.3, 0.84, 17.4], color: WORKS_IRON, solid: true },
-  { min: [-12.5, 0, 16.6], max: [-11.9, 0.84, 17.4], color: WORKS_IRON, solid: true }
+  { min: [-17.3, 0, 16.6], max: [-16.7, 0.84, 17.4], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-14.9, 0, 16.6], max: [-14.3, 0.84, 17.4], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-12.5, 0, 16.6], max: [-11.9, 0.84, 17.4], color: WORKS_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const W1_WORLD: PlacedWorld = {
   colliders: structureColliders(W1_BOXES),
   meshes: [
     ...structureMeshes(W1_BOXES),
-    componentMesh(w1AnchorPose('anchor/w1-shaft'), SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z'),
-    componentMesh(w1AnchorPose('anchor/w1-lay'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z'),
-    componentMesh(w1AnchorPose('anchor/w1-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z')
+    componentMesh(w1AnchorPose('anchor/w1-shaft'), SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft'),
+    componentMesh(w1AnchorPose('anchor/w1-lay'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft'),
+    componentMesh(w1AnchorPose('anchor/w1-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft')
   ]
 };
 
@@ -242,21 +242,21 @@ export const W2_SOCKETS: ReadonlyArray<SocketInstance> = [
 ];
 
 const W2_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [13.9, 0, 17.5], max: [14.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
-  { min: [15.9, 0, 17.5], max: [16.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
-  { min: [17.9, 0, 17.5], max: [18.9, 0.5, 18.5], color: WORKS_IRON, solid: true },
-  { min: [16.1, 0, 12.4], max: [16.7, 0.6, 13], color: WORKS_IRON, solid: true }
+  { min: [13.9, 0, 17.5], max: [14.9, 0.5, 18.5], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [15.9, 0, 17.5], max: [16.9, 0.5, 18.5], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [17.9, 0, 17.5], max: [18.9, 0.5, 18.5], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [16.1, 0, 12.4], max: [16.7, 0.6, 13], color: WORKS_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const W2_WORLD: PlacedWorld = {
   colliders: structureColliders(W2_BOXES),
   meshes: [
     ...structureMeshes(W2_BOXES),
-    componentMesh(w2AnchorPose('anchor/w2-boiler-1'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(w2AnchorPose('anchor/w2-boiler-2'), BOILER_2_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(w2AnchorPose('anchor/w2-boiler-3'), BOILER_3_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(w2AnchorPose('anchor/w2-manifold'), MANIFOLD_DEF.halfExtents, WORKS_IRON, 'box'),
-    componentMesh(w2AnchorPose('anchor/w2-gauge'), OUTLET_DEF.halfExtents, 0xd2a04f, 'cylinder-y')
+    componentMesh(w2AnchorPose('anchor/w2-boiler-1'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(w2AnchorPose('anchor/w2-boiler-2'), BOILER_2_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(w2AnchorPose('anchor/w2-boiler-3'), BOILER_3_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(w2AnchorPose('anchor/w2-manifold'), MANIFOLD_DEF.halfExtents, WORKS_IRON, 'box', 'valve-manifold'),
+    componentMesh(w2AnchorPose('anchor/w2-gauge'), OUTLET_DEF.halfExtents, 0xd2a04f, 'cylinder-y', 'pressure-outlet')
   ]
 };
 
@@ -305,18 +305,18 @@ export const W3_SOCKETS: ReadonlyArray<SocketInstance> = [
 ];
 
 const W3_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [11.5, 0, -8.5], max: [12.5, 0.5, -7.5], color: WORKS_IRON, solid: true },
-  { min: [14.35, 0, -8.45], max: [15.25, 0.55, -7.55], color: WORKS_IRON, solid: true },
-  { min: [17.3, 0, -8.4], max: [17.9, 0.84, -7.6], color: WORKS_IRON, solid: true }
+  { min: [11.5, 0, -8.5], max: [12.5, 0.5, -7.5], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [14.35, 0, -8.45], max: [15.25, 0.55, -7.55], color: WORKS_IRON, solid: true, model: 'machine-plinth' },
+  { min: [17.3, 0, -8.4], max: [17.9, 0.84, -7.6], color: WORKS_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const W3_WORLD: PlacedWorld = {
   colliders: structureColliders(W3_BOXES),
   meshes: [
     ...structureMeshes(W3_BOXES),
-    componentMesh(w3AnchorPose('anchor/w3-boiler'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
+    componentMesh(w3AnchorPose('anchor/w3-boiler'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
     componentMesh(w3AnchorPose('anchor/w3-turbine'), TURBINE_DEF.halfExtents, 0x8a97a6, 'cylinder-y', 'turbine'),
-    componentMesh(w3AnchorPose('anchor/w3-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z')
+    componentMesh(w3AnchorPose('anchor/w3-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft')
   ]
 };
 

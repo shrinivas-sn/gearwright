@@ -119,6 +119,13 @@ export interface CharacterUpdate {
   lookTarget: Vec3 | null;
   /** Distance from the camera to the player; the body hides when the arm is pulled in. */
   cameraDistance: number;
+  /** v2.0.0 PUBG-style pose overlays (optional). */
+  crouched?: boolean;
+  prone?: boolean;
+  sprinting?: boolean;
+  lean?: number;
+  vaulting?: boolean;
+  landDip?: number;
 }
 
 /** How fast a foot's ground height is followed (1/s), so a step onto a crate is not a snap. */

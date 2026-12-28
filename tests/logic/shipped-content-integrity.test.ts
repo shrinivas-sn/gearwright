@@ -632,9 +632,9 @@ describe('shipped level — PLAN T4.4', () => {
     expect(overlaps).toEqual([]);
   });
 
-  it('tags all 10 shipped boiler meshes across Branches A, B, and C with model boiler-vessel and exact BOILER_DEF bounds', () => {
+  it('tags all 17 shipped boiler meshes across Acts 1–3 and Finale with model boiler-vessel and exact BOILER_DEF bounds', () => {
     const boilerMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'boiler-vessel');
-    expect(boilerMeshes).toHaveLength(10);
+    expect(boilerMeshes).toHaveLength(17);
     for (const mesh of boilerMeshes) {
       expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.9, 5);
       expect(mesh.max.y - mesh.min.y).toBeCloseTo(1.2, 5);
@@ -643,9 +643,9 @@ describe('shipped level — PLAN T4.4', () => {
     }
   });
 
-  it('tags all 13 shipped outlet meshes across Branches A, B, and C with model pressure-outlet and exact OUTLET_DEF bounds', () => {
+  it('tags all 14 shipped outlet meshes across Acts 1–3 with model pressure-outlet and exact OUTLET_DEF bounds', () => {
     const outletMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'pressure-outlet');
-    expect(outletMeshes).toHaveLength(13);
+    expect(outletMeshes).toHaveLength(14);
     for (const mesh of outletMeshes) {
       expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.56, 5);
       expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.6, 5);
@@ -654,9 +654,9 @@ describe('shipped level — PLAN T4.4', () => {
     }
   });
 
-  it('tags all 5 shipped manifold meshes across Branches A, B, and C with model valve-manifold and exact MANIFOLD_DEF bounds', () => {
+  it('tags all 7 shipped manifold meshes across Acts 1–3 and Finale with model valve-manifold and exact MANIFOLD_DEF bounds', () => {
     const manifoldMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'valve-manifold');
-    expect(manifoldMeshes).toHaveLength(5);
+    expect(manifoldMeshes).toHaveLength(7);
     for (const mesh of manifoldMeshes) {
       expect(mesh.max.x - mesh.min.x).toBeCloseTo(3.2, 5);
       expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.6, 5);
@@ -665,9 +665,9 @@ describe('shipped level — PLAN T4.4', () => {
     }
   });
 
-  it('tags all 10 shipped shaft meshes across Branches A, B, and C with model drive-shaft and exact SHAFT_DEF bounds', () => {
+  it('tags all 16 shipped shaft meshes across Acts 1–3 and Finale with model drive-shaft and exact SHAFT_DEF bounds', () => {
     const shaftMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'drive-shaft');
-    expect(shaftMeshes).toHaveLength(10);
+    expect(shaftMeshes).toHaveLength(16);
     for (const mesh of shaftMeshes) {
       expect(mesh.max.x - mesh.min.x).toBeCloseTo(0.32, 5);
       expect(mesh.max.y - mesh.min.y).toBeCloseTo(0.32, 5);
@@ -706,9 +706,9 @@ describe('shipped level — PLAN T4.4', () => {
     expect(governor.min.y).toBeCloseTo(0.4, 5);
   });
 
-  it('tags all 33 compact machine plinths, posts, and pedestals across Branches A, B, and C with model machine-plinth and all 3 wide control panels with model control-panel', () => {
+  it('tags all 49 compact machine plinths, posts, and pedestals across Acts 1–3 and Finale with model machine-plinth and all 3 wide control panels with model control-panel', () => {
     const plinthMeshes = SHIPPED_WORLD.meshes.filter((mesh) => mesh.model === 'machine-plinth');
-    expect(plinthMeshes).toHaveLength(33);
+    expect(plinthMeshes).toHaveLength(49);
     for (const mesh of plinthMeshes) {
       const sizeX = mesh.max.x - mesh.min.x;
       const sizeY = mesh.max.y - mesh.min.y;

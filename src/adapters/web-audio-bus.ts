@@ -557,6 +557,59 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         gain: 0.14
       }
     ]
+  },
+  'footstep-walk': {
+    bus: 'sfx',
+    seconds: 0.09,
+    tones: [
+      { waveform: 'triangle', frequency: 120, endFrequency: 62, startSeconds: 0, attackSeconds: 0.004, holdSeconds: 0.015, releaseSeconds: 0.06, gain: 0.06 }
+    ]
+  },
+  'footstep-sprint': {
+    bus: 'sfx',
+    seconds: 0.11,
+    tones: [
+      { waveform: 'triangle', frequency: 155, endFrequency: 58, startSeconds: 0, attackSeconds: 0.003, holdSeconds: 0.02, releaseSeconds: 0.07, gain: 0.1 }
+    ]
+  },
+  'footstep-crouch': {
+    bus: 'sfx',
+    seconds: 0.08,
+    tones: [
+      { waveform: 'sine', frequency: 95, endFrequency: 52, startSeconds: 0, attackSeconds: 0.006, holdSeconds: 0.01, releaseSeconds: 0.05, gain: 0.032 }
+    ]
+  },
+  'land-thud': {
+    bus: 'sfx',
+    seconds: 0.18,
+    tones: [
+      { waveform: 'sine', frequency: 110, endFrequency: 38, startSeconds: 0, attackSeconds: 0.003, holdSeconds: 0.03, releaseSeconds: 0.13, gain: 0.18 },
+      { waveform: 'triangle', frequency: 240, endFrequency: 90, startSeconds: 0, attackSeconds: 0.002, holdSeconds: 0.01, releaseSeconds: 0.06, gain: 0.07 }
+    ]
+  },
+  'vault-climb': {
+    bus: 'sfx',
+    seconds: 0.22,
+    tones: [
+      { waveform: 'triangle', frequency: 140, endFrequency: 210, startSeconds: 0, attackSeconds: 0.01, holdSeconds: 0.04, releaseSeconds: 0.12, gain: 0.09 },
+      { waveform: 'sine', frequency: 92, endFrequency: 55, startSeconds: 0.09, attackSeconds: 0.004, holdSeconds: 0.02, releaseSeconds: 0.09, gain: 0.08 }
+    ]
+  },
+  'stance-shift': {
+    bus: 'sfx',
+    seconds: 0.12,
+    tones: [
+      { waveform: 'sine', frequency: 220, endFrequency: 130, startSeconds: 0, attackSeconds: 0.008, holdSeconds: 0.015, releaseSeconds: 0.08, gain: 0.045 }
+    ]
+  },
+  'act-complete': {
+    bus: 'music',
+    seconds: 1.15,
+    tones: [
+      { waveform: 'triangle', frequency: 330, endFrequency: 330, startSeconds: 0, attackSeconds: 0.02, holdSeconds: 0.18, releaseSeconds: 0.45, gain: 0.12 },
+      { waveform: 'triangle', frequency: 440, endFrequency: 440, startSeconds: 0.14, attackSeconds: 0.02, holdSeconds: 0.2, releaseSeconds: 0.55, gain: 0.13 },
+      { waveform: 'sine', frequency: 660, endFrequency: 660, startSeconds: 0.3, attackSeconds: 0.02, holdSeconds: 0.28, releaseSeconds: 0.55, gain: 0.14 }
+    ]
   }
 };
 

@@ -35,9 +35,9 @@ export function leverMeshes(
 ): LabWorldMesh[] {
   return levers.map((lever) => ({
     kind: 'box',
-    model: 'staged-prop',
-    min: { x: lever.x - 0.25, y: 1.05, z: lever.z - 0.2 },
-    max: { x: lever.x + 0.25, y: 1.45, z: lever.z + 0.2 },
+    model: 'stopcock-lever',
+    min: { x: lever.x - 0.24, y: 0, z: lever.z - 0.2 },
+    max: { x: lever.x + 0.24, y: 1.32, z: lever.z + 0.2 },
     color: isOn(lever.id) ? LEVER_ON_COLOR : LEVER_OFF_COLOR
   }));
 }

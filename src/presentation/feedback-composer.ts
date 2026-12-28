@@ -77,8 +77,22 @@ export interface FeedbackView {
   readonly puzzleAnchorOf: (puzzleId: string) => Vec3 | null;
   /** Where a machine stands — its cue's emitter (§32.2 positional machinery). */
   readonly machineAnchorOf: (machineId: string) => Vec3 | null;
-  /** Visual shape per component (PLAN T5.2); absent = every part is a box. */
-  readonly visualOf?: ((componentId: string) => 'box' | 'gear' | 'pipe' | 'valve' | 'plate') | undefined;
+  /** Visual shape per component (PLAN T5.2 / v2.0.0 distinct silhouettes); absent = every part is a box. */
+  readonly visualOf?:
+    | ((
+        componentId: string
+      ) =>
+        | 'box'
+        | 'gear'
+        | 'gear-small'
+        | 'gear-large'
+        | 'gear-idler'
+        | 'pipe'
+        | 'valve'
+        | 'valve-shutoff'
+        | 'plate'
+        | 'blanking-plate')
+    | undefined;
   /**
    * Where the player's body stands. Used only to find the near face of a held part — the point
    * the hands close on — so the render state carries a grip target rather than the part's
@@ -116,7 +130,17 @@ interface MutableCarryableState {
   held: boolean;
   blocked: boolean;
   attached: boolean;
-  visual: 'box' | 'gear' | 'pipe' | 'valve' | 'plate';
+  visual:
+    | 'box'
+    | 'gear'
+    | 'gear-small'
+    | 'gear-large'
+    | 'gear-idler'
+    | 'pipe'
+    | 'valve'
+    | 'valve-shutoff'
+    | 'plate'
+    | 'blanking-plate';
   powered: boolean;
   /** The machine's derived state is over its declared ceiling (redline, §24.1). */
   overpressured: boolean;

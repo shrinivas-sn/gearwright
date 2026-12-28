@@ -42,6 +42,7 @@ import {
   type ScannerOverlayState,
   type ShotEffectsRenderState,
   type SnapMarkerState,
+  type WaypointBeaconState,
   type WeaponRenderState
 } from '../ports/render-port.ts';
 
@@ -1974,6 +1975,11 @@ export interface PropModelUrls {
   readonly wallGaugeCluster?: string;
   readonly wallValveStation?: string;
   readonly turbine?: string;
+  readonly gearSmall?: string;
+  readonly gearLarge?: string;
+  readonly gearIdler?: string;
+  readonly valveShutoff?: string;
+  readonly stopcockLever?: string;
 }
 
 export interface TiledWorldModelConfig {
@@ -2053,7 +2059,8 @@ export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> =
     metalness: 0.52,
     emissive: { dormantColors: [0x2f3439], intensity: 0.5 }
   },
-  turbine: { urlKey: 'turbine', roughness: 0.42, metalness: 0.72 }
+  turbine: { urlKey: 'turbine', roughness: 0.42, metalness: 0.72 },
+  'stopcock-lever': { urlKey: 'stopcockLever', roughness: 0.44, metalness: 0.65 }
 };
 
 /**
@@ -2168,7 +2175,8 @@ export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldMo
   'clue-plate',
   'door-post',
   'control-panel',
-  'bearing-block'
+  'bearing-block',
+  'stopcock-lever'
 ]);
 
 interface WorldModelSlot {
@@ -2418,9 +2426,18 @@ export class ThreeRenderer implements RenderPort {
   private readonly carryableGeometry: THREE.BoxGeometry;
   private crateGeometry: THREE.BufferGeometry;
   private gearGeometry: THREE.BufferGeometry;
+  private gearSmallGeometry: THREE.BufferGeometry;
+  private gearLargeGeometry: THREE.BufferGeometry;
+  private gearIdlerGeometry: THREE.BufferGeometry;
   private pipeGeometry: THREE.BufferGeometry;
   private valveGeometry: THREE.BufferGeometry;
+  private valveShutoffGeometry: THREE.BufferGeometry;
   private plateGeometry: THREE.BufferGeometry;
+  private waypointGroup: THREE.Group | null = null;
+  private waypointDiamond: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial> | null = null;
+  private waypointBeam: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial> | null = null;
+  private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
+  private dustBaseY: Float32Array | null = null;
   private regulatorCoreMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private regulatorCoreState: RegulatorCoreStageState = DEFAULT_REGULATOR_CORE_STATE;
   private regulatorCoreAngle = 0;
@@ -2545,8 +2562,12 @@ export class ThreeRenderer implements RenderPort {
     this.carryableGeometry = new THREE.BoxGeometry(1, 1, 1);
     this.crateGeometry = this.carryableGeometry;
     this.gearGeometry = buildGearGeometry(12);
+    this.gearSmallGeometry = this.gearGeometry;
+    this.gearLargeGeometry = this.gearGeometry;
+    this.gearIdlerGeometry = this.gearGeometry;
     this.pipeGeometry = buildPipeGeometry();
     this.valveGeometry = this.pipeGeometry;
+    this.valveShutoffGeometry = this.pipeGeometry;
     this.plateGeometry = this.carryableGeometry;
     this.targetGeometry = new THREE.BoxGeometry(0.65, 1.55, 0.14);
     this.targetGeometry.translate(0, 0.775, 0);
@@ -2712,6 +2733,8 @@ export class ThreeRenderer implements RenderPort {
     scene.add(this.tracerLine);
     scene.add(this.flashMesh);
     scene.add(this.impactMesh);
+    this.mountWaypointBeacon(scene);
+    this.mountAmbientDust(scene);
     this.powerFlow = new PowerFlowLayer(scene);
     this.applyViewport();
     return true;
@@ -3046,8 +3069,20 @@ export class ThreeRenderer implements RenderPort {
       trySwap(urls.gear, (g) => {
         this.gearGeometry = g;
       }),
+      trySwap(urls.gearSmall, (g) => {
+        this.gearSmallGeometry = g;
+      }),
+      trySwap(urls.gearLarge, (g) => {
+        this.gearLargeGeometry = g;
+      }),
+      trySwap(urls.gearIdler, (g) => {
+        this.gearIdlerGeometry = g;
+      }),
       trySwap(urls.valve, (g) => {
         this.valveGeometry = g;
+      }),
+      trySwap(urls.valveShutoff, (g) => {
+        this.valveShutoffGeometry = g;
       }),
       trySwap(urls.pipe, (g) => {
         this.pipeGeometry = g;
@@ -3263,6 +3298,12 @@ export class ThreeRenderer implements RenderPort {
     update.grounded = state.grounded;
     update.carrying = this.holding;
     update.dt = dt;
+    update.crouched = state.crouched === true;
+    update.prone = state.prone === true;
+    update.sprinting = state.sprinting === true;
+    update.lean = state.lean ?? 0;
+    update.vaulting = state.vaulting === true;
+    update.landDip = state.landDip ?? 0;
     update.holdTarget = this.holding ? this.heldPartGrip : null;
     update.weaponGrip = !this.holding && this.weaponDrawn ? this.weaponGripPair : null;
     // Copied into one mutable buffer: the rig keeps no reference to the caller's snapshot.
@@ -3309,15 +3350,23 @@ export class ThreeRenderer implements RenderPort {
       seen.add(state.id);
       const visual = this.carryableVisual(state.id);
       const geometry =
-        state.visual === 'gear'
-          ? this.gearGeometry
-          : state.visual === 'valve'
-            ? this.valveGeometry
-            : state.visual === 'pipe'
-              ? this.pipeGeometry
-              : state.visual === 'plate'
-                ? this.plateGeometry
-                : this.crateGeometry;
+        state.visual === 'gear-small'
+          ? this.gearSmallGeometry
+          : state.visual === 'gear-large'
+            ? this.gearLargeGeometry
+            : state.visual === 'gear-idler'
+              ? this.gearIdlerGeometry
+              : state.visual === 'gear'
+                ? this.gearGeometry
+                : state.visual === 'valve-shutoff'
+                  ? this.valveShutoffGeometry
+                  : state.visual === 'valve'
+                    ? this.valveGeometry
+                    : state.visual === 'pipe'
+                      ? this.pipeGeometry
+                      : state.visual === 'plate' || state.visual === 'blanking-plate'
+                        ? this.plateGeometry
+                        : this.crateGeometry;
       if (visual.mesh.geometry !== geometry) visual.mesh.geometry = geometry;
       visual.mesh.position.set(center.x, center.y, center.z);
       visual.mesh.scale.set(
@@ -3336,6 +3385,18 @@ export class ThreeRenderer implements RenderPort {
       // `running`, so without that last case it would draw the healthy green of one that
       // works — the state is visible in the world, not only in the HUD (§24 rule 6).
       const overpressured = state.overpressured === true && state.attached;
+      const idleColor =
+        state.visual === 'gear-small'
+          ? 0xe0b44e
+          : state.visual === 'gear-large'
+            ? 0x6a849e
+            : state.visual === 'gear-idler'
+              ? 0xd47642
+              : state.visual === 'valve-shutoff'
+                ? 0xc2483c
+                : state.visual === 'blanking-plate'
+                  ? 0x7c8692
+                  : 0x5fb8a6;
       const color = state.blocked
         ? 0xd2604f
         : state.held
@@ -3344,7 +3405,7 @@ export class ThreeRenderer implements RenderPort {
             ? 0xe0503c
             : state.attached
               ? 0x6be86b
-              : 0x5fb8a6;
+              : idleColor;
       visual.material.color.setHex(color);
       const powered = state.powered === true && state.attached;
       visual.material.emissive.setHex(
@@ -3429,6 +3490,88 @@ export class ThreeRenderer implements RenderPort {
 
   setPowerFlow(segments: ReadonlyArray<PowerSegmentState>): void {
     this.powerFlow?.set(segments);
+  }
+
+  setWaypointBeacon(state: WaypointBeaconState | null): void {
+    if (this.waypointGroup === null || this.waypointDiamond === null || this.waypointBeam === null) return;
+    if (state === null || !isFinitePoint(state.position)) {
+      this.waypointGroup.visible = false;
+      return;
+    }
+    const color =
+      state.kind === 'part'
+        ? 0xe8b23a
+        : state.kind === 'socket'
+          ? 0x6be86b
+          : state.kind === 'action'
+            ? 0x5fb8e8
+            : 0xffd268;
+    this.waypointDiamond.material.color.setHex(color);
+    this.waypointBeam.material.color.setHex(color);
+    this.waypointGroup.position.set(state.position.x, state.position.y, state.position.z);
+    this.waypointGroup.visible = true;
+  }
+
+  private mountWaypointBeacon(scene: THREE.Scene): void {
+    const group = new THREE.Group();
+    const beamGeom = new THREE.CylinderGeometry(0.035, 0.09, 3.2, 8, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xe8b23a,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const beam = new THREE.Mesh(beamGeom, beamMat);
+    beam.position.y = 1.6;
+    const diamondGeom = new THREE.OctahedronGeometry(0.24, 0);
+    const diamondMat = new THREE.MeshBasicMaterial({
+      color: 0xe8b23a,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false
+    });
+    const diamond = new THREE.Mesh(diamondGeom, diamondMat);
+    diamond.position.y = 2.6;
+    group.add(beam, diamond);
+    group.visible = false;
+    scene.add(group);
+    this.disposables.push(beamGeom, beamMat, diamondGeom, diamondMat);
+    this.waypointGroup = group;
+    this.waypointBeam = beam;
+    this.waypointDiamond = diamond;
+  }
+
+  private mountAmbientDust(scene: THREE.Scene): void {
+    const count = 120;
+    const positions = new Float32Array(count * 3);
+    const baseY = new Float32Array(count);
+    let seed = 1337;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = -20 + rand() * 44;
+      const y = 0.6 + rand() * 5.8;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = -20 + rand() * 52;
+      baseY[i] = y;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xd8cdb8,
+      size: 0.09,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false
+    });
+    const points = new THREE.Points(geom, mat);
+    scene.add(points);
+    this.disposables.push(geom, mat);
+    this.dustPoints = points;
+    this.dustBaseY = baseY;
   }
 
   private ensureHazardShared() {
@@ -3828,6 +3971,18 @@ export class ThreeRenderer implements RenderPort {
     }
     this.lastRenderAt = now;
     this.powerFlow?.update(Math.min(frameDtMs / 1000, 0.05));
+    if (this.waypointGroup !== null && this.waypointGroup.visible && this.waypointDiamond !== null) {
+      const pulseY = this.reduceMotion ? 2.6 : 2.6 + Math.sin(now * 0.004) * 0.22;
+      this.waypointDiamond.position.y = pulseY;
+      this.waypointDiamond.rotation.y = this.reduceMotion ? 0 : now * 0.0022;
+    }
+    if (this.dustPoints !== null && this.dustBaseY !== null && !this.reduceMotion) {
+      const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.dustBaseY.length; i += 1) {
+        attr.setY(i, this.dustBaseY[i]! + Math.sin(now * 0.0004 + i * 0.7) * 0.24);
+      }
+      attr.needsUpdate = true;
+    }
     this.renderedFrames += 1;
     if (!this.degraded && this.renderedFrames > 180 && this.frameEmaMs > 24) {
       this.degraded = true;
@@ -3853,6 +4008,9 @@ export class ThreeRenderer implements RenderPort {
         camera.position.set(pose.eye.x, pose.eye.y, pose.eye.z);
         camera.up.set(0, 1, 0);
         camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+        if (pose.roll !== undefined && Number.isFinite(pose.roll) && Math.abs(pose.roll) > 1e-5) {
+          camera.rotateZ(pose.roll);
+        }
       }
       if (Number.isFinite(pose.fov) && pose.fov > 0 && pose.fov < 180 && Math.abs(camera.fov - pose.fov) > 1e-4) {
         camera.fov = pose.fov;
@@ -4059,6 +4217,11 @@ export class ThreeRenderer implements RenderPort {
       slot.geometry = null;
       slot.meshes = [];
     }
+    this.waypointGroup = null;
+    this.waypointDiamond = null;
+    this.waypointBeam = null;
+    this.dustPoints = null;
+    this.dustBaseY = null;
     this.scannerVisuals.clear();
     this.scannerRoute.visible = false;
     this.labGroup.clear();

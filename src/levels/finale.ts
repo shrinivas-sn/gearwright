@@ -66,6 +66,7 @@ interface StructureBox {
   readonly max: readonly [number, number, number];
   readonly color: number;
   readonly solid: boolean;
+  readonly model?: LabWorldMesh['model'];
 }
 
 function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[] {
@@ -78,12 +79,15 @@ function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[
 }
 
 function structureMeshes(boxes: ReadonlyArray<StructureBox>): LabWorldMesh[] {
-  return boxes.map((box) => ({
-    kind: 'box',
-    min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-    max: { x: box.max[0], y: box.max[1], z: box.max[2] },
-    color: box.color
-  }));
+  return boxes.map((box) => {
+    const base: LabWorldMesh = {
+      kind: 'box',
+      min: { x: box.min[0], y: box.min[1], z: box.min[2] },
+      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+      color: box.color
+    };
+    return box.model === undefined ? base : { ...base, model: box.model };
+  });
 }
 
 function carryablesOf(
@@ -221,25 +225,25 @@ export function f1PropMeshes(performed: (actionId: string) => boolean): Readonly
 }
 
 const F1_BOXES: ReadonlyArray<StructureBox> = [
-  { min: [-18.5, 0, -15.5], max: [-17.5, 0.5, -14.5], color: FINALE_IRON, solid: true },
-  { min: [-16, 0, -15.5], max: [-15, 0.5, -14.5], color: FINALE_IRON, solid: true },
-  { min: [-13.5, 0, -15.5], max: [-12.5, 0.5, -14.5], color: FINALE_IRON, solid: true },
-  { min: [-15.95, 0, -9.65], max: [-15.05, 0.55, -8.75], color: FINALE_IRON, solid: true },
-  { min: [-13.4, 0, -9.6], max: [-12.8, 0.84, -8.8], color: FINALE_IRON, solid: true },
-  { min: [-11.0, 0, -9.6], max: [-10.4, 0.84, -8.8], color: FINALE_IRON, solid: true }
+  { min: [-18.5, 0, -15.5], max: [-17.5, 0.5, -14.5], color: FINALE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-16, 0, -15.5], max: [-15, 0.5, -14.5], color: FINALE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-13.5, 0, -15.5], max: [-12.5, 0.5, -14.5], color: FINALE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-15.95, 0, -9.65], max: [-15.05, 0.55, -8.75], color: FINALE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-13.4, 0, -9.6], max: [-12.8, 0.84, -8.8], color: FINALE_IRON, solid: true, model: 'machine-plinth' },
+  { min: [-11.0, 0, -9.6], max: [-10.4, 0.84, -8.8], color: FINALE_IRON, solid: true, model: 'machine-plinth' }
 ];
 
 export const F1_WORLD: PlacedWorld = {
   colliders: structureColliders(F1_BOXES),
   meshes: [
     ...structureMeshes(F1_BOXES),
-    componentMesh(f1AnchorPose('anchor/f1-boiler-1'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(f1AnchorPose('anchor/f1-boiler-2'), BOILER_2_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(f1AnchorPose('anchor/f1-boiler-3'), BOILER_3_DEF.halfExtents, 0xc06a4a, 'cylinder-y'),
-    componentMesh(f1AnchorPose('anchor/f1-manifold'), MANIFOLD_DEF.halfExtents, FINALE_IRON, 'box'),
+    componentMesh(f1AnchorPose('anchor/f1-boiler-1'), BOILER_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(f1AnchorPose('anchor/f1-boiler-2'), BOILER_2_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(f1AnchorPose('anchor/f1-boiler-3'), BOILER_3_DEF.halfExtents, 0xc06a4a, 'cylinder-y', 'boiler-vessel'),
+    componentMesh(f1AnchorPose('anchor/f1-manifold'), MANIFOLD_DEF.halfExtents, FINALE_IRON, 'box', 'valve-manifold'),
     componentMesh(f1AnchorPose('anchor/f1-turbine'), DRIVE_TURBINE_DEF.halfExtents, 0x8a97a6, 'cylinder-y', 'turbine'),
-    componentMesh(f1AnchorPose('anchor/f1-lay'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z'),
-    componentMesh(f1AnchorPose('anchor/f1-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z')
+    componentMesh(f1AnchorPose('anchor/f1-lay'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft'),
+    componentMesh(f1AnchorPose('anchor/f1-wheel'), DRIVEN_SHAFT_DEF.halfExtents, 0xb8c2cc, 'cylinder-z', 'drive-shaft')
   ]
 };
 

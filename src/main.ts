@@ -81,6 +81,11 @@ import { buildControlsTable, type ControlRow } from './presentation/controls-tab
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
 import { buildKeyBindingsPanel, type KeyBindAction } from './presentation/key-bindings-panel.ts';
 import { buildSaveCodePanel } from './presentation/save-code-panel.ts';
+import { CompassBar, type CompassWaypoint } from './presentation/compass.ts';
+import { HintCard } from './presentation/hint-card.ts';
+import { ActBanner } from './presentation/banner.ts';
+import { MissionTracker, type ActProgress } from './presentation/mission-tracker.ts';
+import { StancePill } from './presentation/stance-pill.ts';
 import { bindPreloadRecovery } from './adapters/preload-recovery.ts';
 import { defaultReduceMotion, defaultUiScale, hasStoredSettings, loadSettings, saveSettings } from './adapters/settings-store.ts';
 import { HINT_LEVEL_DEFINITIONS, conceptualHintFor, resolveRequirementText } from './data/hints.ts';
@@ -288,9 +293,16 @@ function buildFeedbackView(
       return machineAnchorOf(activation.machineId);
     },
     machineAnchorOf,
-    // PLAN T5.2: the part's shape comes from its capability tags (data), never from its id.
+    // PLAN T5.2 / v2.0.0: distinct silhouettes derived from component definition / tags.
     visualOf: (componentId) => {
-      const tags = content.registry.definitionFor(componentId)?.tags ?? [];
+      const def = content.registry.definitionFor(componentId);
+      const defId = def?.id ?? '';
+      const tags = def?.tags ?? [];
+      if (defId.includes('small-gear')) return 'gear-small';
+      if (defId.includes('large-gear')) return 'gear-large';
+      if (defId.includes('idler')) return 'gear-idler';
+      if (defId.includes('shutoff')) return 'valve-shutoff';
+      if (defId.includes('blanking')) return 'blanking-plate';
       if (tags.includes('gear')) return 'gear';
       if (tags.includes('valve')) return 'valve';
       if (tags.includes('pipe')) return 'pipe';
@@ -1272,6 +1284,14 @@ function boot(): void {
           announcedBranches.add(branch.id);
           const story = storyFor(branch.id);
           if (story !== null) hud.toast(story, 'info');
+          audio.play({ cue: 'act-complete', emitter: null });
+          actBanner.push({
+            eyebrow: 'LINE RESTORED',
+            headline: `${branch.title} Complete`,
+            detail: story ?? 'Check the compass ★/◆ for your next open wing.',
+            tone: 'complete',
+            durationMs: 5600
+          });
         }
       }
     }
@@ -1386,10 +1406,73 @@ function boot(): void {
     ? null
     : new TitleScreen(document.body, { hasSave: loaded.ok, controlsTable: buildControlsTable(document, controlRows()) });
   const endingScreen = new EndingScreen(document.body);
+  const compassBar = new CompassBar(document.body);
+  const hintCard = new HintCard(document.body);
+  const actBanner = new ActBanner(document.body);
+  const missionTracker = new MissionTracker(document.body);
+  const stancePill = new StancePill(document.body);
+  if (titleScreen !== null) {
+    compassBar.setVisible(false);
+    missionTracker.setVisible(false);
+    stancePill.setVisible(false);
+    camera.setOrbitMode({
+      center: { x: 0, y: 3.4, z: 15.5 },
+      radius: 13.5,
+      height: 3.2,
+      speed: 0.14,
+      fov: 56
+    });
+  } else {
+    actBanner.push({
+      eyebrow: 'SHIFT STARTED',
+      headline: 'Wake the Great Regulator',
+      detail: 'Follow the compass ◆ to parts and ◇ to matching sockets. Press H anytime for a hint.',
+      tone: 'info',
+      durationMs: 5200
+    });
+  }
+  const actOfPuzzle = (puzzleId: string): string => {
+    if (['P1', 'P2', 'P3', 'BM-1'].includes(puzzleId)) return 'Act 1 · Pressure Gallery';
+    if (['B1', 'B2', 'B3', 'BM-2'].includes(puzzleId)) return 'Act 2 · Thermal Line';
+    if (['C1', 'C2', 'C3', 'CM-3'].includes(puzzleId)) return 'Act 2 · Great Crucible';
+    if (['W1', 'W2', 'W3'].includes(puzzleId)) return 'Act 3 · Regulator Works';
+    return 'Finale · Regulator Drive';
+  };
+  const showHintCardFor = (puzzleId: string, level: number): void => {
+    const text = hintToastText(puzzleId, level);
+    const def = PUZZLE_DEFINITIONS.find((d) => d.id === puzzleId);
+    const goalText = def?.title ? `Restore ${def.title} to bring the line online.` : 'Restore this machine to bring the line online.';
+    const tier = Math.max(1, Math.min(3, level));
+    hintCard.show({
+      actLabel: actOfPuzzle(puzzleId),
+      puzzleTitle: def?.title ?? puzzleId,
+      tier,
+      maxTier: 3,
+      goalText,
+      hintText: text ?? goalText,
+      hintKey: input.bindingSnapshot.hint.replace(/^Key|^Digit/, ''),
+      grabKey: input.bindingSnapshot.primary.replace(/^Key|^Digit/, '')
+    });
+  };
+  let footstepDist = 0;
+  let lastGroundedForAudio = true;
+  let lastStanceKey = 'stand';
+  let lastWaypointUpdateAt = 0;
   let pendingEndingDelay: number | null = null;
   const showEndingScreen = (): void => {
     const hintsAsked = hints.snapshot().reduce((sum, row) => sum + row.requests, 0);
     const machinesRestored = puzzleSystems.filter((system) => system.state === 'Complete').length;
+    compassBar.setVisible(false);
+    missionTracker.setVisible(false);
+    stancePill.setVisible(false);
+    hintCard.hide();
+    camera.setOrbitMode({
+      center: { x: 0, y: 4.0, z: 15.5 },
+      radius: 11.5,
+      height: 3.6,
+      speed: 0.22,
+      fov: 54
+    });
     endingScreen.show({ playtimeSec: save.playtimeSec, hintsAsked, machinesRestored });
   };
 
@@ -1848,11 +1931,55 @@ function boot(): void {
             showEndingScreen();
           }
         }
+        if (result.actions.holster === true && weapons !== null) {
+          weapons.selectSlot(weapons.activeSlotIndex);
+        }
+        // v2.0.0 movement & stance audio feedback (stride-driven, zero idle spam).
+        const horizMoved = Math.hypot(
+          result.player.position.x - playerBefore.position.x,
+          result.player.position.z - playerBefore.position.z
+        );
+        const stanceKey = result.player.vaulting
+          ? 'vault'
+          : result.player.prone
+            ? 'prone'
+            : result.player.crouched
+              ? 'crouch'
+              : 'stand';
+        if (stanceKey !== lastStanceKey) {
+          if (stanceKey === 'vault') audio.play({ cue: 'vault-climb', emitter: null });
+          else if (lastStanceKey !== 'vault') audio.play({ cue: 'stance-shift', emitter: null });
+          lastStanceKey = stanceKey;
+        }
+        if (!lastGroundedForAudio && result.player.grounded && result.player.landDip > 0.15) {
+          audio.play({ cue: 'land-thud', emitter: null });
+        }
+        lastGroundedForAudio = result.player.grounded;
+        if (result.player.grounded && !result.player.vaulting && Number.isFinite(horizMoved) && horizMoved < 1.5) {
+          footstepDist += horizMoved;
+          const stride = result.player.prone ? 0.95 : result.player.crouched ? 1.15 : result.actions.run ? 1.85 : 1.4;
+          if (footstepDist >= stride) {
+            footstepDist -= stride;
+            audio.play({
+              cue:
+                result.player.prone || result.player.crouched
+                  ? 'footstep-crouch'
+                  : result.actions.run
+                    ? 'footstep-sprint'
+                    : 'footstep-walk',
+              emitter: null
+            });
+          }
+        }
         syncForgeVerb();
         const hazardStep = hazards.step(
           dt,
           result.player.position,
-          result.player.crouched ? DEFAULT_PLAYER_TUNING.crouchCapsule : DEFAULT_PLAYER_TUNING.capsule
+          result.player.prone
+            ? DEFAULT_PLAYER_TUNING.proneCapsule
+            : result.player.crouched
+              ? DEFAULT_PLAYER_TUNING.crouchCapsule
+              : DEFAULT_PLAYER_TUNING.capsule
         );
         latestHazardStates = hazardStep.states;
         if (hazardStep.hit !== null) {
@@ -1946,6 +2073,7 @@ function boot(): void {
           const level = hints.request(engagement.puzzleId);
           const text = hintToastText(engagement.puzzleId, level);
           if (text !== null) hud.toast(text, 'info');
+          showHintCardFor(engagement.puzzleId, level);
         }
         // M10 (§31.4): a scanner-blueprint unlock is the MVP's "new capability" beat,
         // so it is announced like the other reward edges — exactly once, by the ledger.
@@ -2114,8 +2242,111 @@ function boot(): void {
           footGroundY: footGrounding.snapshot(),
           speed: playerState.speed,
           walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
-          runSpeed: DEFAULT_PLAYER_TUNING.runSpeed
+          runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
+          crouched: playerState.crouched,
+          prone: playerState.prone,
+          sprinting:
+            input.actions.run &&
+            !playerState.crouched &&
+            !playerState.prone &&
+            playerState.speed > 4.5,
+          lean: input.actions.lean,
+          vaulting: playerState.vaulting,
+          landDip: playerState.landDip
         });
+        stancePill.update({
+          posture: playerState.vaulting
+            ? 'VAULT'
+            : playerState.prone
+              ? 'PRONE'
+              : playerState.crouched
+                ? 'CROUCH'
+                : 'STAND',
+          sprinting:
+            input.actions.run &&
+            !playerState.crouched &&
+            !playerState.prone &&
+            playerState.speed > 4.5,
+          freeLook: input.actions.freeLook,
+          shoulder: world.currentShoulderSide === -1 ? 'L' : 'R',
+          lean: input.actions.lean < 0 ? -1 : input.actions.lean > 0 ? 1 : 0
+        });
+        // v2.0.0: update compass, 3D waypoint beacon, and mission tracker (~10 Hz to stay zero-cost).
+        const uiNow = performance.now();
+        if (uiNow - lastWaypointUpdateAt >= 90) {
+          lastWaypointUpdateAt = uiNow;
+          const isDone = (id: string) => puzzleSystems.some((p) => p.puzzleId === id && p.state === 'Complete');
+          const countDone = (ids: ReadonlyArray<string>) => ids.filter(isDone).length;
+          const a1Done = countDone(['P1', 'P2', 'P3', 'BM-1']);
+          const a2Done = countDone(['B1', 'B2', 'B3', 'BM-2', 'C1', 'C2', 'C3', 'CM-3']);
+          const a3Done = countDone(['W1', 'W2', 'W3']);
+          const f1Done = countDone(['F1']);
+          const activePuzzle = puzzleSystems.find((p) => p.state !== 'Complete');
+          const activeId = activePuzzle?.puzzleId ?? null;
+          const acts: ActProgress[] = [
+            { label: 'A1', done: a1Done, total: 4, active: a1Done < 4, unlocked: true },
+            { label: 'A2', done: a2Done, total: 8, active: a1Done === 4 && a2Done < 8, unlocked: a1Done === 4 },
+            { label: 'A3', done: a3Done, total: 3, active: a2Done === 8 && a3Done < 3, unlocked: a2Done === 8 },
+            { label: 'F1', done: f1Done, total: 1, active: a3Done === 3 && f1Done < 1, unlocked: a3Done === 3 }
+          ];
+          missionTracker.update(a1Done + a2Done + a3Done + f1Done, 16, acts);
+
+          let waypoint: CompassWaypoint | null = null;
+          if (activeId === null) {
+            waypoint = { x: 0, z: 15.5, kind: 'goal', label: 'Great Regulator' };
+          } else if (manipulation.isHolding && manipulation.heldId !== null) {
+            const heldDef = content.registry.definitionFor(manipulation.heldId);
+            const openSocket = resolvedSockets.find(
+              (s) =>
+                !snap.isSocketOccupied(s.instance.id) &&
+                s.instance.id.toLowerCase().includes(activeId.toLowerCase().replace('-', '')) &&
+                (heldDef?.tags.some((t) => s.definition.accepts.includes(t)) ?? false)
+            );
+            if (openSocket !== undefined) {
+              waypoint = {
+                x: openSocket.instance.pose.center.x,
+                z: openSocket.instance.pose.center.z,
+                kind: 'socket',
+                label: `Mount on ${activeId}`
+              };
+            }
+          } else {
+            const neededPart = SHIPPED_COMPONENTS.find(
+              (inst) => inst.kind === 'carryable' && inst.flags.required === activeId && graph.attachmentOf(inst.id) === null
+            );
+            if (neededPart !== undefined) {
+              const partSnap = manipulation.snapshots().find((s) => s.id === neededPart.id);
+              if (partSnap !== undefined) {
+                const partDef = componentDefinitionOf(neededPart.defId);
+                waypoint = {
+                  x: partSnap.center.x,
+                  z: partSnap.center.z,
+                  kind: 'part',
+                  label: `${activeId}: ${partDef?.title ?? neededPart.id}`
+                };
+              }
+            }
+            if (waypoint === null) {
+              const socket = resolvedSockets.find((s) =>
+                s.instance.id.toLowerCase().includes(activeId.toLowerCase().replace('-', ''))
+              );
+              if (socket !== undefined) {
+                waypoint = {
+                  x: socket.instance.pose.center.x,
+                  z: socket.instance.pose.center.z,
+                  kind: 'action',
+                  label: `${activeId} Controls`
+                };
+              }
+            }
+          }
+          compassBar.update(markerPosition, camera.currentYaw, waypoint);
+          renderPort.setWaypointBeacon?.(
+            waypoint === null
+              ? null
+              : { position: { x: waypoint.x, y: 0, z: waypoint.z }, kind: waypoint.kind, label: waypoint.label }
+          );
+        }
 
         // Carryables and pulses (M6): the composer owns both — poses come from the
         // SM, the canonical socket pose wins once attached (ARCH §12.2), and the
@@ -2197,6 +2428,11 @@ function boot(): void {
     inputSource.dispose();
     audio.dispose();
     onboardingEl.remove();
+    compassBar.dispose();
+    hintCard.dispose();
+    actBanner.dispose();
+    missionTracker.dispose();
+    stancePill.dispose();
     hud.dispose();
     titleScreen?.dispose();
     endingScreen.dispose();
@@ -2215,6 +2451,17 @@ function boot(): void {
 
   titleScreen?.onStart(() => {
     titleScreen.hide();
+    camera.setOrbitMode(null);
+    compassBar.setVisible(true);
+    missionTracker.setVisible(true);
+    stancePill.setVisible(true);
+    actBanner.push({
+      eyebrow: 'SHIFT STARTED',
+      headline: 'Wake the Great Regulator',
+      detail: 'Follow the compass ◆ to parts and ◇ to sockets. Press H for hints.',
+      tone: 'info',
+      durationMs: 5200
+    });
     if (app.snapshot().lifecycle === 'paused') {
       inputSource.clearAll();
       app.resume('user');
@@ -2225,6 +2472,10 @@ function boot(): void {
   titleScreen?.onNewGame(() => startNewGame());
   endingScreen.onContinue(() => {
     endingScreen.hide();
+    camera.setOrbitMode(null);
+    compassBar.setVisible(true);
+    missionTracker.setVisible(true);
+    stancePill.setVisible(true);
     if (app.snapshot().lifecycle === 'paused') {
       inputSource.clearAll();
       app.resume('user');
@@ -2491,7 +2742,12 @@ function boot(): void {
     pendantLamp: new URL('../assets/models/pendant_lamp.glb', import.meta.url).href,
     wallGaugeCluster: new URL('../assets/models/wall_gauge_cluster.glb', import.meta.url).href,
     wallValveStation: new URL('../assets/models/wall_valve_station.glb', import.meta.url).href,
-    turbine: new URL('../assets/models/turbine.glb', import.meta.url).href
+    turbine: new URL('../assets/models/turbine.glb', import.meta.url).href,
+    gearSmall: new URL('../assets/models/gear_small.glb', import.meta.url).href,
+    gearLarge: new URL('../assets/models/gear_large.glb', import.meta.url).href,
+    gearIdler: new URL('../assets/models/gear_idler.glb', import.meta.url).href,
+    valveShutoff: new URL('../assets/models/valve_shutoff.glb', import.meta.url).href,
+    stopcockLever: new URL('../assets/models/stopcock_lever.glb', import.meta.url).href
   }).then((count) => {
     if (count > 0) gameLog(`[props] ${count} 3D model(s) loaded (glb)`);
   }).catch(() => {
@@ -2647,6 +2903,11 @@ function boot(): void {
     releaseAudioGesture();
     audio.dispose();
     onboardingEl.remove();
+    compassBar.dispose();
+    hintCard.dispose();
+    actBanner.dispose();
+    missionTracker.dispose();
+    stancePill.dispose();
     hud.dispose();
     disarmPauseNewGame();
     titleScreen?.dispose();

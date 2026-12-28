@@ -23,10 +23,10 @@ describe('HazardSystem canonical player capsule wiring', () => {
     expect(hazardSource).not.toContain('const PLAYER_HEIGHT');
   });
 
-  it('passes the live crouched/standing capsule from main.ts into hazards.step()', () => {
-    expect(mainSource).toContain(
-      'result.player.crouched ? DEFAULT_PLAYER_TUNING.crouchCapsule : DEFAULT_PLAYER_TUNING.capsule'
-    );
+  it('passes the live prone/crouched/standing capsule from main.ts into hazards.step()', () => {
+    expect(mainSource).toContain('DEFAULT_PLAYER_TUNING.proneCapsule');
+    expect(mainSource).toContain('DEFAULT_PLAYER_TUNING.crouchCapsule');
+    expect(mainSource).toContain('DEFAULT_PLAYER_TUNING.capsule');
     expect(mainSource).toContain('hazards.step(');
   });
 });

@@ -75,7 +75,15 @@ export type AudioCueId =
   /** Weapon coming up: cloth and mech, quick, no pitch claim. */
   | 'weapon-switch'
   /** A bullet stopping on geometry or a part: a ring with a short thud under it. */
-  | 'bullet-impact';
+  | 'bullet-impact'
+  /** v2.0.0 movement & progression cues (synthesised). */
+  | 'footstep-walk'
+  | 'footstep-sprint'
+  | 'footstep-crouch'
+  | 'land-thud'
+  | 'vault-climb'
+  | 'stance-shift'
+  | 'act-complete';
 
 /**
  * What the bus reports about itself. `unavailable` is the honest silent state: no
