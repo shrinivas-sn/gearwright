@@ -209,8 +209,8 @@ A new session may start here.
 **Why:** A number nobody enforces drifts upward.
 **Where:** `scripts/browser-check.mjs` (search text: `if (SCENARIO === 'boot') await scenarioBoot(cdp);`), `src/main.ts` (search text: `renderStats: () => renderPort.stats()`)
 **Do:**
-- [ ] Add views `works` 16, 0.01, 11; `finale` -14.5, 0.01, -3 (both with yaw 0 and yaw 3.14).
-- [ ] A view with more than 300 draw calls or more than 1,000,000 triangles is a problem.
+- [x] Add views `works` 16, 0.01, 11; `finale` -14.5, 0.01, -3 (both with yaw 0 and yaw 3.14).
+- [x] A view with more than 300 draw calls or more than 1,000,000 triangles is a problem.
 **Test first:** n/a — harness; the run is the test.
 **Verify:** `node scripts/browser-check.mjs perf` → rows for every view; over-budget views listed as problems (expected before task 3.2).
 **Don't touch:** other scenarios.
@@ -223,11 +223,11 @@ A new session may start here.
 **Why:** Integrated graphics is the target machine.
 **Where:** `src/adapters/three-renderer.ts` (search text: `export const WORLD_MODEL_SPECS`, search text: `key.shadow.mapSize.set(2048, 2048);`), `tests/logic/three-renderer-dispose.test.ts`
 **Do:**
-- [ ] Apply the steps in this order. After each, run `perf` and record the rows. Stop as soon as all views pass.
-- [ ] Step A: no shadow casting for these models: `machine-plinth`, `frame-rail`, `frame-back-plate`, `frame-top-cap`, `power-trunk`, `clue-plate`, `door-post`, `control-panel`, `bearing-block`.
-- [ ] Step B: any model placed more than four times with the same colour is drawn with one `THREE.InstancedMesh` per model and colour.
-- [ ] Step C: the key light shadow box follows the player, 12 m to each side.
-- [ ] Step D: decorative floor and overhead meshes farther than 30 m from the player are hidden.
+- [x] Apply the steps in this order. After each, run `perf` and record the rows. Stop as soon as all views pass.
+- [x] Step A: no shadow casting for these models: `machine-plinth`, `frame-rail`, `frame-back-plate`, `frame-top-cap`, `power-trunk`, `clue-plate`, `door-post`, `control-panel`, `bearing-block`.
+- [x] Step B: any model placed more than four times with the same colour is drawn with one `THREE.InstancedMesh` per model and colour.
+- [x] Step C: the key light shadow box follows the player, 12 m to each side.
+- [ ] Step D: decorative floor and overhead meshes farther than 30 m from the player are hidden. (not needed: all 8 views passed after Step C)
 **Test first:** for the step you apply, one case: the listed model does not cast a shadow; or five placements of one model give one instanced mesh with count 5.
 **Verify:** `node scripts/browser-check.mjs perf` → no problems; `npx vitest run` → all pass. Manual: machines still cast shadows.
 **Don't touch:** may change only assertions about the meshes affected by the applied step.
@@ -236,10 +236,10 @@ A new session may start here.
 
 ### Checkpoint — Phase 3
 
-- [ ] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass; `dist` is under 8 MB.
-- [ ] Commit made for every task in this phase.
-- [ ] Status file updated: performance gate passing.
-- [ ] Progress Log entry added with before and after rows.
+- [x] Full verification: `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs boot --production`, `node scripts/browser-check.mjs perf` → all pass; `dist` is under 8 MB.
+- [x] Commit made for every task in this phase.
+- [x] Status file updated: performance gate passing.
+- [x] Progress Log entry added with before and after rows.
 
 A new session may start here.
 
@@ -337,3 +337,12 @@ A new session may start here.
 
 - **2026-12-23 — Phase 1 (Tasks 1.1–1.4, commits `ebdc9ab`, `6bc639f`, `d9e69cb`, `d68f177`):** View/motion/UI-scale/volume settings, crouch & run toggles, rebindable keys + `P` pause, and `latchByHand` option all committed. Verified 2026-12-28 with `tsc --noEmit`, targeted vitest (12 files / 118 tests), `npm run build`, `title --production`, and `focus` (`problems: []`). Muted-play visual counterpart audit for all `AudioCueId` values (all verified in `src/presentation/feedback-composer.ts` and weapon/machine presentation): `attach-click` (attach pulse + seated part), `attach-refused` (refuse pulse + refusal toast), `detach` (detach pulse + freed part), `machine-start`/`machine-stop` (part spin, emissive glow, lamp state, machine meter), `completion` (complete pulse + completion toast + reward/clue), `gunshot-*` (muzzle flash, tracer, recoil/crosshair, ammo count), `mag-out`/`mag-in`/`bolt-cycle` (weapon HUD reload state + ammo refill), `dry-fire` (HUD empty/0 ammo), `weapon-switch` (active slot chip), `bullet-impact` (instanced impact mark).
 - **2026-12-28 — Phase 2 (Tasks 2.1–2.3):** Save code export/import (`GW1.` base64 + two-click confirm + `suppressLeaveSave`), WebGL context-loss recovery (`showFatalScreen` action button + fixed `pointer-events: auto; z-index: 100` so the Reload button is clickable over `#debug-root`'s `pointer-events: none`), and one-shot `vite:preloadError` reload (`bindPreloadRecovery`). Collapsible pause sections tightened in CSS; `boot` harness pause-resume check now clicks the backdrop `(120, 120)` instead of screen center `(800, 450)`. Pre-optimization `perf` baseline: `hall` 391/556002, `gallery` 353/599252, `thermal` 473/746430, `crucible` 461/740988. Verification: `boot --production` `problems: []`, targeted tests passing.
+- **2026-12-28 — Phase 3 (Tasks 3.1–3.2, commit `c27d213` + perf render commit):** Added `works-north/south` and `finale-north/south` views plus hard budget gate (300 draw calls / 1,000,000 triangles). Applied Step A (`NO_SHADOW_WORLD_MODELS`), Step B (`InstancedMesh` when a `(modelId, color)` batch has > 4 placements), and Step C (key light shadow box follows player ±12 m). Stopped before Step D — all 8 views passed with `problems: []`:
+  - `hall`: 391/635968 → A 303/508974 → B 235/611940 → C **168/498506**
+  - `gallery`: 355/614132 → A 267/490122 → B 207/601308 → C **126/451254**
+  - `thermal`: 473/746430 → A 385/622420 → B 295/684412 → C **244/608792**
+  - `crucible`: 461/740988 → A 373/616978 → B 295/715016 → C **227/612872**
+  - `works-north`: 347/592278 → A 259/468268 → B 203/589538 → C **134/462236**
+  - `works-south`: 432/719468 → A 344/595458 → B 261/693426 → C **192/566124**
+  - `finale-north`: 324/563218 → A 236/439208 → B 177/538258 → C **86/377800**
+  - `finale-south`: 513/813532 → A 425/689522 → B 325/756140 → C **233/595618**

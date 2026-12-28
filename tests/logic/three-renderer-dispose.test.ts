@@ -1920,24 +1920,40 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x3a3f45
       }
     ]);
-    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(11);
-    const zSeg0 = internal.worldModelSlots['power-trunk']!.meshes[0]!;
-    const zSeg1 = internal.worldModelSlots['power-trunk']!.meshes[1]!;
-    const xSeg0 = internal.worldModelSlots['power-trunk']!.meshes[2]!;
-    const xSeg8 = internal.worldModelSlots['power-trunk']!.meshes[10]!;
-    const fallbackDisposeSpy = vi.spyOn(zSeg0.geometry, 'dispose');
-    const firstMatDisposeSpy = vi.spyOn(zSeg0.material, 'dispose');
-    const busMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(1);
+    const instanced = internal.worldModelSlots['power-trunk']!.meshes[0] as THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >;
+    expect(instanced).toBeInstanceOf(THREE.InstancedMesh);
+    expect(instanced.count).toBe(11);
+    const decomposeAt = (index: number) => {
+      const m = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      instanced.getMatrixAt(index, m);
+      m.decompose(position, quaternion, scale);
+      const euler = new THREE.Euler().setFromQuaternion(quaternion, 'YXZ');
+      return { position, rotationY: euler.y, scale };
+    };
+    const zSeg0 = decomposeAt(0);
+    const zSeg1 = decomposeAt(1);
+    const xSeg0 = decomposeAt(2);
+    const xSeg8 = decomposeAt(10);
+    const fallbackDisposeSpy = vi.spyOn(instanced.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(instanced.material, 'dispose');
+    const busMatDisposeSpy = firstMatDisposeSpy;
 
-    expect(zSeg0.rotation.y).toBeCloseTo(0, 5);
+    expect(zSeg0.rotationY).toBeCloseTo(0, 5);
     expect(zSeg0.scale.x).toBeCloseTo(0.3, 5);
     expect(zSeg0.scale.y).toBeCloseTo(0.3, 5);
     expect(zSeg0.scale.z).toBeCloseTo(1.4, 5);
     expect(zSeg0.position.z).toBeCloseTo(17.2, 5);
     expect(zSeg1.position.z).toBeCloseTo(18.6, 5);
-    expect(zSeg0.material.color.getHex()).toBe(0x3a3f45);
+    expect(instanced.material.color.getHex()).toBe(0x3a3f45);
 
-    expect(xSeg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(xSeg0.rotationY).toBeCloseTo(Math.PI / 2, 5);
     expect(xSeg0.scale.x).toBeCloseTo(0.2, 5);
     expect(xSeg0.scale.y).toBeCloseTo(0.3, 5);
     expect(xSeg0.scale.z).toBeCloseTo(18.3 / 9, 5);
@@ -5960,5 +5976,119 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(gearVisual!.material.opacity).toBeCloseTo(0.18, 4);
     expect(gearVisual!.mesh.visible).toBe(true);
     expect(busyVisual!.mesh.visible).toBe(false);
+  });
+
+  it('disables shadow casting on listed structural/trim world models while keeping hero machines shadow-casting', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      worldModelSlots: Record<string, { meshes: THREE.Mesh[] }>;
+    };
+    const noShadowIds = [
+      'machine-plinth',
+      'frame-rail',
+      'frame-back-plate',
+      'frame-top-cap',
+      'power-trunk',
+      'clue-plate',
+      'door-post',
+      'control-panel',
+      'bearing-block'
+    ] as const;
+
+    renderer.setLabWorld([
+      ...noShadowIds.map((model, i) => ({
+        kind: 'box' as const,
+        min: { x: i * 2, y: 0, z: 0 },
+        max: { x: i * 2 + 1, y: 1, z: 1 },
+        color: 0x6f7b86,
+        model
+      })),
+      {
+        kind: 'box' as const,
+        min: { x: 20, y: 0, z: 0 },
+        max: { x: 21, y: 2, z: 1 },
+        color: 0x6f7b86,
+        model: 'boiler-vessel' as const
+      }
+    ]);
+
+    for (const id of noShadowIds) {
+      const meshes = internal.worldModelSlots[id]!.meshes;
+      expect(meshes.length, id).toBeGreaterThan(0);
+      for (const mesh of meshes) {
+        expect(mesh.castShadow, id).toBe(false);
+      }
+    }
+    const boilerMeshes = internal.worldModelSlots['boiler-vessel']!.meshes;
+    expect(boilerMeshes.length).toBeGreaterThan(0);
+    expect(boilerMeshes[0]!.castShadow).toBe(true);
+    renderer.dispose();
+  });
+
+  it('instances world models placed more than four times with the same colour into one InstancedMesh', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      worldModelSlots: Record<string, { meshes: THREE.Mesh[] }>;
+    };
+    const fiveBlocks = Array.from({ length: 5 }, (_, i) => ({
+      kind: 'box' as const,
+      min: { x: i * 2, y: 0, z: 0 },
+      max: { x: i * 2 + 1, y: 1, z: 1 },
+      color: 0x6f7b86,
+      model: 'bearing-block' as const
+    }));
+    const fourBlocks = Array.from({ length: 4 }, (_, i) => ({
+      kind: 'box' as const,
+      min: { x: i * 2, y: 0, z: 4 },
+      max: { x: i * 2 + 1, y: 1, z: 5 },
+      color: 0x6f7b86,
+      model: 'door-post' as const
+    }));
+
+    renderer.setLabWorld([...fiveBlocks, ...fourBlocks]);
+
+    const bearingMeshes = internal.worldModelSlots['bearing-block']!.meshes;
+    expect(bearingMeshes).toHaveLength(1);
+    expect(bearingMeshes[0]).toBeInstanceOf(THREE.InstancedMesh);
+    expect((bearingMeshes[0] as THREE.InstancedMesh).count).toBe(5);
+    expect(bearingMeshes[0]!.castShadow).toBe(false);
+
+    const postMeshes = internal.worldModelSlots['door-post']!.meshes;
+    expect(postMeshes).toHaveLength(4);
+    expect(postMeshes[0]).not.toBeInstanceOf(THREE.InstancedMesh);
+
+    const instDisposeSpy = vi.spyOn(bearingMeshes[0] as THREE.InstancedMesh, 'dispose');
+    renderer.dispose();
+    renderer.dispose();
+    expect(instDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('centers the key light shadow camera 12 m around the player as they move', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      keyLight: THREE.DirectionalLight | null;
+      lights: THREE.Light[];
+    };
+    const key = new THREE.DirectionalLight(0xfff4e6, 2.0);
+    key.castShadow = true;
+    internal.keyLight = key;
+    internal.lights.push(key);
+
+    renderer.syncPlayerMarker({
+      position: { x: 10, y: 0, z: 20 },
+      facingYaw: 0,
+      speed: 0,
+      walkSpeed: 4,
+      runSpeed: 8,
+      grounded: true
+    });
+
+    expect(key.target.position.x).toBeCloseTo(10, 3);
+    expect(key.target.position.z).toBeCloseTo(20, 3);
+    expect(key.shadow.camera.left).toBe(-12);
+    expect(key.shadow.camera.right).toBe(12);
+    expect(key.shadow.camera.top).toBe(12);
+    expect(key.shadow.camera.bottom).toBe(-12);
+    renderer.dispose();
   });
 });

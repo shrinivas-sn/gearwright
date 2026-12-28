@@ -2158,6 +2158,19 @@ export function resolveRegulatorCoreState(
 
 const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
 
+/** Structural/trim world models whose shadows are omitted to stay inside the draw-call budget. */
+export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldModelId>([
+  'machine-plinth',
+  'frame-rail',
+  'frame-back-plate',
+  'frame-top-cap',
+  'power-trunk',
+  'clue-plate',
+  'door-post',
+  'control-panel',
+  'bearing-block'
+]);
+
 interface WorldModelSlot {
   geometry: THREE.BufferGeometry | null;
   meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
@@ -2320,6 +2333,9 @@ export class ThreeRenderer implements RenderPort {
   private camera: THREE.PerspectiveCamera | null = null;
   private environment: THREE.Texture | null = null;
   private lights: THREE.Light[] = [];
+  private keyLight: THREE.DirectionalLight | null = null;
+  private keyShadowCenterX = Number.NaN;
+  private keyShadowCenterZ = Number.NaN;
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
   private powerFlow: PowerFlowLayer | null = null;
@@ -2723,10 +2739,45 @@ export class ThreeRenderer implements RenderPort {
       geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
       target.push(geom);
     };
+    const worldModelBatches = new Map<
+      string,
+      {
+        modelId: WorldModelId;
+        color: number;
+        entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
+      }
+    >();
+    const queueWorldModel = (mesh: LabWorldMesh, modelId: WorldModelId): void => {
+      const key = `${modelId}:${mesh.color}`;
+      let batch = worldModelBatches.get(key);
+      if (batch === undefined) {
+        batch = { modelId, color: mesh.color, entries: [] };
+        worldModelBatches.set(key, batch);
+      }
+      const spec = WORLD_MODEL_SPECS[modelId];
+      if (spec.tiled !== undefined) {
+        for (const transform of computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled)) {
+          batch.entries.push({
+            position: new THREE.Vector3(transform.position.x, transform.position.y, transform.position.z),
+            rotationY: transform.rotationY,
+            scale: new THREE.Vector3(transform.scale.x, transform.scale.y, transform.scale.z)
+          });
+        }
+        return;
+      }
+      const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
+      const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
+      const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+      batch.entries.push({
+        position: new THREE.Vector3(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2),
+        rotationY: 0,
+        scale: new THREE.Vector3(sizeX, sizeY, sizeZ)
+      });
+    };
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
       if (mesh.model !== undefined) {
-        this.placeWorldModel(mesh, mesh.model);
+        queueWorldModel(mesh, mesh.model);
         continue;
       }
       const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
@@ -2949,6 +3000,7 @@ export class ThreeRenderer implements RenderPort {
       mesh.receiveShadow = true;
       this.labGroup.add(mesh);
     }
+    this.flushWorldModelBatches(worldModelBatches);
     this.labGroup.visible = this.labGroup.children.length > 0;
     this.mountWallGaugeClusters(meshes);
     this.mountWallValveStations(meshes);
@@ -3202,6 +3254,9 @@ export class ThreeRenderer implements RenderPort {
             slot.geometry = g;
             for (const mesh of slot.meshes) {
               mesh.geometry = g;
+              if (mesh instanceof THREE.InstancedMesh) {
+                mesh.computeBoundingSphere();
+              }
             }
           },
           { unitFit: true }
@@ -3249,6 +3304,7 @@ export class ThreeRenderer implements RenderPort {
       view === null
         ? Number.POSITIVE_INFINITY
         : Math.hypot(view.eye.x - update.position.x, view.eye.y - update.position.y, view.eye.z - update.position.z);
+    this.updateKeyLightShadow(update.position.x, update.position.z);
     this.body.update(update);
   }
 
@@ -3989,6 +4045,9 @@ export class ThreeRenderer implements RenderPort {
       }
     }
     this.lights = [];
+    this.keyLight = null;
+    this.keyShadowCenterX = Number.NaN;
+    this.keyShadowCenterZ = Number.NaN;
     this.character.dispose();
     if (this.body !== this.character) {
       this.body.dispose?.();
@@ -4056,47 +4115,98 @@ export class ThreeRenderer implements RenderPort {
     this.lastMarkerAt = 0;
   }
 
-  private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
-    const spec = WORLD_MODEL_SPECS[modelId];
-    const slot = this.worldModelSlots[modelId];
-    const glow = resolveWorldModelEmissive(modelId, mesh.color);
-    const material = new THREE.MeshStandardMaterial({
-      color: mesh.color,
-      roughness: spec.roughness,
-      metalness: spec.metalness,
-      emissive: glow.emissive,
-      emissiveIntensity: glow.emissiveIntensity
-    });
-    this.worldDisposables.push(material);
-    let geometry = slot.geometry;
-    if (geometry === null) {
-      geometry = new THREE.BoxGeometry(1, 1, 1);
-      this.worldDisposables.push(geometry);
-    }
-    if (spec.tiled !== undefined) {
-      const transforms = computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled);
-      for (const transform of transforms) {
-        const segMesh = new THREE.Mesh(geometry, material);
-        segMesh.position.set(transform.position.x, transform.position.y, transform.position.z);
-        segMesh.rotation.y = transform.rotationY;
-        segMesh.scale.set(transform.scale.x, transform.scale.y, transform.scale.z);
-        segMesh.castShadow = true;
-        segMesh.receiveShadow = true;
-        this.labGroup.add(segMesh);
-        slot.meshes.push(segMesh);
+  private flushWorldModelBatches(
+    batches: Map<
+      string,
+      {
+        modelId: WorldModelId;
+        color: number;
+        entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
       }
+    >
+  ): void {
+    const fallbackByModel = new Map<WorldModelId, THREE.BufferGeometry>();
+    const quat = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const matrix = new THREE.Matrix4();
+    for (const { modelId, color, entries } of batches.values()) {
+      const spec = WORLD_MODEL_SPECS[modelId];
+      const slot = this.worldModelSlots[modelId];
+      const glow = resolveWorldModelEmissive(modelId, color);
+      const material = new THREE.MeshStandardMaterial({
+        color,
+        roughness: spec.roughness,
+        metalness: spec.metalness,
+        emissive: glow.emissive,
+        emissiveIntensity: glow.emissiveIntensity
+      });
+      this.worldDisposables.push(material);
+      let geometry = slot.geometry;
+      if (geometry === null) {
+        let fallback = fallbackByModel.get(modelId);
+        if (fallback === undefined) {
+          fallback = new THREE.BoxGeometry(1, 1, 1);
+          fallbackByModel.set(modelId, fallback);
+          this.worldDisposables.push(fallback);
+        }
+        geometry = fallback;
+      }
+      const castShadow = !NO_SHADOW_WORLD_MODELS.has(modelId);
+      if (entries.length > 4) {
+        const instanced = new THREE.InstancedMesh(geometry, material, entries.length);
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!;
+          quat.setFromAxisAngle(yAxis, entry.rotationY);
+          matrix.compose(entry.position, quat, entry.scale);
+          instanced.setMatrixAt(i, matrix);
+        }
+        instanced.instanceMatrix.needsUpdate = true;
+        instanced.computeBoundingSphere();
+        instanced.castShadow = castShadow;
+        instanced.receiveShadow = true;
+        this.worldDisposables.push(instanced);
+        this.labGroup.add(instanced);
+        slot.meshes.push(instanced);
+        continue;
+      }
+      for (const entry of entries) {
+        const propMesh = new THREE.Mesh(geometry, material);
+        propMesh.position.copy(entry.position);
+        propMesh.rotation.y = entry.rotationY;
+        propMesh.scale.copy(entry.scale);
+        propMesh.castShadow = castShadow;
+        propMesh.receiveShadow = true;
+        this.labGroup.add(propMesh);
+        slot.meshes.push(propMesh);
+      }
+    }
+  }
+
+  private updateKeyLightShadow(x: number, z: number): void {
+    const key = this.keyLight;
+    if (key === null) return;
+    if (
+      Number.isFinite(this.keyShadowCenterX) &&
+      Number.isFinite(this.keyShadowCenterZ) &&
+      Math.abs(x - this.keyShadowCenterX) <= 0.25 &&
+      Math.abs(z - this.keyShadowCenterZ) <= 0.25
+    ) {
       return;
     }
-    const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
-    const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
-    const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
-    const propMesh = new THREE.Mesh(geometry, material);
-    propMesh.position.set(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2);
-    propMesh.scale.set(sizeX, sizeY, sizeZ);
-    propMesh.castShadow = true;
-    propMesh.receiveShadow = true;
-    this.labGroup.add(propMesh);
-    slot.meshes.push(propMesh);
+    this.keyShadowCenterX = x;
+    this.keyShadowCenterZ = z;
+    key.target.position.set(x, 0, z);
+    key.position.set(x + KEY_LIGHT_OFFSET.x, KEY_LIGHT_OFFSET.y, z + KEY_LIGHT_OFFSET.z);
+    key.target.updateMatrixWorld();
+    const shadowCamera = key.shadow.camera;
+    shadowCamera.left = -12;
+    shadowCamera.right = 12;
+    shadowCamera.top = 12;
+    shadowCamera.bottom = -12;
+    shadowCamera.near = 1;
+    shadowCamera.far = 60;
+    shadowCamera.updateProjectionMatrix();
+    key.shadow.needsUpdate = true;
   }
 
   private ensureSurfaceTextures(): { floor: SurfaceTextureSet; wall: SurfaceTextureSet } {
@@ -4140,6 +4250,9 @@ export class ThreeRenderer implements RenderPort {
     scene.add(key);
     scene.add(key.target);
     this.lights.push(key);
+    this.keyLight = key;
+    this.keyShadowCenterX = Number.NaN;
+    this.keyShadowCenterZ = Number.NaN;
 
     for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
       const point = new THREE.PointLight(spec.color, spec.intensity, spec.distance, spec.decay);
