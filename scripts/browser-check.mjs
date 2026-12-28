@@ -1249,15 +1249,21 @@ async function waitForPlayerBody(cdp) {
 
 async function scenarioPerf(cdp) {
   const views = [
-    { view: 'hall', x: -4.5, y: 0.01, z: 12 },
-    { view: 'gallery', x: 0, y: 0.01, z: 4 },
-    { view: 'thermal', x: 0, y: 0.01, z: 23 },
-    { view: 'crucible', x: 22, y: 0.01, z: 30 }
+    { view: 'hall', x: -4.5, y: 0.01, z: 12, yaw: 0 },
+    { view: 'gallery', x: 0, y: 0.01, z: 4, yaw: 0 },
+    { view: 'thermal', x: 0, y: 0.01, z: 23, yaw: 0 },
+    { view: 'crucible', x: 22, y: 0.01, z: 30, yaw: 0 },
+    { view: 'works-north', x: 16, y: 0.01, z: 11, yaw: 0 },
+    { view: 'works-south', x: 16, y: 0.01, z: 11, yaw: 3.14 },
+    { view: 'finale-north', x: -14.5, y: 0.01, z: -3, yaw: 0 },
+    { view: 'finale-south', x: -14.5, y: 0.01, z: -3, yaw: 3.14 }
   ];
+  const MAX_DRAW_CALLS = 300;
+  const MAX_TRIANGLES = 1_000_000;
   const perf = [];
-  for (const { view, x, y, z } of views) {
+  for (const { view, x, y, z, yaw } of views) {
     await evaluate(cdp, `window.__gearwrightDev.player.teleport({ x: ${x}, y: ${y}, z: ${z} })`);
-    await evaluate(cdp, 'window.__probe.aimYaw(0)');
+    await evaluate(cdp, `window.__probe.aimYaw(${yaw})`);
     await sleep(1500);
     const stats = await evaluate(cdp, 'window.__gearwrightDev.renderStats()');
     const drawCalls = stats?.drawCalls ?? 0;
@@ -1266,6 +1272,12 @@ async function scenarioPerf(cdp) {
     log(`perf ${view}: drawCalls=${drawCalls} triangles=${triangles}`);
     if (drawCalls === 0 || triangles === 0) {
       report.problems.push(`perf: ${view} reported drawCalls=${drawCalls}, triangles=${triangles}`);
+    }
+    if (drawCalls > MAX_DRAW_CALLS) {
+      report.problems.push(`perf: ${view} drawCalls=${drawCalls} exceeds budget ${MAX_DRAW_CALLS}`);
+    }
+    if (triangles > MAX_TRIANGLES) {
+      report.problems.push(`perf: ${view} triangles=${triangles} exceeds budget ${MAX_TRIANGLES}`);
     }
   }
   report.data.perf = perf;
