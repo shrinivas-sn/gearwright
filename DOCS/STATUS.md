@@ -1,27 +1,25 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-23 | **Phase:** 1.0.0 planned, execution not started (game at `v0.1.109`)
-**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; full history `DOCS/WORK/archive.md`; logs `DOCS/WORK/2026-12-17/WORK.md`, `DOCS/WORK/2026-10-27/WORK.md`; research `DOCS/CONTEXT/PHYSICS-MECHANICS.md`)
+**Branch:** `main` | **Date:** 2026-12-28 | **Phase:** `v1.0.0` tagged locally (plan set closed, not pushed)
+**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; full history & closed 1.0.0 plan set `DOCS/WORK/archive.md`; playtest guide `DOCS/PLAYTEST.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
 ## Shipped state
 
-- **`v0.1.109` (21/12/2026), local only:** overhead cable-bridge spans in all 4 rooms. Full entries: `DOCS/WORK/archive.md`, "Moved 23/12/2026".
-- **Live site is behind:** `origin/main` is at `v0.1.105` (`06e9dd9`; loop log 22/12: CI and Deploy green). `v0.1.106`–`v0.1.109` (floor grates and hatches, gauge clusters, valve stations, cable bridges) are not pushed.
-- **Unattended loop is OFF (23/12/2026, owner asked for a full shutdown):** Windows tasks `GearwrightAutoLoop` and `GearwrightDashboard` disabled (not deleted), dashboard server stopped. Do not turn on unless the owner asks: `Get-ScheduledTask Gearwright* | Enable-ScheduledTask`.
-- **Loop quota:** its last logged cycles failed on the `agy` quota (429); the 22/12 20:56 log line puts the reset near 26/12 18:16.
-- **Uncommitted, from before the 23/12 session:** `scripts/auto-loop.ps1` (continuous-runner rewrite, never committed), `DOCS/USER-INBOX.md` (one answered entry removed), `scripts/models/wall_breaker_panel.sculta` + `assets/models/wall_breaker_panel.glb` (built 21/12, no reference in `src/`).
+- **`v1.0.0` (28/12/2026), tagged locally (not pushed):** Full 16-puzzle game complete — Act 1 Pressure Gallery (`P1`–`BM-1`), Act 2 Thermal Line & Great Crucible (`B1`–`BM-2`, `C1`–`CM-3`), Act 3 Regulator Works (`W1`–`W3`), Finale (`F1 Regulator Drive`), ending screen, story/onboarding, full settings/accessibility/rebindable keys, `GW1.` save-code export/import, WebGL context-loss recovery + reload button, one-shot `vite:preloadError` reload, instanced/shadow-optimized renderer, `CREDITS.md`, `LICENSE`, visible pause-menu version, `README.md`, `DOCS/PLAYTEST.md`, and `scripts/package-release.mjs` (`release/gearwright-1.0.0.zip`, 48 files, 5.48 MB unpacked, 2.24 MB zip).
+- **Live site is behind:** `origin/main` is at `v0.1.105` (`06e9dd9`). Pushing `main` and tags requires the owner's OK.
+- **Unattended loop is OFF (23/12/2026):** Windows tasks `GearwrightAutoLoop` and `GearwrightDashboard` disabled (not deleted), dashboard stopped. Do not enable unless the owner asks.
+- **Pre-existing uncommitted files (left untouched):** `scripts/auto-loop.ps1`, `DOCS/USER-INBOX.md`, `scripts/models/wall_breaker_panel.sculta`, `assets/models/wall_breaker_panel.glb`.
 
 ## Verification
 
-- **23/12/2026 at `2a20afd` (run this session; no game code changed since):** `tsc --noEmit` exit 0 · vitest 91 files, 1219 passed, 1 timed out at 5 s in `tests/logic/three-renderer-dispose.test.ts` (that file alone: 59 passed; `PLAN-foundation.md` task 1.1 fixes it) · `npm run build` built · browser checks not re-run.
-- **Plan set:** all six files pass `plan-check.js --paths --anchors` (structure, paths and search texts only). No task has been run; the new puzzle positions have not been walked in the game.
-- **21/12/2026 at `v0.1.109` (recorded by the loop, not re-run on 23/12):** `tsc --noEmit` clean · **91 test files / 1220 tests** passing · build clean · live Chrome `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible` → `problems: []`.
-- **Gates:** `npx tsc --noEmit`, `npx vitest run --reporter=dot`, `npm run build`, `node scripts/browser-check.mjs <scenario>`.
-- **Limits:** the harness route planner treats every door as open (a room tool, never a gate check); carry scenarios (`dock`, `branch`, `crucible`) need the dev server; `crucible` does not prove C1 completes on a fresh save.
+- **28/12/2026 at `v1.0.0` (`389a0de`):**
+  - `npx tsc --noEmit` exit 0 · `npx vitest run --reporter=dot`: **121/121 files, 1,300/1,300 passed** · `npm run package`: `release/gearwright-1.0.0.zip` built cleanly (`index.html` at root).
+  - Browser checks — **14/14 `problems: []`**: `boot --production`, `title --production`, `perf` (8 views: 86–244 draw calls, 377,800–612,872 tris vs 300 / 1M gate), `focus`, `guns --production`, `bm1`, `b2audit`, `crucible`, `dock`, `decoy`, `forge`, `arms` (updated to draw slot 1 since `0.2.0` starts holstered), `hold`, `branch` (16/16 pairs on attempt 1, A/B/C Complete, `hubStage: 3`, 3/3 clues, Act 3 handoff).
+  - **Not yet run by humans:** full manual playthrough to ending credits, eye/ear checks, 5-player playtest (`DOCS/PLAYTEST.md`).
 
 ## Next up (start here)
 
-1. **Execute `PLAN.md`, current sub-plan `PLAN-release.md`** (`PLAN-finale.md` closed 23/12/2026; `v0.3.0` tagged locally, not published; next: `PLAN-release.md` → `v1.0.0`). Research: `E:/research/reports/Gearwright version one design research.md`.
-2. **Outside that plan, still open:** wire in `wall_breaker_panel`; decide what the next upgrade (§28) does; sign off `DOCS/CONTEXT/SNAP-ASSIST.md`; eye check on the Great Crucible.
-3. **Publish `v0.1.106`–`v0.1.109`** to the live site (push to `main` needs the owner's OK).
+1. **Owner release steps:** play `release/gearwright-1.0.0.zip` from a new game through the ending credits, confirm visual/audio mix, and approve pushing `main` + `v1.0.0` to `origin` (publishes the live site).
+2. **Owner decisions still open:** confirm Mixamo licence terms (`assets/characters/PROVENANCE.md`) if ever sold; run 5-player playtest (`DOCS/PLAYTEST.md`); sign off `DOCS/CONTEXT/SNAP-ASSIST.md`.
+3. **Optional post-1.0.0 work:** wire in `wall_breaker_panel`; decide what the next forge upgrade (§28) does.

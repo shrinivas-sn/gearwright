@@ -2,6 +2,233 @@
 
 Text moved out of the status file when it was trimmed, verbatim, newest date first.
 
+## Closed 28/12/2026 — Gearwright 1.0.0 plan set
+
+### PLAN.md
+
+#### The game (design brief)
+
+Every task serves this. When a task is unclear, choose what this section says.
+
+**Premise.** The Great Regulator stopped and every line it drove went cold. The player is the gearwright on shift: restart the three lines, rebuild the Regulator's drive, and see the facility wake.
+
+**Core loop.** Look at a dead machine, work out its rule, fetch parts, mount them, set levers, watch it run. A repaired machine stays lit, moving and audible for the rest of the game. That permanent before-and-after change is the reward.
+
+**Acts.**
+
+| Act | Puzzles | State today | Rule it adds |
+|---|---|---|---|
+| 1 Pressure Gallery | P1, P2, P3, BM-1 | shipped | mount to conduct, an idler reverses, steam needs pipe, prime then engage |
+| 2 Thermal Line and Great Crucible | B1 to BM-2, C1 to CM-3 | shipped | routing, shared source, too much pressure is also wrong |
+| 3 Regulator Works (new, opens after both Act 2 lines) | W1 Gear Train, W2 Stopcocks, W3 Turbine | new in 0.3.0 | gear size changes speed; levers open and close steam lines; a turbine turns steam into rotation |
+| Finale (new, opens after Act 3) | F1 Regulator Drive | new in 1.0.0 | no new rule: all of the above at once |
+
+**Mechanic rules** (exact behaviour; the sub-plans implement these):
+
+1. A part conducts only when mounted in a socket that accepts its tag.
+2. An idler reverses rotation. A standard gear does not.
+3. A small gear multiplies rotation speed by 2. A large gear multiplies it by 0.5.
+4. A closed lever removes its line from the machine: that line adds nothing and does not count as jammed.
+5. A turbine with incoming pressure becomes a rotation source: speed = pressure times its factor, turning clockwise.
+6. A latched cage opens once, when a shot hits its latch plate, and stays open. With weapons switched off (`?guns=0`) the cage starts open.
+7. No part can be lost: a loose part below the floor or outside the rooms returns to its start, and the player can recall all loose parts from the pause menu.
+
+**Weapons.** All five stay. The player starts with empty hands and draws one with keys 1 to 5. Shooting is never required to fight anything; its one puzzle use is the latch in rule 6.
+
+**Length.** Main path aims at 90 to 120 minutes (a judgement, to be checked with players).
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+
+---
+
+#### Decisions
+
+- *(assumed)* Improve the current game, do not rebuild it: the logic graph, save system, input, physics, carrying and tests are sound and already tested.
+- *(assumed)* No physics engine and no WebGPU: research found neither is needed for these mechanics.
+- *(assumed)* No large refactor of `src/main.ts` or `src/adapters/three-renderer.ts`: high risk for a low-cost executor, little player value. New code goes in new files.
+- *(assumed)* The twelve shipped puzzles and their unlock order stay as they are; existing tests depend on them and they work.
+- *(assumed)* New content is a third act of three puzzles plus a finale, placed in free floor space, one new rule each.
+- *(assumed)* All five weapons stay, holstered at start, with one puzzle use (a latch).
+- *(assumed)* Desktop keyboard and mouse only; a portal that requires touch support is not a target.
+- *(assumed)* Moving platforms and lifts are left out: they add collision risk for little puzzle value.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1, Task 1.1 (baseline):** `node v22.23.2`, newest tag `v0.1.109`. `npx tsc --noEmit` exit 0. `npx vitest run --reporter=dot`: 90/91 files, 1219/1220 passed, 1 timed out at 5000 ms (`tests/logic/three-renderer-dispose.test.ts` — drainage grates test; fixed in `PLAN-foundation.md` task 1.1). `npm run build`: exit 0 (`built in 5.95s`).
+- **2026-12-23 — Phase 2, Release `v0.2.0` ("Readable"):** All sub-plan issues triaged (foundation #1, readability #1 & #2 — all fixed already). Bumped `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION` to `0.2.0`; created `CHANGELOG.md`. Browser checks all `problems: []`: `boot --production`, `title --production`, `bm1`, `b2audit`, `crucible`, `dock`, `guns`, `perf`. Loaded `perf`: `hall` 321 drawCalls / 563046 tris; `gallery` 292 / 535134; `thermal` 390 / 643778; `crucible` 377 / 638616. Local tag `v0.2.0` created (not pushed).
+- **2026-12-23 — Phase 3, Release `v0.3.0` ("Deeper"):** Sub-plan issues triaged (mechanics #1 & #2 — all fixed already). Bumped version to `0.3.0` and updated `CHANGELOG.md`. `vitest` 109/109 files (1268/1268), `build` clean, `boot --production`, `perf`, `crucible` all `problems: []`. `perf`: `hall` 355 / 594632, `gallery` 322 / 565076, `thermal` 435 / 690214, `crucible` 423 / 684772. Local tag `v0.3.0` created (not pushed).
+- **2026-12-28 — Phase 4, Release `v1.0.0` ("Whole"):** Sub-plan issues triaged (all fixed already; none open in `PLAN-finale.md` or `PLAN-release.md`). Fixed `three-renderer-hygiene.test.ts` contract (`placeWorldModel` + `resolveWorldModelEmissive` preserved while batching into `InstancedMesh`), bumped version to `1.0.0` across `package.json`, `package-lock.json`, and `SAVE_GAME_VERSION`, updated `CHANGELOG.md`, and updated `arms` harness scenario to draw slot 1 (weapons start holstered since `0.2.0`). Gates: `tsc --noEmit` clean, `vitest` **121/121 files (1300/1300)** passing, `npm run package` built `release/gearwright-1.0.0.zip` (48 files, 5.48 MB unpacked, 2.24 MB zip, `index.html` at root). Browser checks — **14/14 `problems: []`**: `boot --production`, `title --production`, `perf` (8 views: 86–244 drawCalls, 377,800–612,872 tris), `focus`, `guns --production`, `bm1`, `b2audit`, `crucible`, `dock`, `decoy`, `forge`, `arms`, `hold`, `branch` (16/16 pairs on attempt 1, A/B/C Complete, hubStage 3, 3/3 clues, Act 3 handoff). Local tag `v1.0.0` created (not pushed). Pending owner action: push to `origin/main`, human full playthrough + eye/ear checks, 5-player playtest (`DOCS/PLAYTEST.md`), and Mixamo commercial licence check if ever sold.
+
+### PLAN-foundation.md
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.2 | Set `window.__gearwrightDev.camera.yaw = 0` | `CameraRig` exposes read-only `get currentYaw()`, no `yaw` setter (`src/gameplay/camera-rig.ts`) | Direct assignment throws in strict mode | Used existing `window.__probe.aimYaw(0)` helper in `scenarioPerf` | fixed already |
+
+---
+
+#### Decisions
+
+- *(assumed)* A damaged save is kept as a copy and not repaired: repair would guess at player data.
+- *(assumed)* Performance is only reported in this release; the pass or fail gate comes in `PLAN-release.md`.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-foundation.md`):**
+  - Task 1.1 (`9abd508`): `testTimeout: 20000` in `logic` project. Full suite run twice: 91/91 files, 1220/1220 passed (33.44s / 30.20s).
+  - Task 1.2 (`0dad0c6`): `scenarioPerf` added (using `window.__probe.aimYaw(0)` — see Plan issue #1). Perf results: `hall` 323 drawCalls / 536614 triangles; `gallery` 296 / 523582; `thermal` 394 / 627366; `crucible` 382 / 621564 (`problems: []`).
+  - Task 1.3 (`8c81012`): `preserve?` on `StoragePort`, `preserve` + `hasDamaged` on `LocalStorageAdapter`, `SaveSystem.load()` calls `preserve?`, `main.ts` shows warn toasts for unavailable storage and damaged saves. 49/49 save tests pass.
+  - Task 1.4: pinned `tests/fixtures/save-v2-0.1.json` (P1 + P2 Complete) and `tests/logic/save-fixtures.test.ts` (1/1 passed).
+
+### PLAN-readability.md
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.1 / 1.5 | `scenarioGuns` unchanged except drawing a weapon | `scenarioGuns` `grabSplit` checked `held.text.includes('gear-a')`, which broke once Task 1.1 showed `'Gear'` | `guns` falsely flagged `grabSplit` | Updated `grabSplit` check in `scripts/browser-check.mjs` to test non-empty and not `/empty-handed/i` | fixed already |
+| 2 | 2026-12-23 | 1.1 / Phase 4 | `dock` scenario unchanged | `grabPart()` read `hud.held?.text` (`'Pipe valve'`) and callers compared against instance id (`'valve-b2'`) | `dock`/`crucible`/`decoy`/`b2audit`/`press`/`branch` falsely flagged grabs | Updated `grabPart()` in `scripts/browser-check.mjs` to return `manipulation.heldId` as `held` (and `heldLabel` for HUD text) | fixed already |
+
+---
+
+#### Decisions
+
+- *(assumed)* Power is shown as moving beads, boxes for rotation and spheres for steam, so it reads without colour.
+- *(assumed)* Lamps are plain glowing shapes with no new light source, to keep the light budget at six.
+- *(assumed)* Recall returns every unmounted part; mounted parts are the player's work and stay.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-readability.md`):**
+  - Task 1.1 (`cdb8dca`): plain English `title` on all 17 `COMPONENT_DEFINITIONS`, used by `nameOfComponent`.
+  - Task 1.2 (`f5b153d`): `HIDE_BELOW_CAMERA_DISTANCE` 0.75 → 1.1 in both body adapters (`character-rig.test.ts` 15/15).
+  - Task 1.3 (`3852bd3`): `pickObjective` + `puzzleMachineCenters` wired via `buildHudRenderer({ playerPosition })`; hint key keeps old puzzle (`objective-picker.test.ts` 5/5).
+  - Task 1.4 (`0dcf2cc`): hide `.gw-hud-manipulation` when empty-handed + socket `none`; toasts `top: 170px` (`hud.test.ts` 30/30).
+  - Task 1.5: `WeaponSystem` `canHolster` option (holstered start, same-slot toggle, bullets keep flying), `main.ts` wires it; fixed `scenarioGuns` `grabSplit` for plain title `'Gear'` (Plan issue #1).
+  - Checkpoint gates: `vitest` 96/96 files (1235/1235), `build` clean, `boot --production` & `guns` both `problems: []`.
+- **2026-12-23 — Phase 2 closed (`PLAN-readability.md`):**
+  - Task 2.1 (`71356c4`): `buildPowerSegments` derived from `MachineGraph.derived` (`power-view.test.ts` 2/2).
+  - Task 2.2 (`5142f62`): `PowerFlowLayer` (two `InstancedMesh`, boxes/spheres) + `RenderPort.setPowerFlow?` + `main.ts` wiring (`power-flow-layer.test.ts`, boundaries all pass).
+  - Task 2.3 (`a4e5e24`): non-wireframe ghost socket markers using shared gear/pipe/plate/crate geometries, hidden when occupied, pulsing on preview.
+  - Task 2.4 (`d17e713`): `lampMeshes` + `LabWorldMesh.glow` + `refreshHubVisuals()` on `PuzzleCompleted` (`lamps.test.ts` 1/1).
+  - Checkpoint gates: `vitest`, `build`, `boot --production`, and live `bm1` all exit 0 with `problems: []`.
+- **2026-12-23 — Phases 3 & 4 closed (`PLAN-readability.md`):**
+  - Task 3.1 (`3533bc9`): hemisphere 1.15, exposure 1.25, bg/fog 0x24272c (fog 32–90).
+  - Task 3.2 (`c890845`): `WebAudioBus.setLoops` (hum + hiss, 0.5 s fades, max 8 nearest) + running-machine sync in `main.ts` (`web-audio-bus.test.ts` 18/18).
+  - Task 4.1 (`11c4358`): `recovery.ts` + auto-return every 30 steps in `main.ts` (`recovery.test.ts` + `main-hygiene.test.ts` 14/14).
+  - Task 4.2 (`0da58e0`): `Recall loose parts` button in pause menu with toast + disabled while holding + cleanup.
+  - Checkpoint gates: `vitest`, `build`, `boot --production`, `dock`, `perf` all pass (`problems: []`). Perf (loaded): `hall` 321/563046, `gallery` 292/535134, `thermal` 390/643778, `crucible` 377/638616.
+
+### PLAN-mechanics.md
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-23 | 1.1 | Existing tests pass unchanged | `socket-footprint.test.ts` expected max `gear`/`plate` width `0.35`, now `0.42` because `LARGE_GEAR_DEF` carries tag `gear` | 1 test failed in Phase 1 checkpoint | Updated expectation in `tests/logic/socket-footprint.test.ts` to `0.42` | fixed already |
+| 2 | 2026-12-23 | 2.1–2.4 | `works.ts` copies B2 style | T4.4 integrity tests assert exact counts of `drive-shaft`, `machine-plinth`, `boiler-vessel`, `pressure-outlet`, `valve-manifold` across A/B/C | Tagging `works.ts` plinths/shafts broke T4.4 counts | Kept plain `cylinder-z`/`cylinder-y`/`box` meshes in `works.ts` (and `model: 'turbine'` on W3 turbine) | fixed already |
+
+---
+
+#### Decisions
+
+- *(assumed)* One new rule per puzzle; the finale combines them. Variety comes from rules, not from more parts.
+- *(assumed)* Levers are fixed props beside the machine, so no new input or key is needed.
+- *(assumed)* A closed line is removed from the machine, not shown as jammed.
+- *(assumed)* Gear sizes use exact figures (2 and 0.5) so a target is either met or not.
+- *(assumed)* Latch state reuses the saved action log: no save format change.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1 closed (`PLAN-mechanics.md`):**
+  - Task 1.1 (`2916148`): `PortDefinition.ratio`, `:b` outflow multiplier, `SMALL_GEAR_DEF` (ratio 2), `LARGE_GEAR_DEF` (ratio 0.5).
+  - Task 1.2 (`a2a0ccb`): `MachineLinkDefinition.gate`, `MachineGraph.setOpenGates()`.
+  - Task 1.3 (`6621d1c`): `ComponentDefinition.converter`, `TURBINE_DEF` (1.0), `DRIVE_TURBINE_DEF` (0.5).
+  - Task 1.4 (`601fa97`): `SwitchBoard` + optional `switches` save field + `main.ts` wiring.
+  - Task 1.5 (`bf743d4`): `latches.ts` (`LATCH_W3`) + `latchesHit`.
+  - Updated `socket-footprint.test.ts` (`0.35 → 0.42`) after `LARGE_GEAR_DEF` (Plan issue #1).
+- **2026-12-23 — Phase 2 closed (`PLAN-mechanics.md`):**
+  - Task 2.1 (`9645e71`): `branch-d` ("Regulator Works") + `W1 Gear Train` (`w1.test.ts` 4/4, integrity tests pass).
+  - Task 2.2 (`c55da98`): `levers.ts` pullable levers toggling `SwitchBoard` (`levers.test.ts` 2/2).
+  - Task 2.3 (`75fa092`): `W2 Stopcocks` + `BOILER_2_DEF`/`BOILER_3_DEF` + `WORKS_LEVERS` (`w2.test.ts` 3/3).
+  - Task 2.4 (`fa121b2`): `W3 Turbine` + `w3CageBoxes` shot-latch cage (`w3.test.ts` 3/3).
+  - Task 2.5 (`5d0604c`): exact target speed/pressure and direction arrows on machine meter HUD (`hud.test.ts` 31/31).
+  - Task 2.6 (`e3fe4fa`): Sculta `turbine.glb` (25 KB, WT=ok), wired as 22nd world model (`world-model-registry.test.ts` 6/6).
+  - Checkpoint gates: `vitest` 109/109 files (1268/1268), `build` clean, `boot --production`, `perf`, `crucible` all `problems: []`. Manual owner playthrough of W1–W3 noted as pending.
+
+### PLAN-finale.md
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+
+---
+
+#### Decisions
+
+- *(assumed)* One finale puzzle that combines all rules, not a fourth act of small ones.
+- *(assumed)* The ending is a screen and a visible world change; no cut scene or camera path, which a small model is unlikely to get right.
+- *(assumed)* The ending shows time and hints, no score or rank.
+- *(assumed)* Story is told in the title line, four toasts and the ending; no documents to read.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1–3 complete (`PLAN-finale.md` closed):**
+  - Phase 1: `aef9f0b` layout, `c0d40ac` F1 puzzle (`branch-e`, `F1-drive`, sockets, reward, hint), `d52e847` wired in `main.ts`. `vitest` 111/111 (1275/1275).
+  - Phase 2: `fffeeab` `EndingScreen` (`formatPlayTime`, 3 s delay on `F1` complete, `"View ending"` in pause menu, two-click New game), `0edd0eb` Regulator stage 4 (`0xffe29a`, spin `0.0014`, intensity `1.4`). `vitest` 115/115 (1281/1281), `build` clean (3.16 s), `boot --production` `problems: []`.
+  - Phase 3: `5dda580` tagline + `storyFor` act completion toasts (only during play, not on load), `490ba10` `onboarding.ts` 3-step prompts + `tutorialDone` in `PlayerSettings`. `vitest` 115/115 (1281/1281), `build` clean (3.54 s), `title --production` & `boot --production` `problems: []`. Next: `PLAN-release.md`.
+
+### PLAN-release.md
+
+#### Plan issues
+
+| # | When | Task | Plan said | Reality (evidence) | Impact | Action taken | Owner decision |
+|---|---|---|---|---|---|---|---|
+
+---
+
+#### Decisions
+
+- *(assumed)* Interface size uses CSS zoom on the panels; rewriting every size in relative units is error-prone for a small model.
+- *(assumed)* No separate caption system: every sound must have a visible counterpart instead.
+- *(assumed)* A save code is plain base64, not encrypted: it is the player's own data.
+- *(assumed)* The zip is made with tools already on the machine; no new dependency.
+
+---
+
+#### Progress Log
+
+- **2026-12-23 — Phase 1 (Tasks 1.1–1.4, commits `ebdc9ab`, `6bc639f`, `d9e69cb`, `d68f177`):** View/motion/UI-scale/volume settings, crouch & run toggles, rebindable keys + `P` pause, and `latchByHand` option all committed. Verified 2026-12-28 with `tsc --noEmit`, targeted vitest (12 files / 118 tests), `npm run build`, `title --production`, and `focus` (`problems: []`). Muted-play visual counterpart audit for all `AudioCueId` values (all verified in `src/presentation/feedback-composer.ts` and weapon/machine presentation): `attach-click` (attach pulse + seated part), `attach-refused` (refuse pulse + refusal toast), `detach` (detach pulse + freed part), `machine-start`/`machine-stop` (part spin, emissive glow, lamp state, machine meter), `completion` (complete pulse + completion toast + reward/clue), `gunshot-*` (muzzle flash, tracer, recoil/crosshair, ammo count), `mag-out`/`mag-in`/`bolt-cycle` (weapon HUD reload state + ammo refill), `dry-fire` (HUD empty/0 ammo), `weapon-switch` (active slot chip), `bullet-impact` (instanced impact mark).
+- **2026-12-28 — Phase 2 (Tasks 2.1–2.3):** Save code export/import (`GW1.` base64 + two-click confirm + `suppressLeaveSave`), WebGL context-loss recovery (`showFatalScreen` action button + fixed `pointer-events: auto; z-index: 100` so the Reload button is clickable over `#debug-root`'s `pointer-events: none`), and one-shot `vite:preloadError` reload (`bindPreloadRecovery`). Collapsible pause sections tightened in CSS; `boot` harness pause-resume check now clicks the backdrop `(120, 120)` instead of screen center `(800, 450)`. Pre-optimization `perf` baseline: `hall` 391/556002, `gallery` 353/599252, `thermal` 473/746430, `crucible` 461/740988. Verification: `boot --production` `problems: []`, targeted tests passing.
+- **2026-12-28 — Phase 3 (Tasks 3.1–3.2, commit `c27d213` + perf render commit):** Added `works-north/south` and `finale-north/south` views plus hard budget gate (300 draw calls / 1,000,000 triangles). Applied Step A (`NO_SHADOW_WORLD_MODELS`), Step B (`InstancedMesh` when a `(modelId, color)` batch has > 4 placements), and Step C (key light shadow box follows player ±12 m). Stopped before Step D — all 8 views passed with `problems: []`:
+  - `hall`: 391/635968 → A 303/508974 → B 235/611940 → C **168/498506**
+  - `gallery`: 355/614132 → A 267/490122 → B 207/601308 → C **126/451254**
+  - `thermal`: 473/746430 → A 385/622420 → B 295/684412 → C **244/608792**
+  - `crucible`: 461/740988 → A 373/616978 → B 295/715016 → C **227/612872**
+  - `works-north`: 347/592278 → A 259/468268 → B 203/589538 → C **134/462236**
+  - `works-south`: 432/719468 → A 344/595458 → B 261/693426 → C **192/566124**
+  - `finale-north`: 324/563218 → A 236/439208 → B 177/538258 → C **86/377800**
+  - `finale-south`: 513/813532 → A 425/689522 → B 325/756140 → C **233/595618**
+- **2026-12-28 — Phase 4 (Tasks 4.1–4.3):** Added `CREDITS.md` (three.js MIT, Mixamo provenance, Sculta 3D), `LICENSE`, visible `Version <SAVE_GAME_VERSION>` footer on `PauseOverlay` (with TDD test), `scripts/package-release.mjs` (`release/` gitignored, `npm run package`), updated `README.md`, and `DOCS/PLAYTEST.md` (not yet playtested with external players). `release/gearwright-0.3.0.zip`: 48 files, 5.48 MB unpacked, 2.24 MB zipped.
+
+---
+
 ## Moved 23/12/2026
 
 # Project Status — Gearwright
