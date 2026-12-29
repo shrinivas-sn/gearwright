@@ -147,6 +147,7 @@ export interface WorldConfig {
 export class PhaseWorld {
   private readonly systems: WorldSystems;
   private lookIdleTime = 0;
+  private simTimeMs = 0;
   private manipulationContextActive = false;
   /** Last staged-log version seen (ADR-018): a move means "an action happened". */
   private stagedVersion = 0;
@@ -179,6 +180,13 @@ export class PhaseWorld {
   private readonly fallbackMount: WeaponMount = {
     muzzle: this.fallbackMuzzle,
     aimDirection: this.fallbackAim
+  };
+  /** Base aim line (excludes freeLook) so AltLeft never drags weapon or prone arms. */
+  private readonly aimPoseScratch = {
+    eye: vec3(),
+    target: vec3(),
+    fov: 60,
+    roll: 0
   };
 
   constructor(systems: WorldSystems) {
@@ -248,19 +256,25 @@ export class PhaseWorld {
       this.systems.input.setContext(holding ? 'Manipulation' : 'Exploration');
     }
 
-    const actions = this.systems.input.sample(raw);
+    const clampedStepDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 30;
+    this.simTimeMs += clampedStepDt * 1000;
+    const actions = this.systems.input.sample(raw, this.simTimeMs);
 
     if (actions.shoulderSwap) {
       this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
     }
+    const lockFaceYaw =
+      holding || (this.systems.weapons !== undefined && (actions.ads || actions.fireHeld));
     const player = this.systems.player.step(dt, {
       moveX: actions.moveX,
       moveZ: actions.moveZ,
       run: actions.run,
       cameraYaw: this.systems.camera.currentYaw,
-      // Keep the torso facing cameraYaw while carrying so held parts placed along cameraYaw
-      // sit in front of the chest and both arms naturally flank them even when standing still.
-      faceYaw: holding ? this.systems.camera.currentYaw : undefined,
+      // Keep the torso facing cameraYaw while carrying, ADS, or firing so strafing uses the
+      // 2D directional blendspace and arms always flank the weapon/part cleanly.
+      faceYaw: lockFaceYaw ? this.systems.camera.currentYaw : undefined,
+      // Enforce forward-cone sprint during ADS/firing, while keeping carry-run backpedaling legal.
+      lockSprintToForward: !holding && (actions.ads || actions.fireHeld),
       // Aiming really does slow the player: the weapon layer owns the ADS blend, so its
       // published locomotion scale rides here (one step behind, like every other cross-step
       // fact in this file). Holding a part keeps its own slow strafe — heavier at a walk
@@ -299,18 +313,22 @@ export class PhaseWorld {
         actions.run &&
         !player.crouched &&
         !player.prone &&
-        Math.hypot(player.velocity.x, player.velocity.z) > 4.5,
+        player.horizontalSpeed > 4.5,
       crouched: player.crouched,
       prone: player.prone,
+      stance: player.stance,
+      eyeHeight: player.eyeHeight,
+      groundY: player.groundY,
       landDip: player.landDip,
       reduceMotion: this.reduceMotion
     });
 
-    // Weapons (ARCH §14 order, weapons pass): after the player and the camera, so a shot
-    // leaves along the camera the player is looking through, and before interaction and
-    // manipulation, so holding the trigger can never be read as a grab. Nothing here can
-    // reach the machine graph: a bullet only reports what it struck (SHOOTING-MECHANIC §5.1).
-    const weapon = this.stepWeapons(dt, actions, player, camera, holding);
+    // Weapons (ARCH §14 order, weapons pass): use base aim line (excluding AltLeft freeLook)
+    // so free-look turns only the camera/head and never twists weapons or prone arm IK.
+    this.systems.camera.aimPoseInto(this.aimPoseScratch);
+    this.aimPoseScratch.fov = camera.fov;
+    this.aimPoseScratch.roll = camera.roll;
+    const weapon = this.stepWeapons(dt, actions, player, this.aimPoseScratch, holding);
 
     // Interaction runs next: it consumes the solved camera pose (ARCH §14 order).
     const interaction = this.systems.interaction;

@@ -20,7 +20,6 @@ import {
 } from '../core/stance.ts';
 import {
   vec3,
-  vec3Length,
   vec3Sanitize,
   vec3Scale,
   vec3Set,
@@ -64,6 +63,8 @@ export interface PlayerTuning {
   readonly coyoteTime: number;
   /** Seconds a pressed edge is remembered before landing. */
   readonly jumpBufferTime: number;
+  /** v5.0.0: fraction of ground accel/decel available while airborne (0..1). */
+  readonly airControlScale: number;
 }
 
 export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
@@ -94,8 +95,11 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   maxFallSpeed: 14,
   jumpSpeed: 4.6,
   coyoteTime: 0.12,
-  jumpBufferTime: 0.15
+  jumpBufferTime: 0.15,
+  airControlScale: 0.32
 };
+
+export type JumpPhase = 'none' | 'takeoff' | 'apex' | 'fall' | 'land';
 
 export interface PlayerDynamicState {
   readonly position: Vec3;
@@ -103,13 +107,32 @@ export interface PlayerDynamicState {
   readonly facingYaw: number;
   readonly grounded: boolean;
   readonly groundY: number;
+  /** Horizontal ground speed (m/s) — excludes vertical velocity & grounded stick. */
   readonly speed: number;
+  /** Explicit alias for horizontal speed (m/s, identical to `speed` in v5.0.0). */
+  readonly horizontalSpeed: number;
+  /** Character-space normalized horizontal velocity (-1..1; +X = right, +Z = forward). */
+  readonly moveLocalX: number;
+  readonly moveLocalZ: number;
+  /** Vertical velocity (m/s) for jump takeoff / apex / fall loop selection. */
+  readonly verticalVelocity: number;
+  /** Seconds spent continuously airborne (0 while grounded). */
+  readonly airTime: number;
+  /** Authoritative jump/air phase. */
+  readonly jumpPhase: JumpPhase;
   /** v4.0.0: authoritative stance from `STANCE_SPECS`. */
   readonly stance: Stance;
   /** v4.0.0: 0..1 progress through the active stance transition. */
   readonly stanceBlend: number;
   /** v4.0.0: smoothly interpolated eye/camera target height above feet (m). */
   readonly eyeHeight: number;
+  /** v5.0.0: smoothly interpolated weapon shoulder height above feet (m). */
+  readonly weaponHeight: number;
+  /** v5.0.0: character yaw angular velocity (rad/s; + = CCW/left). */
+  readonly turnRate: number;
+  /** v5.0.0: smoothed character-space horizontal acceleration bank (-1..1; +X=right, +Z=forward). */
+  readonly accelBankX: number;
+  readonly accelBankZ: number;
   /** Stance pass: true while the crouched capsule is the one being simulated. */
   readonly crouched: boolean;
   /** v2.0.0: true while prone (belly-crawl stance). */
@@ -160,6 +183,11 @@ export interface PlayerStepInput {
    * held object placed along `cameraYaw`, so both arms naturally flank it).
    */
   readonly faceYaw?: number | undefined;
+  /**
+   * Optional override for forward-cone sprint gating while `faceYaw` is locked.
+   * Defaults to `true` when `faceYaw` is set (ADS/fire); pass `false` for carry-run backpedaling.
+   */
+  readonly lockSprintToForward?: boolean | undefined;
 }
 
 export class PlayerController {
@@ -182,11 +210,30 @@ export class PlayerController {
   private stanceBlend = 1;
   private stanceDuration = 0;
   private stanceFromEye = STANCE_SPECS.stand.eyeHeight;
+  private stanceFromWeapon = STANCE_SPECS.stand.weaponHeight;
+  private stanceFromSpeed = STANCE_SPECS.stand.speedScale;
   private eyeHeight = STANCE_SPECS.stand.eyeHeight;
+  private weaponHeight = STANCE_SPECS.stand.weaponHeight;
+  private currentSpeedScale = STANCE_SPECS.stand.speedScale;
   private vaultTimer = 0;
-  private vaultStart = vec3();
-  private vaultEnd = vec3();
+  private readonly vaultStart = vec3();
+  private readonly vaultEnd = vec3();
+  private vaultExitSpeed = 0;
+  private vaultDirX = 0;
+  private vaultDirZ = -1;
   private landDip = 0;
+  private airTime = 0;
+  private turnRate = 0;
+  private accelBankX = 0;
+  private accelBankZ = 0;
+  private jumpPhase: JumpPhase = 'none';
+  private prevVelX = 0;
+  private prevVelZ = 0;
+  /** Pre-allocated scratch buffers for zero-alloc vault/pushback queries. */
+  private readonly probeA = vec3();
+  private readonly probeB = vec3();
+  private readonly probeC = vec3();
+  private readonly probeD = vec3();
 
   // GOD-MODE ADR-019 hop state: grounded-only, coyote/buffer assisted, one hop per press.
   private timeSinceGrounded = 0;
@@ -223,9 +270,10 @@ export class PlayerController {
     vec3Sanitize(this.position, this.position, this.spawn);
     vec3Sanitize(this.velocity, this.velocity, vec3());
 
-    // Decay landing recovery compression dip.
+    // Decay landing recovery compression dip smoothly (exponential spring tail).
     if (this.landDip > 0) {
-      this.landDip = Math.max(0, this.landDip - clampedDt * 3.8);
+      this.landDip *= Math.exp(-clampedDt * 8.5);
+      if (this.landDip < 0.005) this.landDip = 0;
     }
 
     // Active contextual vault / mantle interpolation (deterministic at fixed dt).
@@ -237,11 +285,27 @@ export class PlayerController {
       this.position.x = this.vaultStart.x + (this.vaultEnd.x - this.vaultStart.x) * smooth;
       this.position.z = this.vaultStart.z + (this.vaultEnd.z - this.vaultStart.z) * smooth;
       this.position.y = this.vaultStart.y + (this.vaultEnd.y - this.vaultStart.y) * smooth + arc;
+      // Align facing smoothly toward vault direction while mantling.
+      const targetYaw = Math.atan2(-this.vaultDirX, -this.vaultDirZ);
+      let diff = targetYaw - this.facingYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const stepYaw = diff * (1 - Math.exp(-clampedDt / 0.06));
+      this.facingYaw += stepYaw;
+      while (this.facingYaw > Math.PI) this.facingYaw -= Math.PI * 2;
+      while (this.facingYaw < -Math.PI) this.facingYaw += Math.PI * 2;
+      this.turnRate = stepYaw / clampedDt;
       vec3Set(this.velocity, 0, 0, 0);
+      this.advanceStanceBlend(clampedDt);
       if (this.vaultTimer === 0) {
         this.grounded = true;
+        this.airTime = 0;
         this.groundY = this.vaultEnd.y;
-        this.landDip = Math.max(this.landDip, 0.28);
+        this.landDip = Math.max(this.landDip, 0.24);
+        this.jumpPhase = 'land';
+        // Preserve exit forward momentum instead of snapping to zero velocity.
+        this.velocity.x = this.vaultDirX * this.vaultExitSpeed;
+        this.velocity.z = this.vaultDirZ * this.vaultExitSpeed;
       }
       return this.snapshot();
     }
@@ -279,18 +343,21 @@ export class PlayerController {
     const hasIntent = Number.isFinite(intentLength) && intentLength > 1e-6;
 
     // Sprinting & jumping follow the single stance table.
+    const hasFaceYaw = input.faceYaw !== undefined && Number.isFinite(input.faceYaw);
     const stanceSpec = STANCE_SPECS[this.stance];
-    const sprinting = input.run && stanceSpec.allowSprint;
-    const stanceScale = this.prone
-      ? this.tuning.proneSpeedScale
-      : this.crouched
-        ? this.tuning.crouchSpeedScale
-        : 1;
-    // Continuous directional curve (no step jumps across diagonal angles).
     const inputLen = Math.hypot(input.moveX, input.moveZ);
+    const fwdDot =
+      hasIntent && Number.isFinite(inputLen) && inputLen > 1e-6 ? input.moveZ / inputLen : 0;
+    // Directional sprint gate: when torso facing is locked for ADS/firing, only the forward
+    // cone sprints — strafing and backpedaling stay inside directional walk speeds (no sideways skate).
+    // Carrying explicitly allows carry-run backpedaling (`lockSprintToForward: false`).
+    const gateForwardSprint = hasFaceYaw && input.lockSprintToForward !== false;
+    const allowDirectionalSprint = !gateForwardSprint || fwdDot > 0.2;
+    const sprinting = input.run && stanceSpec.allowSprint && allowDirectionalSprint;
+    const stanceScale = this.currentSpeedScale;
+    // Continuous directional curve (no step jumps across diagonal angles).
     let dirScale = 1;
     if (hasIntent && !sprinting && Number.isFinite(inputLen) && inputLen > 1e-6) {
-      const fwdDot = input.moveZ / inputLen;
       if (fwdDot >= 0) {
         dirScale =
           this.tuning.strafeSpeedScale + (1 - this.tuning.strafeSpeedScale) * fwdDot;
@@ -300,10 +367,21 @@ export class PlayerController {
           (this.tuning.strafeSpeedScale - this.tuning.backSpeedScale) * fwdDot;
       }
     }
+    // Pivot-turn deceleration when free-running into a sharp reversal (prevents sideways 8 m/s skate).
+    let pivotScale = 1;
+    if (sprinting && !hasFaceYaw && hasIntent) {
+      const fx = -Math.sin(this.facingYaw);
+      const fz = -Math.cos(this.facingYaw);
+      const align = (fx * intentX + fz * intentZ) / intentLength;
+      if (align < 0.5) {
+        pivotScale = 0.65 + 0.35 * Math.max(align, 0) * 2;
+      }
+    }
     const maxSpeed =
       (sprinting ? this.tuning.runSpeed : this.tuning.walkSpeed) *
       stanceScale *
       dirScale *
+      pivotScale *
       clampSpeedScale(input.speedScale);
     if (hasIntent) {
       vec3Set(
@@ -317,35 +395,60 @@ export class PlayerController {
     }
 
     // 2. Horizontal velocity approaches target with crisp grounded response,
-    //    faster counter-strafe reversals, and clean settle to zero (no micro-slide).
+    //    separate air control (~0.32x ground accel), faster counter-strafe reversals,
+    //    and clean settle to zero (no micro-slide).
     const reversing =
       hasIntent &&
       this.velocity.x * this.horizontal.x + this.velocity.z * this.horizontal.z < -0.1;
-    const responseTime = hasIntent
+    const baseResponseTime = hasIntent
       ? reversing
         ? this.tuning.decelerationTime * 0.72
         : this.tuning.accelerationTime
       : this.tuning.decelerationTime;
+    const responseTime = this.grounded
+      ? baseResponseTime
+      : baseResponseTime / Math.max(this.tuning.airControlScale, 0.05);
     const blend = 1 - Math.exp(-clampedDt / Math.max(responseTime, 1e-4));
+    this.prevVelX = this.velocity.x;
+    this.prevVelZ = this.velocity.z;
     this.velocity.x += (this.horizontal.x - this.velocity.x) * blend;
     this.velocity.z += (this.horizontal.z - this.velocity.z) * blend;
-    if (!hasIntent && Math.hypot(this.velocity.x, this.velocity.z) < STOP_EPSILON_SPEED) {
+    if (!hasIntent && this.grounded && Math.hypot(this.velocity.x, this.velocity.z) < STOP_EPSILON_SPEED) {
       this.velocity.x = 0;
       this.velocity.z = 0;
     }
 
-    // 3. Face `faceYaw` when explicitly constrained (e.g. holding a part along cameraYaw),
-    //    otherwise face the intended travel direction smoothly at a capped turn rate:
-    //    no snapping, no stall when reversing through zero velocity, and no wobble
-    //    during short deceleration coast-down.
-    const hasFaceYaw = input.faceYaw !== undefined && Number.isFinite(input.faceYaw);
+    // Smooth character-space acceleration banking (-1..1; +X=right, +Z=forward).
+    const rawAccX = (this.velocity.x - this.prevVelX) / clampedDt;
+    const rawAccZ = (this.velocity.z - this.prevVelZ) / clampedDt;
+    const rightX = Math.cos(this.facingYaw);
+    const rightZ = -Math.sin(this.facingYaw);
+    const fwdX = -Math.sin(this.facingYaw);
+    const fwdZ = -Math.cos(this.facingYaw);
+    const targetBankX = Math.min(Math.max((rawAccX * rightX + rawAccZ * rightZ) / 28, -1), 1);
+    const targetBankZ = Math.min(Math.max((rawAccX * fwdX + rawAccZ * fwdZ) / 28, -1), 1);
+    const bankBlend = 1 - Math.exp(-clampedDt * 12);
+    this.accelBankX += (targetBankX - this.accelBankX) * bankBlend;
+    this.accelBankZ += (targetBankZ - this.accelBankZ) * bankBlend;
+
+    // 3. Face `faceYaw` when explicitly constrained (carrying / ADS / firing),
+    //    otherwise face the intended travel direction smoothly at a stance-scaled turn rate.
+    const prevYaw = this.facingYaw;
     if (hasFaceYaw || hasIntent) {
       const targetYaw = hasFaceYaw ? (input.faceYaw as number) : Math.atan2(-intentX, -intentZ);
       let diff = targetYaw - this.facingYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const maxTurn = PLAYER_TURN_RATE * clampedDt;
-      const easedTurn = diff * (1 - Math.exp(-clampedDt / PLAYER_TURN_SMOOTH_TIME));
+      const turnCap = this.prone
+        ? PRONE_TURN_RATE
+        : sprinting && !hasFaceYaw
+          ? SPRINT_TURN_RATE
+          : this.crouched
+            ? CROUCH_TURN_RATE
+            : PLAYER_TURN_RATE;
+      const smoothTime = this.prone ? 0.11 : PLAYER_TURN_SMOOTH_TIME;
+      const maxTurn = turnCap * clampedDt;
+      const easedTurn = diff * (1 - Math.exp(-clampedDt / smoothTime));
       let nextYaw = this.facingYaw + Math.min(Math.max(easedTurn, -maxTurn), maxTurn);
       while (nextYaw > Math.PI) nextYaw -= Math.PI * 2;
       while (nextYaw < -Math.PI) nextYaw += Math.PI * 2;
@@ -361,6 +464,12 @@ export class PlayerController {
         this.facingYaw = nextYaw;
       }
     }
+    let yawDelta = this.facingYaw - prevYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    const instTurnRate = yawDelta / clampedDt;
+    this.turnRate += (instTurnRate - this.turnRate) * (1 - Math.exp(-clampedDt * 18));
+    if (Math.abs(this.turnRate) < 1e-3) this.turnRate = 0;
 
     // 4. Vertical: stick down while supported; otherwise fall with a terminal speed.
     // NOTE: `this.grounded` here is still last step's value (the authoritative update is at 5b),
@@ -421,21 +530,18 @@ export class PlayerController {
     if (this.grounded) {
       // On the ground: refresh the coyote timer and clear any buffer that did not land in time.
       this.timeSinceGrounded = 0;
+      this.airTime = 0;
       this.jumpBuffer = 0;
       this.jumpCooldown = 0;
 
-      // Landing damping: kill a fast fall the step you actually touch down. The continuous
-      // grounded-stick branch above used last step's grounding, so a terminal landing would
-      // otherwise keep its -14 m/s into the floor on the landing step (the next step is the first
-      // one that sees `this.grounded` as true from last step). God-mode ADR-019 is a *utility* hop,
-      // not a parkour system, so a hard clamp to the grounded stick on landing is the right shape —
-      // it feels like the floor catching you, not a bounce.
+      // Landing damping: kill a fast fall the step you actually touch down.
       if (this.velocity.y < -GROUNDED_STICK_SPEED) {
         if (!wasGrounded && this.velocity.y < -3.2) {
           this.landDip = Math.min(1, Math.max(this.landDip, (-this.velocity.y - 2.5) / 10));
         }
         this.velocity.y = -GROUNDED_STICK_SPEED;
       }
+      this.jumpPhase = this.landDip > 0.12 ? 'land' : 'none';
 
       if (input.jump && allowJump && this.jumpCooldown <= 0) {
         if (hasIntent && result.hitWall && this.tryStartVault(intentX / intentLength, intentZ / intentLength)) {
@@ -443,18 +549,26 @@ export class PlayerController {
         }
         this.velocity.y = this.tuning.jumpSpeed;
         this.jumpCooldown = 1e-3;
+        this.jumpPhase = 'takeoff';
       }
     } else {
-      // Airborne: advance the coyote timer in real time.
+      // Airborne: advance the coyote timer and air time in real time.
       this.timeSinceGrounded += clampedDt;
+      this.airTime += clampedDt;
       const coyoteOpen = this.timeSinceGrounded < this.tuning.coyoteTime;
+      this.jumpPhase =
+        this.velocity.y > 0.8 ? 'takeoff' : this.velocity.y > -0.8 ? 'apex' : 'fall';
 
       if (input.jump && allowJump && this.jumpCooldown <= 0) {
         if (coyoteOpen) {
+          if (hasIntent && result.hitWall && this.tryStartVault(intentX / intentLength, intentZ / intentLength)) {
+            return this.snapshot();
+          }
           // Coyote: Space pressed shortly after leaving the ledge.
           this.velocity.y = this.tuning.jumpSpeed;
           this.jumpBuffer = 0;
           this.jumpCooldown = 1e-3;
+          this.jumpPhase = 'takeoff';
         } else {
           // Nothing to fire right now: seed the buffer for a future landing.
           // The buffer lives in real time and counts down every airborne step.
@@ -504,38 +618,69 @@ export class PlayerController {
     this.stanceBlend = 1;
     this.stanceDuration = 0;
     this.stanceFromEye = STANCE_SPECS.stand.eyeHeight;
+    this.stanceFromWeapon = STANCE_SPECS.stand.weaponHeight;
+    this.stanceFromSpeed = STANCE_SPECS.stand.speedScale;
     this.eyeHeight = STANCE_SPECS.stand.eyeHeight;
+    this.weaponHeight = STANCE_SPECS.stand.weaponHeight;
+    this.currentSpeedScale = STANCE_SPECS.stand.speedScale;
     this.vaultTimer = 0;
+    this.vaultExitSpeed = 0;
     this.landDip = 0;
+    this.airTime = 0;
+    this.turnRate = 0;
+    this.accelBankX = 0;
+    this.accelBankZ = 0;
+    this.jumpPhase = 'none';
+    this.prevVelX = 0;
+    this.prevVelZ = 0;
   }
 
   /**
    * Contextual vault/mantle: checks forward landing spot AND peak parabolic arc headroom
-   * (`+0.22 m`) via `isPoseValid` so the player never vaults through a low ceiling.
+   * (`+0.22 m`) via `isPoseValid` using pre-allocated scratch vectors (zero allocations).
    */
   private tryStartVault(dirX: number, dirZ: number): boolean {
     const forwardDist = 0.72;
     const destX = this.position.x + dirX * forwardDist;
     const destZ = this.position.z + dirZ * forwardDist;
+    const candidate = this.probeA;
+    const below = this.probeB;
+    const midArc = this.probeC;
+    const destArc = this.probeD;
     for (let h = this.tuning.vaultMinHeight; h <= this.tuning.vaultMaxHeight + 0.001; h += 0.1) {
       const candidateY = this.position.y + h;
-      const candidate = vec3(destX, candidateY, destZ);
-      const below = vec3(destX, candidateY - 0.14, destZ);
+      candidate.x = destX;
+      candidate.y = candidateY;
+      candidate.z = destZ;
+      below.x = destX;
+      below.y = candidateY - 0.14;
+      below.z = destZ;
       if (
         this.physics.isPoseValid(candidate, this.tuning.crouchCapsule) &&
         !this.physics.isPoseValid(below, this.tuning.crouchCapsule)
       ) {
         const arcPeakY = Math.max(this.position.y, candidateY) + VAULT_ARC_HEIGHT;
-        const midArc = vec3(this.position.x + dirX * (forwardDist * 0.5), arcPeakY, this.position.z + dirZ * (forwardDist * 0.5));
-        const destArc = vec3(destX, candidateY + VAULT_ARC_HEIGHT, destZ);
+        midArc.x = this.position.x + dirX * (forwardDist * 0.5);
+        midArc.y = arcPeakY;
+        midArc.z = this.position.z + dirZ * (forwardDist * 0.5);
+        destArc.x = destX;
+        destArc.y = candidateY + VAULT_ARC_HEIGHT;
+        destArc.z = destZ;
         if (
           !this.physics.isPoseValid(midArc, this.tuning.crouchCapsule) ||
           !this.physics.isPoseValid(destArc, this.tuning.crouchCapsule)
         ) {
           continue;
         }
-        this.vaultStart = vec3(this.position.x, this.position.y, this.position.z);
-        this.vaultEnd = candidate;
+        this.vaultStart.x = this.position.x;
+        this.vaultStart.y = this.position.y;
+        this.vaultStart.z = this.position.z;
+        this.vaultEnd.x = candidate.x;
+        this.vaultEnd.y = candidate.y;
+        this.vaultEnd.z = candidate.z;
+        this.vaultDirX = dirX;
+        this.vaultDirZ = dirZ;
+        this.vaultExitSpeed = Math.min(Math.hypot(this.velocity.x, this.velocity.z), this.tuning.walkSpeed * 0.85);
         this.vaultTimer = this.tuning.vaultDuration;
         this.beginStanceTransition('stand');
         return true;
@@ -555,24 +700,42 @@ export class PlayerController {
   private beginStanceTransition(next: Stance): void {
     this.stanceDuration = stanceTransitionDuration(this.stance, next);
     this.stanceFromEye = this.eyeHeight;
+    this.stanceFromWeapon = this.weaponHeight;
+    this.stanceFromSpeed = this.currentSpeedScale;
     this.stanceBlend = this.stanceDuration > 0 ? 0 : 1;
     this.stance = next;
     this.crouched = next === 'crouch';
     this.prone = next === 'prone';
     if (this.stanceDuration === 0) {
       this.eyeHeight = STANCE_SPECS[next].eyeHeight;
+      this.weaponHeight = STANCE_SPECS[next].weaponHeight;
+      this.currentSpeedScale = this.speedScaleFor(next);
     }
+  }
+
+  private speedScaleFor(stance: Stance): number {
+    return stance === 'prone'
+      ? this.tuning.proneSpeedScale
+      : stance === 'crouch'
+        ? this.tuning.crouchSpeedScale
+        : 1;
   }
 
   private advanceStanceBlend(dt: number): void {
     const targetEye = STANCE_SPECS[this.stance].eyeHeight;
+    const targetWeapon = STANCE_SPECS[this.stance].weaponHeight;
+    const targetSpeed = this.speedScaleFor(this.stance);
     if (this.stanceBlend < 1 && this.stanceDuration > 0) {
       this.stanceBlend = Math.min(1, this.stanceBlend + dt / this.stanceDuration);
       const s = this.stanceBlend * this.stanceBlend * (3 - 2 * this.stanceBlend);
       this.eyeHeight = this.stanceFromEye + (targetEye - this.stanceFromEye) * s;
+      this.weaponHeight = this.stanceFromWeapon + (targetWeapon - this.stanceFromWeapon) * s;
+      this.currentSpeedScale = this.stanceFromSpeed + (targetSpeed - this.stanceFromSpeed) * s;
     } else {
       this.stanceBlend = 1;
       this.eyeHeight = targetEye;
+      this.weaponHeight = targetWeapon;
+      this.currentSpeedScale = targetSpeed;
     }
   }
 
@@ -582,7 +745,7 @@ export class PlayerController {
     if (!check) return true;
     const sin = Math.sin(targetYaw);
     const cos = Math.cos(targetYaw);
-    const probe = vec3();
+    const probe = this.probeA;
     for (let r = 0.06; r <= maxPush + 1e-6; r += 0.06) {
       for (let i = 0; i < 8; i += 1) {
         const angle = (i * Math.PI) / 4;
@@ -607,22 +770,104 @@ export class PlayerController {
   }
 
   snapshot(): PlayerDynamicState {
+    const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const rightX = Math.cos(this.facingYaw);
+    const rightZ = -Math.sin(this.facingYaw);
+    const fwdX = -Math.sin(this.facingYaw);
+    const fwdZ = -Math.cos(this.facingYaw);
+    const norm = Math.max(this.tuning.walkSpeed, 0.1);
+    const moveLocalX = hSpeed > 1e-4 ? Math.min(Math.max((this.velocity.x * rightX + this.velocity.z * rightZ) / norm, -1), 1) : 0;
+    const moveLocalZ = hSpeed > 1e-4 ? Math.min(Math.max((this.velocity.x * fwdX + this.velocity.z * fwdZ) / norm, -1), 1) : 0;
     return {
       position: { x: this.position.x, y: this.position.y, z: this.position.z },
       velocity: { x: this.velocity.x, y: this.velocity.y, z: this.velocity.z },
       facingYaw: this.facingYaw,
       grounded: this.grounded,
       groundY: this.groundY,
-      speed: vec3Length(this.velocity),
+      speed: hSpeed,
+      horizontalSpeed: hSpeed,
+      moveLocalX,
+      moveLocalZ,
+      verticalVelocity: this.velocity.y,
+      airTime: this.airTime,
+      jumpPhase: this.jumpPhase,
       stance: this.stance,
       stanceBlend: this.stanceBlend,
       eyeHeight: this.eyeHeight,
+      weaponHeight: this.weaponHeight,
+      turnRate: this.turnRate,
+      accelBankX: this.accelBankX,
+      accelBankZ: this.accelBankZ,
       crouched: this.crouched,
       prone: this.prone,
       vaulting: this.vaultTimer > 0,
       landDip: this.landDip,
       walkSpeed: this.tuning.walkSpeed
     };
+  }
+
+  /** Zero-alloc snapshot writer for hot render/sim loops. */
+  snapshotInto(out: {
+    position: Vec3;
+    velocity: Vec3;
+    facingYaw: number;
+    grounded: boolean;
+    groundY: number;
+    speed: number;
+    horizontalSpeed: number;
+    moveLocalX: number;
+    moveLocalZ: number;
+    verticalVelocity: number;
+    airTime: number;
+    jumpPhase: JumpPhase;
+    stance: Stance;
+    stanceBlend: number;
+    eyeHeight: number;
+    weaponHeight: number;
+    turnRate: number;
+    accelBankX: number;
+    accelBankZ: number;
+    crouched: boolean;
+    prone: boolean;
+    vaulting: boolean;
+    landDip: number;
+    walkSpeed: number;
+  }): PlayerDynamicState {
+    const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const rightX = Math.cos(this.facingYaw);
+    const rightZ = -Math.sin(this.facingYaw);
+    const fwdX = -Math.sin(this.facingYaw);
+    const fwdZ = -Math.cos(this.facingYaw);
+    const norm = Math.max(this.tuning.walkSpeed, 0.1);
+    out.position.x = this.position.x;
+    out.position.y = this.position.y;
+    out.position.z = this.position.z;
+    out.velocity.x = this.velocity.x;
+    out.velocity.y = this.velocity.y;
+    out.velocity.z = this.velocity.z;
+    out.facingYaw = this.facingYaw;
+    out.grounded = this.grounded;
+    out.groundY = this.groundY;
+    out.speed = hSpeed;
+    out.horizontalSpeed = hSpeed;
+    out.moveLocalX = hSpeed > 1e-4 ? Math.min(Math.max((this.velocity.x * rightX + this.velocity.z * rightZ) / norm, -1), 1) : 0;
+    out.moveLocalZ = hSpeed > 1e-4 ? Math.min(Math.max((this.velocity.x * fwdX + this.velocity.z * fwdZ) / norm, -1), 1) : 0;
+    out.verticalVelocity = this.velocity.y;
+    out.airTime = this.airTime;
+    out.jumpPhase = this.jumpPhase;
+    out.stance = this.stance;
+    out.stanceBlend = this.stanceBlend;
+    out.eyeHeight = this.eyeHeight;
+    out.weaponHeight = this.weaponHeight;
+    out.turnRate = this.turnRate;
+    out.accelBankX = this.accelBankX;
+    out.accelBankZ = this.accelBankZ;
+    out.crouched = this.crouched;
+    out.prone = this.prone;
+    out.vaulting = this.vaultTimer > 0;
+    out.landDip = this.landDip;
+    out.walkSpeed = this.tuning.walkSpeed;
+    return out;
   }
 }
 
@@ -641,7 +886,10 @@ function clampSpeedScale(scale: number | undefined): number {
 // 14 rad/s turn takes ~0.22 s to reverse, which reads as the body lagging the thumb. 18
 // keeps the turn visibly eased (no snapping) while the feet follow the input inside one
 // stride.
-const PLAYER_TURN_RATE = 18;
+const PLAYER_TURN_RATE = 14;
+const SPRINT_TURN_RATE = 10.5;
+const CROUCH_TURN_RATE = 12;
+const PRONE_TURN_RATE = 4.2;
 // Exponential smoothing time constant (s) for eased yaw convergence inside the rate cap.
 const PLAYER_TURN_SMOOTH_TIME = 0.055;
 // Horizontal speed below which coasting snaps cleanly to rest (no micro-slide drift).

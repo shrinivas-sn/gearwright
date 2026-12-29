@@ -28,16 +28,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Player Body & Animations (`assets/characters/hazmat.glb`, `assets/characters/animations/*.glb`)
+## Player Body & Animations (`assets/characters/operator.glb`, `assets/characters/animations/*.glb`)
 
 | Field | Value |
 |---|---|
-| Base body | Rigged, textured industrial hazmat worker (`psx-28-hm.glb`): 66 bones, 1 mesh, 1 material (`Character_28_HM`), 1 embedded PNG (`304 344` B), 976 triangles, 382 380 B |
-| Animations | 7 in-place Meshopt-compressed CC0 1.0 clips (`idle-subtle`, `walk`, `sprint`, `crouch-idle`, `crouch-walk`, `crawl`, `walk-carry`; 437 656 B total, 66/66 bone match) |
-| Source | [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) (`static/assets/human/variations/psx-28-hm.glb` & `static/assets/human/animations/`) |
-| Author | `elbolilloduro` (character model, CC0 1.0); rigged and animated by Mesh2Motion contributors |
-| SHA-256 | `7f7723e21681462542b3b90d59b1a769b197534cf0ff91765d213f93244121dc` (`hazmat.glb`) |
-| Licence | **CC0 1.0 Universal** (full text in `assets/characters/MESH2MOTION-LICENSE.txt`, per-clip checksums in `assets/characters/PROVENANCE.md`) |
+| Base body | Rigged, 2048² PBR armored tactical operator (`operator.glb`, skinned via `scripts/skin-character.mjs`): 66 bones, 1 mesh, 1 draw call, 1 material (`Operator_Armor_PBR`, `baseColor` + `ORM` + `normal` 2048×2048 JPEG), 19 462 triangles, 1 995 632 B |
+| Base mesh source | [Mint Free 3D Models — `sci-fi-soldier-character.glb`](https://mint.gg/free-3d-models/download/sci-fi-soldier-character.glb) (CC0 1.0, sha256 `e41ab77a8fe14609a5720833edac0ad1db754b229bbe0c7fb2854bb14de64fde`) |
+| Skeleton & animations | [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) (`static/assets/human/skeleton.glb` + 28 in-place Meshopt-compressed CC0 1.0 clips in `assets/characters/animations/`, 1 738 440 B total, 66/66 bone match) |
+| SHA-256 | `9a277dbcf5928efdbde3c58d3909e1e92407818861927747fb0df560d1f4e4fb` (`operator.glb`) |
+| Licence | **CC0 1.0 Universal** (public domain dedication; full text in `assets/characters/MESH2MOTION-LICENSE.txt`, per-clip checksums in `assets/characters/PROVENANCE.md`) |
 
 ## World, Weapon & Prop Models
 

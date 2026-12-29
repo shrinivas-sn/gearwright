@@ -100,6 +100,9 @@ export class PowerFlowLayer {
       );
       mesh.setMatrixAt(i, this.matrix);
     }
+    // Upload only the active slice of the instance buffer instead of all MAX_BEADS matrices.
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0, beads.length * 16);
     mesh.instanceMatrix.needsUpdate = true;
   }
 

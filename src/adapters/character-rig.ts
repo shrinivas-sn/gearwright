@@ -45,6 +45,7 @@ import {
   splitGrip,
   type GripPoint
 } from '../core/arm-ik.ts';
+import type { Stance } from '../core/stance.ts';
 import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
 
@@ -133,6 +134,34 @@ export interface CharacterUpdate {
   lean?: number;
   vaulting?: boolean;
   landDip?: number;
+  /** v5.0.0 locomotion & animation-state signals (all optional for backward compatibility). */
+  /** Horizontal speed excluding vertical velocity / grounded stick (m/s). */
+  horizontalSpeed?: number;
+  /** Character-space horizontal velocity normalized (-1..1; +X = right, +Z = forward). */
+  moveLocalX?: number;
+  moveLocalZ?: number;
+  /** Vertical velocity (m/s) for jump takeoff / apex / fall loop selection. */
+  verticalVelocity?: number;
+  /** Seconds spent continuously airborne (0 while grounded). */
+  airTime?: number;
+  /** Authoritative stance and 0..1 transition progress. */
+  stance?: Stance;
+  stanceBlend?: number;
+  /** Free-look offset (radians) applied to camera/head only, never weapon/torso. */
+  freeLookYaw?: number;
+  freeLookPitch?: number;
+  /** Character yaw angular velocity (rad/s) for turn-in-place & banking. */
+  turnRate?: number;
+  /** Smoothed character-space horizontal acceleration bank (-1..1; +X = right, +Z = forward). */
+  accelBankX?: number;
+  accelBankZ?: number;
+  /** Upper-body weapon state overlays. */
+  reloading?: boolean;
+  reloadProgress?: number;
+  firing?: boolean;
+  adsBlend?: number;
+  /** Exact render frame delta (seconds) from FixedStepLoop. */
+  frameDelta?: number;
 }
 
 /** How fast a foot's ground height is followed (1/s), so a step onto a crate is not a snap. */

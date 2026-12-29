@@ -92,6 +92,117 @@ const STATUS_COLORS = {
 } as const;
 
 export type ObjectiveVisualStatus = 'locked' | 'active' | 'done';
+export type ThreatAlertBand = 'off' | 'low' | 'warn' | 'high';
+
+export interface CachedObjectiveNodes {
+  readonly emissiveMaterials: readonly THREE.MeshStandardMaterial[];
+  lastStatus: ObjectiveVisualStatus | null;
+}
+
+export interface CachedThreatNodes {
+  readonly head: THREE.Object3D | null;
+  readonly ledMaterials: readonly THREE.MeshStandardMaterial[];
+  lastAlert: ThreatAlertBand | null;
+}
+
+function collectStandardMaterials(root: THREE.Object3D, out: Set<THREE.MeshStandardMaterial>): void {
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    if (Array.isArray(node.material)) {
+      for (const m of node.material) {
+        if (m instanceof THREE.MeshStandardMaterial) out.add(m);
+      }
+    } else if (node.material instanceof THREE.MeshStandardMaterial) {
+      out.add(node.material);
+    }
+  });
+}
+
+/** Cache emissive indicator materials once at spawn time so per-frame updates avoid traverse/getObjectByName. */
+export function cacheObjectiveNodes(obj: THREE.Object3D | null): CachedObjectiveNodes {
+  if (obj === null) return { emissiveMaterials: [], lastStatus: null };
+  const mats = new Set<THREE.MeshStandardMaterial>();
+  const targetNames = new Set<string>(DEFAULT_EMISSIVE_NODES);
+  obj.traverse((node) => {
+    if (targetNames.has(node.name)) collectStandardMaterials(node, mats);
+  });
+  return { emissiveMaterials: Array.from(mats), lastStatus: null };
+}
+
+/** Apply objective status using cached materials; no-op when status is unchanged. */
+export function applyCachedObjectiveStatus(
+  nodes: CachedObjectiveNodes,
+  status: ObjectiveVisualStatus
+): void {
+  if (nodes.lastStatus === status) return;
+  nodes.lastStatus = status;
+  if (nodes.emissiveMaterials.length === 0) return;
+  const color = STATUS_COLORS[status];
+  const intensity = status === 'done' ? 1.6 : status === 'active' ? 1.4 : 1.2;
+  for (let i = 0; i < nodes.emissiveMaterials.length; i += 1) {
+    const mat = nodes.emissiveMaterials[i]!;
+    mat.emissive.setHex(color);
+    mat.emissiveIntensity = intensity;
+  }
+}
+
+/** Cache swivel head + LED materials once at spawn time so per-frame updates avoid traverse/getObjectByName. */
+export function cacheThreatNodes(obj: THREE.Object3D | null): CachedThreatNodes {
+  if (obj === null) return { head: null, ledMaterials: [], lastAlert: null };
+  let head: THREE.Object3D | null = null;
+  let ledNode: THREE.Object3D | null = null;
+  obj.traverse((node) => {
+    if (head === null && (node.name === 'camera_head' || node.name === 'turret_head')) {
+      head = node;
+    }
+    if (
+      ledNode === null &&
+      (node.name === 'camera_led' || node.name === 'turret_optic' || node.name === 'laser_lens')
+    ) {
+      ledNode = node;
+    }
+  });
+  const mats = new Set<THREE.MeshStandardMaterial>();
+  if (ledNode !== null) collectStandardMaterials(ledNode, mats);
+  return { head, ledMaterials: Array.from(mats), lastAlert: null };
+}
+
+export function resolveThreatAlertBand(detected01: number, disabled: boolean): ThreatAlertBand {
+  if (disabled) return 'off';
+  if (detected01 >= 0.7) return 'high';
+  if (detected01 >= 0.25) return 'warn';
+  return 'low';
+}
+
+/** Apply camera/turret swivel & LED tint using cached refs; zero scene traversal. */
+export function applyCachedCameraThreat(
+  nodes: CachedThreatNodes,
+  yawRad: number,
+  detected01: number,
+  disabled: boolean
+): void {
+  if (nodes.head !== null && Number.isFinite(yawRad)) {
+    nodes.head.rotation.y = yawRad;
+  }
+  const band = resolveThreatAlertBand(detected01, disabled);
+  if (nodes.lastAlert === band) return;
+  nodes.lastAlert = band;
+  if (nodes.ledMaterials.length === 0) return;
+  const color =
+    band === 'off'
+      ? STATUS_COLORS.off
+      : band === 'high'
+        ? STATUS_COLORS.locked
+        : band === 'warn'
+          ? STATUS_COLORS.active
+          : STATUS_COLORS.done;
+  const intensity = band === 'off' ? 0 : band === 'high' ? 2.0 : band === 'warn' ? 1.5 : 1.0;
+  for (let i = 0; i < nodes.ledMaterials.length; i += 1) {
+    const mat = nodes.ledMaterials[i]!;
+    mat.emissive.setHex(color);
+    mat.emissiveIntensity = intensity;
+  }
+}
 
 export type V4PropLoader = (
   url: string,

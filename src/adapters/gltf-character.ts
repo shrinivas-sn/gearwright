@@ -28,23 +28,28 @@ import * as THREE from 'three';
 import {
   clipFraction,
   createClipWeights,
+  createLocomotionBlendState,
   sampleClipWeights,
-  type ClipWeights
+  sampleLocomotionBlend,
+  type ClipWeights,
+  type LocomotionBlendState
 } from '../core/character-clips.ts';
 import { GaitDriver } from '../core/character-pose.ts';
 import {
   CARRY_HAND_SPREAD,
-  DEFAULT_TORSO_CLEARANCE,
   ElbowPole,
   MAX_AIM_TWIST,
   aimYawOf,
+  chestRightFromTwist,
   clampGripTarget,
-  clampOutsideTorso,
+  clampHeadLookAngles,
+  clampOutsideTorsoForStance,
   clampTurnDirection,
   clampTwist,
   splitGrip,
   type GripPoint
 } from '../core/arm-ik.ts';
+import type { Stance } from '../core/stance.ts';
 import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
 import type { CharacterUpdate, PlayerBody } from './character-rig.ts';
@@ -92,23 +97,84 @@ interface SocketSpec {
 
 /**
  * Single source of truth for gear & weapon bone-socket mounts (zero per-frame JS matrix math).
- * Measured from `assets/characters/hazmat.glb`: `spine_03` back mount sits snug at `-0.115 m` `-Z`
- * (pulled in from `-0.155 m` so packs & slung ARs sit flush during prone crawl without clipping torso);
- * right hip sits at `-X` on `pelvis` (avoids `thigh_r` swing wobble).
+ * Measured from `assets/characters/operator.glb` (19 462 tris, 2048² PBR tactical armor, 66 bones):
+ * `spine_03` flat armored back plate sits at `localDeltaZ = -0.192 m` (`BACKPACK_MOUNT_Z = -0.185 m`
+ * hugs the plate flush with zero floating gap or clipping); right hip belt pouch outer edge sits at
+ * `localDeltaX = -0.231 m` on `pelvis` (`sidearm.offset.x = -0.235 m`, avoids `thigh_r` swing wobble).
  * Sockets apply `1 / modelScale` so attached packs/weapons render at exact real-world meter sizes.
  * Weapon GLBs have muzzle along `+Z`, top rail `+Y`, flat side `±X`, grip pivot `(0, 0, 0)`:
  * - `primary1` Euler `[-π/2, +0.42, +π/2]` -> muzzle `[+0.41, +0.91, 0]` (up-left), side `[0,0,-1]`.
  * - `primary2` Euler `[-π/2, -0.42, -π/2]` -> muzzle `[-0.41, +0.91, 0]` (up-right), side `[0,0,+1]`.
  */
-const BACKPACK_MOUNT_Z = -0.115;
+const BACKPACK_MOUNT_Z = -0.185;
 const SLING_CLEARANCE_Z = 0.04;
 const SLING_STACK_GAP_Z = 0.025;
+/** Vertical offsets lifting `operator.glb` chest/elbows/boots flush on `y = 0` during prone poses (measured from vertex minY). */
+const PRONE_CRAWL_LIFT_Y = 0.025;
+const PRONE_IDLE_LIFT_Y = 0.022;
+/** Max pelvis drop to plant a standing foot onto lower terrain (metres). */
+const MAX_FOOT_PLANT_DROP = 0.12;
+const FOOT_FOLLOW_RATE = 14;
+/** Head / neck look-at limits & follow rate. */
+const LOOK_YAW_LIMIT = 0.6;
+const LOOK_PITCH_LIMIT = 0.4;
+const LOOK_FOLLOW_RATE = 8;
+const NECK_LOOK_SHARE = 0.45;
+const HEAD_LOOK_SHARE = 0.55;
+
+/** Upper-body bones masked for weapon ready/aim/fire/reload/interact overlays (`spine_01` and up). */
+const UPPER_BODY_BONE_KEYS = [
+  'spine',
+  'spine01',
+  'spine02',
+  'spine03',
+  'spine1',
+  'spine2',
+  'neck',
+  'neck01',
+  'head',
+  'clavicle',
+  'shoulder',
+  'upperarm',
+  'lowerarm',
+  'arm',
+  'forearm',
+  'hand',
+  'thumb',
+  'index',
+  'middle',
+  'ring',
+  'pinky'
+] as const;
+
+function isUpperBodyTrack(trackName: string): boolean {
+  const dot = trackName.indexOf('.');
+  const boneName = normalizedName(dot >= 0 ? trackName.slice(0, dot) : trackName);
+  if (boneName === 'root' || boneName === 'pelvis' || boneName === 'hips') return false;
+  if (
+    boneName.includes('thigh') ||
+    boneName.includes('calf') ||
+    boneName.includes('foot') ||
+    boneName.includes('ball') ||
+    boneName.includes('leg') ||
+    boneName.includes('toe')
+  ) {
+    return false;
+  }
+  return UPPER_BODY_BONE_KEYS.some((key) => boneName.includes(key));
+}
+
+function makeUpperBodyClip(clip: THREE.AnimationClip): THREE.AnimationClip | null {
+  const tracks = clip.tracks.filter((track) => isUpperBodyTrack(track.name));
+  if (tracks.length === 0) return null;
+  return new THREE.AnimationClip(`${clip.name}__upper`, clip.duration, tracks);
+}
 
 export const CHARACTER_SOCKET_SPECS: Readonly<Record<CharacterSocketName, SocketSpec>> = {
   backpack: {
     bones: ['spine_03', 'spine2', 'spine_02', 'spine1'],
     // Backpack GLBs (modeler-gear): flat rear pad at glTF max.z = 0, pack extends along -Z
-    // (0.136 / 0.188 / 0.226 m for Lv1/2/3). Rotation [0,0,0] matches hazmat.glb's +Z forward frame.
+    // (0.136 / 0.188 / 0.226 m for Lv1/2/3). Rotation [0,0,0] matches operator.glb's +Z forward frame.
     offset: [0, 0.02, BACKPACK_MOUNT_Z],
     rotation: [0, 0, 0]
   },
@@ -126,13 +192,16 @@ export const CHARACTER_SOCKET_SPECS: Readonly<Record<CharacterSocketName, Socket
   },
   sidearm: {
     bones: ['pelvis', 'hips'],
-    offset: [-0.22, -0.04, 0.02],
-    rotation: [0.15, Math.PI, 0]
+    // Outer right thigh drop holster: muzzle (-0.99 Y stand, -0.89 Y crouch, flush -Z prone), grip forward.
+    offset: [-0.24, -0.06, 0.02],
+    rotation: [Math.PI / 2 - 0.15, 0, 0]
   },
   hand: {
     bones: ['hand_r', 'righthand'],
-    offset: [0, 0.05, 0.03],
-    rotation: [0, Math.PI / 2, -Math.PI / 2]
+    // Measured palm center [-0.001, 0.059, 0.013] in `hand_r` space; [-PI/2, 0, PI] aims muzzle
+    // straight forward (+Z) and top rail straight up (+Y) across pistol-idle/aim/prone.
+    offset: [0, 0.06, 0.02],
+    rotation: [-Math.PI / 2, 0, Math.PI]
   }
 };
 
@@ -277,22 +346,57 @@ export class GltfCharacterBody implements PlayerBody {
   /** Root transform: position = the player's feet, rotation.y = facing + the model's own offset. */
   readonly object = new THREE.Group();
 
+  private readonly sceneRoot: THREE.Object3D;
+  private readonly baseSceneOffsetY: number;
   private readonly skinned: readonly THREE.SkinnedMesh[];
   private readonly mixer: THREE.AnimationMixer | null;
+  private readonly upperMixer: THREE.AnimationMixer | null;
   private readonly idleAction: THREE.AnimationAction | null;
+  private readonly idleAAction: THREE.AnimationAction | null;
   private readonly walkAction: THREE.AnimationAction | null;
+  private readonly walkBackAction: THREE.AnimationAction | null;
+  private readonly strafeLeftAction: THREE.AnimationAction | null;
+  private readonly strafeRightAction: THREE.AnimationAction | null;
+  private readonly jogAction: THREE.AnimationAction | null;
   private readonly runAction: THREE.AnimationAction | null;
   private readonly crouchIdleAction: THREE.AnimationAction | null;
   private readonly crouchWalkAction: THREE.AnimationAction | null;
   private readonly crawlAction: THREE.AnimationAction | null;
+  private readonly pistolProneAction: THREE.AnimationAction | null;
   private readonly walkCarryAction: THREE.AnimationAction | null;
+  private readonly jumpStartAction: THREE.AnimationAction | null;
+  private readonly jumpAirAction: THREE.AnimationAction | null;
+  private readonly jumpLandAction: THREE.AnimationAction | null;
+  private readonly turnLeftAction: THREE.AnimationAction | null;
+  private readonly turnRightAction: THREE.AnimationAction | null;
+  // Upper-body masked weapon & interact actions (written after lower-body mixer onto spine_01+).
+  private readonly rifleIdleUpper: THREE.AnimationAction | null;
+  private readonly rifleWalkUpper: THREE.AnimationAction | null;
+  private readonly rifleRunUpper: THREE.AnimationAction | null;
+  private readonly rifleFireUpper: THREE.AnimationAction | null;
+  private readonly rifleReloadUpper: THREE.AnimationAction | null;
+  private readonly pistolIdleUpper: THREE.AnimationAction | null;
+  private readonly pistolAimUpper: THREE.AnimationAction | null;
+  private readonly pistolShootUpper: THREE.AnimationAction | null;
+  private readonly pistolReloadUpper: THREE.AnimationAction | null;
+  private readonly pickUpUpper: THREE.AnimationAction | null;
   private readonly walkDuration: number;
+  private readonly walkBackDuration: number;
+  private readonly strafeLeftDuration: number;
+  private readonly strafeRightDuration: number;
+  private readonly jogDuration: number;
   private readonly runDuration: number;
   private readonly crouchWalkDuration: number;
   private readonly crawlDuration: number;
   private readonly walkCarryDuration: number;
+  private readonly jumpStartDuration: number;
+  private readonly jumpLandDuration: number;
+  private readonly rifleReloadDuration: number;
+  private readonly pistolReloadDuration: number;
   private readonly hasCrouchClips: boolean;
   private readonly hasProneClip: boolean;
+  private readonly hasDirectionalClips: boolean;
+  private readonly hasUpperClips: boolean;
   /** Model forward is not always the game's forward: measured from the feet at load. */
   private readonly yawOffset: number;
   private readonly arms: { readonly left: ArmChain; readonly right: ArmChain } | null;
@@ -304,6 +408,46 @@ export class GltfCharacterBody implements PlayerBody {
 
   private readonly gait = new GaitDriver();
   private readonly weights: ClipWeights = createClipWeights();
+  private readonly blendState: LocomotionBlendState = createLocomotionBlendState();
+  private readonly blendInput: {
+    horizontalSpeed: number;
+    walkSpeed: number;
+    runSpeed: number;
+    moveLocalX: number;
+    moveLocalZ: number;
+    stance: Stance;
+    grounded: boolean;
+    verticalVelocity: number;
+    airTime: number;
+    vaulting: boolean;
+    landDip: number;
+    turnRate: number;
+    carrying: boolean;
+    adsBlend: number;
+    reloading: boolean;
+    firing: boolean;
+    freeLook: boolean;
+    lean: number;
+  } = {
+    horizontalSpeed: 0,
+    walkSpeed: 1.8,
+    runSpeed: 4.2,
+    moveLocalX: 0,
+    moveLocalZ: 0,
+    stance: 'stand',
+    grounded: true,
+    verticalVelocity: 0,
+    airTime: 0,
+    vaulting: false,
+    landDip: 0,
+    turnRate: 0,
+    carrying: false,
+    adsBlend: 0,
+    reloading: false,
+    firing: false,
+    freeLook: false,
+    lean: 0
+  };
   private readonly previousPosition = new THREE.Vector3();
   private readonly lastHold = new THREE.Vector3();
   private first = true;
@@ -317,7 +461,7 @@ export class GltfCharacterBody implements PlayerBody {
   private overlaysSavedThisFrame = false;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
   private readonly twistBones: ReadonlyArray<{ bone: THREE.Object3D; share: number }>;
-  /** Real skeletal bones for crouch, prone, lean, sprint, and landing articulation (zero root tipping/squash). */
+  /** Real skeletal bones for crouch, prone, lean, sprint, look-at, and landing articulation (zero root tipping/squash). */
   private readonly rigBones: {
     readonly hips: THREE.Bone | null;
     readonly spine: THREE.Bone | null;
@@ -338,23 +482,36 @@ export class GltfCharacterBody implements PlayerBody {
     readonly rightForeArm: THREE.Bone | null;
     readonly rightHand: THREE.Bone | null;
   };
-  /** Saved pre-overlay quaternions for bones modified by stance/twist/IK overlays (avoids clobbering stationary clips back to bind pose when Three.js PropertyMixer skips unchanged tracks). */
+  /** Saved pre-overlay quaternions for bones modified by stance/twist/IK/look-at overlays. */
   private readonly overlayRestQuats: ReadonlyArray<{ bone: THREE.Bone; quat: THREE.Quaternion }>;
+  /** Upper-body bone list saved between lower mixer and upper mixer for clean alpha blending. */
+  private readonly upperBones: ReadonlyArray<{ bone: THREE.Bone; lowerQuat: THREE.Quaternion }>;
   private readonly bodyHeight: number;
   private readonly vRightAxis = new THREE.Vector3(1, 0, 0);
   private readonly vForwardAxis = new THREE.Vector3(0, 0, -1);
   private matricesUpdatedThisFrame = false;
   /** Smoothed twist, radians in character-space yaw. */
   private aimTwist = 0;
-  /** v2.0.0 PUBG-style smoothed stance overlays. */
+  /** v5.0.0 smoothed stance, look-at, foot-plant & accel-bank state. */
+  private activeStance: Stance = 'stand';
   private crouchBlend = 0;
   private proneBlend = 0;
+  private proneIdleBlend = 0;
   private leanBlend = 0;
   private sprintBlend = 0;
   private landDipBlend = 0;
+  private footPlantDrop = 0;
+  private headLookYaw = 0;
+  private headLookPitch = 0;
+  private bankX = 0;
+  private bankZ = 0;
+  private jumpStartTimer = 0;
+  private wasGrounded = true;
   /** The character's world right axis, from the *game* facing yaw (not the model's own offset). */
   private bodyRightX = 1;
   private bodyRightZ = 0;
+  private readonly vChestRight = { x: 1, z: 0 };
+  private readonly vLookOut = { yaw: 0, pitch: 0 };
   /** The two hands' points on a carried part, world space. */
   private readonly carryLeft: GripPoint = { x: 0, y: 0, z: 0 };
   private readonly carryRight: GripPoint = { x: 0, y: 0, z: 0 };
@@ -376,6 +533,7 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly vHandTip = new THREE.Vector3();
   private readonly vFingerL = new THREE.Vector3();
   private readonly vFingerR = new THREE.Vector3();
+  private readonly vHeadPos = new THREE.Vector3();
   private readonly vUp = new THREE.Vector3(0, 1, 0);
   private readonly qDelta = new THREE.Quaternion();
   private readonly qBlend = new THREE.Quaternion();
@@ -391,6 +549,7 @@ export class GltfCharacterBody implements PlayerBody {
 
   constructor(scene: THREE.Object3D, animations: readonly THREE.AnimationClip[], height: number) {
     this.bodyHeight = Number.isFinite(height) && height > 0.1 ? height : PLAYER_BODY_HEIGHT;
+    this.sceneRoot = scene;
     this.object.add(scene);
 
     // 1. Measure the model instead of trusting it: scale it to the project's body height and drop
@@ -400,6 +559,7 @@ export class GltfCharacterBody implements PlayerBody {
     const scale = Number.isFinite(rawHeight) && rawHeight > 0.1 ? height / rawHeight : 1;
     scene.scale.multiplyScalar(scale);
     scene.position.y -= bounds.min.y * scale;
+    this.baseSceneOffsetY = scene.position.y;
 
     // 2. The skinned meshes: never culled (bind-pose bounds do not follow the animation) and part of
     //    the scene's shadows, like every other body in the level.
@@ -438,44 +598,132 @@ export class GltfCharacterBody implements PlayerBody {
     // The game's yaw 0 faces -Z; a model whose toes point +Z needs half a turn.
     this.yawOffset = forward > 0 ? Math.PI : 0;
 
-    // 4. The clips: match specialised clips (crouch/crawl/carry) before plain idle/walk/run so
-    //    `Crouch_Idle` never shadows `Idle_Subtle` and `Walk_Carry` never shadows `Walk`.
+    // 4. The clips: match specialised clips (crouch/crawl/carry/strafe/jump/turn/weapon) before
+    //    plain idle/walk/run so `Crouch_Idle` never shadows `Idle_Subtle` and `Rifle_Walk` never
+    //    shadows `Walk`.
     const findClip = (predicate: (name: string) => boolean): THREE.AnimationClip | null =>
       animations.find((clip) => predicate(normalizedName(clip.name ?? ''))) ?? null;
+    const isWeaponClip = (n: string) => n.includes('rifle') || n.includes('pistol');
     const crouchIdleClip = findClip((n) => n.includes('crouch') && n.includes('idle'));
     const crouchWalkClip = findClip((n) => n.includes('crouch') && n.includes('walk'));
-    const crawlClip = findClip((n) => n.includes('crawl') || n.includes('prone'));
+    const crawlClip = findClip((n) => n.includes('crawl') || (n.includes('prone') && !isWeaponClip(n)));
+    const pistolProneClip = findClip((n) => n.includes('pistol') && n.includes('prone'));
     const walkCarryClip = findClip((n) => n.includes('walk') && n.includes('carry'));
-    const idleClip = findClip((n) => n.includes('idle') && !n.includes('crouch') && !n.includes('prone'));
-    const walkClip = findClip((n) => n.includes('walk') && !n.includes('crouch') && !n.includes('carry'));
-    const runClip = findClip((n) => n.includes('sprint') || n.includes('run'));
+    const walkBackClip = findClip((n) => n.includes('walk') && n.includes('backward'));
+    const strafeLeftClip = findClip((n) => n.includes('strafe') && n.includes('left'));
+    const strafeRightClip = findClip((n) => n.includes('strafe') && n.includes('right'));
+    const jogClip = findClip((n) => n === 'jog');
+    const jumpStartClip = findClip((n) => n.includes('jump') && n.includes('start'));
+    const jumpAirClip = findClip((n) => n.includes('jump') && n.includes('air'));
+    const jumpLandClip = findClip((n) => n.includes('jump') && n.includes('land'));
+    const turnLeftClip = findClip((n) => n.includes('turn') && n.includes('left'));
+    const turnRightClip = findClip((n) => n.includes('turn') && n.includes('right'));
+    const idleAClip = findClip((n) => n === 'idlea');
+    const idleClip = findClip(
+      (n) => n.includes('idle') && !n.includes('crouch') && !n.includes('prone') && !isWeaponClip(n) && n !== 'idlea'
+    ) ?? idleAClip;
+    const walkClip = findClip(
+      (n) => n.includes('walk') && !n.includes('crouch') && !n.includes('carry') && !n.includes('backward') && !isWeaponClip(n)
+    );
+    const runClip = findClip((n) => (n.includes('sprint') || n.includes('run')) && !isWeaponClip(n));
+
+    // Upper-body weapon & interact clips (filtered to spine_01+ tracks only).
+    const rifleIdleClip = findClip((n) => n === 'rifleidle');
+    const rifleWalkClip = findClip((n) => n === 'riflewalk');
+    const rifleRunClip = findClip((n) => n === 'riflerun');
+    const rifleFireClip = findClip((n) => n === 'riflefire');
+    const rifleReloadClip = findClip((n) => n === 'riflereload');
+    const pistolIdleClip = findClip((n) => n === 'pistolidle');
+    const pistolAimClip = findClip((n) => n === 'pistolidleaim');
+    const pistolShootClip = findClip((n) => n === 'pistolshoot');
+    const pistolReloadClip = findClip((n) => n === 'pistolreload');
+    const pickUpClip = findClip((n) => n === 'pickup');
+
     this.walkDuration = walkClip?.duration ?? 1;
+    this.walkBackDuration = walkBackClip?.duration ?? 1;
+    this.strafeLeftDuration = strafeLeftClip?.duration ?? 1;
+    this.strafeRightDuration = strafeRightClip?.duration ?? 1;
+    this.jogDuration = jogClip?.duration ?? 1;
     this.runDuration = runClip?.duration ?? 1;
     this.crouchWalkDuration = crouchWalkClip?.duration ?? 1;
     this.crawlDuration = crawlClip?.duration ?? 1;
     this.walkCarryDuration = walkCarryClip?.duration ?? 1;
+    this.jumpStartDuration = jumpStartClip?.duration ?? 0.6;
+    this.jumpLandDuration = jumpLandClip?.duration ?? 0.6;
+    this.rifleReloadDuration = rifleReloadClip?.duration ?? 2.0;
+    this.pistolReloadDuration = pistolReloadClip?.duration ?? 2.0;
+
     this.mixer = animations.length > 0 ? new THREE.AnimationMixer(scene) : null;
     if (this.mixer === null) {
       this.idleAction = null;
+      this.idleAAction = null;
       this.walkAction = null;
+      this.walkBackAction = null;
+      this.strafeLeftAction = null;
+      this.strafeRightAction = null;
+      this.jogAction = null;
       this.runAction = null;
       this.crouchIdleAction = null;
       this.crouchWalkAction = null;
       this.crawlAction = null;
+      this.pistolProneAction = null;
       this.walkCarryAction = null;
+      this.jumpStartAction = null;
+      this.jumpAirAction = null;
+      this.jumpLandAction = null;
+      this.turnLeftAction = null;
+      this.turnRightAction = null;
     } else {
-      // Stride clips are driven from the distance-based gait phase so feet never slide;
-      // breathing/crouch-idle keep their own time scale.
+      // Stride clips are driven from the distance-based horizontal gait phase so feet never slide;
+      // breathing/crouch-idle/jump-air keep their own time scale.
       this.idleAction = this.mount(this.mixer, idleClip, 1);
+      this.idleAAction = idleAClip !== null && idleAClip !== idleClip ? this.mount(this.mixer, idleAClip, 1) : null;
       this.walkAction = this.mount(this.mixer, walkClip, 0);
+      this.walkBackAction = this.mount(this.mixer, walkBackClip, 0);
+      this.strafeLeftAction = this.mount(this.mixer, strafeLeftClip, 0);
+      this.strafeRightAction = this.mount(this.mixer, strafeRightClip, 0);
+      this.jogAction = this.mount(this.mixer, jogClip, 0);
       this.runAction = this.mount(this.mixer, runClip, 0);
       this.crouchIdleAction = this.mount(this.mixer, crouchIdleClip, 1);
       this.crouchWalkAction = this.mount(this.mixer, crouchWalkClip, 0);
       this.crawlAction = this.mount(this.mixer, crawlClip, 0);
+      this.pistolProneAction = this.mount(this.mixer, pistolProneClip, 1);
       this.walkCarryAction = this.mount(this.mixer, walkCarryClip, 0);
+      this.jumpStartAction = this.mount(this.mixer, jumpStartClip, 0);
+      this.jumpAirAction = this.mount(this.mixer, jumpAirClip, 1);
+      this.jumpLandAction = this.mount(this.mixer, jumpLandClip, 0);
+      this.turnLeftAction = this.mount(this.mixer, turnLeftClip, 1);
+      this.turnRightAction = this.mount(this.mixer, turnRightClip, 1);
     }
+
+    const rawUpper = [
+      rifleIdleClip, rifleWalkClip, rifleRunClip, rifleFireClip, rifleReloadClip,
+      pistolIdleClip, pistolAimClip, pistolShootClip, pistolReloadClip, pickUpClip
+    ];
+    const hasAnyUpper = rawUpper.some((c) => c !== null);
+    this.upperMixer = hasAnyUpper ? new THREE.AnimationMixer(scene) : null;
+    const mountUpper = (clip: THREE.AnimationClip | null, timeScale = 1): THREE.AnimationAction | null => {
+      if (clip === null || this.upperMixer === null) return null;
+      const masked = makeUpperBodyClip(clip);
+      return masked === null ? null : this.mount(this.upperMixer, masked, timeScale);
+    };
+    this.rifleIdleUpper = mountUpper(rifleIdleClip, 1);
+    this.rifleWalkUpper = mountUpper(rifleWalkClip, 1);
+    this.rifleRunUpper = mountUpper(rifleRunClip, 1);
+    this.rifleFireUpper = mountUpper(rifleFireClip, 1);
+    this.rifleReloadUpper = mountUpper(rifleReloadClip, 0);
+    this.pistolIdleUpper = mountUpper(pistolIdleClip, 1);
+    this.pistolAimUpper = mountUpper(pistolAimClip, 1);
+    this.pistolShootUpper = mountUpper(pistolShootClip, 1);
+    this.pistolReloadUpper = mountUpper(pistolReloadClip, 0);
+    this.pickUpUpper = mountUpper(pickUpClip, 1);
+
     this.hasCrouchClips = this.crouchIdleAction !== null || this.crouchWalkAction !== null;
     this.hasProneClip = this.crawlAction !== null;
+    this.hasDirectionalClips =
+      this.walkBackAction !== null || this.strafeLeftAction !== null || this.strafeRightAction !== null;
+    this.hasUpperClips =
+      this.rifleIdleUpper !== null || this.pistolIdleUpper !== null || this.pistolAimUpper !== null;
 
     // 5. The carry IK chain (supports both Mixamo and Mesh2Motion UE-style bone names).
     const left = this.arm(
@@ -530,6 +778,9 @@ export class GltfCharacterBody implements PlayerBody {
       if (bone !== null && !restMap.has(bone)) restMap.set(bone, bone.quaternion.clone());
     }
     this.overlayRestQuats = Array.from(restMap, ([bone, quat]) => ({ bone, quat }));
+    this.upperBones = bones
+      .filter((b) => isUpperBodyTrack(b.name ?? ''))
+      .map((bone) => ({ bone, lowerQuat: bone.quaternion.clone() }));
 
     // 7. Static bone attachment sockets (backpack, slung weapons, hip holster, active hand).
     //    Created once at load so attached gear follows animation with zero per-frame JS math.
@@ -594,6 +845,27 @@ export class GltfCharacterBody implements PlayerBody {
     if (this.crouchWalkAction !== null) names.push('crouch-walk');
     if (this.crawlAction !== null) names.push('crawl');
     if (this.walkCarryAction !== null) names.push('walk-carry');
+    if (this.idleAAction !== null) names.push('idle-a');
+    if (this.walkBackAction !== null) names.push('walk-back');
+    if (this.strafeLeftAction !== null) names.push('strafe-left');
+    if (this.strafeRightAction !== null) names.push('strafe-right');
+    if (this.jogAction !== null) names.push('jog');
+    if (this.pistolProneAction !== null) names.push('pistol-prone');
+    if (this.jumpStartAction !== null) names.push('jump-start');
+    if (this.jumpAirAction !== null) names.push('jump-air');
+    if (this.jumpLandAction !== null) names.push('jump-land');
+    if (this.turnLeftAction !== null) names.push('turn-left');
+    if (this.turnRightAction !== null) names.push('turn-right');
+    if (this.rifleIdleUpper !== null) names.push('rifle-idle');
+    if (this.rifleWalkUpper !== null) names.push('rifle-walk');
+    if (this.rifleRunUpper !== null) names.push('rifle-run');
+    if (this.rifleFireUpper !== null) names.push('rifle-fire');
+    if (this.rifleReloadUpper !== null) names.push('rifle-reload');
+    if (this.pistolIdleUpper !== null) names.push('pistol-idle');
+    if (this.pistolAimUpper !== null) names.push('pistol-idle-aim');
+    if (this.pistolShootUpper !== null) names.push('pistol-shoot');
+    if (this.pistolReloadUpper !== null) names.push('pistol-reload');
+    if (this.pickUpUpper !== null) names.push('pick-up');
     return names;
   }
 
@@ -602,42 +874,61 @@ export class GltfCharacterBody implements PlayerBody {
     const px = Number.isFinite(position.x) ? position.x : 0;
     const py = Number.isFinite(position.y) ? position.y : 0;
     const pz = Number.isFinite(position.z) ? position.z : 0;
-    let moved = 0;
+    let movedHoriz = 0;
     if (!this.first) {
-      const distance = Math.hypot(
-        px - this.previousPosition.x,
-        py - this.previousPosition.y,
-        pz - this.previousPosition.z
-      );
-      // A teleport must not spin the legs; only an honest stride advances the gait.
-      if (Number.isFinite(distance) && distance < MAX_STRIDE_DELTA) moved = distance;
+      // Horizontal stride only: falling or crouch-height shifts must never spin legs!
+      const horizDist = Math.hypot(px - this.previousPosition.x, pz - this.previousPosition.z);
+      if (Number.isFinite(horizDist) && horizDist < MAX_STRIDE_DELTA) movedHoriz = horizDist;
     }
     this.previousPosition.set(px, py, pz);
     this.first = false;
 
-    const dt = Number.isFinite(state.dt) ? Math.min(Math.max(state.dt, 0), 0.25) : 0;
-    const speed = Number.isFinite(state.speed) ? state.speed : 0;
+    const rawDt =
+      state.frameDelta !== undefined && Number.isFinite(state.frameDelta) && state.frameDelta > 0
+        ? state.frameDelta
+        : state.dt;
+    const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.25) : 0;
+    // Prefer true horizontalSpeed (excludes -1 m/s grounded stick & vertical fall velocity!).
+    const speed =
+      state.horizontalSpeed !== undefined && Number.isFinite(state.horizontalSpeed)
+        ? Math.max(state.horizontalSpeed, 0)
+        : Number.isFinite(state.speed)
+          ? Math.max(state.speed, 0)
+          : 0;
     const runSpeed = Number.isFinite(state.runSpeed) && state.runSpeed > 0 ? state.runSpeed : 4.2;
     const walkSpeed =
       Number.isFinite(state.walkSpeed) && state.walkSpeed > 0 ? state.walkSpeed : 1.8;
     const speedFactor = Math.min(Math.max(speed, 0), runSpeed) / runSpeed;
+    const moveLocalX = state.moveLocalX !== undefined && Number.isFinite(state.moveLocalX) ? state.moveLocalX : 0;
+    const moveLocalZ = state.moveLocalZ !== undefined && Number.isFinite(state.moveLocalZ) ? state.moveLocalZ : (speed > 0.05 ? 1 : 0);
+    const directionSign = moveLocalZ < -0.25 && this.walkBackAction === null ? -1 : 1;
 
     // Real skeletal articulation — root stays strictly upright at unit scale (never squashed/tipped).
     const facingYaw = Number.isFinite(state.facingYaw) ? state.facingYaw : 0;
     const rate = dt > 0 ? 1 - Math.exp(-11 * dt) : 1;
-    this.crouchBlend += ((state.crouched ? 1 : 0) - this.crouchBlend) * rate;
-    this.proneBlend += ((state.prone ? 1 : 0) - this.proneBlend) * rate;
+    const stance: Stance = state.stance ?? (state.prone ? 'prone' : state.crouched ? 'crouch' : 'stand');
+    this.activeStance = stance;
+    this.crouchBlend += ((stance === 'crouch' ? 1 : 0) - this.crouchBlend) * rate;
+    this.proneBlend += ((stance === 'prone' ? 1 : 0) - this.proneBlend) * rate;
     const leanGoal = state.lean !== undefined && Number.isFinite(state.lean) ? Math.max(-1, Math.min(1, state.lean)) : 0;
     this.leanBlend += (leanGoal - this.leanBlend) * rate;
     this.sprintBlend += ((state.sprinting ? 1 : 0) - this.sprintBlend) * rate;
     const dipGoal = state.landDip !== undefined && Number.isFinite(state.landDip) ? Math.max(0, Math.min(1, state.landDip)) : 0;
     this.landDipBlend += (dipGoal - this.landDipBlend) * (dt > 0 ? 1 - Math.exp(-18 * dt) : 1);
+    const bankXGoal = state.accelBankX !== undefined && Number.isFinite(state.accelBankX) ? Math.max(-1, Math.min(1, state.accelBankX)) : 0;
+    const bankZGoal = state.accelBankZ !== undefined && Number.isFinite(state.accelBankZ) ? Math.max(-1, Math.min(1, state.accelBankZ)) : 0;
+    this.bankX += (bankXGoal - this.bankX) * (dt > 0 ? 1 - Math.exp(-9 * dt) : 1);
+    this.bankZ += (bankZGoal - this.bankZ) * (dt > 0 ? 1 - Math.exp(-9 * dt) : 1);
+
+    // Track takeoff edge for crisp jump-start playback.
+    if (this.wasGrounded && !state.grounded) this.jumpStartTimer = 0;
+    if (!state.grounded) this.jumpStartTimer += dt;
+    this.wasGrounded = state.grounded;
 
     // Reset cached matrix flag: `this.object.updateMatrixWorld(true)` runs AT MOST ONCE per frame.
     this.matricesUpdatedThisFrame = false;
 
-    // Keep feet planted & belly grounded: when real authored crouch/crawl clips are loaded, they
-    // already bake exact pelvis height on the floor — only drop the root for legacy fallback rigs.
+    // Keep feet planted & belly grounded: authored crouch/crawl clips bake pelvis height on the floor.
     const heightScale = this.bodyHeight / 1.8;
     const crouchWeight = this.hasCrouchClips ? 0 : Math.min(1, this.crouchBlend) * (1 - this.proneBlend);
     const landWeight = Math.min(1, this.landDipBlend) * (1 - this.proneBlend) * (1 - this.crouchBlend * 0.6);
@@ -646,16 +937,60 @@ export class GltfCharacterBody implements PlayerBody {
     this.object.position.set(px, py - Math.max(kneeBendDrop, proneDrop), pz);
     this.object.rotation.set(0, facingYaw + this.yawOffset, 0);
     this.object.scale.set(1, 1, 1);
+
+    // Internal scene vertical trim: flush chest plate on `Crawl` + subtle foot-grounding pelvis drop.
+    let targetFootDrop = 0;
+    if (state.grounded && stance === 'stand' && state.footGroundY !== null) {
+      const fl = state.footGroundY.left;
+      const fr = state.footGroundY.right;
+      const minFoot =
+        fl !== null && fr !== null ? Math.min(fl, fr) : fl !== null ? fl : fr !== null ? fr : py;
+      if (Number.isFinite(minFoot)) {
+        targetFootDrop = Math.min(Math.max(py - minFoot, 0), MAX_FOOT_PLANT_DROP);
+      }
+    }
+    this.footPlantDrop += (targetFootDrop - this.footPlantDrop) * (dt > 0 ? 1 - Math.exp(-FOOT_FOLLOW_RATE * dt) : 1);
+    const proneLiftHeight =
+      PRONE_CRAWL_LIFT_Y + (PRONE_IDLE_LIFT_Y - PRONE_CRAWL_LIFT_Y) * this.proneIdleBlend;
+    const proneLift = this.hasProneClip
+      ? Math.min(1, Math.max(this.proneBlend, 0)) * proneLiftHeight * heightScale
+      : 0;
+    this.sceneRoot.position.y = this.baseSceneOffsetY + proneLift - this.footPlantDrop;
+
     // The *game's* lateral and forward axes (independent of the model's authored facing).
     this.bodyRightX = Math.cos(facingYaw);
     this.bodyRightZ = -Math.sin(facingYaw);
     this.vRightAxis.set(this.bodyRightX, 0, this.bodyRightZ);
     this.vForwardAxis.set(-Math.sin(facingYaw), 0, -Math.cos(facingYaw));
 
-    // Distance-driven gait keeps feet planted across stand, crouch-walk, carry-walk, and crawl.
-    this.gait.advance(moved, dt, speedFactor);
+    // Distance-driven horizontal gait keeps feet planted across stand, crouch-walk, carry-walk, and crawl.
+    const groundMove = state.grounded ? movedHoriz : 0;
+    this.gait.advanceHorizontal(groundMove, dt, speedFactor, directionSign);
     const fraction = clipFraction(this.gait.phase);
     sampleClipWeights(speed, walkSpeed, runSpeed, this.weights);
+
+    // 2D directional + state-machine blend evaluator (zero allocations).
+    const bi = this.blendInput;
+    bi.horizontalSpeed = speed;
+    bi.walkSpeed = walkSpeed;
+    bi.runSpeed = runSpeed;
+    bi.moveLocalX = moveLocalX;
+    bi.moveLocalZ = moveLocalZ;
+    bi.stance = stance;
+    bi.grounded = state.grounded;
+    bi.verticalVelocity = state.verticalVelocity ?? 0;
+    bi.airTime = state.airTime ?? (state.grounded ? 0 : this.jumpStartTimer);
+    bi.vaulting = state.vaulting === true;
+    bi.landDip = this.landDipBlend;
+    bi.turnRate = state.turnRate ?? 0;
+    bi.carrying = state.carrying;
+    bi.adsBlend = state.adsBlend ?? 0;
+    bi.reloading = state.reloading === true;
+    bi.firing = state.firing === true;
+    bi.freeLook = Math.abs(state.freeLookYaw ?? 0) > 0.01 || Math.abs(state.freeLookPitch ?? 0) > 0.01;
+    bi.lean = this.leanBlend;
+    const blend = sampleLocomotionBlend(bi, this.blendState);
+    const lw = blend.lower;
 
     const proneMask = this.hasProneClip ? Math.min(1, Math.max(this.proneBlend, 0)) : 0;
     const crouchMask = this.hasCrouchClips
@@ -666,28 +1001,99 @@ export class GltfCharacterBody implements PlayerBody {
     this.carryClipBlend += ((state.carrying ? 1 : 0) - this.carryClipBlend) * rate;
     const carryGait = this.walkCarryAction !== null ? this.carryClipBlend : 0;
 
-    // A clip the file does not carry hands its share to idle so the bind pose never leaks through.
-    let idleWeight = this.weights.idle * standMask;
+    // Distribute lower-body clip weights cleanly (missing optional clips fold into walk/idle!).
+    let idleWeight = lw.idle * standMask;
+    let fwdWalkWeight = lw.fwd * standMask;
+    let runWeight = lw.sprint * standMask;
+
+    // Airborne clips (fall back cleanly to run/idle if missing).
+    const airW = (lw.jumpStart + lw.fall) * standMask;
+    if (this.jumpStartAction !== null) {
+      this.jumpStartAction.setEffectiveWeight(lw.jumpStart * standMask);
+      this.jumpStartAction.time = Math.min(this.jumpStartTimer, this.jumpStartDuration * 0.99);
+    } else if (this.jumpAirAction === null) {
+      idleWeight += lw.jumpStart * standMask;
+    }
+    if (this.jumpAirAction !== null) {
+      const airShare = this.jumpStartAction !== null ? lw.fall * standMask : airW;
+      this.jumpAirAction.setEffectiveWeight(airShare);
+    } else if (this.jumpStartAction !== null) {
+      idleWeight += lw.fall * standMask;
+    }
+
+    // Landing dip clip
+    if (this.jumpLandAction !== null) {
+      this.jumpLandAction.setEffectiveWeight(lw.land * standMask);
+      this.jumpLandAction.time = Math.min((1 - this.landDipBlend) * 0.45, this.jumpLandDuration * 0.99);
+    } else {
+      idleWeight += lw.land * standMask;
+    }
+
+    // Turn-in-place clips
+    if (this.turnLeftAction !== null) this.turnLeftAction.setEffectiveWeight(lw.turnL * standMask);
+    else idleWeight += lw.turnL * standMask;
+    if (this.turnRightAction !== null) this.turnRightAction.setEffectiveWeight(lw.turnR * standMask);
+    else idleWeight += lw.turnR * standMask;
+
+    // Directional walk clips (strafe L/R + walk-backwards)
+    if (this.hasDirectionalClips) {
+      if (this.walkBackAction !== null) {
+        this.walkBackAction.setEffectiveWeight(lw.back * standMask);
+        this.walkBackAction.time = fraction * this.walkBackDuration;
+      } else {
+        fwdWalkWeight += lw.back * standMask;
+      }
+      if (this.strafeLeftAction !== null) {
+        this.strafeLeftAction.setEffectiveWeight(lw.left * standMask);
+        this.strafeLeftAction.time = fraction * this.strafeLeftDuration;
+      } else {
+        fwdWalkWeight += lw.left * standMask;
+      }
+      if (this.strafeRightAction !== null) {
+        this.strafeRightAction.setEffectiveWeight(lw.right * standMask);
+        this.strafeRightAction.time = fraction * this.strafeRightDuration;
+      } else {
+        fwdWalkWeight += lw.right * standMask;
+      }
+    } else {
+      fwdWalkWeight += (lw.back + lw.left + lw.right) * standMask;
+    }
+
+    // Jog (folds cleanly between walk & sprint when no dedicated jog clip is loaded)
+    if (this.jogAction !== null) {
+      this.jogAction.setEffectiveWeight(lw.jog * standMask);
+      this.jogAction.time = fraction * this.jogDuration;
+    } else {
+      fwdWalkWeight += lw.jog * 0.45 * standMask;
+      runWeight += lw.jog * 0.55 * standMask;
+    }
+
+    // Forward walk + carry-walk
     if (this.walkAction !== null) {
-      this.walkAction.setEffectiveWeight(this.weights.walk * standMask * (1 - carryGait));
+      this.walkAction.setEffectiveWeight(fwdWalkWeight * (1 - carryGait));
       this.walkAction.time = fraction * this.walkDuration;
     } else {
-      idleWeight += this.weights.walk * standMask * (1 - carryGait);
+      idleWeight += fwdWalkWeight * (1 - carryGait);
     }
     if (this.walkCarryAction !== null) {
-      this.walkCarryAction.setEffectiveWeight(this.weights.walk * standMask * carryGait);
+      this.walkCarryAction.setEffectiveWeight(fwdWalkWeight * carryGait);
       this.walkCarryAction.time = fraction * this.walkCarryDuration;
     }
     if (this.runAction !== null) {
-      this.runAction.setEffectiveWeight(this.weights.run * standMask);
+      this.runAction.setEffectiveWeight(runWeight);
       this.runAction.time = fraction * this.runDuration;
     } else {
-      idleWeight += this.weights.run * standMask;
+      idleWeight += runWeight;
     }
     this.idleAction?.setEffectiveWeight(idleWeight);
 
+    // Crouch stance (4-way directional motion drives crouch-walk phase cleanly)
     if (this.hasCrouchClips) {
-      const moveFrac = Math.min(Math.max(speed / Math.max(walkSpeed * 0.55, 0.25), 0), 1);
+      const crouchMove = lw.crouchFwd + lw.crouchBack + lw.crouchLeft + lw.crouchRight;
+      const moveFrac =
+        stance === 'crouch'
+          ? Math.min(Math.max(crouchMove, 0), 1)
+          : Math.min(Math.max(speed / Math.max(walkSpeed * 0.55, 0.25), 0), 1);
       if (this.crouchIdleAction !== null && this.crouchWalkAction !== null) {
         this.crouchIdleAction.setEffectiveWeight(crouchMask * (1 - moveFrac));
         this.crouchWalkAction.setEffectiveWeight(crouchMask * moveFrac);
@@ -699,10 +1105,20 @@ export class GltfCharacterBody implements PlayerBody {
         this.crouchWalkAction.time = fraction * this.crouchWalkDuration;
       }
     }
+
+    // Prone stance: stationary prone smoothly settles into `pistol-prone` (both elbows braced
+    // forward, head up, clear silhouette) and blends into `crawl` only while actively moving.
+    const holding = state.carrying && state.holdTarget !== null;
+    const gripping = !holding && state.weaponGrip !== null;
+    const wantProneIdle = this.pistolProneAction !== null && speed < 0.08;
+    const proneIdleRate = dt > 0 ? 1 - Math.exp(-10 * dt) : 1;
+    this.proneIdleBlend += ((wantProneIdle ? 1 : 0) - this.proneIdleBlend) * proneIdleRate;
     if (this.crawlAction !== null) {
-      this.crawlAction.setEffectiveWeight(proneMask);
-      // Only scrub crawl phase when actively moving (gait stays frozen when stationary).
+      this.crawlAction.setEffectiveWeight(proneMask * (1 - this.proneIdleBlend));
       this.crawlAction.time = fraction * this.crawlDuration;
+    }
+    if (this.pistolProneAction !== null) {
+      this.pistolProneAction.setEffectiveWeight(proneMask * this.proneIdleBlend);
     }
 
     // Restore bones dirtied by last frame's overlays to their exact pre-overlay animated
@@ -718,9 +1134,15 @@ export class GltfCharacterBody implements PlayerBody {
 
     this.mixer?.update(dt);
 
+    // Optional upper-body weapon/reload overlay blended cleanly onto spine_01+ ONLY
+    // (lower body stays 100% pure 2D locomotion, zero weight dilution!).
+    const handSocket = this.sockets.get('hand');
+    const hasHandWeapon = !holding && handSocket !== undefined && handSocket.children.length > 0;
+    if (this.upperMixer !== null && this.hasUpperClips && proneMask < 0.5) {
+      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, hasHandWeapon, dt);
+    }
+
     // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
-    const holding = state.carrying && state.holdTarget !== null;
-    const gripping = !holding && state.weaponGrip !== null;
     const armsOccupied = holding || gripping;
     this.applySkeletalStance(state.vaulting === true, speed, armsOccupied);
 
@@ -728,6 +1150,9 @@ export class GltfCharacterBody implements PlayerBody {
     // pose, so the twist is written on top of it (and overwritten by the next clip sample, which
     // is why nothing accumulates). The shoulders the IK reads then already face the target.
     this.stepAimTwist(state, dt);
+
+    // Head/neck look-at & free-look (strictly head/neck ONLY — never drags weapon or torso!).
+    this.stepHeadLook(state, dt);
 
     // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
     // gives way to the grip instead of fighting it. The part is held at two points either side
@@ -893,6 +1318,10 @@ export class GltfCharacterBody implements PlayerBody {
     if (this.mixer !== null) {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
+    }
+    if (this.upperMixer !== null) {
+      this.upperMixer.stopAllAction();
+      this.upperMixer.uncacheRoot(this.upperMixer.getRoot());
     }
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
@@ -1060,16 +1489,14 @@ export class GltfCharacterBody implements PlayerBody {
       return;
     }
 
-    // Keep the grip out of the body first, then clamp into what this arm can span (direction
-    // preserved). Order matters: the torso is a fixed volume, so pushing a hand out of it and
-    // *then* clamping to reach keeps the solve inside both constraints instead of trading one
-    // for the other.
-    clampOutsideTorso(
+    // Keep the grip out of the body first (stance-aware clearance volume!), then clamp into what
+    // this arm can span (direction preserved).
+    clampOutsideTorsoForStance(
       this.object.position,
       this.bodyRightX,
       this.bodyRightZ,
       target,
-      DEFAULT_TORSO_CLEARANCE,
+      this.activeStance,
       this.vSafe
     );
     const distance = clampGripTarget(
@@ -1089,11 +1516,12 @@ export class GltfCharacterBody implements PlayerBody {
       )
     );
 
-    // Elbows hang down and slightly away from the body on their own side. Carrying pulls elbows
-    // slightly wider so forearms bracket the held part comfortably instead of pinching inward.
+    // Elbows hang down and slightly away from the twisted CHEST's own lateral axis (not the feet!),
+    // preventing elbow twist/flip when torso aim-twists left or right.
     const spread = carrying ? 0.52 : 0.4;
     const outward = side === 'left' ? -spread : spread;
-    this.vPreferred.set(this.bodyRightX * outward, -1, this.bodyRightZ * outward);
+    chestRightFromTwist(this.bodyRightX, this.bodyRightZ, this.aimTwist, this.vChestRight);
+    this.vPreferred.set(this.vChestRight.x * outward, -1, this.vChestRight.z * outward);
     const pole = this.vPoleOut;
     (side === 'left' ? this.elbowPoleLeft : this.elbowPoleRight).update(
       axis,
@@ -1171,10 +1599,128 @@ export class GltfCharacterBody implements PlayerBody {
     if (!clampTurnDirection(current, forearm, WRIST_TURN_RATE * Math.max(dt, 0), this.vWristDir)) {
       return;
     }
-    // `clampTurnDirection` already bounds the step; `blend` only eases the grip itself in.
-    this.rotateBoneWorld(chain.wrist, current, this.vWristDir, blend);
+    // `clampTurnDirection` already bounds angular rate — apply full turn when grip is fully engaged
+    // so wrist orientation isn't double-damped during fast aim sweeps.
+    this.rotateBoneWorld(chain.wrist, current, this.vWristDir, blend >= 0.99 ? 1 : blend);
     this.updateBoneMatrixWorld(chain.wrist);
     this.updateBoneMatrixWorld(chain.fingers);
+  }
+
+  /**
+   * Apply upper-body weapon/interact clips onto `spine_01+` ONLY after lower-body mixer sampling.
+   * Lower legs and pelvis stay 100% driven by the 2D directional locomotion blendspace.
+   */
+  private stepUpperBodyLayer(
+    state: CharacterUpdate,
+    speed: number,
+    walkSpeed: number,
+    runSpeed: number,
+    gripping: boolean,
+    hasHandWeapon: boolean,
+    dt: number
+  ): void {
+    const um = this.upperMixer;
+    if (um === null) return;
+    const reload = state.reloading === true;
+    const fire = state.firing === true;
+    const active = gripping || hasHandWeapon || reload || fire;
+    if (!active) return;
+
+    // Reset all upper action weights, then activate the matching state cleanly.
+    this.rifleIdleUpper?.setEffectiveWeight(0);
+    this.rifleWalkUpper?.setEffectiveWeight(0);
+    this.rifleRunUpper?.setEffectiveWeight(0);
+    this.rifleFireUpper?.setEffectiveWeight(0);
+    this.rifleReloadUpper?.setEffectiveWeight(0);
+    this.pistolIdleUpper?.setEffectiveWeight(0);
+    this.pistolAimUpper?.setEffectiveWeight(0);
+    this.pistolShootUpper?.setEffectiveWeight(0);
+    this.pistolReloadUpper?.setEffectiveWeight(0);
+    this.pickUpUpper?.setEffectiveWeight(0);
+
+    let chosen: THREE.AnimationAction | null = null;
+    if (reload && (this.rifleReloadUpper !== null || this.pistolReloadUpper !== null)) {
+      const prog = Math.min(Math.max(state.reloadProgress ?? 0, 0), 1);
+      chosen = this.rifleReloadUpper ?? this.pistolReloadUpper;
+      if (chosen !== null) {
+        const dur = chosen === this.rifleReloadUpper ? this.rifleReloadDuration : this.pistolReloadDuration;
+        chosen.time = prog * dur;
+      }
+    } else if (fire && (this.rifleFireUpper !== null || this.pistolShootUpper !== null)) {
+      chosen = this.rifleFireUpper ?? this.pistolShootUpper;
+    } else if (hasHandWeapon && !gripping && (this.pistolAimUpper !== null || this.pistolIdleUpper !== null)) {
+      // Active weapon mounted on `socket_hand` without two-hand IK: hold forward upright ready pose
+      // (`hand_r` + `socket_hand` Euler [-PI/2, 0, PI] => muzzle +Z, top rail +Y).
+      chosen = (state.adsBlend ?? 0) > 0.25 ? (this.pistolAimUpper ?? this.pistolIdleUpper) : (this.pistolIdleUpper ?? this.pistolAimUpper);
+    } else if (speed > walkSpeed + (runSpeed - walkSpeed) * 0.4 && this.rifleRunUpper !== null) {
+      chosen = this.rifleRunUpper;
+    } else if (speed > 0.2 && this.rifleWalkUpper !== null) {
+      chosen = this.rifleWalkUpper;
+    } else if ((state.adsBlend ?? 0) > 0.25 && this.pistolAimUpper !== null) {
+      chosen = this.pistolAimUpper;
+    } else {
+      chosen = this.pistolIdleUpper ?? this.pistolAimUpper ?? this.rifleIdleUpper;
+    }
+    if (chosen === null) return;
+
+    // Snapshot lower-body upper-spine pose, sample upper clip, then slerp cleanly at weight!
+    for (const entry of this.upperBones) entry.lowerQuat.copy(entry.bone.quaternion);
+    chosen.setEffectiveWeight(1);
+    um.update(dt);
+    const upperWeight = reload || fire ? 0.95 : 0.85;
+    for (const entry of this.upperBones) {
+      this.qBlend.copy(entry.bone.quaternion);
+      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, upperWeight);
+    }
+  }
+
+  /**
+   * Apply clamped head/neck look-at + `AltLeft` free-look offset (strictly neck/head ONLY —
+   * never drags weapons, shoulders, or prone torso!).
+   */
+  private stepHeadLook(state: CharacterUpdate, dt: number): void {
+    const neck = this.rigBones.neck;
+    const head = this.rigBones.head;
+    if (neck === null && head === null) return;
+
+    const freeYaw = state.freeLookYaw ?? 0;
+    const freePitch = state.freeLookPitch ?? 0;
+    let targetYaw = freeYaw;
+    let targetPitch = freePitch;
+
+    if (Math.abs(freeYaw) < 0.005 && Math.abs(freePitch) < 0.005 && state.lookTarget !== null && this.proneBlend < 0.5) {
+      this.syncMatricesOnce();
+      const headRef = head ?? neck!;
+      headRef.getWorldPosition(this.vHeadPos);
+      const dx = state.lookTarget.x - this.vHeadPos.x;
+      const dy = state.lookTarget.y - this.vHeadPos.y;
+      const dz = state.lookTarget.z - this.vHeadPos.z;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz > 0.25 && Number.isFinite(horiz) && Number.isFinite(dy)) {
+        const localX = dx * this.bodyRightX + dz * this.bodyRightZ;
+        const localZ = -dx * this.bodyRightZ + dz * this.bodyRightX;
+        targetYaw = aimYawOf(localX, localZ) - this.aimTwist;
+        targetPitch = Math.atan2(dy, horiz);
+      }
+    }
+
+    clampHeadLookAngles(targetYaw, targetPitch, LOOK_YAW_LIMIT, LOOK_PITCH_LIMIT, this.vLookOut);
+    const follow = dt > 0 ? 1 - Math.exp(-LOOK_FOLLOW_RATE * dt) : 1;
+    this.headLookYaw += (this.vLookOut.yaw - this.headLookYaw) * follow;
+    this.headLookPitch += (this.vLookOut.pitch - this.headLookPitch) * follow;
+    if (Math.abs(this.headLookYaw) < 0.005 && Math.abs(this.headLookPitch) < 0.005) return;
+
+    this.saveOverlayBase();
+    this.syncMatricesOnce();
+    this.syncSpineChain();
+    if (neck !== null) {
+      this.twistAboutUp(neck, this.headLookYaw * NECK_LOOK_SHARE);
+      this.rotateBoneAboutAxis(neck, this.vRightAxis, this.headLookPitch * NECK_LOOK_SHARE);
+    }
+    if (head !== null) {
+      this.twistAboutUp(head, this.headLookYaw * HEAD_LOOK_SHARE);
+      this.rotateBoneAboutAxis(head, this.vRightAxis, this.headLookPitch * HEAD_LOOK_SHARE);
+    }
   }
 
   /**
@@ -1268,7 +1814,14 @@ export class GltfCharacterBody implements PlayerBody {
     const sprint = this.sprintBlend * (1 - this.proneBlend);
     const lean = this.leanBlend * (1 - this.proneBlend);
     const hasArticulation =
-      c > 0.005 || land > 0.005 || prone > 0.005 || sprint > 0.005 || Math.abs(lean) > 0.005 || vaulting;
+      c > 0.005 ||
+      land > 0.005 ||
+      prone > 0.005 ||
+      sprint > 0.005 ||
+      Math.abs(lean) > 0.005 ||
+      Math.abs(this.bankX) > 0.02 ||
+      Math.abs(this.bankZ) > 0.02 ||
+      vaulting;
     if (!hasArticulation) return;
 
     this.saveOverlayBase();
@@ -1330,23 +1883,23 @@ export class GltfCharacterBody implements PlayerBody {
       }
     }
 
-    // Sprint / vault forward torso lean.
-    const fwdLean = sprint * 0.16 + (vaulting ? 0.32 : 0);
-    if (fwdLean > 0.005) {
+    // Sprint / vault forward torso lean + subtle velocity banking on acceleration / sharp cuts.
+    const fwdLean = sprint * 0.16 + (vaulting ? 0.32 : 0) + this.bankZ * 0.06 * (1 - this.proneBlend);
+    if (Math.abs(fwdLean) > 0.005) {
       this.rotateBoneAboutAxis(b.spine, this.vRightAxis, -fwdLean * 0.55);
       this.rotateBoneAboutAxis(b.spine1, this.vRightAxis, -fwdLean * 0.45);
       this.syncSpineChain();
       this.rotateBoneAboutAxis(b.head, this.vRightAxis, fwdLean * 0.65);
     }
 
-    // Tactical lean (Q = -1 left, E = +1 right): right-hand rule around vForwardAxis (-Z at yaw 0)
-    // means positive angle tilts +Y toward +X (right) and negative tilts +Y toward -X (left).
-    if (Math.abs(lean) > 0.005) {
-      this.rotateBoneAboutAxis(b.spine, this.vForwardAxis, lean * 0.14);
-      this.rotateBoneAboutAxis(b.spine1, this.vForwardAxis, lean * 0.17);
-      this.rotateBoneAboutAxis(b.spine2, this.vForwardAxis, lean * 0.11);
+    // Tactical lean (Q = -1 left, E = +1 right) + subtle lateral acceleration bank.
+    const totalLean = lean + this.bankX * 0.22 * (1 - this.proneBlend);
+    if (Math.abs(totalLean) > 0.005) {
+      this.rotateBoneAboutAxis(b.spine, this.vForwardAxis, totalLean * 0.14);
+      this.rotateBoneAboutAxis(b.spine1, this.vForwardAxis, totalLean * 0.17);
+      this.rotateBoneAboutAxis(b.spine2, this.vForwardAxis, totalLean * 0.11);
       this.syncSpineChain();
-      this.rotateBoneAboutAxis(b.head, this.vForwardAxis, -lean * 0.18);
+      this.rotateBoneAboutAxis(b.head, this.vForwardAxis, -totalLean * 0.18);
     }
   }
 

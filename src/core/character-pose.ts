@@ -177,6 +177,25 @@ export class GaitDriver {
     if (Number.isFinite(dt) && dt > 0) this.breath = (this.breath + dt * BREATH_RATE) % TAU;
   }
 
+  /**
+   * Horizontal-only gait advance (v5.0.0): vertical falling/crouching never spins legs,
+   * and `directionSign = -1` reverses the stride cleanly when backpedaling.
+   */
+  advanceHorizontal(
+    horizontalDistance: number,
+    dt: number,
+    speedFactor: number,
+    directionSign = 1
+  ): void {
+    const stride = lerp(STRIDE_WALK, STRIDE_RUN, clamp01(speedFactor));
+    const sign = Number.isFinite(directionSign) && directionSign < 0 ? -1 : 1;
+    if (Number.isFinite(horizontalDistance) && horizontalDistance > 1e-5 && stride > 0) {
+      const next = (this.gait + (horizontalDistance / stride) * TAU * sign) % TAU;
+      this.gait = next < 0 ? next + TAU : next;
+    }
+    if (Number.isFinite(dt) && dt > 0) this.breath = (this.breath + dt * BREATH_RATE) % TAU;
+  }
+
   get phase(): number {
     return this.gait;
   }

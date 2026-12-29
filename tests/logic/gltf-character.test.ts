@@ -170,6 +170,20 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       expect(Math.abs(muz2.z)).toBeLessThan(0.05);
       expect(Math.abs(side2.z)).toBeGreaterThan(0.99);
 
+      // Sidearm holster hangs downward along outer thigh (never sticking backward horizontally).
+      const qSide = new THREE.Quaternion().setFromEuler(sidearm.rotation);
+      const sideMuz = new THREE.Vector3(0, 0, 1).applyQuaternion(qSide);
+      expect(sideMuz.y).toBeLessThan(-0.9);
+      expect(Math.abs(sideMuz.x)).toBeLessThan(0.05);
+
+      // Hand socket maps weapon muzzle (+Z) along hand_r +Y (forward in pistol-idle/aim/prone)
+      // and top rail (+Y) along hand_r +Z (upward).
+      const qHand = new THREE.Quaternion().setFromEuler(hand.rotation);
+      const handMuz = new THREE.Vector3(0, 0, 1).applyQuaternion(qHand);
+      const handTop = new THREE.Vector3(0, 1, 0).applyQuaternion(qHand);
+      expect(handMuz.y).toBeGreaterThan(0.99);
+      expect(handTop.z).toBeGreaterThan(0.99);
+
       // Auto-seat slings flush behind equipped backpack depth (no floating gap on Lv1, no clipping on Lv3).
       const packLv1 = new THREE.Mesh(
         new THREE.BoxGeometry(0.28, 0.35, 0.136),

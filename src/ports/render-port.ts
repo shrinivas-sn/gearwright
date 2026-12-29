@@ -3,6 +3,8 @@
  * L2 gameplay code depends on this; L4 `ThreeRenderer` implements it.
  */
 
+import type { Stance } from '../core/stance.ts';
+
 /** Engine-agnostic render statistics, used by the perf overlay and budgets (ARCH §36). */
 export interface RenderStats {
   readonly drawCalls: number;
@@ -105,6 +107,34 @@ export interface PlayerMarkerState {
   readonly lean?: number | undefined;
   readonly vaulting?: boolean | undefined;
   readonly landDip?: number | undefined;
+  /** v5.0.0 locomotion & animation-state signals (all optional for backward compatibility). */
+  /** Horizontal speed excluding vertical velocity / grounded stick (m/s). */
+  readonly horizontalSpeed?: number | undefined;
+  /** Character-space horizontal velocity normalized to max walk/run speed (-1..1; +X = right, +Z = forward). */
+  readonly moveLocalX?: number | undefined;
+  readonly moveLocalZ?: number | undefined;
+  /** Vertical velocity (m/s) for jump takeoff / apex / fall loop selection. */
+  readonly verticalVelocity?: number | undefined;
+  /** Seconds spent continuously airborne (0 while grounded). */
+  readonly airTime?: number | undefined;
+  /** Authoritative stance and 0..1 transition progress. */
+  readonly stance?: Stance | undefined;
+  readonly stanceBlend?: number | undefined;
+  /** Free-look offset (radians) applied to camera/head only, never weapon/torso. */
+  readonly freeLookYaw?: number | undefined;
+  readonly freeLookPitch?: number | undefined;
+  /** Character yaw angular velocity (rad/s) for turn-in-place & banking. */
+  readonly turnRate?: number | undefined;
+  /** Smoothed character-space horizontal acceleration bank (-1..1; +X = right, +Z = forward). */
+  readonly accelBankX?: number | undefined;
+  readonly accelBankZ?: number | undefined;
+  /** Upper-body weapon state overlays. */
+  readonly reloading?: boolean | undefined;
+  readonly reloadProgress?: number | undefined;
+  readonly firing?: boolean | undefined;
+  readonly adsBlend?: number | undefined;
+  /** Exact render frame delta (seconds) from FixedStepLoop, avoiding ad-hoc clock drift. */
+  readonly frameDelta?: number | undefined;
 }
 
 /**

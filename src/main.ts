@@ -740,15 +740,36 @@ function boot(): void {
     new URLSearchParams(window.location.search).get('body') === 'proc' ? 'proc' : 'gltf';
   // `new URL(..., import.meta.url)` is how Vite fingerprints, copies and base-path-resolves the
   // asset at build time — the file is served from `dist/assets/` without a public/ directory.
-  const PLAYER_BODY_URL = new URL('../assets/characters/hazmat.glb', import.meta.url).href;
+  const PLAYER_BODY_URL = new URL('../assets/characters/operator.glb', import.meta.url).href;
   const PLAYER_BODY_ANIMATION_URLS: ReadonlyArray<string> = [
     new URL('../assets/characters/animations/idle-subtle.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/idle-a.glb', import.meta.url).href,
     new URL('../assets/characters/animations/walk.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/walk-backwards.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/strafe-left.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/strafe-right.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/jog.glb', import.meta.url).href,
     new URL('../assets/characters/animations/sprint.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/walk-carry.glb', import.meta.url).href,
     new URL('../assets/characters/animations/crouch-idle.glb', import.meta.url).href,
     new URL('../assets/characters/animations/crouch-walk.glb', import.meta.url).href,
     new URL('../assets/characters/animations/crawl.glb', import.meta.url).href,
-    new URL('../assets/characters/animations/walk-carry.glb', import.meta.url).href
+    new URL('../assets/characters/animations/pistol-prone.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/jump-start.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/jump-air.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/jump-land.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/turn-left-90.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/turn-right-90.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/rifle-idle.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/rifle-walk.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/rifle-run.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/rifle-fire.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/rifle-reload.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/pistol-idle.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/pistol-idle-aim.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/pistol-shoot.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/pistol-reload.glb', import.meta.url).href,
+    new URL('../assets/characters/animations/pick-up.glb', import.meta.url).href
   ];
   // Kick off GLB + animation downloads while the world/renderer initialize so the preload gate
   // settles faster without duplicating fetches (upgradePlayerBody consumes this same promise).
@@ -1674,7 +1695,8 @@ function boot(): void {
     position: { x: 0, y: 0, z: 0 },
     facingYaw: 0,
     crouched: false,
-    prone: false
+    prone: false,
+    weaponHeight: DEFAULT_PLAYER_TUNING.capsule.height - 0.28
   };
   const resolveWeaponMount = (request: WeaponMountRequest): WeaponMount =>
     resolveWeaponMountCore(request.camera, request.player, weaponMountScratch);
@@ -1817,6 +1839,9 @@ function boot(): void {
     if (renderedVisualKey === key) return;
     renderedVisualKey = key;
     renderPort.setLabWorld(worldMeshes());
+    v4Runtime?.setExternalOpenDoors(
+      HUB_DOORS.filter((d) => progression.canEnter(d.branchId)).map((d) => d.id)
+    );
     // Re-derive the blockers too: `hubColliders` is the AccessGate in collider form, and
     // a door that opened must stop blocking in the same breath it stops being drawn.
     physics.setStaticColliders([
@@ -1917,15 +1942,62 @@ function boot(): void {
 
   /**
    * PLAN T2.2 render interpolation memory (presentation only): the player pose and the
-   * camera anchor as they were *before* the most recent fixed step.
+   * camera anchor as they were *before* the most recent fixed step. Zero-alloc scratch buffers.
    */
   const interp = {
     primed: false,
     player: { x: 0, y: 0, z: 0 },
     facingYaw: 0,
+    weaponHeight: 1.42,
     anchor: { x: 0, y: 0, z: 0 }
   };
-  const lerpVec = (a: Vec3, b: Vec3, t: number): Vec3 => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) });
+  const makePlayerScratch = () => ({
+    position: { x: 0, y: 0, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    facingYaw: 0,
+    grounded: false,
+    groundY: 0,
+    speed: 0,
+    horizontalSpeed: 0,
+    moveLocalX: 0,
+    moveLocalZ: 0,
+    verticalVelocity: 0,
+    airTime: 0,
+    jumpPhase: 'none' as 'none' | 'takeoff' | 'apex' | 'fall' | 'land',
+    stance: 'stand' as 'stand' | 'crouch' | 'prone',
+    stanceBlend: 1,
+    eyeHeight: 1.44,
+    weaponHeight: 1.42,
+    turnRate: 0,
+    accelBankX: 0,
+    accelBankZ: 0,
+    crouched: false,
+    prone: false,
+    vaulting: false,
+    landDip: 0,
+    walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed
+  });
+  const playerBeforeScratch = makePlayerScratch();
+  const playerNowScratch = makePlayerScratch();
+  const cameraBeforeScratch = { eye: { x: 0, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, fov: 60, roll: 0 };
+  const cameraNowScratch = { eye: { x: 0, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, fov: 60, roll: 0 };
+  const previewPoseOut = { eye: { x: 0, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, fov: 60, roll: 0 };
+  const presentAimScratch = { eye: { x: 0, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 } };
+  const interpAnchorOut = { x: 0, y: 0, z: 0 };
+  const interpMarkerOut = { x: 0, y: 0, z: 0 };
+  const footGroundScratch: { left: number | null; right: number | null } = { left: null, right: null };
+  let lastHudRenderAt = 0;
+  let lastHudStep = -1;
+  let lastWeaponFiring = false;
+  let lastWeaponReloading = false;
+  let lastWeaponReloadProgress = 0;
+  let lastWeaponAdsBlend = 0;
+  const lerpVecInto = (a: Vec3, b: Vec3, t: number, out: Vec3): Vec3 => {
+    out.x = lerp(a.x, b.x, t);
+    out.y = lerp(a.y, b.y, t);
+    out.z = lerp(a.z, b.z, t);
+    return out;
+  };
 
   /**
    * Pooled socket-marker states (PLAN T3.3): rewritten in place every frame.
@@ -1961,17 +2033,29 @@ function boot(): void {
     world: {
       sample: () => inputSource.sample(),
       step: (dt, raw) => {
-        const playerBefore = player.snapshot();
-        const cameraBefore = camera.snapshot();
+        const playerBefore = player.snapshotInto(playerBeforeScratch);
+        const cameraBefore = camera.snapshotInto(cameraBeforeScratch);
         interp.player.x = playerBefore.position.x;
         interp.player.y = playerBefore.position.y;
         interp.player.z = playerBefore.position.z;
         interp.facingYaw = playerBefore.facingYaw;
+        interp.weaponHeight = playerBefore.weaponHeight;
         interp.anchor.x = cameraBefore.target.x;
         interp.anchor.y = cameraBefore.target.y;
         interp.anchor.z = cameraBefore.target.z;
         interp.primed = true;
         const result = world.step(dt, raw);
+        if (result.weapon !== null) {
+          lastWeaponFiring = result.weapon.shots.length > 0;
+          lastWeaponReloading = result.weapon.view.reloading;
+          lastWeaponReloadProgress = result.weapon.view.reloadProgress;
+          lastWeaponAdsBlend = result.weapon.view.adsBlend;
+        } else {
+          lastWeaponFiring = false;
+          lastWeaponReloading = false;
+          lastWeaponReloadProgress = 0;
+          lastWeaponAdsBlend = 0;
+        }
         save.addPlaytime(dt);
         if (onboardingStep !== 'done') {
           const moved = Math.hypot(
@@ -2272,11 +2356,16 @@ function boot(): void {
         // comparison is free and `setLabWorld` is documented idempotent.
         refreshHubVisuals();
 
-        // M10: the HUD is a per-frame read-model render (cheap by construction,
-        // §33.2 rule 5) plus the toast clock.
-        hudRendered.render();
-        const playerState = player.snapshot();
-        const cameraNow = camera.snapshot();
+        // M10: HUD render runs when a sim step completed or at ~30 Hz (never 144 Hz DOM churn).
+        const hudNow = performance.now();
+        const loopSnap = app.snapshot().loop;
+        if (hudNow - lastHudRenderAt >= 33 || loopSnap.steps !== lastHudStep) {
+          lastHudRenderAt = hudNow;
+          lastHudStep = loopSnap.steps;
+          hudRendered.render();
+        }
+        const playerState = player.snapshotInto(playerNowScratch);
+        const cameraNow = camera.snapshotInto(cameraNowScratch);
         // PLAN T2.2: blend between the last two fixed steps, unless the player teleported.
         const teleported =
           Math.hypot(
@@ -2288,13 +2377,18 @@ function boot(): void {
         const lookCap = input.bindingSnapshot.maxLookDeltaPerStep;
         const pendingX = Math.min(Math.max(inputSource.pendingLookX * input.lookScale.x, -lookCap), lookCap);
         const pendingY = Math.min(Math.max(inputSource.pendingLookY * input.lookScale.y, -lookCap), lookCap);
-        const cameraPose = camera.previewPose({
-          anchor: lerpVec(interp.anchor, cameraNow.target, blend),
-          pendingLookX: pendingX,
-          pendingLookY: pendingY,
-          dt: DEFAULT_LOOP_CONFIG.fixedDt
-        });
+        const frameDelta = loopSnap.lastFrameDelta > 0 ? loopSnap.lastFrameDelta : DEFAULT_LOOP_CONFIG.fixedDt;
+        const cameraPose = camera.previewPoseInto(
+          {
+            anchor: lerpVecInto(interp.anchor, cameraNow.target, blend, interpAnchorOut),
+            pendingLookX: pendingX,
+            pendingLookY: pendingY,
+            dt: DEFAULT_LOOP_CONFIG.fixedDt
+          },
+          previewPoseOut
+        );
         renderPort.setView(cameraPose);
+        v4Runtime?.present(blend, cameraPose.eye);
         const derivedNow = graph.derived;
         if (derivedNow !== lastPowerFlowDerived) {
           lastPowerFlowDerived = derivedNow;
@@ -2314,15 +2408,12 @@ function boot(): void {
         // in the shape `setView` already takes, so the adapter derives the facing vector
         // and the composition computes nothing audio-specific.
         audio.setListener(cameraPose);
-        const markerPosition = lerpVec(interp.player, playerState.position, blend);
+        const markerPosition = lerpVecInto(interp.player, playerState.position, blend, interpMarkerOut);
         const markerYaw = lerpAngle(interp.facingYaw, playerState.facingYaw, blend);
+        const smoothWeaponHeight = lerp(interp.weaponHeight, playerState.weaponHeight, blend);
 
-        // Weapons, *before* the body: the mount is resolved from the same interpolated stance the
-        // body is drawn with, and `setWeaponView` caches the two-handed grip the body reads in
-        // this same call. When this ran last, the hands followed a mount computed from the
-        // simulated position one frame earlier — at a run that is a 6–12 cm trail between the
-        // body and its own hands (measured: the `arms` harness scenario). Interpolation is
-        // visual-only; the simulated muzzle used for bullets is untouched.
+        // Weapons, *before* the body: use base aim line (excludes AltLeft freeLook) and
+        // smoothly interpolated weapon height so crouch <-> prone never pops or drags arms.
         if (weaponEffects !== null) {
           if (weapons?.holstered) {
             renderPort.setWeaponView?.(null);
@@ -2333,7 +2424,9 @@ function boot(): void {
             presentStance.facingYaw = markerYaw;
             presentStance.crouched = playerState.crouched;
             presentStance.prone = playerState.prone;
-            const mount = resolveWeaponMountCore(cameraPose, presentStance, presentMountScratch);
+            presentStance.weaponHeight = smoothWeaponHeight;
+            const aimLine = camera.aimPoseInto(presentAimScratch);
+            const mount = resolveWeaponMountCore(aimLine, presentStance, presentMountScratch);
             weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);
             weaponEffects.present();
           }
@@ -2343,13 +2436,33 @@ function boot(): void {
         // cached holdTarget matches the body's interpolated pose on the same frame (0-frame lag).
         composer.present(blend);
 
-        footGrounding.step(markerPosition, markerYaw);
+        footGrounding.step(markerPosition, markerYaw, {
+          cache: true,
+          skip: playerState.prone || !playerState.grounded
+        });
         renderPort.syncPlayerMarker({
           position: markerPosition,
           facingYaw: markerYaw,
           grounded: playerState.grounded,
-          footGroundY: footGrounding.snapshot(),
-          speed: playerState.speed,
+          footGroundY: footGrounding.writeSnapshot(footGroundScratch),
+          speed: playerState.horizontalSpeed,
+          horizontalSpeed: playerState.horizontalSpeed,
+          moveLocalX: playerState.moveLocalX,
+          moveLocalZ: playerState.moveLocalZ,
+          verticalVelocity: playerState.verticalVelocity,
+          airTime: playerState.airTime,
+          stance: playerState.stance,
+          stanceBlend: playerState.stanceBlend,
+          freeLookYaw: camera.currentFreeLookYaw,
+          freeLookPitch: camera.currentFreeLookPitch,
+          turnRate: playerState.turnRate,
+          accelBankX: playerState.accelBankX,
+          accelBankZ: playerState.accelBankZ,
+          reloading: lastWeaponReloading,
+          reloadProgress: lastWeaponReloadProgress,
+          firing: lastWeaponFiring,
+          adsBlend: lastWeaponAdsBlend,
+          frameDelta,
           walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
           runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
           crouched: playerState.crouched,
@@ -2358,7 +2471,7 @@ function boot(): void {
             input.actions.run &&
             !playerState.crouched &&
             !playerState.prone &&
-            playerState.speed > 4.5,
+            playerState.horizontalSpeed > 4.5,
           lean: input.actions.lean,
           vaulting: playerState.vaulting,
           landDip: playerState.landDip
@@ -2375,7 +2488,7 @@ function boot(): void {
             input.actions.run &&
             !playerState.crouched &&
             !playerState.prone &&
-            playerState.speed > 4.5,
+            playerState.horizontalSpeed > 4.5,
           freeLook: input.actions.freeLook,
           shoulder: world.currentShoulderSide === -1 ? 'L' : 'R',
           lean: input.actions.lean < 0 ? -1 : input.actions.lean > 0 ? 1 : 0
@@ -3019,10 +3132,15 @@ function boot(): void {
         : `boot stalled in state "${state}" — press F12 and check the console`;
   }, 6000);
 
+  let lastOrbitAt = 0;
   const tick = (): void => {
     rafId = window.requestAnimationFrame(tick);
     if (firstFrameSeen && (titleScreen?.visible === true || endingScreen.visible)) {
-      const orbitPose = camera.step(1 / 60, {
+      const now = performance.now();
+      const orbitDt =
+        lastOrbitAt > 0 ? Math.min(Math.max((now - lastOrbitAt) / 1000, 0), 0.05) : 1 / 60;
+      lastOrbitAt = now;
+      const orbitPose = camera.step(orbitDt, {
         lookDeltaX: 0,
         lookDeltaY: 0,
         player: { position: { x: 0, y: 0, z: 0 }, facingYaw: 0 },
@@ -3033,6 +3151,7 @@ function boot(): void {
       renderPort.render(1);
       return;
     }
+    lastOrbitAt = 0;
     app.frame();
     if (!firstFrameSeen && app.snapshot().loop.frames > 0) {
       firstFrameSeen = true;

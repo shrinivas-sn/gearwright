@@ -62,7 +62,7 @@ export const STANCE_SPECS: Readonly<Record<Stance, StanceSpec>> = {
   prone: {
     capsule: { radius: 0.3, height: 0.48, stepHeight: 0.15 },
     eyeHeight: 0.42,
-    weaponHeight: 0.38,
+    weaponHeight: 0.26,
     speedScale: 0.32,
     slopeLimitDeg: 32,
     allowSprint: false,
@@ -95,6 +95,56 @@ export function stanceTransitionDuration(from: Stance, to: Stance): number {
     return STANCE_TRANSITION_SECONDS.crouchProne;
   }
   return STANCE_TRANSITION_SECONDS.standProne;
+}
+
+function smoothBlend(t: number): number {
+  const c = Number.isFinite(t) ? Math.min(Math.max(t, 0), 1) : 1;
+  return c * c * (3 - 2 * c);
+}
+
+/** Smoothly interpolated eye height (m) between two stances using smoothstep `t` in [0, 1]. */
+export function stanceEyeHeight(from: Stance, to: Stance, t: number): number {
+  const a = STANCE_SPECS[from].eyeHeight;
+  const b = STANCE_SPECS[to].eyeHeight;
+  if (!Number.isFinite(t) || t >= 1) return b;
+  if (t <= 0) return a;
+  return a + (b - a) * smoothBlend(t);
+}
+
+/** Smoothly interpolated weapon shoulder height (m) between two stances (zero transition pop). */
+export function stanceWeaponHeight(from: Stance, to: Stance, t: number): number {
+  const a = STANCE_SPECS[from].weaponHeight;
+  const b = STANCE_SPECS[to].weaponHeight;
+  if (!Number.isFinite(t) || t >= 1) return b;
+  if (t <= 0) return a;
+  return a + (b - a) * smoothBlend(t);
+}
+
+/** Smoothly interpolated speed scale between two stances (eliminates abrupt speed snaps). */
+export function stanceSpeedScale(from: Stance, to: Stance, t: number): number {
+  const a = STANCE_SPECS[from].speedScale;
+  const b = STANCE_SPECS[to].speedScale;
+  if (!Number.isFinite(t) || t >= 1) return b;
+  if (t <= 0) return a;
+  return a + (b - a) * smoothBlend(t);
+}
+
+export interface StanceTorsoBox {
+  readonly halfWidth: number;
+  readonly halfDepth: number;
+  readonly minHeight: number;
+  readonly maxHeight: number;
+}
+
+/** Stance-aware torso clearance box so crouch/prone arms never clip the chest, pack, or floor. */
+export const STANCE_TORSO_CLEARANCE: Readonly<Record<Stance, StanceTorsoBox>> = {
+  stand: { halfWidth: 0.2, halfDepth: 0.14, minHeight: 0.8, maxHeight: 1.62 },
+  crouch: { halfWidth: 0.2, halfDepth: 0.16, minHeight: 0.48, maxHeight: 1.12 },
+  prone: { halfWidth: 0.22, halfDepth: 0.36, minHeight: 0.04, maxHeight: 0.34 }
+};
+
+export function torsoClearanceFor(stance: Stance): StanceTorsoBox {
+  return STANCE_TORSO_CLEARANCE[stance];
 }
 
 const STANCE_RANK: Readonly<Record<Stance, number>> = {

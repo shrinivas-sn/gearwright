@@ -45,7 +45,7 @@ describe('stance.ts — single source of truth', () => {
     expect(STANCE_SPECS.prone.eyeHeight).toBe(0.42);
     expect(STANCE_SPECS.stand.weaponHeight).toBe(1.42);
     expect(STANCE_SPECS.crouch.weaponHeight).toBe(1.04);
-    expect(STANCE_SPECS.prone.weaponHeight).toBe(0.38);
+    expect(STANCE_SPECS.prone.weaponHeight).toBe(0.26);
     expect(stanceTransitionDuration('stand', 'crouch')).toBe(STANCE_TRANSITION_SECONDS.standCrouch);
     expect(stanceTransitionDuration('crouch', 'prone')).toBe(STANCE_TRANSITION_SECONDS.crouchProne);
     expect(stanceTransitionDuration('stand', 'prone')).toBe(STANCE_TRANSITION_SECONDS.standProne);
@@ -82,7 +82,7 @@ describe('weapon-mount — prone height integration', () => {
     expect(stand.muzzle.y).toBeCloseTo(WEAPON_SHOULDER_HEIGHT, 6);
     expect(crouch.muzzle.y).toBeCloseTo(WEAPON_SHOULDER_HEIGHT_CROUCHED, 6);
     expect(prone.muzzle.y).toBeCloseTo(WEAPON_SHOULDER_HEIGHT_PRONE, 6);
-    expect(WEAPON_SHOULDER_HEIGHT_PRONE).toBe(0.38);
+    expect(WEAPON_SHOULDER_HEIGHT_PRONE).toBe(0.26);
   });
 });
 

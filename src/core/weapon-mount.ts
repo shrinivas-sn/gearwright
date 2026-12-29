@@ -60,6 +60,8 @@ export interface WeaponStance {
   readonly facingYaw: number;
   readonly crouched: boolean;
   readonly prone?: boolean | undefined;
+  /** v5.0.0: smoothly interpolated weapon shoulder height (m) — eliminates stance transition pops. */
+  readonly weaponHeight?: number | undefined;
 }
 
 /** Mutable mount, rewritten every step (no allocation in the fixed loop). */
@@ -119,13 +121,16 @@ export function resolveWeaponMount(
   rightX /= rightLength;
   rightZ /= rightLength;
 
-  // 3. Origin at shoulder height, right of the aim line. The muzzle is the same point advanced
-  //    along the aim, so the drawn barrel, the shot origin and the grip targets share one frame.
-  const height = stance.prone
-    ? WEAPON_SHOULDER_HEIGHT_PRONE
-    : stance.crouched
-      ? WEAPON_SHOULDER_HEIGHT_CROUCHED
-      : WEAPON_SHOULDER_HEIGHT;
+  // 3. Origin at shoulder height, right of the aim line. Smooth `weaponHeight` eliminates
+  //    crouch <-> prone pops; otherwise falls back to discrete `STANCE_SPECS` heights.
+  const height =
+    stance.weaponHeight !== undefined && Number.isFinite(stance.weaponHeight)
+      ? stance.weaponHeight
+      : stance.prone
+        ? WEAPON_SHOULDER_HEIGHT_PRONE
+        : stance.crouched
+          ? WEAPON_SHOULDER_HEIGHT_CROUCHED
+          : WEAPON_SHOULDER_HEIGHT;
   const originX = feetX + rightX * WEAPON_SIDE_OFFSET;
   const originY = feetY + height;
   const originZ = feetZ + rightZ * WEAPON_SIDE_OFFSET;

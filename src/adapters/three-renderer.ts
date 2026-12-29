@@ -93,7 +93,6 @@ import {
   KEY_SHADOW_DYNAMIC_REFRESH_MS,
   KEY_SHADOW_DEGRADED_REFRESH_MS,
   KEY_SHADOW_MOVE_EPS,
-  KEY_SHADOW_YAW_EPS,
   SHIPPED_PRACTICAL_LIGHTS,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
@@ -277,7 +276,6 @@ export class ThreeRenderer implements RenderPort {
   private keyShadowLastRefreshAt = 0;
   private keyShadowPlayerX = Number.NaN;
   private keyShadowPlayerZ = Number.NaN;
-  private keyShadowPlayerYaw = Number.NaN;
   private keyShadowPlayerStance = -1;
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
@@ -299,8 +297,10 @@ export class ThreeRenderer implements RenderPort {
   private frameEmaMs = 16.7;
   private lastRenderAt = 0;
   private renderedFrames = 0;
+  private dprSteppedDown = false;
   private degraded = false;
   private disposed = false;
+  private shaderPrewarmed = false;
   /** The player's body: a procedurally-built skinned humanoid (see `character-rig.ts`). */
   private readonly character = new CharacterRig();
   /**
@@ -965,6 +965,7 @@ export class ThreeRenderer implements RenderPort {
     this.updateDoorBeacons(meshes);
     this.updateRegulatorCore(meshes);
     this.markShadowDirty(true);
+    this.prewarmShaders();
   }
 
   /** Player-body facts for tooling (the harness asserts the body is built, drawn and placed). */
@@ -995,6 +996,7 @@ export class ThreeRenderer implements RenderPort {
     this.scene.add(body.object);
     this.body = body;
     this.markShadowDirty(true);
+    this.prewarmShaders();
     return true;
   }
 
@@ -1193,6 +1195,9 @@ export class ThreeRenderer implements RenderPort {
           this.pendantLampGeometry = g;
           for (const mesh of this.pendantLampMeshes) {
             mesh.geometry = g;
+            if (mesh instanceof THREE.InstancedMesh) {
+              mesh.computeBoundingSphere();
+            }
           }
         },
         { baseFitHeight: 0.42 }
@@ -1241,7 +1246,10 @@ export class ThreeRenderer implements RenderPort {
         );
       })
     ]);
-    if (loaded > 0) this.markShadowDirty(true);
+    if (loaded > 0) {
+      this.markShadowDirty(true);
+      this.prewarmShaders();
+    }
     return loaded;
   }
 
@@ -1252,8 +1260,12 @@ export class ThreeRenderer implements RenderPort {
    */
   syncPlayerMarker(state: PlayerMarkerState): void {
     const now = performance.now();
-    const dt = this.lastMarkerAt > 0 ? Math.min(Math.max(now - this.lastMarkerAt, 0) / 1000, 0.25) : 0;
+    const fallbackDt = this.lastMarkerAt > 0 ? Math.min(Math.max(now - this.lastMarkerAt, 0) / 1000, 0.25) : 0;
     this.lastMarkerAt = now;
+    const dt =
+      state.frameDelta !== undefined && Number.isFinite(state.frameDelta) && state.frameDelta > 0
+        ? Math.min(state.frameDelta, 0.25)
+        : fallbackDt;
 
     const update = this.characterUpdate;
     update.position.x = Number.isFinite(state.position.x) ? state.position.x : 0;
@@ -1272,6 +1284,41 @@ export class ThreeRenderer implements RenderPort {
     update.lean = state.lean ?? 0;
     update.vaulting = state.vaulting === true;
     update.landDip = state.landDip ?? 0;
+    // v5.0.0 optional locomotion/upper-body contract fields (forwarded zero-alloc).
+    if (state.horizontalSpeed !== undefined) update.horizontalSpeed = state.horizontalSpeed;
+    else delete update.horizontalSpeed;
+    if (state.moveLocalX !== undefined) update.moveLocalX = state.moveLocalX;
+    else delete update.moveLocalX;
+    if (state.moveLocalZ !== undefined) update.moveLocalZ = state.moveLocalZ;
+    else delete update.moveLocalZ;
+    if (state.verticalVelocity !== undefined) update.verticalVelocity = state.verticalVelocity;
+    else delete update.verticalVelocity;
+    if (state.airTime !== undefined) update.airTime = state.airTime;
+    else delete update.airTime;
+    if (state.stance !== undefined) update.stance = state.stance;
+    else delete update.stance;
+    if (state.stanceBlend !== undefined) update.stanceBlend = state.stanceBlend;
+    else delete update.stanceBlend;
+    if (state.freeLookYaw !== undefined) update.freeLookYaw = state.freeLookYaw;
+    else delete update.freeLookYaw;
+    if (state.freeLookPitch !== undefined) update.freeLookPitch = state.freeLookPitch;
+    else delete update.freeLookPitch;
+    if (state.turnRate !== undefined) update.turnRate = state.turnRate;
+    else delete update.turnRate;
+    if (state.accelBankX !== undefined) update.accelBankX = state.accelBankX;
+    else delete update.accelBankX;
+    if (state.accelBankZ !== undefined) update.accelBankZ = state.accelBankZ;
+    else delete update.accelBankZ;
+    if (state.reloading !== undefined) update.reloading = state.reloading;
+    else delete update.reloading;
+    if (state.reloadProgress !== undefined) update.reloadProgress = state.reloadProgress;
+    else delete update.reloadProgress;
+    if (state.firing !== undefined) update.firing = state.firing;
+    else delete update.firing;
+    if (state.adsBlend !== undefined) update.adsBlend = state.adsBlend;
+    else delete update.adsBlend;
+    if (state.frameDelta !== undefined) update.frameDelta = state.frameDelta;
+    else delete update.frameDelta;
     update.holdTarget = this.holding ? this.heldPartGrip : null;
     update.weaponGrip = !this.holding && this.weaponDrawn ? this.weaponGripPair : null;
     // Copied into one mutable buffer: the rig keeps no reference to the caller's snapshot.
@@ -1997,8 +2044,15 @@ export class ThreeRenderer implements RenderPort {
       );
     }
     this.renderedFrames += 1;
+    // Two-stage adaptive DPR keeps laptops locked at 60 FPS without abrupt quality drops.
+    if (!this.dprSteppedDown && !this.degraded && this.renderedFrames > 120 && this.frameEmaMs > 19.5 && this.pixelRatio > 1.25) {
+      this.dprSteppedDown = true;
+      this.pixelRatio = 1.25;
+      this.applyViewport();
+    }
     if (!this.degraded && this.renderedFrames > 180 && this.frameEmaMs > 24) {
       this.degraded = true;
+      this.dprSteppedDown = true;
       this.pixelRatio = 1;
       this.applyViewport();
       for (const light of this.lights) {
@@ -2304,7 +2358,6 @@ export class ThreeRenderer implements RenderPort {
     this.keyShadowLastRefreshAt = 0;
     this.keyShadowPlayerX = Number.NaN;
     this.keyShadowPlayerZ = Number.NaN;
-    this.keyShadowPlayerYaw = Number.NaN;
     this.keyShadowPlayerStance = -1;
     this.seenCarryables.clear();
     this.seenMarkers.clear();
@@ -2375,7 +2428,9 @@ export class ThreeRenderer implements RenderPort {
     this.camera = null;
     this.renderer?.dispose();
     this.renderer = null;
+    this.dprSteppedDown = false;
     this.degraded = false;
+    this.shaderPrewarmed = false;
     this.renderedFrames = 0;
     this.lastRenderAt = 0;
     this.frameEmaMs = 16.7;
@@ -2486,16 +2541,36 @@ export class ThreeRenderer implements RenderPort {
     }
   }
 
+  /** Asynchronously compile active scene shaders off the critical draw path (safe no-op on non-WebGL2/jsdom). */
+  prewarmShadersAsync(): Promise<void> {
+    const renderer = this.renderer;
+    const scene = this.scene;
+    const camera = this.camera;
+    if (this.disposed || !renderer || !scene || !camera) return Promise.resolve();
+    const compileAsync = (renderer as Partial<{ compileAsync(s: THREE.Scene, c: THREE.Camera): Promise<unknown> }>).compileAsync;
+    if (typeof compileAsync !== 'function') return Promise.resolve();
+    this.shaderPrewarmed = true;
+    return compileAsync.call(renderer, scene, camera).then(
+      () => undefined,
+      () => undefined
+    );
+  }
+
+  private prewarmShaders(): void {
+    if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
+    if (!this.shaderPrewarmed || this.worldModelSlots !== undefined) {
+      void this.prewarmShadersAsync();
+    }
+  }
+
   private markShadowDirty(immediate: boolean): void {
     this.keyShadowDirty = true;
     if (immediate) {
       this.keyShadowForceImmediate = true;
-      if (this.keyLight !== null) this.keyLight.shadow.needsUpdate = true;
-      if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true;
     }
   }
 
-  private updateKeyLightShadow(x: number, z: number, yaw = 0, stanceMask = 0): void {
+  private updateKeyLightShadow(x: number, z: number, _yaw = 0, stanceMask = 0): void {
     const key = this.keyLight;
     if (key === null) return;
 
@@ -2536,7 +2611,6 @@ export class ThreeRenderer implements RenderPort {
       key.target.updateMatrixWorld();
       this.keyShadowPlayerX = x;
       this.keyShadowPlayerZ = z;
-      this.keyShadowPlayerYaw = yaw;
       this.keyShadowPlayerStance = stanceMask;
       this.markShadowDirty(true);
       return;
@@ -2547,12 +2621,10 @@ export class ThreeRenderer implements RenderPort {
       !Number.isFinite(this.keyShadowPlayerZ) ||
       Math.abs(x - this.keyShadowPlayerX) > KEY_SHADOW_MOVE_EPS ||
       Math.abs(z - this.keyShadowPlayerZ) > KEY_SHADOW_MOVE_EPS ||
-      Math.abs(yaw - this.keyShadowPlayerYaw) > KEY_SHADOW_YAW_EPS ||
       stanceMask !== this.keyShadowPlayerStance;
     if (playerChanged) {
       this.keyShadowPlayerX = x;
       this.keyShadowPlayerZ = z;
-      this.keyShadowPlayerYaw = yaw;
       this.keyShadowPlayerStance = stanceMask;
       this.markShadowDirty(false);
     }
@@ -2745,6 +2817,9 @@ export class ThreeRenderer implements RenderPort {
   private mountPracticalLampFixtures(): void {
     if (!this.scene || this.disposed) return;
     const scene = this.scene;
+    const count = SHIPPED_PRACTICAL_LIGHTS.length;
+    if (count === 0) return;
+
     const fallbackGeom = new THREE.ConeGeometry(0.3, 0.42, 16);
     fallbackGeom.translate(0, 0.21, 0);
     const housingMat = new THREE.MeshStandardMaterial({
@@ -2753,70 +2828,78 @@ export class ThreeRenderer implements RenderPort {
       metalness: 0.62
     });
     const bulbGeom = new THREE.SphereGeometry(0.095, 12, 10);
-    const riserGeom = new THREE.CylinderGeometry(0.022, 0.022, 1, 10);
-    const elbowGeom = new THREE.BoxGeometry(0.09, 0.09, 0.09);
-    const armGeom = new THREE.CylinderGeometry(0.028, 0.028, 1, 10);
-    const flangeGeom = new THREE.BoxGeometry(0.24, 0.24, 0.04);
-    this.disposables.push(fallbackGeom, housingMat, bulbGeom, riserGeom, elbowGeom, armGeom, flangeGeom);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.disposables.push(fallbackGeom, housingMat, bulbGeom, bulbMat);
 
     const up = new THREE.Vector3(0, 1, 0);
     const fwd = new THREE.Vector3(0, 0, 1);
     const dir = new THREE.Vector3();
     const negDir = new THREE.Vector3();
+    const pos = this.scratchPos;
+    const quat = this.scratchQuat;
+    const scale = this.scratchScale;
+    const mat4 = this.scratchMatrix;
+    const color = new THREE.Color();
     const flangeThickness = 0.04;
     const lampHeight = 0.42;
 
+    // 1 InstancedMesh for all pendant lamp housings (still supports GLB swap via pendantLampMeshes).
     const geom = this.pendantLampGeometry ?? fallbackGeom;
-    for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
-      const housingY = spec.position.y + 0.02;
-      const housing = new THREE.Mesh(geom, housingMat);
-      housing.name = `${spec.id}-lamp`;
-      housing.position.set(spec.position.x, housingY, spec.position.z);
-      housing.castShadow = false;
-      housing.receiveShadow = false;
-      housing.matrixAutoUpdate = false;
-      housing.updateMatrix();
-      scene.add(housing);
-      this.pendantLampMeshes.push(housing);
+    const housings = new THREE.InstancedMesh(geom, housingMat, count);
+    housings.name = 'practical-lamp-housings';
+    housings.castShadow = false;
+    housings.receiveShadow = false;
+    housings.matrixAutoUpdate = false;
+    housings.updateMatrix();
+    this.disposables.push(housings);
+    this.pendantLampMeshes.push(housings);
 
-      const bulbMat = new THREE.MeshStandardMaterial({
-        color: spec.color,
-        emissive: spec.color,
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
-        metalness: 0.0
-      });
-      this.disposables.push(bulbMat);
-      const bulb = new THREE.Mesh(bulbGeom, bulbMat);
-      bulb.name = `${spec.id}-bulb`;
-      bulb.position.set(spec.position.x, spec.position.y, spec.position.z);
-      bulb.castShadow = false;
-      bulb.receiveShadow = false;
-      bulb.matrixAutoUpdate = false;
-      bulb.updateMatrix();
-      scene.add(bulb);
+    // 1 InstancedMesh for all emissive bulbs with per-instance color.
+    const bulbs = new THREE.InstancedMesh(bulbGeom, bulbMat, count);
+    bulbs.name = 'practical-lamp-bulbs';
+    bulbs.castShadow = false;
+    bulbs.receiveShadow = false;
+    bulbs.matrixAutoUpdate = false;
+    bulbs.updateMatrix();
+    this.disposables.push(bulbs);
+
+    // Merge all static riser/elbow/arm/flange hardware across all lamps into 1 mesh.
+    const hardwareParts: THREE.BufferGeometry[] = [];
+    const pushPart = (g: THREE.BufferGeometry): void => {
+      g.applyMatrix4(mat4);
+      hardwareParts.push(g.index !== null ? g.toNonIndexed() : g);
+      if (g.index !== null) g.dispose();
+    };
+
+    for (let i = 0; i < count; i += 1) {
+      const spec = SHIPPED_PRACTICAL_LIGHTS[i]!;
+      const housingY = spec.position.y + 0.02;
+
+      pos.set(spec.position.x, housingY, spec.position.z);
+      quat.identity();
+      scale.set(1, 1, 1);
+      mat4.compose(pos, quat, scale);
+      housings.setMatrixAt(i, mat4);
+
+      pos.set(spec.position.x, spec.position.y, spec.position.z);
+      mat4.compose(pos, quat, scale);
+      bulbs.setMatrixAt(i, mat4);
+      bulbs.setColorAt(i, color.setHex(spec.color));
 
       const { anchor, armY } = spec.mount;
       const canopyTopY = housingY + lampHeight;
       const dropLen = Math.max(0.01, armY - canopyTopY);
-      const riser = new THREE.Mesh(riserGeom, housingMat);
-      riser.name = `${spec.id}-riser`;
-      riser.position.set(spec.position.x, canopyTopY + dropLen / 2, spec.position.z);
-      riser.scale.set(1, dropLen, 1);
-      riser.castShadow = false;
-      riser.receiveShadow = false;
-      riser.matrixAutoUpdate = false;
-      riser.updateMatrix();
-      scene.add(riser);
+      pos.set(spec.position.x, canopyTopY + dropLen / 2, spec.position.z);
+      quat.identity();
+      scale.set(1, dropLen, 1);
+      mat4.compose(pos, quat, scale);
+      pushPart(new THREE.CylinderGeometry(0.022, 0.022, 1, 10));
 
-      const elbow = new THREE.Mesh(elbowGeom, housingMat);
-      elbow.name = `${spec.id}-elbow`;
-      elbow.position.set(spec.position.x, armY, spec.position.z);
-      elbow.castShadow = false;
-      elbow.receiveShadow = false;
-      elbow.matrixAutoUpdate = false;
-      elbow.updateMatrix();
-      scene.add(elbow);
+      pos.set(spec.position.x, armY, spec.position.z);
+      quat.identity();
+      scale.set(1, 1, 1);
+      mat4.compose(pos, quat, scale);
+      pushPart(new THREE.BoxGeometry(0.09, 0.09, 0.09));
 
       const dx = anchor.x - spec.position.x;
       const dz = anchor.z - spec.position.z;
@@ -2828,34 +2911,48 @@ export class ThreeRenderer implements RenderPort {
         negDir.set(-ux, 0, -uz);
 
         const tubeLen = Math.max(0.01, armLen - flangeThickness);
-        const arm = new THREE.Mesh(armGeom, housingMat);
-        arm.name = `${spec.id}-arm`;
-        arm.position.set(
+        pos.set(
           spec.position.x + ux * (tubeLen / 2),
           armY,
           spec.position.z + uz * (tubeLen / 2)
         );
-        arm.scale.set(1, tubeLen, 1);
-        arm.quaternion.setFromUnitVectors(up, dir);
-        arm.castShadow = false;
-        arm.receiveShadow = false;
-        arm.matrixAutoUpdate = false;
-        arm.updateMatrix();
-        scene.add(arm);
+        quat.setFromUnitVectors(up, dir);
+        scale.set(1, tubeLen, 1);
+        mat4.compose(pos, quat, scale);
+        pushPart(new THREE.CylinderGeometry(0.028, 0.028, 1, 10));
 
-        const flange = new THREE.Mesh(flangeGeom, housingMat);
-        flange.name = `${spec.id}-flange`;
-        flange.position.set(
+        pos.set(
           anchor.x - ux * (flangeThickness / 2),
           armY,
           anchor.z - uz * (flangeThickness / 2)
         );
-        flange.quaternion.setFromUnitVectors(fwd, negDir);
-        flange.castShadow = false;
-        flange.receiveShadow = false;
-        flange.matrixAutoUpdate = false;
-        flange.updateMatrix();
-        scene.add(flange);
+        quat.setFromUnitVectors(fwd, negDir);
+        scale.set(1, 1, 1);
+        mat4.compose(pos, quat, scale);
+        pushPart(new THREE.BoxGeometry(0.24, 0.24, 0.04));
+      }
+    }
+
+    housings.instanceMatrix.needsUpdate = true;
+    housings.computeBoundingSphere();
+    bulbs.instanceMatrix.needsUpdate = true;
+    if (bulbs.instanceColor !== null) bulbs.instanceColor.needsUpdate = true;
+    bulbs.computeBoundingSphere();
+    scene.add(housings);
+    scene.add(bulbs);
+
+    if (hardwareParts.length > 0) {
+      const mergedHardware = mergeGeometries(hardwareParts, false);
+      for (const p of hardwareParts) p.dispose();
+      if (mergedHardware !== null) {
+        this.disposables.push(mergedHardware);
+        const hardwareMesh = new THREE.Mesh(mergedHardware, housingMat);
+        hardwareMesh.name = 'practical-lamp-hardware';
+        hardwareMesh.castShadow = false;
+        hardwareMesh.receiveShadow = false;
+        hardwareMesh.matrixAutoUpdate = false;
+        hardwareMesh.updateMatrix();
+        scene.add(hardwareMesh);
       }
     }
   }
@@ -2864,7 +2961,6 @@ export class ThreeRenderer implements RenderPort {
     if (!this.scene || this.disposed) return;
     const scene = this.scene;
     const housingDepth = 0.09;
-    const housingGeom = new THREE.BoxGeometry(1, 1, housingDepth);
     const housingMat = new THREE.MeshStandardMaterial({
       color: 0x353b42,
       roughness: 0.54,
@@ -2880,24 +2976,7 @@ export class ThreeRenderer implements RenderPort {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
     });
-    const beaconBezelGeom = new THREE.BoxGeometry(
-      DOOR_BEACON_BEZEL_SIZE,
-      DOOR_BEACON_BEZEL_SIZE,
-      DOOR_BEACON_BEZEL_DEPTH
-    );
-    const beaconCollarGeom = new THREE.CylinderGeometry(0.082, 0.088, 0.04, 16);
-    beaconCollarGeom.rotateX(Math.PI / 2);
-    const beaconLensGeom = new THREE.SphereGeometry(DOOR_BEACON_LENS_RADIUS, 14, 10);
-    this.disposables.push(
-      housingGeom,
-      housingMat,
-      faceGeom,
-      hazardTex,
-      thresholdMat,
-      beaconBezelGeom,
-      beaconCollarGeom,
-      beaconLensGeom
-    );
+    this.disposables.push(housingMat, faceGeom, hazardTex, thresholdMat);
     const doorBeaconIds = new Set(SHIPPED_DOOR_SIGNAGE.map((spec) => spec.doorId));
 
     const entries: ReadonlyArray<ZoneSignageSpec> = [
@@ -2914,22 +2993,37 @@ export class ThreeRenderer implements RenderPort {
       ...SHIPPED_ZONE_SIGNAGE
     ];
 
+    const steelParts: THREE.BufferGeometry[] = [];
+    const thresholdParts: THREE.BufferGeometry[] = [];
+    const parentMat = new THREE.Matrix4();
+    const localMat = new THREE.Matrix4();
+    const combinedMat = new THREE.Matrix4();
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    const pos = this.scratchPos;
+    const quat = this.scratchQuat;
+    const scale = this.scratchScale;
+
+    const pushNonIndexed = (target: THREE.BufferGeometry[], g: THREE.BufferGeometry, m: THREE.Matrix4): void => {
+      g.applyMatrix4(m);
+      target.push(g.index !== null ? g.toNonIndexed() : g);
+      if (g.index !== null) g.dispose();
+    };
+
     for (const spec of entries) {
-      const group = new THREE.Group();
-      group.name = `${spec.id}-sign`;
-      group.position.set(spec.position.x, spec.position.y, spec.position.z);
-      group.rotation.y = spec.rotationY;
+      pos.set(spec.position.x, spec.position.y, spec.position.z);
+      quat.setFromAxisAngle(this.scratchYAxis, spec.rotationY);
+      scale.set(1, 1, 1);
+      parentMat.compose(pos, quat, scale);
 
-      const housing = new THREE.Mesh(housingGeom, housingMat);
-      housing.name = `${spec.id}-sign-housing`;
-      housing.scale.set(spec.width, spec.height, 1);
-      housing.position.set(0, 0, housingDepth / 2);
-      housing.castShadow = false;
-      housing.receiveShadow = false;
-      housing.matrixAutoUpdate = false;
-      housing.updateMatrix();
-      group.add(housing);
+      // Sign housing merged into shared static steel mesh.
+      pos.set(0, 0, housingDepth / 2);
+      quat.identity();
+      scale.set(spec.width, spec.height, 1);
+      localMat.compose(pos, quat, scale);
+      combinedMat.multiplyMatrices(parentMat, localMat);
+      pushNonIndexed(steelParts, new THREE.BoxGeometry(1, 1, housingDepth), combinedMat);
 
+      // Unique stencil signboard face (requires its own DataTexture).
       const signTex = createSignboardTexture(spec.label, spec.accent);
       const faceMat = new THREE.MeshStandardMaterial({
         map: signTex,
@@ -2948,6 +3042,11 @@ export class ThreeRenderer implements RenderPort {
       face.receiveShadow = false;
       face.matrixAutoUpdate = false;
       face.updateMatrix();
+
+      const group = new THREE.Group();
+      group.name = `${spec.id}-sign`;
+      group.position.set(spec.position.x, spec.position.y, spec.position.z);
+      group.rotation.y = spec.rotationY;
       group.add(face);
 
       if (doorBeaconIds.has(spec.id)) {
@@ -2961,44 +3060,45 @@ export class ThreeRenderer implements RenderPort {
         this.disposables.push(lensMat);
         this.doorBeaconMaterials.set(spec.id, lensMat);
 
-        for (const [side, suffix] of [
-          [-1, 'L'],
-          [1, 'R']
-        ] as const) {
-          const beacon = new THREE.Group();
-          beacon.name = `${spec.id}-beacon-${suffix}`;
-          beacon.position.set(side * DOOR_BEACON_OFFSET_X, 0, 0);
+        const lensParts: THREE.BufferGeometry[] = [];
+        for (const side of [-1, 1] as const) {
+          const bx = side * DOOR_BEACON_OFFSET_X;
 
-          const bezel = new THREE.Mesh(beaconBezelGeom, housingMat);
-          bezel.name = `${spec.id}-beacon-${suffix}-bezel`;
-          bezel.position.set(0, 0, DOOR_BEACON_BEZEL_DEPTH / 2);
-          bezel.castShadow = false;
-          bezel.receiveShadow = false;
-          bezel.matrixAutoUpdate = false;
-          bezel.updateMatrix();
-          beacon.add(bezel);
+          pos.set(bx, 0, DOOR_BEACON_BEZEL_DEPTH / 2);
+          quat.identity();
+          scale.set(1, 1, 1);
+          localMat.compose(pos, quat, scale);
+          combinedMat.multiplyMatrices(parentMat, localMat);
+          pushNonIndexed(
+            steelParts,
+            new THREE.BoxGeometry(DOOR_BEACON_BEZEL_SIZE, DOOR_BEACON_BEZEL_SIZE, DOOR_BEACON_BEZEL_DEPTH),
+            combinedMat
+          );
 
-          const collar = new THREE.Mesh(beaconCollarGeom, housingMat);
-          collar.name = `${spec.id}-beacon-${suffix}-collar`;
-          collar.position.set(0, 0, 0.055);
-          collar.castShadow = false;
-          collar.receiveShadow = false;
-          collar.matrixAutoUpdate = false;
-          collar.updateMatrix();
-          beacon.add(collar);
+          pos.set(bx, 0, 0.055);
+          quat.identity();
+          localMat.compose(pos, quat, scale);
+          combinedMat.multiplyMatrices(parentMat, localMat);
+          const collarGeom = new THREE.CylinderGeometry(0.082, 0.088, 0.04, 16);
+          collarGeom.rotateX(Math.PI / 2);
+          pushNonIndexed(steelParts, collarGeom, combinedMat);
 
-          const lens = new THREE.Mesh(beaconLensGeom, lensMat);
-          lens.name = `${spec.id}-beacon-${suffix}-lens`;
-          lens.position.set(0, 0, 0.056);
-          lens.castShadow = false;
-          lens.receiveShadow = false;
-          lens.matrixAutoUpdate = false;
-          lens.updateMatrix();
-          beacon.add(lens);
+          pos.set(bx, 0, 0.056);
+          localMat.compose(pos, quat, scale);
+          pushNonIndexed(lensParts, new THREE.SphereGeometry(DOOR_BEACON_LENS_RADIUS, 14, 10), localMat);
+        }
 
-          beacon.matrixAutoUpdate = false;
-          beacon.updateMatrix();
-          group.add(beacon);
+        const mergedLens = mergeGeometries(lensParts, false);
+        for (const lp of lensParts) lp.dispose();
+        if (mergedLens !== null) {
+          this.disposables.push(mergedLens);
+          const lensMesh = new THREE.Mesh(mergedLens, lensMat);
+          lensMesh.name = `${spec.id}-beacon-lenses`;
+          lensMesh.castShadow = false;
+          lensMesh.receiveShadow = false;
+          lensMesh.matrixAutoUpdate = false;
+          lensMesh.updateMatrix();
+          group.add(lensMesh);
         }
       }
 
@@ -3006,6 +3106,7 @@ export class ThreeRenderer implements RenderPort {
       group.updateMatrix();
       scene.add(group);
 
+      // Floor hazard threshold merged into 1 draw call sharing hazardTex.
       const fm = spec.floorMarking;
       const thresholdGeom = new THREE.PlaneGeometry(fm.width, fm.depth);
       const uv = thresholdGeom.getAttribute('uv');
@@ -3017,16 +3118,41 @@ export class ThreeRenderer implements RenderPort {
         }
         uv.needsUpdate = true;
       }
-      this.disposables.push(thresholdGeom);
-      const threshold = new THREE.Mesh(thresholdGeom, thresholdMat);
-      threshold.name = `${spec.id}-threshold`;
-      threshold.rotation.x = -Math.PI / 2;
-      threshold.position.set(fm.x, 0.006, fm.z);
-      threshold.castShadow = false;
-      threshold.receiveShadow = true;
-      threshold.matrixAutoUpdate = false;
-      threshold.updateMatrix();
-      scene.add(threshold);
+      pos.set(fm.x, 0.006, fm.z);
+      quat.setFromAxisAngle(xAxis, -Math.PI / 2);
+      scale.set(1, 1, 1);
+      localMat.compose(pos, quat, scale);
+      pushNonIndexed(thresholdParts, thresholdGeom, localMat);
+    }
+
+    if (steelParts.length > 0) {
+      const mergedSteel = mergeGeometries(steelParts, false);
+      for (const p of steelParts) p.dispose();
+      if (mergedSteel !== null) {
+        this.disposables.push(mergedSteel);
+        const steelMesh = new THREE.Mesh(mergedSteel, housingMat);
+        steelMesh.name = 'sign-hardware-merged';
+        steelMesh.castShadow = false;
+        steelMesh.receiveShadow = false;
+        steelMesh.matrixAutoUpdate = false;
+        steelMesh.updateMatrix();
+        scene.add(steelMesh);
+      }
+    }
+
+    if (thresholdParts.length > 0) {
+      const mergedThresholds = mergeGeometries(thresholdParts, false);
+      for (const p of thresholdParts) p.dispose();
+      if (mergedThresholds !== null) {
+        this.disposables.push(mergedThresholds);
+        const thresholdsMesh = new THREE.Mesh(mergedThresholds, thresholdMat);
+        thresholdsMesh.name = 'sign-thresholds-merged';
+        thresholdsMesh.castShadow = false;
+        thresholdsMesh.receiveShadow = true;
+        thresholdsMesh.matrixAutoUpdate = false;
+        thresholdsMesh.updateMatrix();
+        scene.add(thresholdsMesh);
+      }
     }
   }
 

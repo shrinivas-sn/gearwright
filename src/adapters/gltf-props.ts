@@ -92,18 +92,33 @@ function getGltfLoader(): Promise<MinimalGltfLoader> {
 
 export function extractMergedGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
   root.updateMatrixWorld(true);
-  const parts: THREE.BufferGeometry[] = [];
+  const rawMeshes: THREE.Mesh[] = [];
+  let hasIndexed = false;
+  let hasNonIndexed = false;
+
   root.traverse((child) => {
     if (!(child instanceof THREE.Mesh) || !(child.geometry instanceof THREE.BufferGeometry)) return;
     const rawPos = child.geometry.getAttribute('position');
     if (rawPos === undefined || rawPos.count === 0 || rawPos.itemSize !== 3) return;
     if (child.geometry.index !== null && child.geometry.index.count === 0) return;
+    rawMeshes.push(child);
+    if (child.geometry.index !== null) hasIndexed = true;
+    else hasNonIndexed = true;
+  });
+  if (rawMeshes.length === 0) return null;
 
-    const geom = child.geometry.index !== null ? child.geometry.toNonIndexed() : child.geometry.clone();
+  // Preserve index buffers whenever all parts are indexed (~3x fewer vertices uploaded to GPU).
+  // Only expand to non-indexed when mixing indexed and non-indexed sub-meshes.
+  const keepIndexed = hasIndexed && !hasNonIndexed;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const child of rawMeshes) {
+    const geom = !keepIndexed && child.geometry.index !== null
+      ? child.geometry.toNonIndexed()
+      : child.geometry.clone();
     const pos = geom.getAttribute('position');
     if (pos === undefined || pos.count === 0 || pos.itemSize !== 3) {
       geom.dispose();
-      return;
+      continue;
     }
 
     geom.applyMatrix4(child.matrixWorld);
@@ -115,10 +130,10 @@ export function extractMergedGeometry(root: THREE.Object3D): THREE.BufferGeometr
     const normal = geom.getAttribute('normal');
     if (normal === undefined || normal.count !== pos.count || normal.itemSize !== 3) {
       geom.dispose();
-      return;
+      continue;
     }
     parts.push(geom);
-  });
+  }
   if (parts.length === 0) return null;
   const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
   if (parts.length > 1) {

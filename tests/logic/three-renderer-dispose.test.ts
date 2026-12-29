@@ -3583,7 +3583,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.lights).toEqual([]);
   });
 
-  it('mounts 4 non-shadow-casting pendant lamp housings and emissive bulbs at SHIPPED_PRACTICAL_LIGHTS, upgrades them via pendantLamp GLB, and disposes once', async () => {
+  it('mounts instanced pendant lamp housings and emissive bulbs at SHIPPED_PRACTICAL_LIGHTS, upgrades them via pendantLamp GLB, and disposes once', async () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
@@ -3595,32 +3595,36 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = scene;
 
     internal.mountPracticalLampFixtures();
-    expect(internal.pendantLampMeshes).toHaveLength(SHIPPED_PRACTICAL_LIGHTS.length);
-    for (const [index, spec] of SHIPPED_PRACTICAL_LIGHTS.entries()) {
-      const mesh = internal.pendantLampMeshes[index]!;
-      expect(mesh.position.x).toBeCloseTo(spec.position.x, 4);
-      expect(mesh.position.z).toBeCloseTo(spec.position.z, 4);
-      expect(mesh.position.y).toBeCloseTo(spec.position.y + 0.02, 4);
-      expect(mesh.castShadow).toBe(false);
-      expect(mesh.receiveShadow).toBe(false);
-    }
+    expect(internal.pendantLampMeshes).toHaveLength(1);
+    const housings = internal.pendantLampMeshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(housings).toBeInstanceOf(THREE.InstancedMesh);
+    expect(housings.count).toBe(SHIPPED_PRACTICAL_LIGHTS.length);
+    expect(housings.castShadow).toBe(false);
+    expect(housings.receiveShadow).toBe(false);
 
-    const emissiveBulbs: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
-    scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.emissiveIntensity > 1) {
-        emissiveBulbs.push(obj);
-      }
-    });
-    expect(emissiveBulbs).toHaveLength(SHIPPED_PRACTICAL_LIGHTS.length);
+    const bulbs = scene.getObjectByName('practical-lamp-bulbs') as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    expect(bulbs).toBeInstanceOf(THREE.InstancedMesh);
+    expect(bulbs.count).toBe(SHIPPED_PRACTICAL_LIGHTS.length);
+    expect(bulbs.castShadow).toBe(false);
+    expect(bulbs.receiveShadow).toBe(false);
+
+    const m4 = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    const c = new THREE.Color();
     for (const [index, spec] of SHIPPED_PRACTICAL_LIGHTS.entries()) {
-      const bulb = emissiveBulbs[index]!;
-      expect(bulb.position.x).toBeCloseTo(spec.position.x, 4);
-      expect(bulb.position.y).toBeCloseTo(spec.position.y, 4);
-      expect(bulb.position.z).toBeCloseTo(spec.position.z, 4);
-      expect(bulb.material.color.getHex()).toBe(spec.color);
-      expect(bulb.material.emissive.getHex()).toBe(spec.color);
-      expect(bulb.castShadow).toBe(false);
-      expect(bulb.receiveShadow).toBe(false);
+      housings.getMatrixAt(index, m4);
+      p.setFromMatrixPosition(m4);
+      expect(p.x).toBeCloseTo(spec.position.x, 4);
+      expect(p.z).toBeCloseTo(spec.position.z, 4);
+      expect(p.y).toBeCloseTo(spec.position.y + 0.02, 4);
+
+      bulbs.getMatrixAt(index, m4);
+      p.setFromMatrixPosition(m4);
+      expect(p.x).toBeCloseTo(spec.position.x, 4);
+      expect(p.y).toBeCloseTo(spec.position.y, 4);
+      expect(p.z).toBeCloseTo(spec.position.z, 4);
+      bulbs.getColorAt(index, c);
+      expect(c.getHex()).toBe(spec.color);
     }
 
     const lampGeom = new THREE.BufferGeometry();
@@ -3635,13 +3639,17 @@ describe('ThreeRenderer constructor resource disposal', () => {
       expect(mesh.geometry).toBe(lampGeom);
     }
 
-    const bulbDisposes = emissiveBulbs.map((b) => vi.spyOn(b.material, 'dispose'));
+    const bulbMatSpy = vi.spyOn(bulbs.material, 'dispose');
+    const bulbInstSpy = vi.spyOn(bulbs, 'dispose');
+    const housingsInstSpy = vi.spyOn(housings, 'dispose');
     renderer.dispose();
     renderer.dispose();
     expect(internal.pendantLampGeometry).toBeNull();
     expect(internal.pendantLampMeshes).toEqual([]);
     expect(lampDisposeSpy).toHaveBeenCalledTimes(1);
-    for (const spy of bulbDisposes) expect(spy).toHaveBeenCalledTimes(1);
+    expect(bulbMatSpy).toHaveBeenCalledTimes(1);
+    expect(bulbInstSpy).toHaveBeenCalledTimes(1);
+    expect(housingsInstSpy).toHaveBeenCalledTimes(1);
   });
 
   it('anchors every practical lamp fixture to a real wall or column with conduit arm, riser, elbow, and flange', () => {
@@ -3706,41 +3714,28 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = scene;
 
     internal.mountPracticalLampFixtures();
-    const byName = new Map<string, THREE.Mesh>();
-    scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.name) byName.set(obj.name, obj);
-    });
-
-    const disposalSpies: ReturnType<typeof vi.spyOn>[] = [];
-    const seenGeoms = new Set<THREE.BufferGeometry>();
-    const seenMats = new Set<THREE.Material>();
-
+    const hardware = scene.getObjectByName('practical-lamp-hardware') as THREE.Mesh | undefined;
+    expect(hardware).toBeInstanceOf(THREE.Mesh);
+    expect(hardware!.castShadow).toBe(false);
+    expect(hardware!.receiveShadow).toBe(false);
+    hardware!.geometry.computeBoundingBox();
+    const hwBox = hardware!.geometry.boundingBox!;
     for (const spec of SHIPPED_PRACTICAL_LIGHTS) {
-      const { mount } = spec;
-      for (const suffix of ['riser', 'elbow', 'arm', 'flange'] as const) {
-        const part = byName.get(`${spec.id}-${suffix}`);
-        expect(part, `missing ${spec.id}-${suffix}`).toBeDefined();
-        expect(part!.castShadow).toBe(false);
-        expect(part!.receiveShadow).toBe(false);
-        if (!seenGeoms.has(part!.geometry)) {
-          seenGeoms.add(part!.geometry);
-          disposalSpies.push(vi.spyOn(part!.geometry, 'dispose'));
-        }
-        const mat = part!.material as THREE.Material;
-        if (!seenMats.has(mat)) {
-          seenMats.add(mat);
-          disposalSpies.push(vi.spyOn(mat, 'dispose'));
-        }
-      }
-      const arm = byName.get(`${spec.id}-arm`)!;
-      expect(arm.position.y).toBeCloseTo(mount.armY, 4);
-      const flange = byName.get(`${spec.id}-flange`)!;
-      expect(flange.position.y).toBeCloseTo(mount.armY, 4);
+      const { anchor, armY } = spec.mount;
+      expect(hwBox.min.y).toBeLessThanOrEqual(armY + 0.05);
+      expect(hwBox.max.y).toBeGreaterThanOrEqual(armY - 0.05);
+      expect(hwBox.min.x).toBeLessThanOrEqual(Math.min(spec.position.x, anchor.x) + 0.05);
+      expect(hwBox.max.x).toBeGreaterThanOrEqual(Math.max(spec.position.x, anchor.x) - 0.05);
+      expect(hwBox.min.z).toBeLessThanOrEqual(Math.min(spec.position.z, anchor.z) + 0.05);
+      expect(hwBox.max.z).toBeGreaterThanOrEqual(Math.max(spec.position.z, anchor.z) - 0.05);
     }
+    const geomSpy = vi.spyOn(hardware!.geometry, 'dispose');
+    const matSpy = vi.spyOn(hardware!.material as THREE.Material, 'dispose');
 
     renderer.dispose();
     renderer.dispose();
-    for (const spy of disposalSpies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(geomSpy).toHaveBeenCalledTimes(1);
+    expect(matSpy).toHaveBeenCalledTimes(1);
   });
 
   it('disables shadow casting on floor slabs while keeping walls and lintels shadow-casting in setLabWorld()', () => {
@@ -3867,41 +3862,54 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const seenMats = new Set<THREE.Material>();
     const seenTexs = new Set<THREE.Texture>();
 
-    for (const spec of SHIPPED_DOOR_SIGNAGE) {
-      const housing = byName.get(`${spec.doorId}-sign-housing`);
-      const face = byName.get(`${spec.doorId}-sign-face`);
-      const threshold = byName.get(`${spec.doorId}-threshold`);
-      expect(housing, `missing ${spec.doorId}-sign-housing`).toBeDefined();
-      expect(face, `missing ${spec.doorId}-sign-face`).toBeDefined();
-      expect(threshold, `missing ${spec.doorId}-threshold`).toBeDefined();
+    const hardware = byName.get('sign-hardware-merged');
+    const thresholds = byName.get('sign-thresholds-merged');
+    expect(hardware, 'missing sign-hardware-merged').toBeDefined();
+    expect(thresholds, 'missing sign-thresholds-merged').toBeDefined();
+    expect(hardware!.castShadow).toBe(false);
+    expect(hardware!.receiveShadow).toBe(false);
+    expect(thresholds!.castShadow).toBe(false);
+    expect(thresholds!.receiveShadow).toBe(true);
+    const thresholdMat = thresholds!.material as THREE.MeshStandardMaterial;
+    expect(thresholdMat.map).toBeInstanceOf(THREE.DataTexture);
+    expect(thresholdMat.polygonOffset).toBe(true);
 
-      expect(housing!.castShadow).toBe(false);
-      expect(housing!.receiveShadow).toBe(false);
+    for (const mesh of [hardware!, thresholds!]) {
+      if (!seenGeoms.has(mesh.geometry)) {
+        seenGeoms.add(mesh.geometry);
+        disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
+      }
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!seenMats.has(mat)) {
+        seenMats.add(mat);
+        disposals.push(vi.spyOn(mat, 'dispose'));
+      }
+      if (mat.map && !seenTexs.has(mat.map)) {
+        seenTexs.add(mat.map);
+        disposals.push(vi.spyOn(mat.map, 'dispose'));
+      }
+    }
+
+    for (const spec of SHIPPED_DOOR_SIGNAGE) {
+      const face = byName.get(`${spec.doorId}-sign-face`);
+      expect(face, `missing ${spec.doorId}-sign-face`).toBeDefined();
       expect(face!.castShadow).toBe(false);
       expect(face!.receiveShadow).toBe(false);
-      expect(threshold!.castShadow).toBe(false);
-      expect(threshold!.receiveShadow).toBe(true);
 
       const faceMat = face!.material as THREE.MeshStandardMaterial;
       expect(faceMat.map).toBeInstanceOf(THREE.DataTexture);
-      const thresholdMat = threshold!.material as THREE.MeshStandardMaterial;
-      expect(thresholdMat.map).toBeInstanceOf(THREE.DataTexture);
-      expect(thresholdMat.polygonOffset).toBe(true);
 
-      for (const mesh of [housing!, face!, threshold!]) {
-        if (!seenGeoms.has(mesh.geometry)) {
-          seenGeoms.add(mesh.geometry);
-          disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
-        }
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        if (!seenMats.has(mat)) {
-          seenMats.add(mat);
-          disposals.push(vi.spyOn(mat, 'dispose'));
-        }
-        if (mat.map && !seenTexs.has(mat.map)) {
-          seenTexs.add(mat.map);
-          disposals.push(vi.spyOn(mat.map, 'dispose'));
-        }
+      if (!seenGeoms.has(face!.geometry)) {
+        seenGeoms.add(face!.geometry);
+        disposals.push(vi.spyOn(face!.geometry, 'dispose'));
+      }
+      if (!seenMats.has(faceMat)) {
+        seenMats.add(faceMat);
+        disposals.push(vi.spyOn(faceMat, 'dispose'));
+      }
+      if (faceMat.map && !seenTexs.has(faceMat.map)) {
+        seenTexs.add(faceMat.map);
+        disposals.push(vi.spyOn(faceMat.map, 'dispose'));
       }
     }
 
@@ -4000,64 +4008,72 @@ describe('ThreeRenderer constructor resource disposal', () => {
       if (obj instanceof THREE.Mesh && obj.name) byName.set(obj.name, obj);
     });
 
-    const refDoor = SHIPPED_DOOR_SIGNAGE[0]!;
-    const refHousing = byName.get(`${refDoor.doorId}-sign-housing`)!;
-    const refThreshold = byName.get(`${refDoor.doorId}-threshold`)!;
+    const hardware = byName.get('sign-hardware-merged')!;
+    const thresholds = byName.get('sign-thresholds-merged')!;
+    expect(hardware).toBeDefined();
+    expect(thresholds).toBeDefined();
+    expect(hardware.castShadow).toBe(false);
+    expect(thresholds.castShadow).toBe(false);
+    expect(thresholds.receiveShadow).toBe(true);
 
     const disposals: ReturnType<typeof vi.spyOn>[] = [];
     const seenGeoms = new Set<THREE.BufferGeometry>();
     const seenMats = new Set<THREE.Material>();
     const seenTexs = new Set<THREE.Texture>();
 
-    for (const spec of SHIPPED_ZONE_SIGNAGE) {
-      const housing = byName.get(`${spec.id}-sign-housing`);
-      const face = byName.get(`${spec.id}-sign-face`);
-      const floor = byName.get(`${spec.id}-threshold`);
-      expect(housing, `missing ${spec.id}-sign-housing`).toBeDefined();
-      expect(face, `missing ${spec.id}-sign-face`).toBeDefined();
-      expect(floor, `missing ${spec.id}-threshold`).toBeDefined();
-
-      // Reuses shared GPU geometry and materials created by mountDoorSignage().
-      expect(housing!.geometry).toBe(refHousing.geometry);
-      expect(housing!.material).toBe(refHousing.material);
-      expect(floor!.material).toBe(refThreshold.material);
-      expect(housing!.castShadow).toBe(false);
-      expect(face!.castShadow).toBe(false);
-      expect(floor!.castShadow).toBe(false);
-      expect(floor!.receiveShadow).toBe(true);
-
-      if (spec.floorMarking.squareUVs) {
-        const uv = floor!.geometry.getAttribute('uv');
-        let minU = Number.POSITIVE_INFINITY;
-        let maxU = Number.NEGATIVE_INFINITY;
-        let minV = Number.POSITIVE_INFINITY;
-        let maxV = Number.NEGATIVE_INFINITY;
-        for (let i = 0; i < uv.count; i += 1) {
-          minU = Math.min(minU, uv.getX(i));
-          maxU = Math.max(maxU, uv.getX(i));
-          minV = Math.min(minV, uv.getY(i));
-          maxV = Math.max(maxV, uv.getY(i));
-        }
-        expect((maxU - minU) / (maxV - minV)).toBeCloseTo(
-          spec.floorMarking.width / spec.floorMarking.depth,
-          4
-        );
+    for (const mesh of [hardware, thresholds]) {
+      if (!seenGeoms.has(mesh.geometry)) {
+        seenGeoms.add(mesh.geometry);
+        disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
       }
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!seenMats.has(mat)) {
+        seenMats.add(mat);
+        disposals.push(vi.spyOn(mat, 'dispose'));
+      }
+      if (mat.map && !seenTexs.has(mat.map)) {
+        seenTexs.add(mat.map);
+        disposals.push(vi.spyOn(mat.map, 'dispose'));
+      }
+    }
 
-      for (const mesh of [housing!, face!, floor!]) {
-        if (!seenGeoms.has(mesh.geometry)) {
-          seenGeoms.add(mesh.geometry);
-          disposals.push(vi.spyOn(mesh.geometry, 'dispose'));
-        }
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        if (!seenMats.has(mat)) {
-          seenMats.add(mat);
-          disposals.push(vi.spyOn(mat, 'dispose'));
-        }
-        if (mat.map && !seenTexs.has(mat.map)) {
-          seenTexs.add(mat.map);
-          disposals.push(vi.spyOn(mat.map, 'dispose'));
-        }
+    const totalSignEntries = SHIPPED_DOOR_SIGNAGE.length + SHIPPED_ZONE_SIGNAGE.length;
+    const thresholdUv = thresholds.geometry.getAttribute('uv');
+    expect(thresholds.geometry.getAttribute('position').count).toBe(totalSignEntries * 6);
+    for (const [idx, spec] of [...SHIPPED_DOOR_SIGNAGE.map((s) => s.threshold), ...SHIPPED_ZONE_SIGNAGE.map((s) => s.floorMarking)].entries()) {
+      const fm = spec as { width: number; depth: number; squareUVs?: boolean };
+      if (!fm.squareUVs) continue;
+      const base = idx * 6;
+      let minU = Number.POSITIVE_INFINITY;
+      let maxU = Number.NEGATIVE_INFINITY;
+      let minV = Number.POSITIVE_INFINITY;
+      let maxV = Number.NEGATIVE_INFINITY;
+      for (let i = base; i < base + 6; i += 1) {
+        minU = Math.min(minU, thresholdUv.getX(i));
+        maxU = Math.max(maxU, thresholdUv.getX(i));
+        minV = Math.min(minV, thresholdUv.getY(i));
+        maxV = Math.max(maxV, thresholdUv.getY(i));
+      }
+      expect((maxU - minU) / (maxV - minV)).toBeCloseTo(fm.width / fm.depth, 4);
+    }
+
+    for (const spec of SHIPPED_ZONE_SIGNAGE) {
+      const face = byName.get(`${spec.id}-sign-face`);
+      expect(face, `missing ${spec.id}-sign-face`).toBeDefined();
+      expect(face!.castShadow).toBe(false);
+
+      if (!seenGeoms.has(face!.geometry)) {
+        seenGeoms.add(face!.geometry);
+        disposals.push(vi.spyOn(face!.geometry, 'dispose'));
+      }
+      const mat = face!.material as THREE.MeshStandardMaterial;
+      if (!seenMats.has(mat)) {
+        seenMats.add(mat);
+        disposals.push(vi.spyOn(mat, 'dispose'));
+      }
+      if (mat.map && !seenTexs.has(mat.map)) {
+        seenTexs.add(mat.map);
+        disposals.push(vi.spyOn(mat.map, 'dispose'));
       }
     }
 
@@ -4210,12 +4226,23 @@ describe('ThreeRenderer constructor resource disposal', () => {
         expect(spec.position.y - halfBezel).toBeGreaterThan(trunk.max.y);
       }
 
+      const lensMesh = signGroup!.getObjectByName(`${spec.doorId}-beacon-lenses`) as THREE.Mesh | undefined;
+      expect(lensMesh).toBeInstanceOf(THREE.Mesh);
+      expect(lensMesh!.castShadow).toBe(false);
+      expect(lensMesh!.receiveShadow).toBe(false);
+      if (!seenGeoms.has(lensMesh!.geometry)) {
+        seenGeoms.add(lensMesh!.geometry);
+        disposals.push(vi.spyOn(lensMesh!.geometry, 'dispose'));
+      }
+      const mat = lensMesh!.material as THREE.MeshStandardMaterial;
+      if (!seenMats.has(mat)) {
+        seenMats.add(mat);
+        disposals.push(vi.spyOn(mat, 'dispose'));
+      }
+
       const cos = Math.cos(spec.rotationY);
       const sin = Math.sin(spec.rotationY);
-      for (const [side, suffix] of [
-        [-1, 'L'],
-        [1, 'R']
-      ] as const) {
+      for (const side of [-1, 1] as const) {
         const localX = side * DOOR_BEACON_OFFSET_X;
         const worldX = spec.position.x + localX * cos;
         const worldZ = spec.position.z - localX * sin;
@@ -4230,45 +4257,15 @@ describe('ThreeRenderer constructor resource disposal', () => {
             Math.min(Math.abs(worldZ - w.min.z), Math.abs(worldZ - w.max.z)) <= 0.02
         );
         expect(wall).toBeDefined();
-
-        const beacon = signGroup!.getObjectByName(`${spec.doorId}-beacon-${suffix}`);
-        expect(beacon).toBeInstanceOf(THREE.Group);
-        expect(beacon!.position.x).toBeCloseTo(localX, 5);
-
-        const bezel = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-bezel`) as THREE.Mesh | undefined;
-        const collar = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-collar`) as THREE.Mesh | undefined;
-        const lens = beacon!.getObjectByName(`${spec.doorId}-beacon-${suffix}-lens`) as THREE.Mesh | undefined;
-        expect(bezel).toBeInstanceOf(THREE.Mesh);
-        expect(collar).toBeInstanceOf(THREE.Mesh);
-        expect(lens).toBeInstanceOf(THREE.Mesh);
-        for (const part of [bezel!, collar!, lens!]) {
-          expect(part.castShadow).toBe(false);
-          expect(part.receiveShadow).toBe(false);
-          if (!seenGeoms.has(part.geometry)) {
-            seenGeoms.add(part.geometry);
-            disposals.push(vi.spyOn(part.geometry, 'dispose'));
-          }
-          const mat = part.material as THREE.MeshStandardMaterial;
-          if (!seenMats.has(mat)) {
-            seenMats.add(mat);
-            disposals.push(vi.spyOn(mat, 'dispose'));
-          }
-        }
       }
     }
 
-    // Shared geometries: bezel, collar, lens (3 distinct across all 6 beacons).
-    const beaconParts: THREE.Mesh[] = [];
-    for (const spec of SHIPPED_DOOR_SIGNAGE) {
-      for (const suffix of ['L', 'R'] as const) {
-        beaconParts.push(
-          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-bezel`) as THREE.Mesh,
-          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-collar`) as THREE.Mesh,
-          scene.getObjectByName(`${spec.doorId}-beacon-${suffix}-lens`) as THREE.Mesh
-        );
-      }
-    }
-    expect(new Set(beaconParts.map((m) => m.geometry)).size).toBe(3);
+    const hardware = scene.getObjectByName('sign-hardware-merged') as THREE.Mesh | undefined;
+    expect(hardware).toBeInstanceOf(THREE.Mesh);
+    expect(hardware!.castShadow).toBe(false);
+    expect(hardware!.receiveShadow).toBe(false);
+    disposals.push(vi.spyOn(hardware!.geometry, 'dispose'));
+    disposals.push(vi.spyOn(hardware!.material as THREE.Material, 'dispose'));
 
     // State transitions driven by real hubMeshes() output: A open, B sealed, C sealed -> all open.
     const state1 = (id: string) => (id === 'branch-a' ? 'Available' : 'Locked');
@@ -4279,11 +4276,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(resolved1.get('door/branch-c')).toBe(false);
 
     renderer.setLabWorld(meshes1);
-    const lensA = scene.getObjectByName('door/branch-a-beacon-L-lens') as THREE.Mesh;
-    const lensAR = scene.getObjectByName('door/branch-a-beacon-R-lens') as THREE.Mesh;
-    const lensB = scene.getObjectByName('door/branch-b-beacon-L-lens') as THREE.Mesh;
-    const lensC = scene.getObjectByName('door/branch-c-beacon-L-lens') as THREE.Mesh;
-    expect(lensA.material).toBe(lensAR.material);
+    const lensA = scene.getObjectByName('door/branch-a-beacon-lenses') as THREE.Mesh;
+    const lensB = scene.getObjectByName('door/branch-b-beacon-lenses') as THREE.Mesh;
+    const lensC = scene.getObjectByName('door/branch-c-beacon-lenses') as THREE.Mesh;
     expect((lensA.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.open);
     expect((lensA.material as THREE.MeshStandardMaterial).emissive.getHex()).toBe(DOOR_BEACON_COLORS.open);
     expect((lensB.material as THREE.MeshStandardMaterial).color.getHex()).toBe(DOOR_BEACON_COLORS.sealed);

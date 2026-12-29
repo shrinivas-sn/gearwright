@@ -207,6 +207,12 @@ export class InputSystem {
   private readonly lastTapMs = new Map<string, number>();
   /** Direction key codes currently latched into double-tap sprint. */
   private readonly doubleTapLatched = new Set<string>();
+  /** Preallocated direction key list (rebuilt only on construct/rebind — zero per-step allocs). */
+  private cachedDirectionCodes: string[] = [];
+  /** Preallocated look scratch (zero per-step allocs). */
+  private readonly lookScratch = { x: 0, y: 0 };
+  /** Preallocated fresh-keys buffer for double-tap evaluation. */
+  private readonly freshKeysScratch: string[] = [];
 
   constructor(options: InputOptions = {}) {
     const merged = { ...DEFAULT_BINDINGS, ...options.bindings };
@@ -216,6 +222,7 @@ export class InputSystem {
         : DEFAULT_BINDINGS.maxLookDeltaPerStep;
     this.bindings = { ...merged, maxLookDeltaPerStep };
     this.context = options.context ?? 'Exploration';
+    this.rebuildDirectionCodes();
   }
 
   /** Player settings (PLAN T6.4): sensitivity multiplier and invert-Y, applied before the cap. */
@@ -241,13 +248,15 @@ export class InputSystem {
   }
 
   setContext(context: InputContext): void {
+    // Set context without clearing `proneLatched` when entering Manipulation (preserves stance if caller keeps it).
+    // Clear `current` & other latches so stale edges never leak (EC-BRN-05).
     this.context = context;
-    // Switching context clears the snapshot so a stale hold can never leak
-    // into the new context (EC-BRN-05, dual of the blur rule).
     this.current = EMPTY_ACTIONS;
     this.crouchLatched = false;
     this.runLatched = false;
-    this.proneLatched = false;
+    if (context !== 'Manipulation') {
+      this.proneLatched = false;
+    }
     this.lastTapMs.clear();
     this.doubleTapLatched.clear();
   }
@@ -265,6 +274,7 @@ export class InputSystem {
     this.bindings = { ...merged, maxLookDeltaPerStep };
     this.lastTapMs.clear();
     this.doubleTapLatched.clear();
+    this.rebuildDirectionCodes();
   }
 
   get bindingSnapshot(): InputBindings {
@@ -320,7 +330,7 @@ export class InputSystem {
         hint: false, // no hint request mid-carry: Q/E are the carry's keys (§15)
         jump: false,
         crouch: false,
-        prone: false,
+        prone: this.proneLatched,
         freeLook: held.has(this.bindings.freeLook) || held.has('AltRight'),
         shoulderSwap: raw.pressed.has(this.bindings.shoulderSwap),
         lean: 0,
@@ -432,7 +442,7 @@ export class InputSystem {
     this.doubleTapLatched.clear();
   }
 
-  private directionCodes(): ReadonlyArray<string> {
+  private rebuildDirectionCodes(): void {
     const b = this.bindings;
     const codes: string[] = [b.forward, b.back, b.left, b.right];
     const arrows = [
@@ -444,7 +454,11 @@ export class InputSystem {
     for (const arrow of arrows) {
       if (!codes.includes(arrow)) codes.push(arrow);
     }
-    return codes;
+    this.cachedDirectionCodes = codes;
+  }
+
+  private directionCodes(): ReadonlyArray<string> {
+    return this.cachedDirectionCodes;
   }
 
   private hasDirection(set: ReadonlySet<string>, primary: string, arrowAlias: string): boolean {
@@ -474,7 +488,8 @@ export class InputSystem {
     const dirs = this.directionCodes();
     let triggeredThisStep = false;
     let freshDirectionPressed = false;
-    const freshKeys: string[] = [];
+    const freshKeys = this.freshKeysScratch;
+    freshKeys.length = 0;
     for (const code of dirs) {
       if (!pressed.has(code)) continue;
       freshDirectionPressed = true;
@@ -506,10 +521,9 @@ export class InputSystem {
     const cap = this.bindings.maxLookDeltaPerStep;
     const clampDelta = (value: number): number =>
       Number.isFinite(value) ? Math.min(Math.max(value, -cap), cap) : 0;
-    return {
-      x: clampDelta(raw.lookDeltaX * this.lookScaleX),
-      y: clampDelta(raw.lookDeltaY * this.lookScaleY)
-    };
+    this.lookScratch.x = clampDelta(raw.lookDeltaX * this.lookScaleX);
+    this.lookScratch.y = clampDelta(raw.lookDeltaY * this.lookScaleY);
+    return this.lookScratch;
   }
 }
 

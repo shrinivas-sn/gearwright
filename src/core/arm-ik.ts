@@ -24,6 +24,7 @@
  *     through the chest when the aim swings behind the character.
  */
 
+import { torsoClearanceFor, type Stance } from './stance.ts';
 import type { Vec3 } from './vec3.ts';
 
 const EPS = 1e-6;
@@ -314,6 +315,57 @@ export function clampOutsideTorso(
     out.z = tz + rz * best * sign;
   }
   return true;
+}
+
+/**
+ * Stance-aware torso clearance (v5.0.0): uses smaller crouch/prone clearance volumes so hands
+ * never clip through the chest, floor, or backpack while crouched or lying prone.
+ */
+export function clampOutsideTorsoForStance(
+  feet: Vec3,
+  rightX: number,
+  rightZ: number,
+  target: Vec3,
+  stance: Stance,
+  out: GripPoint
+): boolean {
+  return clampOutsideTorso(feet, rightX, rightZ, target, torsoClearanceFor(stance), out);
+}
+
+/**
+ * Rotate the body's lateral right axis by the active chest `aimTwist` (radians about +Y)
+ * so the elbow pole stays anchored to the twisted shoulders rather than the feet.
+ */
+export function chestRightFromTwist(
+  bodyRightX: number,
+  bodyRightZ: number,
+  twistRad: number,
+  out: { x: number; z: number }
+): { x: number; z: number } {
+  const angle = finite(twistRad);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const rx = finite(bodyRightX);
+  const rz = finite(bodyRightZ);
+  // Three.js +Y rotation: x' = x*cos + z*sin, z' = -x*sin + z*cos.
+  out.x = rx * cos + rz * sin;
+  out.z = -rx * sin + rz * cos;
+  return out;
+}
+
+/** Clamp head free-look / look-at yaw and pitch into natural anatomical bounds (radians). */
+export function clampHeadLookAngles(
+  yaw: number,
+  pitch: number,
+  maxYaw: number,
+  maxPitch: number,
+  out: { yaw: number; pitch: number }
+): { yaw: number; pitch: number } {
+  const limY = Math.max(finite(maxYaw), 0);
+  const limP = Math.max(finite(maxPitch), 0);
+  out.yaw = clampTwist(yaw, limY);
+  out.pitch = Math.min(Math.max(finite(pitch), -limP), limP);
+  return out;
 }
 
 /**

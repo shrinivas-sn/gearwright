@@ -151,6 +151,8 @@ export interface CameraStepInput {
   readonly prone?: boolean | undefined;
   /** v4.0.0: optional authoritative stance & ground height for smooth eye lerp + floor clamp. */
   readonly stance?: Stance | undefined;
+  /** v5.0.0: authoritative smoothly-interpolated eye height (m) from PlayerController (eliminates double-lerp). */
+  readonly eyeHeight?: number | undefined;
   readonly groundY?: number | undefined;
   readonly landDip?: number | undefined;
   readonly reduceMotion?: boolean | undefined;
@@ -227,6 +229,12 @@ export class CameraRig {
   private orbit: OrbitConfig | null = null;
   private orbitAngle = 0.6;
   private initialised = false;
+  /** v5.0.0: pre-allocated scratch buffers for zero-alloc aimLine & previewPoseInto. */
+  private readonly aimTargetScratch: Vec3 = vec3();
+  private readonly aimEyeScratch: Vec3 = vec3();
+  private readonly previewDirScratch: Vec3 = vec3();
+  private readonly previewRightScratch: Vec3 = vec3();
+  private readonly previewAnchorScratch: Vec3 = vec3();
 
   constructor(physics: PhysicsPort, tuning: Partial<CameraTuning> = {}) {
     this.physics = physics;
@@ -301,10 +309,13 @@ export class CameraRig {
         ? Math.sin(this.breathTime * 2.1) * 0.012 * this.adsBlend
         : 0;
     this.desiredTarget.x = this.lastPlayerPosition.x;
+    const baseHeight =
+      input.eyeHeight !== undefined && Number.isFinite(input.eyeHeight)
+        ? input.eyeHeight
+        : this.tuning.targetHeight + this.stanceHeightOffset;
     this.desiredTarget.y =
       this.lastPlayerPosition.y +
-      this.tuning.targetHeight +
-      this.stanceHeightOffset -
+      baseHeight -
       this.landDipBlend * 0.22 +
       breathY +
       this.tuning.manipulationLift * this.modeBlend +
@@ -352,6 +363,65 @@ export class CameraRig {
     };
   }
 
+  /** Zero-alloc snapshot writer for hot render/sim loops. */
+  snapshotInto(out: { eye: Vec3; target: Vec3; fov: number; roll: number }): CameraPoseState {
+    out.eye.x = this.eye.x;
+    out.eye.y = this.eye.y;
+    out.eye.z = this.eye.z;
+    out.target.x = this.target.x;
+    out.target.y = this.target.y;
+    out.target.z = this.target.z;
+    out.fov = this.currentFov();
+    out.roll = this.roll;
+    return out;
+  }
+
+  /**
+   * Free-look offsets (radians), applied to the camera and character head ONLY —
+   * never to weapon aim or torso orientation.
+   */
+  get freeLookOffsets(): { readonly yaw: number; readonly pitch: number } {
+    return { yaw: this.freeLookYaw, pitch: this.freeLookPitch };
+  }
+
+  get currentFreeLookYaw(): number {
+    return this.freeLookYaw;
+  }
+
+  get currentFreeLookPitch(): number {
+    return this.freeLookPitch;
+  }
+
+  /**
+   * Base aim line (base yaw/pitch + recoil, EXCLUDING `freeLookYaw`/`freeLookPitch`), written
+   * into `out` with zero allocations. Weapons mount on this line so holding `AltLeft` free-look
+   * never drags the rifle or prone arms behind the character's head.
+   */
+  aimPoseInto(out: { eye: Vec3; target: Vec3 }): { eye: Vec3; target: Vec3 } {
+    const pitch = clamp(this.pitch + this.recoilPitch, this.tuning.minPitch, this.tuning.maxPitch);
+    const yaw = wrapAngle(this.yaw + this.recoilYaw);
+    const cosPitch = Math.cos(pitch);
+    const dx = Math.sin(yaw) * cosPitch;
+    const dy = -Math.sin(pitch);
+    const dz = Math.cos(yaw) * cosPitch;
+    // Use un-occluded `this.distance` (not free-look-occluded `this.armLength`) so looking down
+    // into the floor with AltLeft never shifts the weapon's aim line.
+    const arm = Math.max(this.distance, this.tuning.minDistance);
+    this.aimTargetScratch.x = this.target.x;
+    this.aimTargetScratch.y = this.target.y;
+    this.aimTargetScratch.z = this.target.z;
+    this.aimEyeScratch.x = this.aimTargetScratch.x + dx * arm;
+    this.aimEyeScratch.y = this.aimTargetScratch.y + dy * arm;
+    this.aimEyeScratch.z = this.aimTargetScratch.z + dz * arm;
+    out.eye.x = this.aimEyeScratch.x;
+    out.eye.y = this.aimEyeScratch.y;
+    out.eye.z = this.aimEyeScratch.z;
+    out.target.x = this.aimTargetScratch.x;
+    out.target.y = this.aimTargetScratch.y;
+    out.target.z = this.aimTargetScratch.z;
+    return out;
+  }
+
   /**
    * Current yaw — consumed by `PlayerController` for camera-relative motion. Deliberately the
    * *base* yaw: recoil moves the view, never the direction "forward" means, or a spray would
@@ -389,40 +459,101 @@ export class CameraRig {
     readonly pendingLookY: number;
     readonly dt: number;
   }): CameraPoseState {
+    const out: { eye: Vec3; target: Vec3; fov: number; roll: number } = {
+      eye: { x: 0, y: 0, z: 0 },
+      target: { x: 0, y: 0, z: 0 },
+      fov: 60,
+      roll: 0
+    };
+    return this.previewPoseInto(input, out);
+  }
+
+  /**
+   * Zero-alloc render-time pose with full `step()` parity: includes prone `closeLift` and
+   * updates shoulder/lean lateral offset at the previewed `viewYaw` (no flick swim or wall pop).
+   */
+  previewPoseInto(
+    input: {
+      readonly anchor: Vec3;
+      readonly pendingLookX: number;
+      readonly pendingLookY: number;
+      readonly dt: number;
+    },
+    out: { eye: Vec3; target: Vec3; fov: number; roll: number }
+  ): CameraPoseState {
     const dt = Number.isFinite(input.dt) && input.dt > 0 ? input.dt : 1 / 30;
     const lookX = Number.isFinite(input.pendingLookX) ? input.pendingLookX : 0;
     const lookY = Number.isFinite(input.pendingLookY) ? input.pendingLookY : 0;
-    // The pending look *and* the recoil offset the next step has not consumed yet, so the
-    // drawn frame shows the kick as it happens rather than one step late.
     const yaw = wrapAngle(this.yaw + this.freeLookYaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw);
-    // Same vertical mapping as `integrateLook`: mouse-down raises the view (inverted).
     const pitch = clamp(
       this.pitch + this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch,
       this.tuning.minPitch,
       this.tuning.maxPitch
     );
     const cosPitch = Math.cos(pitch);
-    const direction = { x: Math.sin(yaw) * cosPitch, y: -Math.sin(pitch), z: Math.cos(yaw) * cosPitch };
-    // `armLength` is the arm `solveDistances` already solved for this frame's stance, ADS
-    // included — the preview must not shorten it a second time.
+    const dir = this.previewDirScratch;
+    dir.x = Math.sin(yaw) * cosPitch;
+    dir.y = -Math.sin(pitch);
+    dir.z = Math.cos(yaw) * cosPitch;
+
+    const anchor = this.previewAnchorScratch;
+    anchor.x = input.anchor.x;
+    anchor.y = input.anchor.y;
+    anchor.z = input.anchor.z;
+
+    // Re-orient the shoulder + lean offset when pending look rotates the view (eliminates swim).
+    const baseShoulder = this.tuning.shoulderOffset ?? 0;
+    const rawOffset = baseShoulder * this.shoulderBlend + this.leanBlend * 0.42;
+    if (Math.abs(rawOffset) >= 1e-4 && (lookX !== 0 || this.recoilYaw !== 0)) {
+      const oldYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw);
+      const oldRx = Math.cos(oldYaw);
+      const oldRz = -Math.sin(oldYaw);
+      const newRx = Math.cos(yaw);
+      const newRz = -Math.sin(yaw);
+      const shiftX = (newRx - oldRx) * rawOffset;
+      const shiftZ = (newRz - oldRz) * rawOffset;
+      const stepLen = Math.hypot(shiftX, shiftZ);
+      if (stepLen > 1e-5) {
+        this.previewRightScratch.x = shiftX / stepLen;
+        this.previewRightScratch.y = 0;
+        this.previewRightScratch.z = shiftZ / stepLen;
+        const sideHit = this.physics.castSphere(
+          anchor,
+          this.tuning.collisionRadius * 0.5,
+          this.previewRightScratch,
+          stepLen + this.tuning.skin
+        );
+        const allow =
+          sideHit && Number.isFinite(sideHit.distance)
+            ? Math.max(0, sideHit.distance - this.tuning.skin)
+            : stepLen;
+        anchor.x += this.previewRightScratch.x * allow;
+        anchor.z += this.previewRightScratch.z * allow;
+      }
+    }
+
     let arm = this.armLength;
     const minDist = this.isProneView ? Math.max(this.tuning.minDistance, PRONE_MIN_DISTANCE) : this.tuning.minDistance;
-    const hit = this.physics.castSphere(input.anchor, this.tuning.collisionRadius, direction, arm + this.tuning.skin);
+    const hit = this.physics.castSphere(anchor, this.tuning.collisionRadius, dir, arm + this.tuning.skin);
     if (hit && Number.isFinite(hit.distance)) {
       arm = Math.min(arm, Math.max(minDist, hit.distance - this.tuning.skin));
     }
-    const rawEyeY = input.anchor.y + direction.y * arm;
+    const closeLift =
+      this.isProneView && arm < PRONE_CLOSE_BIAS_RANGE
+        ? ((PRONE_CLOSE_BIAS_RANGE - arm) / (PRONE_CLOSE_BIAS_RANGE - PRONE_MIN_DISTANCE)) * PRONE_CLOSE_BIAS_LIFT
+        : 0;
+    const rawEyeY = anchor.y + dir.y * arm + closeLift;
     const eyeY = this.isProneView ? Math.max(rawEyeY, this.groundFloorY + PRONE_FLOOR_CLEARANCE) : rawEyeY;
-    return {
-      eye: {
-        x: input.anchor.x + direction.x * arm,
-        y: eyeY,
-        z: input.anchor.z + direction.z * arm
-      },
-      target: { x: input.anchor.x, y: input.anchor.y, z: input.anchor.z },
-      fov: this.currentFov(),
-      roll: this.roll
-    };
+
+    out.eye.x = anchor.x + dir.x * arm;
+    out.eye.y = eyeY;
+    out.eye.z = anchor.z + dir.z * arm;
+    out.target.x = anchor.x;
+    out.target.y = anchor.y;
+    out.target.z = anchor.z;
+    out.fov = this.currentFov();
+    out.roll = this.roll;
+    return out;
   }
 
   /**

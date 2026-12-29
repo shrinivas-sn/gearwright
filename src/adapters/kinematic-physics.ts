@@ -38,6 +38,7 @@ const CELL_SIZE = 4;
 const INV_CELL_SIZE = 1 / CELL_SIZE;
 const MAX_CELLS_PER_ITEM = 64;
 const MAX_QUERY_CELLS = 256;
+const MAX_DDA_STEPS = 128;
 
 interface InternalCollider {
   readonly min: Vec3;
@@ -121,6 +122,12 @@ class SpatialGrid<T extends { readonly min: Vec3; readonly max: Vec3 }> {
   /** Collect unique candidates whose XZ cells overlap `[minX..maxX, minZ..maxZ]` into `out`. */
   queryXZ(minX: number, minZ: number, maxX: number, maxZ: number, out: T[], fallback: ReadonlyArray<T>): T[] {
     out.length = 0;
+    return this.appendQueryXZ(minX, minZ, maxX, maxZ, out, fallback);
+  }
+
+  /** Append unique candidates overlapping `[minX..maxX, minZ..maxZ]` into `out` without clearing it. */
+  appendQueryXZ(minX: number, minZ: number, maxX: number, maxZ: number, out: T[], fallback: ReadonlyArray<T>): T[] {
+    if (fallback.length === 0) return out;
     const cMinX = Math.floor(minX * INV_CELL_SIZE);
     const cMaxX = Math.floor(maxX * INV_CELL_SIZE);
     const cMinZ = Math.floor(minZ * INV_CELL_SIZE);
@@ -130,12 +137,7 @@ class SpatialGrid<T extends { readonly min: Vec3; readonly max: Vec3 }> {
       for (let i = 0; i < fallback.length; i += 1) out.push(fallback[i]!);
       return out;
     }
-    this.stamp += 1;
-    if (this.stamp >= 0x3fffffff) {
-      this.stamp = 1;
-      for (let i = 0; i < this.all.length; i += 1) this.all[i]!.stamp = 0;
-    }
-    const stamp = this.stamp;
+    const stamp = this.nextStamp();
     for (let i = 0; i < this.oversized.length; i += 1) out.push(this.oversized[i]!);
     for (let cx = cMinX; cx <= cMaxX; cx += 1) {
       for (let cz = cMinZ; cz <= cMaxZ; cz += 1) {
@@ -151,6 +153,71 @@ class SpatialGrid<T extends { readonly min: Vec3; readonly max: Vec3 }> {
       }
     }
     return out;
+  }
+
+  /** Append unique candidates along the 2D XZ ray segment via Amanatides-Woo DDA traversal. */
+  appendQueryRayXZ(
+    ox: number, oz: number, dx: number, dz: number, maxDist: number,
+    out: T[], fallback: ReadonlyArray<T>
+  ): T[] {
+    if (fallback.length === 0) return out;
+    const ex = ox + dx * maxDist;
+    const ez = oz + dz * maxDist;
+    let cx = Math.floor(ox * INV_CELL_SIZE);
+    let cz = Math.floor(oz * INV_CELL_SIZE);
+    const endX = Math.floor(ex * INV_CELL_SIZE);
+    const endZ = Math.floor(ez * INV_CELL_SIZE);
+    if (cx === endX && cz === endZ) {
+      return this.appendQueryXZ(
+        Math.min(ox, ex), Math.min(oz, ez), Math.max(ox, ex), Math.max(oz, ez), out, fallback
+      );
+    }
+
+    const startLen = out.length;
+    const stamp = this.nextStamp();
+    for (let i = 0; i < this.oversized.length; i += 1) out.push(this.oversized[i]!);
+
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+    const tDeltaX = stepX !== 0 ? Math.abs(CELL_SIZE / dx) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? Math.abs(CELL_SIZE / dz) : Infinity;
+    let tMaxX = stepX > 0 ? ((cx + 1) * CELL_SIZE - ox) / dx : stepX < 0 ? (cx * CELL_SIZE - ox) / dx : Infinity;
+    let tMaxZ = stepZ > 0 ? ((cz + 1) * CELL_SIZE - oz) / dz : stepZ < 0 ? (cz * CELL_SIZE - oz) / dz : Infinity;
+
+    for (let step = 0; step < MAX_DDA_STEPS; step += 1) {
+      const bucket = this.cells.get(cellKey(cx, cz));
+      if (bucket) {
+        for (let i = 0; i < bucket.length; i += 1) {
+          const entry = bucket[i]!;
+          if (entry.stamp !== stamp) {
+            entry.stamp = stamp;
+            out.push(entry.item);
+          }
+        }
+      }
+      if (cx === endX && cz === endZ) return out;
+      if (tMaxX < tMaxZ) {
+        cx += stepX;
+        tMaxX += tDeltaX;
+      } else {
+        cz += stepZ;
+        tMaxZ += tDeltaZ;
+      }
+    }
+
+    // Ray exceeded DDA cap: append full fallback list without wiping prior segments.
+    out.length = startLen;
+    for (let i = 0; i < fallback.length; i += 1) out.push(fallback[i]!);
+    return out;
+  }
+
+  private nextStamp(): number {
+    this.stamp += 1;
+    if (this.stamp >= 0x3fffffff) {
+      this.stamp = 1;
+      for (let i = 0; i < this.all.length; i += 1) this.all[i]!.stamp = 0;
+    }
+    return this.stamp;
   }
 
   clear(): void {
@@ -267,19 +334,36 @@ function normaliseInto(direction: Vec3, out: Vec3): boolean {
   return true;
 }
 
+/** Combined static + dynamic solid query view (avoids rebuilding static colliders on carryable updates). */
+interface SolidWorld {
+  readonly staticSolids: ReadonlyArray<InternalSolid>;
+  readonly dynamicSolids: ReadonlyArray<InternalSolid>;
+  readonly staticGrid: SpatialGrid<InternalSolid>;
+  readonly dynamicGrid: SpatialGrid<InternalSolid>;
+}
+
+function querySolidsXZ(
+  minX: number, minZ: number, maxX: number, maxZ: number,
+  out: InternalSolid[], world: SolidWorld
+): InternalSolid[] {
+  out.length = 0;
+  world.staticGrid.appendQueryXZ(minX, minZ, maxX, maxZ, out, world.staticSolids);
+  world.dynamicGrid.appendQueryXZ(minX, minZ, maxX, maxZ, out, world.dynamicSolids);
+  return out;
+}
+
 /** True when the capsule (feet y, height) overlaps any solid in the queried cells. */
 function capsuleOverlapsAt(
   x: number,
   y: number,
   z: number,
   spec: ResolvedSpec,
-  grid: SpatialGrid<InternalSolid>,
-  solids: ReadonlyArray<InternalSolid>
+  world: SolidWorld
 ): boolean {
-  const list = grid.queryXZ(
+  const list = querySolidsXZ(
     x - spec.radius, z - spec.radius,
     x + spec.radius, z + spec.radius,
-    _solidCandidates, solids
+    _solidCandidates, world
   );
   for (let i = 0; i < list.length; i += 1) {
     const solid = list[i]!;
@@ -301,45 +385,56 @@ export class KinematicPhysics implements PhysicsPort {
   readonly kind = 'kinematic';
 
   private colliders: InternalCollider[] = [];
-  private carryables: InternalCollider[] = [];
-  private carryableBoxes: InternalSolid[] = [];
-  private solids: InternalSolid[] = [];
+  private staticSolids: InternalSolid[] = [];
+  private dynamicSolids: InternalSolid[] = [];
   private readonly staticGrid = new SpatialGrid<InternalCollider>();
-  private readonly solidGrid = new SpatialGrid<InternalSolid>();
+  private readonly staticSolidGrid = new SpatialGrid<InternalSolid>();
+  private readonly dynamicGrid = new SpatialGrid<InternalSolid>();
+  private readonly solidWorld: SolidWorld = {
+    staticSolids: this.staticSolids,
+    dynamicSolids: this.dynamicSolids,
+    staticGrid: this.staticSolidGrid,
+    dynamicGrid: this.dynamicGrid
+  };
   private interactables: InternalInteractable[] = [];
   private sockets: InternalInteractable[] = [];
 
   setStaticColliders(colliders: ReadonlyArray<StaticCollider>): void {
     const next: InternalCollider[] = [];
+    const nextSolids: InternalSolid[] = [];
     for (let i = 0; i < colliders.length; i += 1) {
       const clean = sanitiseAabb(colliders[i]!);
-      if (clean) next.push(clean);
+      if (!clean) continue;
+      next.push(clean);
+      nextSolids.push(solidFromAabb(clean.min, clean.max, true));
     }
     this.colliders = next;
+    this.staticSolids = nextSolids;
+    (this.solidWorld as { staticSolids: ReadonlyArray<InternalSolid> }).staticSolids = nextSolids;
     this.staticGrid.rebuild(next);
-    this.rebuildSolids();
+    this.staticSolidGrid.rebuild(nextSolids);
   }
 
   setCarryableColliders(colliders: ReadonlyArray<StaticCollider>): void {
-    const next: InternalCollider[] = [];
+    const nextSolids: InternalSolid[] = [];
     for (let i = 0; i < colliders.length; i += 1) {
       const clean = sanitiseAabb(colliders[i]!);
-      if (clean) next.push(clean);
+      if (clean) nextSolids.push(solidFromAabb(clean.min, clean.max, false));
     }
-    this.carryables = next;
-    this.carryableBoxes = [];
-    this.rebuildSolids();
+    this.dynamicSolids = nextSolids;
+    (this.solidWorld as { dynamicSolids: ReadonlyArray<InternalSolid> }).dynamicSolids = nextSolids;
+    this.dynamicGrid.rebuild(nextSolids);
   }
 
   setCarryableBoxes(boxes: ReadonlyArray<OrientedBox>): void {
-    const next: InternalSolid[] = [];
+    const nextSolids: InternalSolid[] = [];
     for (let i = 0; i < boxes.length; i += 1) {
       const solid = sanitiseOrientedBox(boxes[i]!);
-      if (solid) next.push(solid);
+      if (solid) nextSolids.push(solid);
     }
-    this.carryableBoxes = next;
-    this.carryables = [];
-    this.rebuildSolids();
+    this.dynamicSolids = nextSolids;
+    (this.solidWorld as { dynamicSolids: ReadonlyArray<InternalSolid> }).dynamicSolids = nextSolids;
+    this.dynamicGrid.rebuild(nextSolids);
   }
 
   setInteractableVolumes(volumes: ReadonlyArray<InteractableVolume>): void {
@@ -435,14 +530,15 @@ export class KinematicPhysics implements PhysicsPort {
 
   /**
    * Prone horizontal OBB overlap against static colliders and non-ignored carryables.
-   * Lifts the bottom edge by `SKIN` so resting flush on the floor never triggers a hit.
+   * Lifts the bottom edge by `SKIN * 2` (4 mm) so sub-mm floor rounding never jams prone movement.
    */
   isProneBoxBlocked(feet: Vec3, facingYaw: number, ignoreId?: string): boolean {
     if (!vec3IsFinite(feet) || !Number.isFinite(facingYaw)) return false;
     proneObbAt(feet, facingYaw, _proneObb);
-    const halfY = Math.max(0.02, _proneObb.halfExtents.y - SKIN * 0.5);
+    const lift = SKIN * 2;
+    const halfY = Math.max(0.02, _proneObb.halfExtents.y - lift * 0.5);
     _proneCenterSafe.x = _proneObb.center.x;
-    _proneCenterSafe.y = _proneObb.center.y + SKIN * 0.5;
+    _proneCenterSafe.y = _proneObb.center.y + lift * 0.5;
     _proneCenterSafe.z = _proneObb.center.z;
     _proneHalfSafe.x = _proneObb.halfExtents.x;
     _proneHalfSafe.y = halfY;
@@ -454,10 +550,10 @@ export class KinematicPhysics implements PhysicsPort {
     const rz =
       Math.abs(Math.sin(_proneObb.yaw)) * _proneHalfSafe.x +
       Math.abs(Math.cos(_proneObb.yaw)) * _proneHalfSafe.z;
-    const list = this.solidGrid.queryXZ(
+    const list = querySolidsXZ(
       _proneCenterSafe.x - rx, _proneCenterSafe.z - rz,
       _proneCenterSafe.x + rx, _proneCenterSafe.z + rz,
-      _solidCandidates, this.solids
+      _solidCandidates, this.solidWorld
     );
     for (let i = 0; i < list.length; i += 1) {
       const solid = list[i]!;
@@ -480,11 +576,13 @@ export class KinematicPhysics implements PhysicsPort {
 
   dispose(): void {
     this.colliders = [];
-    this.carryables = [];
-    this.carryableBoxes = [];
-    this.solids = [];
+    this.staticSolids = [];
+    this.dynamicSolids = [];
+    (this.solidWorld as { staticSolids: ReadonlyArray<InternalSolid> }).staticSolids = this.staticSolids;
+    (this.solidWorld as { dynamicSolids: ReadonlyArray<InternalSolid> }).dynamicSolids = this.dynamicSolids;
     this.staticGrid.clear();
-    this.solidGrid.clear();
+    this.staticSolidGrid.clear();
+    this.dynamicGrid.clear();
     this.interactables = [];
     this.sockets = [];
   }
@@ -511,7 +609,7 @@ export class KinematicPhysics implements PhysicsPort {
     _pos.y = _from.y;
     _pos.z = _from.z;
     for (let i = 0; i < substeps; i += 1) {
-      slideOne(_pos, _sub, resolved, this.solidGrid, this.solids);
+      slideOne(_pos, _sub, resolved, this.solidWorld);
       _pos.x = _stepOut.x;
       _pos.y = _stepOut.y;
       _pos.z = _stepOut.z;
@@ -519,8 +617,8 @@ export class KinematicPhysics implements PhysicsPort {
       hitHead = hitHead || _stepOut.hitHead;
     }
 
-    depenetrate(_pos, resolved, this.solidGrid, this.solids);
-    probeDown(_pos, resolved, this.solidGrid, this.solids);
+    depenetrate(_pos, resolved, this.solidWorld);
+    probeDown(_pos, resolved, this.solidWorld);
 
     out.x = clampWorld(_pos.x);
     out.y = clampWorld(_pos.y);
@@ -531,24 +629,7 @@ export class KinematicPhysics implements PhysicsPort {
 
   isPoseValid(feet: Vec3, spec: CapsuleSpec): boolean {
     if (!vec3IsFinite(feet)) return false;
-    return !capsuleOverlapsAt(feet.x, feet.y, feet.z, sanitiseSpec(spec), this.solidGrid, this.solids);
-  }
-
-  private rebuildSolids(): void {
-    const solids: InternalSolid[] = [];
-    for (let i = 0; i < this.colliders.length; i += 1) {
-      const c = this.colliders[i]!;
-      solids.push(solidFromAabb(c.min, c.max, true));
-    }
-    for (let i = 0; i < this.carryables.length; i += 1) {
-      const c = this.carryables[i]!;
-      solids.push(solidFromAabb(c.min, c.max, false));
-    }
-    for (let i = 0; i < this.carryableBoxes.length; i += 1) {
-      solids.push(this.carryableBoxes[i]!);
-    }
-    this.solids = solids;
-    this.solidGrid.rebuild(solids);
+    return !capsuleOverlapsAt(feet.x, feet.y, feet.z, sanitiseSpec(spec), this.solidWorld);
   }
 
   castRay(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null {
@@ -556,12 +637,9 @@ export class KinematicPhysics implements PhysicsPort {
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
     if (!normaliseInto(direction, _dir)) return null;
 
-    const endX = origin.x + _dir.x * max;
-    const endZ = origin.z + _dir.z * max;
-    const list = this.staticGrid.queryXZ(
-      Math.min(origin.x, endX), Math.min(origin.z, endZ),
-      Math.max(origin.x, endX), Math.max(origin.z, endZ),
-      _colliderCandidates, this.colliders
+    _colliderCandidates.length = 0;
+    const list = this.staticGrid.appendQueryRayXZ(
+      origin.x, origin.z, _dir.x, _dir.z, max, _colliderCandidates, this.colliders
     );
 
     let bestDist = Infinity;
@@ -591,13 +669,14 @@ export class KinematicPhysics implements PhysicsPort {
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
     if (!normaliseInto(direction, _dir)) return null;
 
-    const endX = origin.x + _dir.x * max;
-    const endZ = origin.z + _dir.z * max;
-    const list = this.solidGrid.queryXZ(
-      Math.min(origin.x, endX), Math.min(origin.z, endZ),
-      Math.max(origin.x, endX), Math.max(origin.z, endZ),
-      _solidCandidates, this.solids
+    _solidCandidates.length = 0;
+    this.staticSolidGrid.appendQueryRayXZ(
+      origin.x, origin.z, _dir.x, _dir.z, max, _solidCandidates, this.staticSolids
     );
+    this.dynamicGrid.appendQueryRayXZ(
+      origin.x, origin.z, _dir.x, _dir.z, max, _solidCandidates, this.dynamicSolids
+    );
+    const list = _solidCandidates;
 
     let bestDist = Infinity;
     let found = false;
@@ -674,8 +753,7 @@ function slideOne(
   position: Vec3,
   delta: Vec3,
   spec: ResolvedSpec,
-  grid: SpatialGrid<InternalSolid>,
-  solids: ReadonlyArray<InternalSolid>
+  world: SolidWorld
 ): void {
   let x = position.x;
   let y = position.y;
@@ -691,13 +769,13 @@ function slideOne(
     const candidateX = isX ? moved : x;
     const candidateZ = isX ? z : moved;
 
-    if (!capsuleOverlapsAt(candidateX, y, candidateZ, spec, grid, solids)) {
+    if (!capsuleOverlapsAt(candidateX, y, candidateZ, spec, world)) {
       x = candidateX;
       z = candidateZ;
       continue;
     }
 
-    if (tryStepUp(x, y, z, isX, moved, spec, grid, solids)) {
+    if (tryStepUp(x, y, z, isX, moved, spec, world)) {
       x = _stepLand.x;
       y = _stepLand.y;
       z = _stepLand.z;
@@ -709,15 +787,15 @@ function slideOne(
   }
 
   const movedY = y + delta.y;
-  if (!capsuleOverlapsAt(x, movedY, z, spec, grid, solids)) {
+  if (!capsuleOverlapsAt(x, movedY, z, spec, world)) {
     y = movedY;
   } else if (delta.y <= 0) {
-    landOnSupport(x, y, z, spec, grid, solids);
+    landOnSupport(x, y, z, spec, world);
     y = _supportOut.y;
     supported = _supportOut.supported;
     groundY = _supportOut.groundY;
   } else {
-    y = clampHead(x, y, z, spec, grid, solids);
+    y = clampHead(x, y, z, spec, world);
     hitHead = true;
   }
 
@@ -733,21 +811,23 @@ function slideOne(
 /** Step onto an obstacle top no taller than `stepHeight` (re-entrancy safe). */
 function tryStepUp(
   x: number, y: number, z: number, isX: boolean, moved: number,
-  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  spec: ResolvedSpec, world: SolidWorld
 ): boolean {
   if (spec.stepHeight <= 0) return false;
   const aheadX = isX ? moved : x;
   const aheadZ = isX ? z : moved;
   // Populate dedicated `_stepCandidates` before nested `capsuleOverlapsAt` uses `_solidCandidates`.
-  const list = grid.queryXZ(
+  const list = querySolidsXZ(
     aheadX - spec.radius, aheadZ - spec.radius,
     aheadX + spec.radius, aheadZ + spec.radius,
-    _stepCandidates, solids
+    _stepCandidates, world
   );
+  // Pick the highest valid steppable surface under the footprint (avoids seam order quirks).
+  let bestTop = -Infinity;
   for (let i = 0; i < list.length; i += 1) {
     const collider = list[i]!;
     const top = collider.max.y;
-    if (top <= y + SKIN || top - y > spec.stepHeight) continue;
+    if (top <= y + SKIN || top - y > spec.stepHeight || top <= bestTop) continue;
     if (
       !circleOverlapsOrientedBox(
         aheadX, aheadZ, spec.radius,
@@ -757,24 +837,25 @@ function tryStepUp(
     ) {
       continue;
     }
-    if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, grid, solids)) continue;
-    _stepLand.x = aheadX;
-    _stepLand.y = top + SKIN;
-    _stepLand.z = aheadZ;
-    _stepLand.groundY = top;
-    return true;
+    if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, world)) continue;
+    bestTop = top;
   }
-  return false;
+  if (!Number.isFinite(bestTop)) return false;
+  _stepLand.x = aheadX;
+  _stepLand.y = bestTop + SKIN;
+  _stepLand.z = aheadZ;
+  _stepLand.groundY = bestTop;
+  return true;
 }
 
 function supportTopUnder(
   x: number, y: number, z: number,
-  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  spec: ResolvedSpec, world: SolidWorld
 ): number | null {
-  const list = grid.queryXZ(
+  const list = querySolidsXZ(
     x - spec.radius, z - spec.radius,
     x + spec.radius, z + spec.radius,
-    _solidCandidates, solids
+    _solidCandidates, world
   );
   let best: number | null = null;
   for (let i = 0; i < list.length; i += 1) {
@@ -797,9 +878,9 @@ function supportTopUnder(
 
 function landOnSupport(
   x: number, y: number, z: number,
-  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  spec: ResolvedSpec, world: SolidWorld
 ): void {
-  const top = supportTopUnder(x, y, z, spec, grid, solids);
+  const top = supportTopUnder(x, y, z, spec, world);
   if (top === null) {
     _supportOut.y = y;
     _supportOut.groundY = y;
@@ -813,12 +894,12 @@ function landOnSupport(
 
 function clampHead(
   x: number, y: number, z: number,
-  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  spec: ResolvedSpec, world: SolidWorld
 ): number {
-  const list = grid.queryXZ(
+  const list = querySolidsXZ(
     x - spec.radius, z - spec.radius,
     x + spec.radius, z + spec.radius,
-    _solidCandidates, solids
+    _solidCandidates, world
   );
   let ceiling: number | null = null;
   for (let i = 0; i < list.length; i += 1) {
@@ -840,9 +921,9 @@ function clampHead(
 }
 
 function probeDown(
-  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  position: Vec3, spec: ResolvedSpec, world: SolidWorld
 ): void {
-  const top = supportTopUnder(position.x, position.y, position.z, spec, grid, solids);
+  const top = supportTopUnder(position.x, position.y, position.z, spec, world);
   if (top === null) {
     _probeOut.supported = false;
     _probeOut.groundY = position.y;
@@ -853,12 +934,12 @@ function probeDown(
 }
 
 function firstOverlap(
-  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  position: Vec3, spec: ResolvedSpec, world: SolidWorld
 ): InternalSolid | null {
-  const list = grid.queryXZ(
+  const list = querySolidsXZ(
     position.x - spec.radius, position.z - spec.radius,
     position.x + spec.radius, position.z + spec.radius,
-    _solidCandidates, solids
+    _solidCandidates, world
   );
   for (let i = 0; i < list.length; i += 1) {
     const collider = list[i]!;
@@ -878,10 +959,10 @@ function firstOverlap(
 
 /** Minimum translation vector push-out (allocation-free). */
 function depenetrate(
-  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+  position: Vec3, spec: ResolvedSpec, world: SolidWorld
 ): void {
   for (let iteration = 0; iteration < DEPENETRATE_ITERATIONS; iteration += 1) {
-    const blocker = firstOverlap(position, spec, grid, solids);
+    const blocker = firstOverlap(position, spec, world);
     if (!blocker) return;
 
     const dx = position.x - blocker.center.x;
@@ -938,6 +1019,7 @@ function rayVsAabbNoAlloc(
   let nx = 0;
   let ny = 1;
   let nz = 0;
+  let hitFace = false;
 
   for (let axis = 0; axis < 3; axis += 1) {
     const o = axis === 0 ? origin.x : axis === 1 ? origin.y : origin.z;
@@ -962,12 +1044,28 @@ function rayVsAabbNoAlloc(
       nx = axis === 0 ? faceSign : 0;
       ny = axis === 1 ? faceSign : 0;
       nz = axis === 2 ? faceSign : 0;
+      hitFace = true;
     }
     tMax = Math.min(tMax, t2);
     if (tMin > tMax) return false;
   }
 
   if (tMin < 0 || tMin > maxDistance) return false;
+  // Origin started inside AABB: report nearest face outward normal instead of hard-coded +Y.
+  if (!hitFace) {
+    let best = origin.x - min.x;
+    nx = -1; ny = 0; nz = 0;
+    let d = max.x - origin.x;
+    if (d < best) { best = d; nx = 1; ny = 0; nz = 0; }
+    d = origin.y - min.y;
+    if (d < best) { best = d; nx = 0; ny = -1; nz = 0; }
+    d = max.y - origin.y;
+    if (d < best) { best = d; nx = 0; ny = 1; nz = 0; }
+    d = origin.z - min.z;
+    if (d < best) { best = d; nx = 0; ny = 0; nz = -1; }
+    d = max.z - origin.z;
+    if (d < best) { nx = 0; ny = 0; nz = 1; }
+  }
   _rayHitScratch.distance = tMin;
   _rayHitScratch.nx = nx;
   _rayHitScratch.ny = ny;

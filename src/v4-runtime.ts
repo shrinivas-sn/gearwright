@@ -20,14 +20,18 @@ import {
   type V4SpatialAnchors
 } from './gameplay/v4-mission-controller.ts';
 import {
-  applyCameraThreat,
+  applyCachedCameraThreat,
+  applyCachedObjectiveStatus,
   applyDoorProgress,
-  applyObjectiveStatus,
+  cacheObjectiveNodes,
+  cacheThreatNodes,
   createCharacterGearSyncState,
   syncCharacterGear,
   V4_BACKPACK_ASSET_KEYS,
   V4_WEAPON_ASSET_KEYS,
   V4AssetCache,
+  type CachedObjectiveNodes,
+  type CachedThreatNodes,
   type GearMountTarget,
   type V4AssetKey
 } from './adapters/v4-assets.ts';
@@ -79,6 +83,7 @@ interface PickupVisual {
   readonly key: V4AssetKey;
   readonly sector: V4Sector;
   readonly baseY: number;
+  readonly baseYaw: number;
   readonly bob: boolean;
   placeholder: THREE.Mesh | null;
   modelLoaded: boolean;
@@ -88,10 +93,14 @@ interface DoorVisual {
   readonly group: THREE.Group;
   readonly sector: V4Sector;
   frame: THREE.Object3D | null;
+  frameNodes: CachedObjectiveNodes | null;
   left: THREE.Object3D | null;
   right: THREE.Object3D | null;
   frameRequested: boolean;
   leafRequested: boolean;
+  prevProgress: number;
+  currProgress: number;
+  lastRenderedProgress: number;
 }
 
 interface ObjectiveVisual {
@@ -100,6 +109,7 @@ interface ObjectiveVisual {
   readonly sector: V4Sector;
   loaded: boolean;
   model: THREE.Object3D | null;
+  nodes: CachedObjectiveNodes | null;
 }
 
 interface ThreatVisual {
@@ -108,8 +118,16 @@ interface ThreatVisual {
   readonly sector: V4Sector;
   loaded: boolean;
   model: THREE.Object3D | null;
+  nodes: CachedThreatNodes | null;
   readonly cone: THREE.Mesh | null;
+  readonly coneMat: THREE.MeshBasicMaterial | null;
   readonly beam: THREE.Mesh | null;
+  prevAngle: number;
+  currAngle: number;
+  detection: number;
+  disabled: boolean;
+  active: boolean;
+  lastConeBand: -1 | 0 | 1 | 2;
 }
 
 const PICKUP_RING_COLORS: Readonly<Record<PickupKind, number>> = {
@@ -183,12 +201,32 @@ export class V4Runtime {
   private readonly ringQuatScratch = new THREE.Quaternion();
   private readonly ringPosScratch = new THREE.Vector3();
   private readonly ringScaleScratch = new THREE.Vector3(1, 1, 1);
+  private readonly aliveScratch = new Set<string>();
+  private readonly bulletHitsScratch: Array<{ threatId: string; damage: number }> = [];
+  private readonly externalOpenDoors = new Set<string>();
+  private readonly emptyOutcome: { resetTo?: Vec3 } = {};
+  private readonly resetOutcome: { resetTo: Vec3 } = { resetTo: { x: 0, y: 0, z: 0 } };
+  private readonly hudSnapScratch = {
+    roomId: '',
+    roomTitle: '',
+    roomBrief: '',
+    archetype: V4_ROOMS[0]!.archetype,
+    roomComplete: false,
+    stance: 'stand' as Stance,
+    inThreatRoom: false,
+    detection01: 0,
+    integrity: 100,
+    nearbyPrompt: '',
+    ceilingBlocked: false
+  };
   private visibleSectorMask = 0;
   private ringDirty = true;
 
   private drawerOpen = false;
+  private prevElapsed = 0;
   private elapsed = 0;
-  private lastPos: Vec3 = { x: -4.5, y: 0.02, z: 12.0 };
+  private lastPos = { x: -4.5, y: 0.02, z: 12.0 };
+  private lastCameraEye: Vec3 | null = null;
   private lastYaw = 0;
   private disposed = false;
 
@@ -266,6 +304,18 @@ export class V4Runtime {
     return this.drawerOpen;
   }
 
+  /** Register doors opened externally (e.g. v3 hub progression) so sector culling never hides visible rooms. */
+  setExternalOpenDoors(doorIds: ReadonlyArray<string>): void {
+    this.externalOpenDoors.clear();
+    for (let i = 0; i < doorIds.length; i += 1) {
+      this.externalOpenDoors.add(doorIds[i]!);
+    }
+    if (!this.disposed) {
+      this.updateVisibleSectors(this.lastPos, this.lastCameraEye);
+      this.syncPickups();
+    }
+  }
+
   /** Step simulation, GLTF mounts, doors, threats, sockets, HUD & drawer. */
   step(
     dt: number,
@@ -275,16 +325,22 @@ export class V4Runtime {
     impacts?: ReadonlyArray<V4ImpactPoint>,
     ceilingBlocked = false
   ): { resetTo?: Vec3 } {
-    if (this.disposed) return {};
+    if (this.disposed) return this.emptyOutcome;
+    this.prevElapsed = this.elapsed;
     this.elapsed += Math.min(Math.max(dt, 0), 0.25);
-    this.lastPos = { x: playerPos.x, y: playerPos.y, z: playerPos.z };
+    this.lastPos.x = playerPos.x;
+    this.lastPos.y = playerPos.y;
+    this.lastPos.z = playerPos.z;
     this.lastYaw = playerYaw;
 
     // Map live bullet impacts to shootable threats (cameras, fuse latches, turrets).
-    const bulletHits: Array<{ threatId: string; damage: number }> = [];
+    const bulletHits = this.bulletHitsScratch;
+    bulletHits.length = 0;
     if (impacts !== undefined && impacts.length > 0) {
-      for (const hit of impacts) {
-        for (const threat of this.controller.threats) {
+      for (let i = 0; i < impacts.length; i += 1) {
+        const hit = impacts[i]!;
+        for (let j = 0; j < this.controller.threats.length; j += 1) {
+          const threat = this.controller.threats[j]!;
           if (threat.disabled) continue;
           const pos = this.anchors.threats[threat.id];
           if (pos === undefined) continue;
@@ -301,7 +357,7 @@ export class V4Runtime {
       ...(bulletHits.length > 0 ? { bulletHits } : {})
     });
 
-    this.updateVisibleSectors(playerPos);
+    this.updateVisibleSectors(this.lastPos, this.lastCameraEye);
     this.syncPickups();
     this.syncDoors();
     this.syncObjectives();
@@ -315,28 +371,86 @@ export class V4Runtime {
     const hasV4Weapon = active !== null && this.controller.loadout.slots[active] !== null;
     this.options.onLegacyWeaponVisible?.(!hasV4Weapon);
 
-    const snap = this.controller.hudSnapshot(playerPos);
+    const snap = this.controller.hudSnapshot(this.lastPos);
     const activeDef = V4_ROOMS.find((r) => r.id === snap.activeRoomId) ?? V4_ROOMS[0]!;
     const roomDone = this.controller.rooms[activeDef.id]?.completed === true;
     const inThreatRoom = this.controller.threats.some((t) => t.roomId === activeDef.id && !t.disabled);
 
     this.hud.step(dt);
-    this.hud.update({
-      roomId: activeDef.id,
-      roomTitle: activeDef.title,
-      roomBrief: activeDef.briefLine,
-      archetype: activeDef.archetype,
-      roomComplete: roomDone,
-      stance,
-      inThreatRoom,
-      detection01: snap.maxDetection01,
-      integrity: snap.integrity,
-      nearbyPrompt: snap.nearbyPrompt ?? '',
-      ceilingBlocked
-    });
+    const hudSnap = this.hudSnapScratch;
+    hudSnap.roomId = activeDef.id;
+    hudSnap.roomTitle = activeDef.title;
+    hudSnap.roomBrief = activeDef.briefLine;
+    hudSnap.archetype = activeDef.archetype;
+    hudSnap.roomComplete = roomDone;
+    hudSnap.stance = stance;
+    hudSnap.inThreatRoom = inThreatRoom;
+    hudSnap.detection01 = snap.maxDetection01;
+    hudSnap.integrity = snap.integrity;
+    hudSnap.nearbyPrompt = snap.nearbyPrompt ?? '';
+    hudSnap.ceilingBlocked = ceilingBlocked;
+    this.hud.update(hudSnap);
     if (this.drawerOpen) this.syncDrawer();
 
-    return outcome.resetTo ? { resetTo: outcome.resetTo } : {};
+    if (outcome.resetTo !== undefined) {
+      this.resetOutcome.resetTo.x = outcome.resetTo.x;
+      this.resetOutcome.resetTo.y = outcome.resetTo.y;
+      this.resetOutcome.resetTo.z = outcome.resetTo.z;
+      return this.resetOutcome;
+    }
+    return this.emptyOutcome;
+  }
+
+  /**
+   * Presentation-rate (60/120/144 Hz) interpolation for sliding doors, sweeping camera cones,
+   * and bobbing pickups so motion stays silky smooth instead of stepping at 30 Hz.
+   */
+  present(alpha: number, cameraEye?: Vec3): void {
+    if (this.disposed) return;
+    const t = Number.isFinite(alpha) ? Math.min(Math.max(alpha, 0), 1) : 1;
+    if (cameraEye !== undefined) {
+      this.lastCameraEye = cameraEye;
+      this.updateVisibleSectors(this.lastPos, cameraEye);
+      if (this.ringDirty) this.syncPickupRings();
+    }
+
+    const renderTime = this.prevElapsed + (this.elapsed - this.prevElapsed) * t;
+
+    for (const vis of this.pickupVisuals.values()) {
+      const visible = this.isSectorVisible(vis.sector);
+      vis.group.visible = visible;
+      if (visible && vis.bob) {
+        vis.group.rotation.y = vis.baseYaw + renderTime * 0.9;
+        vis.group.position.y = vis.baseY + Math.sin(renderTime * 2.4) * 0.05;
+      }
+    }
+
+    for (const [id, vis] of this.doorVisuals) {
+      const boundary = BOUNDARY_DOOR_SECTORS[id];
+      vis.group.visible =
+        boundary !== undefined
+          ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
+          : this.isSectorVisible(vis.sector);
+      if (!vis.group.visible) continue;
+      const p = vis.prevProgress + (vis.currProgress - vis.prevProgress) * t;
+      if (Math.abs(p - vis.lastRenderedProgress) > 1e-4) {
+        vis.lastRenderedProgress = p;
+        applyDoorProgress(vis.left, vis.right, p);
+      }
+    }
+
+    for (const vis of this.threatVisuals.values()) {
+      vis.group.visible = this.isSectorVisible(vis.sector);
+      if (!vis.group.visible) continue;
+      const angle = vis.prevAngle + (vis.currAngle - vis.prevAngle) * t;
+      if (vis.nodes !== null) {
+        applyCachedCameraThreat(vis.nodes, angle, vis.detection, vis.disabled);
+      }
+      if (vis.cone !== null) {
+        vis.cone.visible = !vis.disabled;
+        vis.cone.rotation.y = angle;
+      }
+    }
   }
 
   /** Handle v4 keys as the single owner; returns `true` when consumed so legacy input never double-fires. */
@@ -458,18 +572,23 @@ export class V4Runtime {
     });
   }
 
-  private updateVisibleSectors(playerPos: Vec3): void {
+  private updateVisibleSectors(playerPos: Vec3, cameraEye?: Vec3 | null): void {
     const current = classifyV4Sector(playerPos);
     let mask = SECTOR_BITS[current];
+    if (cameraEye !== undefined && cameraEye !== null) {
+      mask |= SECTOR_BITS[classifyV4Sector(cameraEye)];
+    }
     for (const [doorId, [a, b]] of Object.entries(BOUNDARY_DOOR_SECTORS)) {
-      const doorOpen = (this.controller.doors[doorId]?.progress ?? 0) > 0.01;
+      const doorOpen =
+        this.externalOpenDoors.has(doorId) ||
+        (this.controller.doors[doorId]?.progress ?? 0) > 0.01;
       const anchor = this.anchors.doors[doorId];
       const nearDoor =
         anchor !== undefined &&
         Math.hypot(playerPos.x - anchor.x, playerPos.z - anchor.z) <= DOORWAY_PEEK_MARGIN;
       if (!doorOpen && !nearDoor) continue;
-      if (current === a) mask |= SECTOR_BITS[b];
-      else if (current === b) mask |= SECTOR_BITS[a];
+      if ((mask & SECTOR_BITS[a]) !== 0) mask |= SECTOR_BITS[b];
+      if ((mask & SECTOR_BITS[b]) !== 0) mask |= SECTOR_BITS[a];
     }
     if (mask !== this.visibleSectorMask) {
       this.visibleSectorMask = mask;
@@ -491,10 +610,14 @@ export class V4Runtime {
         group,
         sector: classifyV4Sector(pos),
         frame: null,
+        frameNodes: null,
         left: null,
         right: null,
         frameRequested: false,
-        leafRequested: false
+        leafRequested: false,
+        prevProgress: 0,
+        currProgress: 0,
+        lastRenderedProgress: -1
       });
       void this.cache.load('security_door_frame');
       void this.cache.load('security_door_leaf');
@@ -507,7 +630,14 @@ export class V4Runtime {
       group.name = `v4_obj_${def.id}`;
       group.position.set(pos.x, pos.y, pos.z);
       this.worldGroup.add(group);
-      this.objectiveVisuals.set(def.id, { group, key, sector: classifyV4Sector(pos), loaded: false, model: null });
+      this.objectiveVisuals.set(def.id, {
+        group,
+        key,
+        sector: classifyV4Sector(pos),
+        loaded: false,
+        model: null,
+        nodes: null
+      });
       if (key !== null) void this.cache.load(key);
     }
     for (const threat of this.controller.threats) {
@@ -525,16 +655,17 @@ export class V4Runtime {
       group.name = `v4_threat_${threat.id}`;
       group.position.set(pos.x, pos.y, pos.z);
       let cone: THREE.Mesh | null = null;
+      let coneMat: THREE.MeshBasicMaterial | null = null;
       if (threat.kind === 'camera') {
-        const mat = new THREE.MeshBasicMaterial({
+        coneMat = new THREE.MeshBasicMaterial({
           color: 0x22ee77,
           transparent: true,
           opacity: 0.14,
           depthWrite: false,
           side: THREE.DoubleSide
         });
-        this.sharedMats.push(mat);
-        cone = new THREE.Mesh(this.coneGeo, mat);
+        this.sharedMats.push(coneMat);
+        cone = new THREE.Mesh(this.coneGeo, coneMat);
         cone.castShadow = false;
         cone.receiveShadow = false;
         cone.rotation.x = 0.28;
@@ -554,18 +685,28 @@ export class V4Runtime {
         sector: classifyV4Sector(pos),
         loaded: false,
         model: null,
+        nodes: null,
         cone,
-        beam
+        coneMat,
+        beam,
+        prevAngle: threat.angle,
+        currAngle: threat.angle,
+        detection: threat.detection,
+        disabled: threat.disabled,
+        active: threat.active,
+        lastConeBand: -1
       });
       void this.cache.load(key);
     }
-    this.updateVisibleSectors(this.lastPos);
+    this.updateVisibleSectors(this.lastPos, this.lastCameraEye);
     this.syncPickups();
   }
 
   private syncPickups(): void {
-    const alive = new Set<string>();
-    for (const p of this.controller.pickups) {
+    const alive = this.aliveScratch;
+    alive.clear();
+    for (let i = 0; i < this.controller.pickups.length; i += 1) {
+      const p = this.controller.pickups[i]!;
       alive.add(p.id);
       let vis = this.pickupVisuals.get(p.id);
       if (vis === undefined) {
@@ -586,6 +727,7 @@ export class V4Runtime {
           key,
           sector: classifyV4Sector(p),
           baseY: p.y,
+          baseYaw: p.yaw,
           bob: p.kind === 'keycard' || p.kind === 'utility',
           placeholder,
           modelLoaded: false
@@ -608,10 +750,6 @@ export class V4Runtime {
       }
       const visible = this.isSectorVisible(vis.sector);
       vis.group.visible = visible;
-      if (visible && vis.bob) {
-        vis.group.rotation.y = p.yaw + this.elapsed * 0.9;
-        vis.group.position.y = vis.baseY + Math.sin(this.elapsed * 2.4) * 0.05;
-      }
     }
     for (const [id, vis] of this.pickupVisuals) {
       if (alive.has(id)) continue;
@@ -621,26 +759,34 @@ export class V4Runtime {
       this.ringDirty = true;
     }
     if (this.ringDirty) {
-      let count = 0;
-      for (const vis of this.pickupVisuals.values()) {
-        if (!this.isSectorVisible(vis.sector) || count >= MAX_PICKUP_RINGS) continue;
-        this.ringPosScratch.set(vis.group.position.x, vis.baseY + 0.015, vis.group.position.z);
-        this.ringMatrixScratch.compose(this.ringPosScratch, this.ringQuatScratch, this.ringScaleScratch);
-        this.ringInstanced.setMatrixAt(count, this.ringMatrixScratch);
-        this.ringColorScratch.setHex(PICKUP_RING_COLORS[vis.kind]);
-        this.ringInstanced.setColorAt(count, this.ringColorScratch);
-        count += 1;
-      }
-      this.ringInstanced.count = count;
-      this.ringInstanced.visible = count > 0;
-      if (count > 0) {
-        this.ringInstanced.instanceMatrix.needsUpdate = true;
-        if (this.ringInstanced.instanceColor !== null) {
-          this.ringInstanced.instanceColor.needsUpdate = true;
-        }
-      }
-      this.ringDirty = false;
+      this.syncPickupRings();
     }
+  }
+
+  private syncPickupRings(): void {
+    let count = 0;
+    for (const vis of this.pickupVisuals.values()) {
+      if (!this.isSectorVisible(vis.sector) || count >= MAX_PICKUP_RINGS) continue;
+      this.ringPosScratch.set(vis.group.position.x, vis.baseY + 0.015, vis.group.position.z);
+      this.ringMatrixScratch.compose(this.ringPosScratch, this.ringQuatScratch, this.ringScaleScratch);
+      this.ringInstanced.setMatrixAt(count, this.ringMatrixScratch);
+      this.ringColorScratch.setHex(PICKUP_RING_COLORS[vis.kind]);
+      this.ringInstanced.setColorAt(count, this.ringColorScratch);
+      count += 1;
+    }
+    this.ringInstanced.count = count;
+    this.ringInstanced.visible = count > 0;
+    if (count > 0) {
+      this.ringInstanced.instanceMatrix.clearUpdateRanges();
+      this.ringInstanced.instanceMatrix.addUpdateRange(0, count * 16);
+      this.ringInstanced.instanceMatrix.needsUpdate = true;
+      if (this.ringInstanced.instanceColor !== null) {
+        this.ringInstanced.instanceColor.clearUpdateRanges();
+        this.ringInstanced.instanceColor.addUpdateRange(0, count * 3);
+        this.ringInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+    this.ringDirty = false;
   }
 
   private syncDoors(): void {
@@ -650,7 +796,10 @@ export class V4Runtime {
       if (!vis.frameRequested && this.cache.isSettled('security_door_frame')) {
         vis.frameRequested = true;
         vis.frame = this.cache.spawnInstance('security_door_frame', { cloneEmissiveNodes: EMISSIVE_CLONE_NODES });
-        if (vis.frame !== null) vis.group.add(vis.frame);
+        if (vis.frame !== null) {
+          vis.group.add(vis.frame);
+          vis.frameNodes = cacheObjectiveNodes(vis.frame);
+        }
       }
       if (!vis.leafRequested && this.cache.isSettled('security_door_leaf')) {
         vis.leafRequested = true;
@@ -669,15 +818,26 @@ export class V4Runtime {
           rightAnchor.add(vis.right);
           vis.group.add(rightAnchor);
         }
+        vis.lastRenderedProgress = -1;
       }
+      vis.prevProgress = vis.currProgress;
+      vis.currProgress = state.progress;
       const boundary = BOUNDARY_DOOR_SECTORS[id];
       vis.group.visible =
         boundary !== undefined
           ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
           : this.isSectorVisible(vis.sector);
       if (!vis.group.visible) continue;
-      applyDoorProgress(vis.left, vis.right, state.progress);
-      applyObjectiveStatus(vis.frame, state.status === 'locked' ? 'locked' : state.status === 'open' ? 'done' : 'active');
+      if (vis.left !== null && vis.lastRenderedProgress < 0) {
+        vis.lastRenderedProgress = state.progress;
+        applyDoorProgress(vis.left, vis.right, state.progress);
+      }
+      if (vis.frameNodes !== null) {
+        applyCachedObjectiveStatus(
+          vis.frameNodes,
+          state.status === 'locked' ? 'locked' : state.status === 'open' ? 'done' : 'active'
+        );
+      }
     }
   }
 
@@ -686,33 +846,51 @@ export class V4Runtime {
       if (vis.key !== null && !vis.loaded && this.cache.isSettled(vis.key)) {
         vis.loaded = true;
         vis.model = this.cache.spawnInstance(vis.key, { cloneEmissiveNodes: EMISSIVE_CLONE_NODES });
-        if (vis.model !== null) vis.group.add(vis.model);
+        if (vis.model !== null) {
+          vis.group.add(vis.model);
+          vis.nodes = cacheObjectiveNodes(vis.model);
+        }
       }
       vis.group.visible = this.isSectorVisible(vis.sector);
       if (!vis.group.visible) continue;
       const done = this.controller.rooms[id]?.completed === true;
       const active = this.controller.activeRoomId === id;
-      applyObjectiveStatus(vis.model, done ? 'done' : active ? 'active' : 'locked');
+      if (vis.nodes !== null) {
+        applyCachedObjectiveStatus(vis.nodes, done ? 'done' : active ? 'active' : 'locked');
+      }
     }
   }
 
   private syncThreats(): void {
-    for (const threat of this.controller.threats) {
+    for (let i = 0; i < this.controller.threats.length; i += 1) {
+      const threat = this.controller.threats[i]!;
       const vis = this.threatVisuals.get(threat.id);
       if (vis === undefined) continue;
       if (!vis.loaded && this.cache.isSettled(vis.key)) {
         vis.loaded = true;
         vis.model = this.cache.spawnInstance(vis.key, { cloneEmissiveNodes: EMISSIVE_CLONE_NODES });
-        if (vis.model !== null) vis.group.add(vis.model);
+        if (vis.model !== null) {
+          vis.group.add(vis.model);
+          vis.nodes = cacheThreatNodes(vis.model);
+        }
       }
+      vis.prevAngle = vis.currAngle;
+      vis.currAngle = threat.angle;
+      vis.detection = threat.detection;
+      vis.disabled = threat.disabled;
+      vis.active = threat.active;
       vis.group.visible = this.isSectorVisible(vis.sector);
       if (!vis.group.visible) continue;
-      applyCameraThreat(vis.model, threat.angle, threat.detection, threat.disabled);
-      if (vis.cone !== null) {
+      if (vis.nodes !== null) {
+        applyCachedCameraThreat(vis.nodes, threat.angle, threat.detection, threat.disabled);
+      }
+      if (vis.cone !== null && vis.coneMat !== null) {
         vis.cone.visible = !threat.disabled;
-        vis.cone.rotation.y = threat.angle;
-        const mat = vis.cone.material as THREE.MeshBasicMaterial;
-        mat.color.setHex(threat.detection >= 0.7 ? 0xff3322 : threat.detection >= 0.25 ? 0xffaa18 : 0x22ee77);
+        const band: 0 | 1 | 2 = threat.detection >= 0.7 ? 2 : threat.detection >= 0.25 ? 1 : 0;
+        if (vis.lastConeBand !== band) {
+          vis.lastConeBand = band;
+          vis.coneMat.color.setHex(band === 2 ? 0xff3322 : band === 1 ? 0xffaa18 : 0x22ee77);
+        }
       }
       if (vis.beam !== null) {
         vis.beam.visible = !threat.disabled && threat.active;

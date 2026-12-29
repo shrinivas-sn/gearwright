@@ -37,12 +37,20 @@ const FOOT_SAMPLES: ReadonlyArray<{ readonly id: 'left' | 'right'; readonly x: n
 
 const DOWN = vec3(0, -1, 0);
 
+const FOOT_POS_EPSILON_SQ = 0.005 * 0.005;
+const FOOT_YAW_EPSILON = 0.01;
+
 export class FootGrounding {
   private readonly physics: PhysicsPort;
   private readonly tuning: FootGroundingTuning;
   private readonly origin = vec3();
   private readonly left = { y: null as number | null, known: false };
   private readonly right = { y: null as number | null, known: false };
+  private lastX = Number.NaN;
+  private lastY = Number.NaN;
+  private lastZ = Number.NaN;
+  private lastYaw = Number.NaN;
+  private lastSkipped = false;
 
   constructor(physics: PhysicsPort, tuning: Partial<FootGroundingTuning> = {}) {
     this.physics = physics;
@@ -53,8 +61,26 @@ export class FootGrounding {
     this.tuning = { probeAbove, minDrop, probeBelow: Math.max(rawBelow, minDrop) };
   }
 
-  /** Ground height under each foot at `position` (feet) with `facingYaw`, or null for a void. */
-  step(position: Vec3, facingYaw: number): void {
+  /**
+   * Ground height under each foot at `position` (feet) with `facingYaw`, or null for a void.
+   * v5.0.0: opt-in dirty-check cache (`cache: true`) skips redundant raycasts when stationary;
+   * `skip: true` skips probing while airborne or prone.
+   */
+  step(
+    position: Vec3,
+    facingYaw: number,
+    options?: { readonly skip?: boolean; readonly cache?: boolean }
+  ): void {
+    if (options?.skip === true) {
+      if (!this.lastSkipped) {
+        this.left.y = null;
+        this.left.known = true;
+        this.right.y = null;
+        this.right.known = true;
+        this.lastSkipped = true;
+      }
+      return;
+    }
     if (
       !Number.isFinite(position.x) ||
       !Number.isFinite(position.y) ||
@@ -65,8 +91,27 @@ export class FootGrounding {
       this.left.known = true;
       this.right.y = null;
       this.right.known = true;
+      this.lastSkipped = false;
+      this.lastX = Number.NaN;
       return;
     }
+    if (
+      options?.cache === true &&
+      !this.lastSkipped &&
+      this.left.known &&
+      this.right.known &&
+      Math.abs(facingYaw - this.lastYaw) <= FOOT_YAW_EPSILON
+    ) {
+      const dx = position.x - this.lastX;
+      const dy = position.y - this.lastY;
+      const dz = position.z - this.lastZ;
+      if (dx * dx + dy * dy + dz * dz <= FOOT_POS_EPSILON_SQ) return;
+    }
+    this.lastX = position.x;
+    this.lastY = position.y;
+    this.lastZ = position.z;
+    this.lastYaw = facingYaw;
+    this.lastSkipped = false;
     const sin = Math.sin(facingYaw);
     const cos = Math.cos(facingYaw);
     for (const sample of FOOT_SAMPLES) {
@@ -96,9 +141,22 @@ export class FootGrounding {
     return this.right.known ? this.right.y : null;
   }
 
+  /** Force next `step()` to re-probe (e.g. after world collider change). */
+  invalidate(): void {
+    this.lastX = Number.NaN;
+    this.lastSkipped = false;
+  }
+
   /** Probing state for the harness/debug overlay: which feet found ground this frame. */
   snapshot(): { readonly left: number | null; readonly right: number | null } {
     return { left: this.leftGroundY, right: this.rightGroundY };
+  }
+
+  /** Zero-alloc snapshot write for hot render loops. */
+  writeSnapshot(out: { left: number | null; right: number | null }): { left: number | null; right: number | null } {
+    out.left = this.leftGroundY;
+    out.right = this.rightGroundY;
+    return out;
   }
 }
 
