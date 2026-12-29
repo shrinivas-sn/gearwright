@@ -314,23 +314,91 @@ export function createCharacterGearSyncState(): CharacterGearSyncState {
   return { signature: '', settled: false };
 }
 
+export interface LegacyWeaponSlotTarget {
+  readonly holstered: boolean;
+  readonly activeSlotIndex: number;
+  selectSlot(index: number): boolean;
+}
+
+export function weaponSlotForKey(code: string): GearSlot | null {
+  if (code === 'Digit1') return 'primary1';
+  if (code === 'Digit2') return 'primary2';
+  if (code === 'Digit3') return 'sidearm';
+  return null;
+}
+
+/**
+ * Decide whether Digit1–Digit3 should fall through to legacy `WeaponSystem` while the v4
+ * drawer is closed. Falling through preserves legacy slot switching (including default
+ * sidearm Fitter P9 on Digit3 -> Longline DMR) when the v4 slot is empty or absent from
+ * the legacy `LOADOUT`; `syncCharacterGear`'s active-weapon override ensures the visible
+ * weapon model always matches the active HUD name.
+ */
+export function shouldRouteWeaponKeyToLegacy(
+  code: string,
+  drawerOpen: boolean,
+  loadout: GearLoadoutView,
+  legacyLoadout: ReadonlyArray<string>
+): boolean {
+  if (drawerOpen) return false;
+  const slot = weaponSlotForKey(code);
+  if (slot === null) return false;
+  const entry = loadout.slots[slot];
+  return entry === null || !legacyLoadout.includes(entry.defId);
+}
+
+/**
+ * Synchronize legacy `WeaponSystem` to an explicitly selected v4 slot without triggering
+ * `canHolster`'s same-slot toggle. If the v4 slot is empty or holds a weapon absent from
+ * `legacyLoadout` (e.g. `weapon/pistol-fitter`), holster the legacy weapon so the HUD
+ * never shows a stale weapon name that disagrees with `hand_r`.
+ */
+export function syncLegacyWeaponToV4Slot(
+  target: LegacyWeaponSlotTarget,
+  slot: GearSlot | null,
+  loadout: GearLoadoutView,
+  legacyLoadout: ReadonlyArray<string>
+): void {
+  const entry = slot === null ? null : loadout.slots[slot];
+  const idx = entry === null ? -1 : legacyLoadout.indexOf(entry.defId);
+  if (idx >= 0) {
+    if (target.holstered || target.activeSlotIndex !== idx) {
+      target.selectSlot(idx);
+    }
+  } else if (!target.holstered) {
+    target.selectSlot(target.activeSlotIndex);
+  }
+}
+
 /**
  * Diff-checked sync between headless `LoadoutState` and character bone sockets.
  * Returns `true` only when sockets were actually updated; zero work on unchanged frames.
  * Any not-yet-loaded asset triggers a background fetch and leaves `state.settled = false`
  * so the next frame mounts it automatically once ready.
+ *
+ * When `activeWeaponDefIdOverride` is provided (e.g. legacy `WeaponSystem` is drawn with a
+ * weapon that differs from v4's `loadout.activeSlot`), `hand_r` displays that override weapon
+ * so the visible model always matches the HUD name, while v4 weapons remain holstered on
+ * sling/hip without duplicating the weapon already in hand.
+ *
+ * When `suppressHandWeapon` is `true` (e.g. player is carrying a part in both hands via
+ * `manipulation.isHolding`), `hand_r` is cleared and all occupied v4 slots stay holstered
+ * on sling/hip instead of falling back to `loadout.activeSlot`.
  */
 export function syncCharacterGear(
   body: GearMountTarget,
   loadout: GearLoadoutView,
   cache: V4AssetCache,
-  state: CharacterGearSyncState
+  state: CharacterGearSyncState,
+  activeWeaponDefIdOverride: string | null = null,
+  suppressHandWeapon = false
 ): boolean {
   const p1 = loadout.slots.primary1?.defId ?? '';
   const p2 = loadout.slots.primary2?.defId ?? '';
   const sa = loadout.slots.sidearm?.defId ?? '';
   const active = loadout.activeSlot ?? '';
-  const signature = `${loadout.backpackTier}|${p1}|${p2}|${sa}|${active}`;
+  const override = activeWeaponDefIdOverride ?? '';
+  const signature = `${loadout.backpackTier}|${p1}|${p2}|${sa}|${active}|${override}|${suppressHandWeapon ? '1' : '0'}`;
 
   if (state.signature === signature && state.settled) return false;
 
@@ -352,14 +420,42 @@ export function syncCharacterGear(
   // Weapon sockets: active weapon sits in hand_r; non-active weapons sit on sling/hip holster.
   const slots: readonly GearSlot[] = ['primary1', 'primary2', 'sidearm'];
   let activeObj: THREE.Object3D | null = null;
-  for (const slot of slots) {
-    const entry = loadout.slots[slot];
-    const key = entry !== null ? V4_WEAPON_ASSET_KEYS[entry.defId] : undefined;
-    if (loadout.activeSlot === slot) {
-      body.setHolsteredWeapon(slot, null);
-      activeObj = resolveInstance(key);
-    } else {
-      body.setHolsteredWeapon(slot, resolveInstance(key));
+  if (suppressHandWeapon) {
+    for (const slot of slots) {
+      const entry = loadout.slots[slot];
+      body.setHolsteredWeapon(
+        slot,
+        resolveInstance(entry !== null ? V4_WEAPON_ASSET_KEYS[entry.defId] : undefined)
+      );
+    }
+  } else if (override.length > 0) {
+    const activeV4DefId = loadout.activeSlot !== null ? loadout.slots[loadout.activeSlot]?.defId : undefined;
+    const handSlot: GearSlot | null =
+      activeV4DefId === override
+        ? loadout.activeSlot
+        : (slots.find((slot) => loadout.slots[slot]?.defId === override) ?? null);
+    activeObj = resolveInstance(V4_WEAPON_ASSET_KEYS[override]);
+    for (const slot of slots) {
+      if (slot === handSlot) {
+        body.setHolsteredWeapon(slot, null);
+      } else {
+        const entry = loadout.slots[slot];
+        body.setHolsteredWeapon(
+          slot,
+          resolveInstance(entry !== null ? V4_WEAPON_ASSET_KEYS[entry.defId] : undefined)
+        );
+      }
+    }
+  } else {
+    for (const slot of slots) {
+      const entry = loadout.slots[slot];
+      const key = entry !== null ? V4_WEAPON_ASSET_KEYS[entry.defId] : undefined;
+      if (loadout.activeSlot === slot) {
+        body.setHolsteredWeapon(slot, null);
+        activeObj = resolveInstance(key);
+      } else {
+        body.setHolsteredWeapon(slot, resolveInstance(key));
+      }
     }
   }
   body.setActiveWeaponObject(activeObj);

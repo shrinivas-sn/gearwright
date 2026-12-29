@@ -281,4 +281,70 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       body.dispose();
     }
   });
+
+  it('aligns socket_hand weapon muzzle (+Z) along weaponGrip in stand and prone, and restores base rotation on release', () => {
+    const { body, handR } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    const handSocket = handR.getObjectByName('socket_hand')!;
+    const baseQuat = handSocket.quaternion.clone();
+    const worldQuat = new THREE.Quaternion();
+    const muzzle = new THREE.Vector3();
+    const top = new THREE.Vector3();
+    try {
+      body.setActiveWeaponObject(rifle);
+
+      // Stand: grip forward along -Z
+      for (let i = 0; i < 12; i += 1) {
+        body.update(
+          makeUpdate({
+            stance: 'stand',
+            weaponGrip: {
+              rear: { x: 0.04, y: 1.42, z: -0.18 },
+              front: { x: 0.04, y: 1.42, z: -0.36 }
+            },
+            dt: 0.05
+          })
+        );
+      }
+      body.object.updateMatrixWorld(true);
+      handSocket.getWorldQuaternion(worldQuat);
+      muzzle.set(0, 0, 1).applyQuaternion(worldQuat);
+      top.set(0, 1, 0).applyQuaternion(worldQuat);
+      expect(muzzle.z).toBeLessThan(-0.99);
+      expect(Math.abs(muzzle.y)).toBeLessThan(0.02);
+      expect(top.y).toBeGreaterThan(0.99);
+
+      // Prone: grip flat forward along -Z at belly height (never vertical skyward!)
+      for (let i = 0; i < 15; i += 1) {
+        body.update(
+          makeUpdate({
+            stance: 'prone',
+            prone: true,
+            weaponGrip: {
+              rear: { x: 0.04, y: 0.26, z: -0.18 },
+              front: { x: 0.04, y: 0.26, z: -0.36 }
+            },
+            dt: 0.05
+          })
+        );
+      }
+      body.object.updateMatrixWorld(true);
+      handSocket.getWorldQuaternion(worldQuat);
+      muzzle.set(0, 0, 1).applyQuaternion(worldQuat);
+      top.set(0, 1, 0).applyQuaternion(worldQuat);
+      expect(muzzle.z).toBeLessThan(-0.99);
+      expect(Math.abs(muzzle.y)).toBeLessThan(0.02);
+      expect(top.y).toBeGreaterThan(0.99);
+
+      // Release weapon grip (holster / carry) restores authored socket_hand base rotation.
+      body.update(makeUpdate({ carrying: true, weaponGrip: null, holdTarget: { x: 0, y: 1.2, z: -0.5 }, dt: 0.05 }));
+      expect(handSocket.quaternion.angleTo(baseQuat)).toBeLessThan(1e-4);
+
+      body.setActiveWeaponObject(null);
+    } finally {
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
 });

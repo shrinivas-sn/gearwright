@@ -523,8 +523,12 @@ export class PlayerController {
     const allowJump = stanceSpec.allowJump;
     if (!wasGrounded && this.grounded && this.jumpBuffer > 0 && this.jumpCooldown <= 0 && allowJump) {
       this.velocity.y = this.tuning.jumpSpeed;
+      this.grounded = false;
+      this.timeSinceGrounded = 0;
+      this.airTime = 0;
       this.jumpBuffer = 0;
       this.jumpCooldown = 1e-3;
+      this.jumpPhase = 'takeoff';
     }
 
     if (this.grounded) {
@@ -548,6 +552,7 @@ export class PlayerController {
           return this.snapshot();
         }
         this.velocity.y = this.tuning.jumpSpeed;
+        this.grounded = false;
         this.jumpCooldown = 1e-3;
         this.jumpPhase = 'takeoff';
       }

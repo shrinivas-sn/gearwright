@@ -371,4 +371,79 @@ describe('v5.0.0 — FootGrounding dirty cache & InputSystem prone-preserve', ()
     input.setContext('Manipulation');
     expect(input.sample(neutralSample(), 33).prone).toBe(true);
   });
+
+  it('executes a full multi-step jump arc (grounded=false, apex, fall, land) with real KinematicPhysics', () => {
+    const phys = new KinematicPhysics();
+    phys.setStaticColliders([box([-10, -1, -10], [10, 0, 10])]);
+    const pc = new PlayerController(phys, vec3(0, 0.002, 0));
+
+    // Settle onto the floor first.
+    let s = pc.step(DT, NEUTRAL);
+    for (let i = 0; i < 5; i += 1) s = pc.step(DT, NEUTRAL);
+    expect(s.grounded).toBe(true);
+    expect(s.position.y).toBeCloseTo(0, 2);
+
+    // Press Space for one step: must enter takeoff with grounded = false immediately.
+    const takeoff = pc.step(DT, { ...NEUTRAL, jump: true });
+    expect(takeoff.grounded).toBe(false);
+    expect(takeoff.velocity.y).toBeCloseTo(4.6, 5);
+    expect(takeoff.jumpPhase).toBe('takeoff');
+
+    // Step through the arc; holding/re-pressing Space during early air time must NOT double-jump.
+    let maxY = takeoff.position.y;
+    let sawAirborne = false;
+    let sawApex = false;
+    let sawFall = false;
+    for (let i = 0; i < 35; i += 1) {
+      s = pc.step(DT, i === 1 ? { ...NEUTRAL, jump: true } : NEUTRAL);
+      if (i === 1) {
+        // Must not reset velocity back to jumpSpeed via coyote window right after takeoff.
+        expect(s.velocity.y).toBeLessThan(4.5);
+      }
+      if (!s.grounded && s.position.y > 0.1) sawAirborne = true;
+      if (s.position.y > maxY) maxY = s.position.y;
+      if (s.jumpPhase === 'apex') sawApex = true;
+      if (s.jumpPhase === 'fall') sawFall = true;
+    }
+
+    expect(sawAirborne).toBe(true);
+    expect(maxY).toBeGreaterThan(0.5);
+    expect(sawApex).toBe(true);
+    expect(sawFall).toBe(true);
+    expect(s.grounded).toBe(true);
+    expect(s.position.y).toBeCloseTo(0, 2);
+    expect(s.velocity.y).toBeCloseTo(-1, 5);
+  });
+
+  it('bounces cleanly into a real jump arc on a buffered landing with KinematicPhysics', () => {
+    const phys = new KinematicPhysics();
+    phys.setStaticColliders([box([-10, -1, -10], [10, 0, 10])]);
+    const pc = new PlayerController(phys, vec3(0, 2.0, 0));
+
+    // Fall until just above the floor (past coyote window), then seed jump buffer.
+    let s = pc.step(DT, NEUTRAL);
+    for (let i = 0; i < 13; i += 1) s = pc.step(DT, NEUTRAL);
+    expect(s.grounded).toBe(false);
+    expect(s.position.y).toBeGreaterThan(0.05);
+
+    let maxBounceY = 0;
+    let bounced = false;
+    let landedAfterBounce = false;
+    s = pc.step(DT, { ...NEUTRAL, jump: true });
+    for (let i = 0; i < 40; i += 1) {
+      s = pc.step(DT, NEUTRAL);
+      if (!bounced && !s.grounded && s.velocity.y > 0) {
+        bounced = true;
+      }
+      if (bounced) {
+        if (s.position.y > maxBounceY) maxBounceY = s.position.y;
+        if (s.grounded) landedAfterBounce = true;
+      }
+    }
+
+    expect(bounced).toBe(true);
+    expect(maxBounceY).toBeGreaterThan(0.4);
+    expect(landedAfterBounce).toBe(true);
+    expect(s.grounded).toBe(true);
+  });
 });

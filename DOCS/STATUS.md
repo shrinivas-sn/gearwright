@@ -1,36 +1,32 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-29 | **Phase:** `v5.0.0` pushed & tagged on `origin` (v5.1.0 paused at save-check)
+**Branch:** `main` | **Date:** 2026-12-29 | **Phase:** `v5.1.0` released, packaged, and pushed
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`)
-**Live:** https://shrinivas-sn.github.io/gearwright/ (`v5.0.0` pushed/tagged at `42faccb`) · **Repository:** https://github.com/shrinivas-sn/gearwright
+**Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
-## Shipped State (`v5.0.0`)
+## Shipped State (`v5.1.0`)
 
-- **`v5.0.0`** built, verified, packaged (`release/gearwright-5.0.0.zip`), pushed & tagged on `origin/main` and `refs/tags/v5.0.0` (`42faccb`).
-- **CC0 2048² PBR tactical operator + 28 clips:**
-  - `assets/characters/operator.glb` (1.90 MB, 19,462 tris, 1 draw call, 3× 2048² PBR maps, 66 bones via `scripts/skin-character.mjs`).
-  - 28 Meshopt CC0 clips (`assets/characters/animations/`, 1.66 MB, 66/66 bone match, in-place `rootD=0.000`).
-  - Measured `operator.glb` sockets (`BACKPACK_MOUNT_Z = -0.185`, `socket_hand`/`socket_sidearm` aligned) + flush stationary prone (`pistol-prone.glb`, `PRONE_IDLE_LIFT_Y = 0.022`, `PRONE_CRAWL_LIFT_Y = 0.025`).
-- **Movement / camera / IK & zero-lag hardening:**
-  - Idle walk-leak fix, 2D directional blendspace + `spine_01+` upper-body masking, smooth eye/weapon heights, `AltLeft` `freeLook` decoupled from `aimLine`, stance-aware torso clearance, foot-grounding, forward-cone sprint lock, air control (`0.32×`), zero-alloc hot paths.
-  - `staticSolidGrid`/`dynamicGrid` split, 2D DDA ray walk, `isProneBoxBlocked` 4 mm clearance, `compileAsync()` pre-warm, 60+ Hz `v4Runtime.present()`, `setExternalOpenDoors()`, merged lamps/signs/beacons, 30 Hz/step-gated HUD.
+- **v3/v4 weapon HUD & carry alignment:** added `weaponSlotForKey`, `shouldRouteWeaponKeyToLegacy`, `syncLegacyWeaponToV4Slot`, and `suppressHandWeapon` (`v4-assets.ts`, `v4-runtime.ts`, `main.ts`) so `Digit1`–`Digit5` always keep HUD name, fired weapon, and `hand_r` GLB aligned (legacy slot-3 `Longline DMR` fallback preserved), and carrying a part empties `hand_r` (pistol stays holstered) and hides the weapon HUD.
+- **Jump takeoff fix:** set `this.grounded = false` on grounded takeoff and buffered landing hop in `player-controller.ts` so the grounded-stick clamp no longer crushes `vy = 4.6` to `-1` (verified parabolic arc, apex `0.589 m`).
+- **Rifle alignment fix:** added zero-alloc `orientWeaponSocket(grip, blend)` in `gltf-character.ts` so `socket_hand` points level along the aim line across stand, crouch, and flat-prone (`arms` IK `0`-error).
+- **Retained from `v5.0.0`:** CC0 2048² PBR `operator.glb` (66 bones, 19,462 tris, 28 Meshopt clips), smooth stances, `AltLeft` free-look, spatial grid + DDA ray walk, `compileAsync()` pre-warm.
 - **Pre-existing untouched files (left uncommitted):** `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
 
-## Last Recorded Verification (`v5.0.0` / `42faccb`)
+## Last Recorded Verification (`v5.1.0`)
 
-- `npx tsc --noEmit`: exit 0 · `npx vitest run --reporter=dot`: **142/142 files, 1,417/1,417 passed** · `npm run build`: exit 0
-- `scripts/browser-check.mjs --production` (`boot`, `title`, `arms`, `hold`, `guns`, `perf`): **6/6 `problems: []`** (59.6–61.2 fps; max 237 draws `finale-south`; prone `AltLeft` drift `0.000000 m`; 0 console errors).
-- `1280×720` visual QA (`qa-r2-*`): 5/5 PASS (missing angles still owed: mid-air `grounded === false` jump and `gear-a` carry).
-- **Not re-run this session:** paused before v5.1.0 edits/verification (no source files changed; swarm stopped cleanly on low usage).
+- `npx tsc --noEmit`: exit 0 · `npx vitest run --reporter=dot`: `141/142` (`1,423/1,424`) then fixed stale `tests/logic/phase-world.test.ts:151` (`32/32` passed; `tsc` 0).
+- `npm run build` / `npm run package`: exit 0 (`release/gearwright-5.1.0.zip`).
+- `scripts/browser-check.mjs --production` (`boot`, `title`, `arms`, `hold`, `guns`, `perf`): **6/6 `problems: []`** (`operator.glb` 66 bones / 19,462 tris; max steady draws `237 <= 240`; `hall`/`crucible` had cold/auto-scale `p95Ms` spikes to `45.4`/`45.3` fps in `v2`, other 6 views `60.0–61.6` fps).
+- `1280×720` Chrome screenshots (`0` console errors): front, crouch, flat-prone+`AltLeft`, mid-air `grounded === false` jump (`y=0.255 m`, `vy=+3.53`), and `gear-a` carry (`hand_r` empty, HUD hidden) — all clean.
 
-## Known Limits / Open Items
+## Deferred Follow-Ups (saved for later)
 
-- Pre-existing split: `Digit1`/`Digit3` updates the legacy v3 HUD weapon name while v4 keeps its own equipped `loadout.activeSlot` model visible.
-- `v5.1.0` work not started yet in source (zero commits/edits from paused swarm). No push/bump/package performed.
+- Per-weapon `muzzleOffset` / `socket_muzzle` (fixed `0.30 m` `WEAPON_MUZZLE_LEAD` vs per-weapon GLB barrel lengths; legacy 4-box 5 cm ADS lift).
+- Door alignment/unification: `setExternalOpenDoors` is one-way/culling-only; `door/branch-b`/`c` offset `+0.25 m` Z (`19.8` vs `19.55`); v4-only `door/s1-vault`, `s3-vault`, `extraction` lack walls/colliders and `s3-vault`/`extraction` clip CM3 plinths.
+- Optional legacy v3 pruning pass (`buildWeaponGeometry` / `?guns=0` fallback, duplicated `hub.ts` door boxes) — ask before pruning.
+- `crucible` shadow-refresh frame spikes (`260` draws / `718k` tris on refresh vs `183` steady) and `hall`/`crucible` cold-frame `p95Ms`.
 
 ## Next up (start here)
 
-1. Fix the v3/v4 weapon HUD name split so `Digit1`/`Digit3` never disagrees with v4 `loadout.activeSlot` model (keep legacy `guns` slot-3 `Longline DMR` check green), with targeted unit tests.
-2. Run post-`42faccb` `npm run check:browser -- --production` (`boot`, `title`, `arms`, `hold`, `guns`, `perf`) confirming `operator.glb` (66 bones / 19,462 tris, 59+ fps, `<=240` draws, `problems: []`), inspect animation/muzzle-flash/recoil alignment, and audit locked v4 door colliders (`door/s1-vault`, `s3-vault`, `extraction`) vs v3 `hub.ts` doors. Ask before any legacy v3 pruning pass.
-3. Run `npx tsc --noEmit`, full `npx vitest run --reporter=dot`, `npm run build`, all 6 `--production` browser scenarios, and 5 `1280×720` Chrome screenshots (front, crouch, flat-prone+`AltLeft`, mid-air `grounded === false` jump, `gear-a` carry) with `0` console errors.
-4. Keep `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` untouched; once green, ask before bumping/committing/packaging/pushing `v5.1.0`.
+1. Decide which deferred `v5.2.0` polish item to tackle first: per-weapon `muzzleOffset` / `socket_muzzle`, door alignment/colliders (syncing `door/branch-a/b/c` + walls/colliders for vault doors), `hall`/`crucible` frame-spike smoothing, or legacy v3 pruning (ask first).
+2. Keep `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` uncommitted and untouched.

@@ -148,7 +148,13 @@ describe('PhaseWorld — hop integration (ADR-019)', () => {
 
     const hopStep = world.step(DT, neutralSample({ pressed: new Set(['Space']) }));
     expect(hopStep.player.velocity.y).toBeGreaterThan(4);
-    expect(hopStep.player.grounded).toBe(true);
+    expect(hopStep.player.grounded).toBe(false);
+
+    // Next step continues ascending instead of crushing velocity.y back to -1.
+    const nextStep = world.step(DT, neutralSample());
+    expect(nextStep.player.velocity.y).toBeGreaterThan(3);
+    expect(nextStep.player.position.y).toBeGreaterThan(hopStep.player.position.y);
+    expect(nextStep.player.grounded).toBe(false);
   });
 });
 

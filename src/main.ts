@@ -8,6 +8,10 @@ import './style.css';
 import './v4.css';
 
 import { V4Runtime } from './v4-runtime.ts';
+import {
+  shouldRouteWeaponKeyToLegacy,
+  syncLegacyWeaponToV4Slot
+} from './adapters/v4-assets.ts';
 
 import { createApp, type App } from './app.ts';
 import { clamp01, lerp, lerpAngle } from './core/interp.ts';
@@ -1418,10 +1422,7 @@ function boot(): void {
         },
         onWeaponSlotSelect: (slot) => {
           if (weapons === null || v4Runtime === null) return;
-          const entry = v4Runtime.controller.loadout.slots[slot];
-          if (entry === null) return;
-          const idx = LOADOUT.indexOf(entry.defId);
-          if (idx >= 0) weapons.selectSlot(idx);
+          syncLegacyWeaponToV4Slot(weapons, slot, v4Runtime.controller.loadout, LOADOUT);
         }
       })
     : null;
@@ -1709,7 +1710,7 @@ function boot(): void {
   const weaponNotice: { text: string | null; remaining: number } = { text: null, remaining: 0 };
   const WEAPON_NOTICE_SECONDS = 1.4;
   const weaponReadModel = (): HudWeaponView | null => {
-    if (weapons === null || weapons.holstered) return null;
+    if (weapons === null || weapons.holstered || manipulation.isHolding) return null;
     const view = weapons.snapshot();
     return {
       name: view.name,
@@ -2165,13 +2166,20 @@ function boot(): void {
           const v4CeilingBlocked =
             (result.player.crouched || result.player.prone) &&
             !physics.isPoseValid(result.player.position, DEFAULT_PLAYER_TUNING.capsule);
+          const isCarrying = manipulation.isHolding;
+          const activeLegacyWeaponId =
+            weapons !== null && !weapons.holstered && !isCarrying
+              ? weapons.snapshot().weaponId
+              : null;
           const v4Outcome = v4Runtime.step(
             dt,
             result.player.position,
             result.player.facingYaw,
             v4Stance,
             result.weapon?.impacts,
-            v4CeilingBlocked
+            v4CeilingBlocked,
+            activeLegacyWeaponId,
+            isCarrying
           );
           if (v4Outcome.resetTo !== undefined) {
             player.teleport(v4Outcome.resetTo);
@@ -3063,20 +3071,19 @@ function boot(): void {
     if (app.snapshot().lifecycle !== 'running') return;
     // While the v4 drawer is closed, let Digit1–Digit3 fall through to legacy WeaponSystem
     // when the corresponding v4 slot is empty or holds a weapon absent from LOADOUT (notably
-    // the default Fitter P9 sidearm on Digit3, so legacy slot 3 Longline DMR still switches).
-    if (!v4Runtime.isDrawerOpen && weapons !== null) {
-      const slot =
-        event.code === 'Digit1'
-          ? 'primary1'
-          : event.code === 'Digit2'
-            ? 'primary2'
-            : event.code === 'Digit3'
-              ? 'sidearm'
-              : null;
-      if (slot !== null) {
-        const entry = v4Runtime.controller.loadout.slots[slot];
-        if (entry === null || !LOADOUT.includes(entry.defId)) return;
-      }
+    // the default Fitter P9 sidearm on Digit3, so legacy slot 3 Longline DMR still switches);
+    // V4Runtime.step passes the active legacy weapon id to syncCharacterGear so hand_r always
+    // displays the same weapon the HUD names.
+    if (
+      weapons !== null &&
+      shouldRouteWeaponKeyToLegacy(
+        event.code,
+        v4Runtime.isDrawerOpen,
+        v4Runtime.controller.loadout,
+        LOADOUT
+      )
+    ) {
+      return;
     }
     if (v4Runtime.handleKey(event.code)) {
       event.preventDefault();

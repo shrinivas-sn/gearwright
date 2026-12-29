@@ -47,7 +47,7 @@ export interface V4RuntimeOptions {
   readonly physics: PhysicsPort;
   readonly getGearMountTarget: () => GearMountTarget | null;
   readonly onPauseReleaseLock?: () => void;
-  readonly onWeaponSlotSelect?: (slot: WeaponSlot) => void;
+  readonly onWeaponSlotSelect?: (slot: WeaponSlot | null) => void;
   readonly onLegacyWeaponVisible?: (visible: boolean) => void;
   readonly anchors?: V4SpatialAnchors;
 }
@@ -275,16 +275,22 @@ export class V4Runtime {
     this.drawer = new InventoryDrawer(options.container, {
       bindGlobalKeys: false,
       onPickup: (id) => {
+        const prevDefId = this.activeWeaponDefId();
         this.controller.pickup(id, this.dropAtSafePose());
+        this.notifyIfActiveWeaponChanged(prevDefId);
         this.syncDrawer();
       },
       onEquipSlot: (slot) => {
         this.controller.equipSlot(slot);
-        this.options.onWeaponSlotSelect?.(slot);
+        if (this.controller.loadout.slots[slot] !== null) {
+          this.options.onWeaponSlotSelect?.(slot);
+        }
         this.syncDrawer();
       },
       onDropWeapon: (slot) => {
+        const prevDefId = this.activeWeaponDefId();
         this.controller.dropWeapon(slot, this.dropAtSafePose());
+        this.notifyIfActiveWeaponChanged(prevDefId);
         this.syncDrawer();
       },
       onDropItem: (defId, qty) => {
@@ -323,7 +329,9 @@ export class V4Runtime {
     playerYaw: number,
     stance: Stance,
     impacts?: ReadonlyArray<V4ImpactPoint>,
-    ceilingBlocked = false
+    ceilingBlocked = false,
+    activeWeaponOverrideId: string | null = null,
+    suppressHandWeapon = false
   ): { resetTo?: Vec3 } {
     if (this.disposed) return this.emptyOutcome;
     this.prevElapsed = this.elapsed;
@@ -365,11 +373,23 @@ export class V4Runtime {
 
     const gearTarget = this.options.getGearMountTarget();
     if (gearTarget !== null) {
-      syncCharacterGear(gearTarget, this.controller.loadout, this.cache, this.gearSync);
+      syncCharacterGear(
+        gearTarget,
+        this.controller.loadout,
+        this.cache,
+        this.gearSync,
+        activeWeaponOverrideId,
+        suppressHandWeapon
+      );
     }
     const active = this.controller.loadout.activeSlot;
     const hasV4Weapon = active !== null && this.controller.loadout.slots[active] !== null;
-    this.options.onLegacyWeaponVisible?.(!hasV4Weapon);
+    const hasHandModel = suppressHandWeapon
+      ? false
+      : activeWeaponOverrideId !== null && activeWeaponOverrideId.length > 0
+        ? V4_WEAPON_ASSET_KEYS[activeWeaponOverrideId] !== undefined
+        : hasV4Weapon;
+    this.options.onLegacyWeaponVisible?.(!suppressHandWeapon && !hasHandModel);
 
     const snap = this.controller.hudSnapshot(this.lastPos);
     const activeDef = V4_ROOMS.find((r) => r.id === snap.activeRoomId) ?? V4_ROOMS[0]!;
@@ -465,19 +485,25 @@ export class V4Runtime {
       if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
         const slot: WeaponSlot = code === 'Digit1' ? 'primary1' : code === 'Digit2' ? 'primary2' : 'sidearm';
         this.controller.equipSlot(slot);
-        this.options.onWeaponSlotSelect?.(slot);
+        if (this.controller.loadout.slots[slot] !== null) {
+          this.options.onWeaponSlotSelect?.(slot);
+        }
         this.syncDrawer();
         return true;
       }
       if (code === 'KeyG' && this.controller.loadout.activeSlot !== null) {
+        const prevDefId = this.activeWeaponDefId();
         this.controller.dropWeapon(this.controller.loadout.activeSlot, this.dropAtSafePose());
+        this.notifyIfActiveWeaponChanged(prevDefId);
         this.syncDrawer();
         return true;
       }
       if (code === 'KeyE') {
         const near = this.controller.findNearbyPickups(this.lastPos, 2.4)[0];
         if (near !== undefined) {
+          const prevDefId = this.activeWeaponDefId();
           this.controller.pickup(near.id, this.dropAtSafePose());
+          this.notifyIfActiveWeaponChanged(prevDefId);
           this.syncDrawer();
         }
         return true;
@@ -501,7 +527,9 @@ export class V4Runtime {
     if (code === 'KeyE') {
       const near = this.controller.findNearbyPickups(this.lastPos, 2.4)[0];
       if (near !== undefined) {
+        const prevDefId = this.activeWeaponDefId();
         this.controller.pickup(near.id, this.dropAtSafePose());
+        this.notifyIfActiveWeaponChanged(prevDefId);
         return true;
       }
       const res = this.controller.interactObjective(this.lastPos);
@@ -561,6 +589,16 @@ export class V4Runtime {
     this.objectiveVisuals.clear();
     this.threatVisuals.clear();
     this.cache.dispose();
+  }
+
+  private activeWeaponDefId(): string | null {
+    const slot = this.controller.loadout.activeSlot;
+    return slot === null ? null : (this.controller.loadout.slots[slot]?.defId ?? null);
+  }
+
+  private notifyIfActiveWeaponChanged(prevDefId: string | null): void {
+    if (this.activeWeaponDefId() === prevDefId) return;
+    this.options.onWeaponSlotSelect?.(this.controller.loadout.activeSlot);
   }
 
   private syncDrawer(): void {

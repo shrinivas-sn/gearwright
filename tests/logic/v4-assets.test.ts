@@ -7,13 +7,18 @@ import {
   type WeaponSlot
 } from '../../src/game-state/loadout.ts';
 import type { MultiPartProp } from '../../src/adapters/gltf-props.ts';
+import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
+import { LOADOUT, WEAPON_DEFINITIONS } from '../../src/data/weapons.ts';
+import { WeaponSystem } from '../../src/gameplay/weapon-system.ts';
 import {
   applyCameraThreat,
   applyDoorProgress,
   applyObjectiveStatus,
   createCharacterGearSyncState,
   DOOR_LEAF_SLIDE_SPAN,
+  shouldRouteWeaponKeyToLegacy,
   syncCharacterGear,
+  syncLegacyWeaponToV4Slot,
   V4_ASSET_URLS,
   V4AssetCache,
   type GearMountTarget
@@ -233,5 +238,183 @@ describe('v4-assets cache, gear sync & world visual helpers', () => {
 
     optic.geometry.dispose();
     mat.dispose();
+  });
+
+  it('shouldRouteWeaponKeyToLegacy preserves Digit1-Digit3 legacy fallback only when closed and slot empty or absent from LOADOUT', () => {
+    const defaultLoadout = createDefaultLoadout('weapon/pistol-fitter', 15, 30);
+    expect(shouldRouteWeaponKeyToLegacy('Digit1', false, defaultLoadout, LOADOUT)).toBe(true);
+    expect(shouldRouteWeaponKeyToLegacy('Digit2', false, defaultLoadout, LOADOUT)).toBe(true);
+    expect(shouldRouteWeaponKeyToLegacy('Digit3', false, defaultLoadout, LOADOUT)).toBe(true);
+    expect(shouldRouteWeaponKeyToLegacy('Digit4', false, defaultLoadout, LOADOUT)).toBe(false);
+    expect(shouldRouteWeaponKeyToLegacy('Digit1', true, defaultLoadout, LOADOUT)).toBe(false);
+    expect(shouldRouteWeaponKeyToLegacy('Digit3', true, defaultLoadout, LOADOUT)).toBe(false);
+
+    const withAr: LoadoutState = {
+      ...defaultLoadout,
+      activeSlot: 'primary1',
+      slots: {
+        ...defaultLoadout.slots,
+        primary1: { defId: 'weapon/ar-vanguard', mag: 30 }
+      }
+    };
+    expect(shouldRouteWeaponKeyToLegacy('Digit1', false, withAr, LOADOUT)).toBe(false);
+    expect(shouldRouteWeaponKeyToLegacy('Digit2', false, withAr, LOADOUT)).toBe(true);
+    expect(shouldRouteWeaponKeyToLegacy('Digit3', false, withAr, LOADOUT)).toBe(true);
+  });
+
+  it('syncLegacyWeaponToV4Slot avoids same-slot holster toggle and holsters on non-LOADOUT/null slots', () => {
+    const physics = new KinematicPhysics();
+    const weapons = new WeaponSystem(physics, WEAPON_DEFINITIONS, [...LOADOUT], {}, { canHolster: true });
+    const loadout: LoadoutState = {
+      ...createDefaultLoadout('weapon/pistol-fitter', 15, 30),
+      activeSlot: 'primary1',
+      slots: {
+        primary1: { defId: 'weapon/ar-vanguard', mag: 30 },
+        primary2: { defId: 'weapon/dmr-longline', mag: 10 },
+        sidearm: { defId: 'weapon/pistol-fitter', mag: 15 }
+      }
+    };
+
+    // Draw primary1 (Vanguard AR) from initial holstered state.
+    expect(weapons.holstered).toBe(true);
+    syncLegacyWeaponToV4Slot(weapons, 'primary1', loadout, LOADOUT);
+    expect(weapons.holstered).toBe(false);
+    expect(weapons.snapshot().weaponId).toBe('weapon/ar-vanguard');
+    expect(weapons.snapshot().name).toBe('Vanguard AR');
+
+    // Re-selecting primary1 MUST NOT toggle-holster WeaponSystem.
+    syncLegacyWeaponToV4Slot(weapons, 'primary1', loadout, LOADOUT);
+    expect(weapons.holstered).toBe(false);
+    expect(weapons.snapshot().weaponId).toBe('weapon/ar-vanguard');
+
+    // Switching to primary2 (Longline DMR) updates HUD name and active slot index.
+    syncLegacyWeaponToV4Slot(weapons, 'primary2', loadout, LOADOUT);
+    expect(weapons.holstered).toBe(false);
+    expect(weapons.activeSlotIndex).toBe(2);
+    expect(weapons.snapshot().name).toBe('Longline DMR');
+
+    // Selecting sidearm (Fitter P9, absent from LOADOUT) holsters legacy WeaponSystem so HUD
+    // never shows stale Longline DMR while v4 holds Fitter P9.
+    syncLegacyWeaponToV4Slot(weapons, 'sidearm', loadout, LOADOUT);
+    expect(weapons.holstered).toBe(true);
+
+    // Selecting null while already holstered is a no-op (stays holstered).
+    syncLegacyWeaponToV4Slot(weapons, null, loadout, LOADOUT);
+    expect(weapons.holstered).toBe(true);
+  });
+
+  it('syncCharacterGear activeWeaponDefIdOverride keeps hand_r matched to Digit1/Digit3 HUD weapon without duplicating holstered slots', async () => {
+    const loader = vi.fn(async (url: string) => {
+      if (url.includes('weapon_ar_vanguard')) return makeProp('weapon_ar_vanguard');
+      if (url.includes('weapon_dmr_longline')) return makeProp('weapon_dmr_longline');
+      if (url.includes('weapon_pistol_fitter')) return makeProp('weapon_pistol_fitter');
+      return null;
+    });
+    const cache = new V4AssetCache(loader);
+    await Promise.all([
+      cache.load('weapon_ar_vanguard'),
+      cache.load('weapon_dmr_longline'),
+      cache.load('weapon_pistol_fitter')
+    ]);
+
+    const { target, calls, mounted } = makeFakeGearTarget();
+    const syncState = createCharacterGearSyncState();
+    const defaultLoadout = createDefaultLoadout('weapon/pistol-fitter', 15, 30);
+
+    // Digit1 on default loadout: legacy WeaponSystem draws Vanguard AR while v4 sidearm stays Fitter P9.
+    // hand_r MUST display Vanguard AR (not Fitter P9), and Fitter P9 moves to the hip holster.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, 'weapon/ar-vanguard')).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_ar_vanguard');
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+    expect(mounted.holster.primary1).toBeNull();
+
+    // Unchanged override frame skips reparenting.
+    const prevCalls = { ...calls, holster: { ...calls.holster } };
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, 'weapon/ar-vanguard')).toBe(false);
+    expect(calls).toEqual(prevCalls);
+
+    // Digit3 on default loadout: legacy WeaponSystem draws Longline DMR while v4 sidearm stays Fitter P9.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, 'weapon/dmr-longline')).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_dmr_longline');
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+
+    // If a non-active v4 slot already holds Longline DMR, that sling is cleared to avoid duplicates.
+    const withSlungDmr: LoadoutState = {
+      ...defaultLoadout,
+      activeSlot: 'sidearm',
+      slots: {
+        primary1: { defId: 'weapon/dmr-longline', mag: 10 },
+        primary2: null,
+        sidearm: { defId: 'weapon/pistol-fitter', mag: 15 }
+      }
+    };
+    expect(syncCharacterGear(target, withSlungDmr, cache, syncState, 'weapon/dmr-longline')).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_dmr_longline');
+    expect(mounted.holster.primary1).toBeNull();
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+
+    // Clearing override (holstered / carrying) restores v4 activeSlot (Fitter P9) to hand_r.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, null)).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_pistol_fitter');
+    expect(mounted.holster.sidearm).toBeNull();
+
+    // Unknown override weapon id clears hand_r rather than showing a mismatched weapon.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, 'weapon/unknown')).toBe(true);
+    expect(mounted.active).toBeNull();
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+
+    cache.dispose();
+  });
+
+  it('syncCharacterGear suppressHandWeapon clears hand_r while carrying and holsters all owned v4 weapons', async () => {
+    const loader = vi.fn(async (url: string) => {
+      if (url.includes('weapon_ar_vanguard')) return makeProp('weapon_ar_vanguard');
+      if (url.includes('weapon_pistol_fitter')) return makeProp('weapon_pistol_fitter');
+      return null;
+    });
+    const cache = new V4AssetCache(loader);
+    await Promise.all([cache.load('weapon_ar_vanguard'), cache.load('weapon_pistol_fitter')]);
+
+    const { target, calls, mounted } = makeFakeGearTarget();
+    const syncState = createCharacterGearSyncState();
+    const defaultLoadout = createDefaultLoadout('weapon/pistol-fitter', 15, 30);
+
+    // Start with default sidearm (Fitter P9) mounted in hand_r.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, null, false)).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_pistol_fitter');
+    expect(mounted.holster.sidearm).toBeNull();
+
+    // Carrying (manipulation.isHolding === true): hand_r MUST be empty (never Fitter P9
+    // clipping the carried gear-a), and sidearm holsters cleanly on the hip.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, null, true)).toBe(true);
+    expect(mounted.active).toBeNull();
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+
+    // Unchanged frame while carrying does zero reparenting.
+    const prevCalls = { ...calls, holster: { ...calls.holster } };
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, null, true)).toBe(false);
+    expect(calls).toEqual(prevCalls);
+
+    // Also works when v4 owns a primary weapon + sidearm: both stay slung/holstered.
+    const armedLoadout: LoadoutState = {
+      ...defaultLoadout,
+      activeSlot: 'primary1',
+      slots: {
+        primary1: { defId: 'weapon/ar-vanguard', mag: 30 },
+        primary2: null,
+        sidearm: { defId: 'weapon/pistol-fitter', mag: 15 }
+      }
+    };
+    expect(syncCharacterGear(target, armedLoadout, cache, syncState, 'weapon/ar-vanguard', true)).toBe(true);
+    expect(mounted.active).toBeNull();
+    expect(mounted.holster.primary1?.name).toBe('weapon_ar_vanguard');
+    expect(mounted.holster.sidearm?.name).toBe('weapon_pistol_fitter');
+
+    // Releasing carry restores hand_r cleanly and clears its holster slot.
+    expect(syncCharacterGear(target, defaultLoadout, cache, syncState, null, false)).toBe(true);
+    expect(mounted.active?.name).toBe('weapon_pistol_fitter');
+    expect(mounted.holster.sidearm).toBeNull();
+
+    cache.dispose();
   });
 });

@@ -542,6 +542,11 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly vDecompPos = new THREE.Vector3();
   private readonly vDecompScale = new THREE.Vector3();
   private readonly vInward = new THREE.Vector3();
+  private readonly handSocketBaseQuat = new THREE.Quaternion();
+  private readonly vWeaponFwd = new THREE.Vector3();
+  private readonly vWeaponRight = new THREE.Vector3();
+  private readonly vWeaponUp = new THREE.Vector3();
+  private readonly mWeaponBasis = new THREE.Matrix4();
   /** Clamped grip point (a Vector3 is structurally a GripPoint). */
   private readonly vClamped = new THREE.Vector3();
   private readonly vPreferred = new THREE.Vector3();
@@ -805,6 +810,9 @@ export class GltfCharacterBody implements PlayerBody {
       socket.scale.setScalar(invScale);
       parentBone.add(socket);
       sockets.set(socketName, socket);
+      if (socketName === 'hand') {
+        this.handSocketBaseQuat.copy(socket.quaternion);
+      }
     }
     this.sockets = sockets;
 
@@ -1191,6 +1199,10 @@ export class GltfCharacterBody implements PlayerBody {
       this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt, false);
       this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
     }
+    this.orientWeaponSocket(
+      !holding ? state.weaponGrip : null,
+      !holding ? this.weaponBlend : 0
+    );
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
     if (state.holdTarget !== null) {
@@ -1604,6 +1616,55 @@ export class GltfCharacterBody implements PlayerBody {
     this.rotateBoneWorld(chain.wrist, current, this.vWristDir, blend >= 0.99 ? 1 : blend);
     this.updateBoneMatrixWorld(chain.wrist);
     this.updateBoneMatrixWorld(chain.fingers);
+  }
+
+  /**
+   * Align `socket_hand` so an actively gripped weapon GLB points its muzzle (`+Z`) along the
+   * true aim vector (`front - rear`) and its top rail (`+Y`) upright across stand, crouch, and
+   * prone stances — instead of inheriting forearm tilt (which stood rifles vertically in prone
+   * and tilted them ~45° across the chest while standing). Zero allocations; no full-tree sync.
+   */
+  private orientWeaponSocket(
+    grip: { readonly rear: Vec3; readonly front: Vec3 } | null,
+    blend: number
+  ): void {
+    const socket = this.sockets.get('hand');
+    if (socket === undefined) return;
+    if (grip === null || !(blend > 0) || socket.parent === null || socket.children.length === 0) {
+      if (!socket.quaternion.equals(this.handSocketBaseQuat)) {
+        socket.quaternion.copy(this.handSocketBaseQuat);
+      }
+      return;
+    }
+    const fx = grip.front.x - grip.rear.x;
+    const fy = grip.front.y - grip.rear.y;
+    const fz = grip.front.z - grip.rear.z;
+    const flen = Math.hypot(fx, fy, fz);
+    if (!Number.isFinite(flen) || flen < MIN_AXIS) {
+      socket.quaternion.copy(this.handSocketBaseQuat);
+      return;
+    }
+    this.vWeaponFwd.set(fx / flen, fy / flen, fz / flen);
+    if (Math.abs(this.vWeaponFwd.y) > 0.96) {
+      this.vWeaponUp.set(this.bodyRightX, 0, this.bodyRightZ);
+      this.vWeaponRight.crossVectors(this.vWeaponUp, this.vWeaponFwd);
+    } else {
+      this.vWeaponRight.crossVectors(this.vUp, this.vWeaponFwd);
+    }
+    unitInto(this.vWeaponRight);
+    this.vWeaponUp.crossVectors(this.vWeaponFwd, this.vWeaponRight);
+    unitInto(this.vWeaponUp);
+    this.mWeaponBasis.makeBasis(this.vWeaponRight, this.vWeaponUp, this.vWeaponFwd);
+    this.qWorld.setFromRotationMatrix(this.mWeaponBasis);
+
+    this.updateBoneMatrixWorld(socket.parent);
+    socket.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
+    this.qDelta.copy(this.qParent).invert().multiply(this.qWorld);
+    if (blend >= 0.99) {
+      socket.quaternion.copy(this.qDelta);
+    } else {
+      socket.quaternion.copy(this.handSocketBaseQuat).slerp(this.qDelta, Math.max(blend, 0));
+    }
   }
 
   /**

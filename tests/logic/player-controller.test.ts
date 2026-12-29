@@ -408,16 +408,23 @@ describe('PlayerController — state hygiene and determinism', () => {
 });
 
 describe('PlayerController — GOD-MODE ADR-019 hop', () => {
-  it('hops once on a grounded Space edge and then falls back under gravity', () => {
+  it('hops once on a grounded Space edge and leaves grounded immediately without crushing velocity', () => {
     const physics = new FakePhysics();
     const controller = new PlayerController(physics, vec3(0, 0, 0));
 
-    // Grounded press this step: velocity becomes jumpSpeed.
+    // Grounded press this step: velocity becomes jumpSpeed and player leaves ground.
     const press = controller.step(DT, { ...NEUTRAL, jump: true });
     expect(press.velocity.y).toBeCloseTo(4.6, 5);
-    expect(press.grounded).toBe(true);
+    expect(press.grounded).toBe(false);
+    expect(press.jumpPhase).toBe('takeoff');
 
-    // The next grounded step consumes the hop velocity with the grounded stick.
+    // The next step applies gravity instead of crushing jumpSpeed down to -1 before moving.
+    const after = controller.step(DT, NEUTRAL);
+    expect(after.velocity.y).toBeCloseTo(4.6 - 16 * DT, 5);
+    // FakePhysics still reports supported=true, so the player re-grounds on that probe.
+    expect(after.grounded).toBe(true);
+
+    // Once re-grounded, the grounded stick clamps on the subsequent step.
     const stick = controller.step(DT, NEUTRAL);
     expect(stick.velocity.y).toBeCloseTo(-1, 6);
     expect(stick.grounded).toBe(true);
@@ -475,11 +482,12 @@ describe('PlayerController — GOD-MODE ADR-019 hop', () => {
     expect(controller.snapshot().grounded).toBe(false);
     expect(controller.snapshot().velocity.y).toBeCloseTo(-14, 4);
 
-    // Land inside the buffer window: the land step fires the buffered hop.
+    // Land inside the buffer window: the land step fires the buffered hop and leaves ground.
     physics.supported = true;
     const landed = controller.step(DT, NEUTRAL);
-    expect(landed.grounded).toBe(true);
+    expect(landed.grounded).toBe(false);
     expect(landed.velocity.y).toBeCloseTo(4.6, 5);
+    expect(landed.jumpPhase).toBe('takeoff');
   });
 
   it('does not fire when a buffered jump lands after the buffer window', () => {
