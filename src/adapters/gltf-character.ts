@@ -92,14 +92,15 @@ interface SocketSpec {
 
 /**
  * Single source of truth for gear & weapon bone-socket mounts (zero per-frame JS matrix math).
- * Measured from `assets/characters/hazmat.glb`: `spine_03` back surface sits ~0.155 m at `-Z`,
+ * Measured from `assets/characters/hazmat.glb`: `spine_03` back mount sits snug at `-0.115 m` `-Z`
+ * (pulled in from `-0.155 m` so packs & slung ARs sit flush during prone crawl without clipping torso);
  * right hip sits at `-X` on `pelvis` (avoids `thigh_r` swing wobble).
  * Sockets apply `1 / modelScale` so attached packs/weapons render at exact real-world meter sizes.
  * Weapon GLBs have muzzle along `+Z`, top rail `+Y`, flat side `±X`, grip pivot `(0, 0, 0)`:
  * - `primary1` Euler `[-π/2, +0.42, +π/2]` -> muzzle `[+0.41, +0.91, 0]` (up-left), side `[0,0,-1]`.
  * - `primary2` Euler `[-π/2, -0.42, -π/2]` -> muzzle `[-0.41, +0.91, 0]` (up-right), side `[0,0,+1]`.
  */
-const BACKPACK_MOUNT_Z = -0.155;
+const BACKPACK_MOUNT_Z = -0.115;
 const SLING_CLEARANCE_Z = 0.04;
 const SLING_STACK_GAP_Z = 0.025;
 
@@ -313,6 +314,7 @@ export class GltfCharacterBody implements PlayerBody {
   private carryClipBlend = 0;
   private weaponBlend = 0;
   private overlaysDirty = false;
+  private overlaysSavedThisFrame = false;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
   private readonly twistBones: ReadonlyArray<{ bone: THREE.Object3D; share: number }>;
   /** Real skeletal bones for crouch, prone, lean, sprint, and landing articulation (zero root tipping/squash). */
@@ -336,7 +338,7 @@ export class GltfCharacterBody implements PlayerBody {
     readonly rightForeArm: THREE.Bone | null;
     readonly rightHand: THREE.Bone | null;
   };
-  /** Saved bind-pose quaternions for every bone modified by stance/twist/IK overlays (prevents compounding when a clip omits a track). */
+  /** Saved pre-overlay quaternions for bones modified by stance/twist/IK overlays (avoids clobbering stationary clips back to bind pose when Three.js PropertyMixer skips unchanged tracks). */
   private readonly overlayRestQuats: ReadonlyArray<{ bone: THREE.Bone; quat: THREE.Quaternion }>;
   private readonly bodyHeight: number;
   private readonly vRightAxis = new THREE.Vector3(1, 0, 0);
@@ -703,8 +705,10 @@ export class GltfCharacterBody implements PlayerBody {
       this.crawlAction.time = fraction * this.crawlDuration;
     }
 
-    // Reset overlay bones to bind pose only when a previous frame wrote an overlay, so clips
-    // that omit a track never accumulate rotations while clean clip-only frames do zero work.
+    // Restore bones dirtied by last frame's overlays to their exact pre-overlay animated
+    // quaternions (not standing bind pose, since Three.js PropertyMixer skips writing tracks
+    // whose time and weight are unchanged — e.g. stationary prone Crawl).
+    this.overlaysSavedThisFrame = false;
     if (this.overlaysDirty) {
       for (const entry of this.overlayRestQuats) {
         entry.bone.quaternion.copy(entry.quat);
@@ -741,6 +745,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.elbowPoleRight.reset();
     }
     if (this.carryBlend > 0 && state.holdTarget !== null && this.arms !== null) {
+      this.saveOverlayBase();
       splitGrip(
         state.holdTarget,
         this.bodyRightX,
@@ -752,15 +757,14 @@ export class GltfCharacterBody implements PlayerBody {
       this.syncMatricesOnce();
       this.aimArm(this.arms.left, this.carryLeft, 'left', this.carryBlend, dt, true);
       this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt, true);
-      this.overlaysDirty = true;
     }
     // A drawn weapon aims each hand at its own end of the gun (rear + front) — the same
     // IK, one target per arm. Carrying wins: a held part keeps both hands.
     if (this.weaponBlend > 0 && state.weaponGrip !== null && this.arms !== null) {
+      this.saveOverlayBase();
       this.syncMatricesOnce();
       this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt, false);
       this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
-      this.overlaysDirty = true;
     }
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
@@ -965,6 +969,16 @@ export class GltfCharacterBody implements PlayerBody {
       wrist: wristBone,
       fingers: findBone(bones, fingers)
     };
+  }
+
+  /** Snapshot post-mixer bone quaternions once per frame before any overlay writes to them. */
+  private saveOverlayBase(): void {
+    if (this.overlaysSavedThisFrame) return;
+    for (const entry of this.overlayRestQuats) {
+      entry.quat.copy(entry.bone.quaternion);
+    }
+    this.overlaysSavedThisFrame = true;
+    this.overlaysDirty = true;
   }
 
   /** Run `this.object.updateMatrixWorld(true)` at most once per `update()` call. */
@@ -1196,13 +1210,13 @@ export class GltfCharacterBody implements PlayerBody {
     if (!Number.isFinite(this.aimTwist)) this.aimTwist = 0;
 
     if (Math.abs(this.aimTwist) > 1e-4 && this.twistBones.length > 0) {
+      this.saveOverlayBase();
       this.syncMatricesOnce();
       this.syncSpineChain();
       for (const { bone, share } of this.twistBones) {
         this.twistAboutUp(bone, this.aimTwist * share);
       }
       this.syncArmAncestors();
-      this.overlaysDirty = true;
     }
   }
 
@@ -1257,8 +1271,8 @@ export class GltfCharacterBody implements PlayerBody {
       c > 0.005 || land > 0.005 || prone > 0.005 || sprint > 0.005 || Math.abs(lean) > 0.005 || vaulting;
     if (!hasArticulation) return;
 
+    this.saveOverlayBase();
     this.syncMatricesOnce();
-    this.overlaysDirty = true;
 
     // Balanced athletic crouch + landing knee bend (strictly matched to hip drop so boots stay planted flat).
     const knee = Math.min(1, c + land * 0.55);

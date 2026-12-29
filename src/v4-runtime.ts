@@ -48,10 +48,36 @@ export interface V4RuntimeOptions {
   readonly anchors?: V4SpatialAnchors;
 }
 
+type V4Sector = 'gallery' | 'hub' | 'works' | 'crucible';
+
+const SECTOR_BITS: Readonly<Record<V4Sector, number>> = {
+  gallery: 1,
+  hub: 2,
+  works: 4,
+  crucible: 8
+};
+
+const MAX_PICKUP_RINGS = 64;
+const DOORWAY_PEEK_MARGIN = 2.0;
+
+const BOUNDARY_DOOR_SECTORS: Readonly<Record<string, readonly [V4Sector, V4Sector]>> = {
+  'door/branch-a': ['hub', 'gallery'],
+  'door/branch-b': ['hub', 'works'],
+  'door/branch-c': ['hub', 'crucible']
+};
+
+function classifyV4Sector(pos: Vec3): V4Sector {
+  if (pos.z < 8.25) return 'gallery';
+  if (pos.z <= 20.5) return 'hub';
+  if (pos.x < 8.5) return 'works';
+  return 'crucible';
+}
+
 interface PickupVisual {
   readonly group: THREE.Group;
-  readonly ring: THREE.Mesh;
+  readonly kind: PickupKind;
   readonly key: V4AssetKey;
+  readonly sector: V4Sector;
   readonly baseY: number;
   readonly bob: boolean;
   placeholder: THREE.Mesh | null;
@@ -60,6 +86,7 @@ interface PickupVisual {
 
 interface DoorVisual {
   readonly group: THREE.Group;
+  readonly sector: V4Sector;
   frame: THREE.Object3D | null;
   left: THREE.Object3D | null;
   right: THREE.Object3D | null;
@@ -70,6 +97,7 @@ interface DoorVisual {
 interface ObjectiveVisual {
   readonly group: THREE.Group;
   readonly key: V4AssetKey | null;
+  readonly sector: V4Sector;
   loaded: boolean;
   model: THREE.Object3D | null;
 }
@@ -77,6 +105,7 @@ interface ObjectiveVisual {
 interface ThreatVisual {
   readonly group: THREE.Group;
   readonly key: V4AssetKey;
+  readonly sector: V4Sector;
   loaded: boolean;
   model: THREE.Object3D | null;
   readonly cone: THREE.Mesh | null;
@@ -141,12 +170,21 @@ export class V4Runtime {
   private readonly sharedGeoms: THREE.BufferGeometry[] = [];
   private readonly sharedMats: THREE.Material[] = [];
   private readonly ringGeo: THREE.RingGeometry;
+  private readonly ringMat: THREE.MeshBasicMaterial;
+  private readonly ringInstanced: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly placeholderGeo: THREE.BoxGeometry;
-  private readonly ringMats = new Map<PickupKind, THREE.MeshBasicMaterial>();
   private readonly coneGeo: THREE.ConeGeometry;
   private readonly beamGeo: THREE.BoxGeometry;
   private readonly beamMat: THREE.MeshBasicMaterial;
   private readonly placeholderMat: THREE.MeshStandardMaterial;
+
+  private readonly ringColorScratch = new THREE.Color();
+  private readonly ringMatrixScratch = new THREE.Matrix4();
+  private readonly ringQuatScratch = new THREE.Quaternion();
+  private readonly ringPosScratch = new THREE.Vector3();
+  private readonly ringScaleScratch = new THREE.Vector3(1, 1, 1);
+  private visibleSectorMask = 0;
+  private ringDirty = true;
 
   private drawerOpen = false;
   private elapsed = 0;
@@ -162,6 +200,21 @@ export class V4Runtime {
 
     this.ringGeo = new THREE.RingGeometry(0.24, 0.32, 16);
     this.ringGeo.rotateX(-Math.PI / 2);
+    this.ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide
+    });
+    this.ringInstanced = new THREE.InstancedMesh(this.ringGeo, this.ringMat, MAX_PICKUP_RINGS);
+    this.ringInstanced.name = 'v4_pickup_rings';
+    this.ringInstanced.count = 0;
+    this.ringInstanced.visible = false;
+    this.ringInstanced.castShadow = false;
+    this.ringInstanced.receiveShadow = false;
+    this.ringInstanced.frustumCulled = false;
+    this.ringInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.worldGroup.add(this.ringInstanced);
     this.placeholderGeo = new THREE.BoxGeometry(0.22, 0.14, 0.22);
     this.coneGeo = new THREE.ConeGeometry(2.2, 6.2, 16, 1, true);
     this.coneGeo.rotateX(Math.PI / 2);
@@ -178,7 +231,7 @@ export class V4Runtime {
       metalness: 0.35
     });
     this.sharedGeoms.push(this.ringGeo, this.placeholderGeo, this.coneGeo, this.beamGeo);
-    this.sharedMats.push(this.beamMat, this.placeholderMat);
+    this.sharedMats.push(this.ringMat, this.beamMat, this.placeholderMat);
 
     this.hud = new V4Hud(options.container);
     this.drawer = new InventoryDrawer(options.container, {
@@ -248,6 +301,7 @@ export class V4Runtime {
       ...(bulletHits.length > 0 ? { bulletHits } : {})
     });
 
+    this.updateVisibleSectors(playerPos);
     this.syncPickups();
     this.syncDoors();
     this.syncObjectives();
@@ -385,10 +439,9 @@ export class V4Runtime {
     this.drawer.dispose();
     this.worldGroup.removeFromParent();
     this.worldGroup.clear();
+    this.ringInstanced.dispose();
     for (const g of this.sharedGeoms) g.dispose();
     for (const m of this.sharedMats) m.dispose();
-    for (const m of this.ringMats.values()) m.dispose();
-    this.ringMats.clear();
     this.pickupVisuals.clear();
     this.doorVisuals.clear();
     this.objectiveVisuals.clear();
@@ -405,13 +458,44 @@ export class V4Runtime {
     });
   }
 
+  private updateVisibleSectors(playerPos: Vec3): void {
+    const current = classifyV4Sector(playerPos);
+    let mask = SECTOR_BITS[current];
+    for (const [doorId, [a, b]] of Object.entries(BOUNDARY_DOOR_SECTORS)) {
+      const doorOpen = (this.controller.doors[doorId]?.progress ?? 0) > 0.01;
+      const anchor = this.anchors.doors[doorId];
+      const nearDoor =
+        anchor !== undefined &&
+        Math.hypot(playerPos.x - anchor.x, playerPos.z - anchor.z) <= DOORWAY_PEEK_MARGIN;
+      if (!doorOpen && !nearDoor) continue;
+      if (current === a) mask |= SECTOR_BITS[b];
+      else if (current === b) mask |= SECTOR_BITS[a];
+    }
+    if (mask !== this.visibleSectorMask) {
+      this.visibleSectorMask = mask;
+      this.ringDirty = true;
+    }
+  }
+
+  private isSectorVisible(sector: V4Sector): boolean {
+    return (this.visibleSectorMask & SECTOR_BITS[sector]) !== 0;
+  }
+
   private seedWorldVisuals(): void {
     for (const [doorId, pos] of Object.entries(this.anchors.doors)) {
       const group = new THREE.Group();
       group.name = `v4_door_${doorId}`;
       group.position.set(pos.x, pos.y, pos.z);
       this.worldGroup.add(group);
-      this.doorVisuals.set(doorId, { group, frame: null, left: null, right: null, frameRequested: false, leafRequested: false });
+      this.doorVisuals.set(doorId, {
+        group,
+        sector: classifyV4Sector(pos),
+        frame: null,
+        left: null,
+        right: null,
+        frameRequested: false,
+        leafRequested: false
+      });
       void this.cache.load('security_door_frame');
       void this.cache.load('security_door_leaf');
     }
@@ -423,7 +507,7 @@ export class V4Runtime {
       group.name = `v4_obj_${def.id}`;
       group.position.set(pos.x, pos.y, pos.z);
       this.worldGroup.add(group);
-      this.objectiveVisuals.set(def.id, { group, key, loaded: false, model: null });
+      this.objectiveVisuals.set(def.id, { group, key, sector: classifyV4Sector(pos), loaded: false, model: null });
       if (key !== null) void this.cache.load(key);
     }
     for (const threat of this.controller.threats) {
@@ -464,24 +548,19 @@ export class V4Runtime {
         group.add(beam);
       }
       this.worldGroup.add(group);
-      this.threatVisuals.set(threat.id, { group, key, loaded: false, model: null, cone, beam });
+      this.threatVisuals.set(threat.id, {
+        group,
+        key,
+        sector: classifyV4Sector(pos),
+        loaded: false,
+        model: null,
+        cone,
+        beam
+      });
       void this.cache.load(key);
     }
+    this.updateVisibleSectors(this.lastPos);
     this.syncPickups();
-  }
-
-  private ringMaterialOf(kind: PickupKind): THREE.MeshBasicMaterial {
-    let mat = this.ringMats.get(kind);
-    if (mat === undefined) {
-      mat = new THREE.MeshBasicMaterial({
-        color: PICKUP_RING_COLORS[kind],
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide
-      });
-      this.ringMats.set(kind, mat);
-    }
-    return mat;
   }
 
   private syncPickups(): void {
@@ -494,27 +573,25 @@ export class V4Runtime {
         group.name = `v4_pk_${p.id}`;
         group.position.set(p.x, p.y, p.z);
         group.rotation.y = p.yaw;
-        const ring = new THREE.Mesh(this.ringGeo, this.ringMaterialOf(p.kind));
-        ring.position.y = 0.015;
-        ring.castShadow = false;
-        ring.receiveShadow = false;
         const placeholder = new THREE.Mesh(this.placeholderGeo, this.placeholderMat);
         placeholder.position.y = 0.09;
         placeholder.castShadow = false;
         placeholder.receiveShadow = false;
-        group.add(ring, placeholder);
+        group.add(placeholder);
         this.worldGroup.add(group);
         const key = resolvePickupAssetKey(p);
         vis = {
           group,
-          ring,
+          kind: p.kind,
           key,
+          sector: classifyV4Sector(p),
           baseY: p.y,
           bob: p.kind === 'keycard' || p.kind === 'utility',
           placeholder,
           modelLoaded: false
         };
         this.pickupVisuals.set(p.id, vis);
+        this.ringDirty = true;
         void this.cache.load(key);
       }
       if (!vis.modelLoaded && this.cache.isSettled(vis.key)) {
@@ -529,7 +606,9 @@ export class V4Runtime {
         }
         vis.modelLoaded = true;
       }
-      if (vis.bob) {
+      const visible = this.isSectorVisible(vis.sector);
+      vis.group.visible = visible;
+      if (visible && vis.bob) {
         vis.group.rotation.y = p.yaw + this.elapsed * 0.9;
         vis.group.position.y = vis.baseY + Math.sin(this.elapsed * 2.4) * 0.05;
       }
@@ -539,6 +618,28 @@ export class V4Runtime {
       vis.group.removeFromParent();
       vis.group.clear();
       this.pickupVisuals.delete(id);
+      this.ringDirty = true;
+    }
+    if (this.ringDirty) {
+      let count = 0;
+      for (const vis of this.pickupVisuals.values()) {
+        if (!this.isSectorVisible(vis.sector) || count >= MAX_PICKUP_RINGS) continue;
+        this.ringPosScratch.set(vis.group.position.x, vis.baseY + 0.015, vis.group.position.z);
+        this.ringMatrixScratch.compose(this.ringPosScratch, this.ringQuatScratch, this.ringScaleScratch);
+        this.ringInstanced.setMatrixAt(count, this.ringMatrixScratch);
+        this.ringColorScratch.setHex(PICKUP_RING_COLORS[vis.kind]);
+        this.ringInstanced.setColorAt(count, this.ringColorScratch);
+        count += 1;
+      }
+      this.ringInstanced.count = count;
+      this.ringInstanced.visible = count > 0;
+      if (count > 0) {
+        this.ringInstanced.instanceMatrix.needsUpdate = true;
+        if (this.ringInstanced.instanceColor !== null) {
+          this.ringInstanced.instanceColor.needsUpdate = true;
+        }
+      }
+      this.ringDirty = false;
     }
   }
 
@@ -569,6 +670,12 @@ export class V4Runtime {
           vis.group.add(rightAnchor);
         }
       }
+      const boundary = BOUNDARY_DOOR_SECTORS[id];
+      vis.group.visible =
+        boundary !== undefined
+          ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
+          : this.isSectorVisible(vis.sector);
+      if (!vis.group.visible) continue;
       applyDoorProgress(vis.left, vis.right, state.progress);
       applyObjectiveStatus(vis.frame, state.status === 'locked' ? 'locked' : state.status === 'open' ? 'done' : 'active');
     }
@@ -581,6 +688,8 @@ export class V4Runtime {
         vis.model = this.cache.spawnInstance(vis.key, { cloneEmissiveNodes: EMISSIVE_CLONE_NODES });
         if (vis.model !== null) vis.group.add(vis.model);
       }
+      vis.group.visible = this.isSectorVisible(vis.sector);
+      if (!vis.group.visible) continue;
       const done = this.controller.rooms[id]?.completed === true;
       const active = this.controller.activeRoomId === id;
       applyObjectiveStatus(vis.model, done ? 'done' : active ? 'active' : 'locked');
@@ -596,6 +705,8 @@ export class V4Runtime {
         vis.model = this.cache.spawnInstance(vis.key, { cloneEmissiveNodes: EMISSIVE_CLONE_NODES });
         if (vis.model !== null) vis.group.add(vis.model);
       }
+      vis.group.visible = this.isSectorVisible(vis.sector);
+      if (!vis.group.visible) continue;
       applyCameraThreat(vis.model, threat.angle, threat.detection, threat.disabled);
       if (vis.cone !== null) {
         vis.cone.visible = !threat.disabled;

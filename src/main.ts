@@ -2791,11 +2791,9 @@ function boot(): void {
   // implements. Both the loader chunk and the model are lazy, `?body=proc` keeps the generated
   // rig, and a fetch that fails simply leaves it in place — the simulation never learns which
   // body it is wearing.
-  let bodyReady = PLAYER_BODY_KIND !== 'gltf';
   const bodySettled = (kind: 'gltf' | 'proc'): void => {
     // The harness waits on this: the body swap is asynchronous, so boot must not race the download
     // (and "no model" is a legitimate end state, not a hang).
-    bodyReady = true;
     canvas.dataset.body = kind;
   };
   if (PLAYER_BODY_KIND === 'gltf') {
@@ -2950,6 +2948,23 @@ function boot(): void {
     if (v4Runtime === null || event.repeat) return;
     if (titleScreen?.visible === true || endingScreen.visible) return;
     if (app.snapshot().lifecycle !== 'running') return;
+    // While the v4 drawer is closed, let Digit1–Digit3 fall through to legacy WeaponSystem
+    // when the corresponding v4 slot is empty or holds a weapon absent from LOADOUT (notably
+    // the default Fitter P9 sidearm on Digit3, so legacy slot 3 Longline DMR still switches).
+    if (!v4Runtime.isDrawerOpen && weapons !== null) {
+      const slot =
+        event.code === 'Digit1'
+          ? 'primary1'
+          : event.code === 'Digit2'
+            ? 'primary2'
+            : event.code === 'Digit3'
+              ? 'sidearm'
+              : null;
+      if (slot !== null) {
+        const entry = v4Runtime.controller.loadout.slots[slot];
+        if (entry === null || !LOADOUT.includes(entry.defId)) return;
+      }
+    }
     if (v4Runtime.handleKey(event.code)) {
       event.preventDefault();
       event.stopPropagation();
@@ -2986,28 +3001,11 @@ function boot(): void {
 
   let rafId = 0;
   let firstFrameSeen = false;
-  const bootStartedAt = performance.now();
-  const BODY_PRELOAD_TIMEOUT_MS = 20000;
-  let bootTimeoutWarned = false;
   let bootEl = document.getElementById('boot-status');
-  const updateBootOverlay = (): void => {
-    if (!firstFrameSeen || bootEl === null) return;
-    if (bodyReady) {
-      bootEl.remove();
-      bootEl = null;
-      return;
-    }
-    if (performance.now() - bootStartedAt > BODY_PRELOAD_TIMEOUT_MS) {
-      if (!bootTimeoutWarned) {
-        bootTimeoutWarned = true;
-        gameLog('[character] preload gate timed out — dismissing boot overlay');
-      }
-      bootEl.remove();
-      bootEl = null;
-      return;
-    }
-    const loadingText = 'loading character…';
-    if (bootEl.textContent !== loadingText) bootEl.textContent = loadingText;
+  const dismissBootOverlay = (): void => {
+    if (bootEl === null) return;
+    bootEl.remove();
+    bootEl = null;
   };
   // Watchdog: if no frame renders within 6 s, say so explicitly instead of
   // leaving a blank screen. Either the dev server is still transforming
@@ -3023,7 +3021,6 @@ function boot(): void {
 
   const tick = (): void => {
     rafId = window.requestAnimationFrame(tick);
-    updateBootOverlay();
     if (firstFrameSeen && (titleScreen?.visible === true || endingScreen.visible)) {
       const orbitPose = camera.step(1 / 60, {
         lookDeltaX: 0,
@@ -3040,7 +3037,7 @@ function boot(): void {
     if (!firstFrameSeen && app.snapshot().loop.frames > 0) {
       firstFrameSeen = true;
       window.clearTimeout(watchdogId);
-      updateBootOverlay();
+      dismissBootOverlay();
       if (titleScreen?.visible === true) {
         app.requestPause('menu');
       }

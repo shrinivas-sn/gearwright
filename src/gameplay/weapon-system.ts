@@ -856,19 +856,23 @@ export class WeaponSystem {
       // 2. Volumes: loose parts and range targets. When `castRayDynamic` answered step 1,
       //    a named volume sitting on the exact same carryable ties it in distance — let the
       //    named volume win within 1 mm so `hitKind: 'part'` and `hitId` are preserved.
+      //    When static `castRay` answered step 1 (or an earlier volume already won), strict `<`
+      //    preserves static world geometry and the earlier volume on exact-distance ties.
       const tieEpsilon = this.physics.castRayDynamic ? 1e-3 : 0;
       for (const volume of volumes) {
+        const allowTie = bestNormal !== null && bestVolume === null && tieEpsilon > 0;
+        const volumeMaxDistance = allowTie ? bestDistance + tieEpsilon : bestDistance;
         if (volume.obb !== undefined) {
           const hit = segmentOrientedBoxEntry(
             bullet.position,
             this.scratchUnitSegment,
             volume.obb,
-            bestDistance + tieEpsilon
+            volumeMaxDistance
           );
           if (
             hit === null ||
             (bestNormal !== null &&
-              (bestVolume !== null ? hit.distance >= bestDistance : hit.distance > bestDistance + tieEpsilon))
+              (allowTie ? hit.distance > bestDistance + tieEpsilon : hit.distance >= bestDistance))
           ) continue;
           bestDistance = hit.distance;
           bestVolume = volume;
@@ -880,12 +884,12 @@ export class WeaponSystem {
           bullet.position,
           this.scratchUnitSegment,
           volume,
-          bestDistance + tieEpsilon
+          volumeMaxDistance
         );
         if (
           hit === null ||
           (bestNormal !== null &&
-            (bestVolume !== null ? hit.distance >= bestDistance : hit.distance > bestDistance + tieEpsilon))
+            (allowTie ? hit.distance > bestDistance + tieEpsilon : hit.distance >= bestDistance))
         ) continue;
         bestDistance = hit.distance;
         bestVolume = volume;
