@@ -54,11 +54,74 @@ const FIRE_YELLOW = 0xffe484;
 const FIRE_ORANGE = 0xff7a1f;
 const SMOKE_CHARCOAL = 0x26282c;
 
+interface OccluderWall {
+  readonly z: number;
+  readonly gaps: ReadonlyArray<readonly [number, number]>;
+  readonly gapHeight: number;
+}
+
+/**
+ * Solid facility walls spanning the shipped world shell (`levels/game-room.ts`):
+ * used for conservative ray-vs-doorway occlusion culling of destructibles and scorch decals.
+ */
+const OCCLUDER_WALLS: ReadonlyArray<OccluderWall> = [
+  { z: 8.25, gaps: [[-7.2, -4.8]], gapHeight: 3.2 },
+  {
+    z: 20.5,
+    gaps: [
+      [-1.3, 1.3],
+      [10.7, 13.3]
+    ],
+    gapHeight: 3.2
+  }
+];
+
+function isSphereOccludedByWalls(
+  camX: number,
+  camY: number,
+  camZ: number,
+  sp: CachedSphere
+): boolean {
+  const dz = sp.z - camZ;
+  if (Math.abs(dz) < 1e-4) return false;
+  for (let i = 0; i < OCCLUDER_WALLS.length; i += 1) {
+    const wall = OCCLUDER_WALLS[i]!;
+    const sideCam = camZ - wall.z;
+    const sideObj = sp.z - wall.z;
+    // Both on the same side (or sphere straddles the wall plane): never occluded by this wall.
+    if (sideCam * sideObj >= 0 || Math.abs(sideObj) <= sp.r || Math.abs(sideCam) <= 0.25) {
+      continue;
+    }
+    const t = (wall.z - camZ) / dz;
+    if (t <= 0 || t >= 1) continue;
+    const xHit = camX + (sp.x - camX) * t;
+    const yHit = camY + (sp.y - camY) * t;
+    // Use true horizontal bounding radius (not height-inflated sphere radius) with slight margin.
+    const pad = sp.hr * (1 + Math.min(0.5, Math.abs(1 - t) / Math.max(t, 0.25)) * 0.15);
+    const xMin = xHit - pad;
+    const xMax = xHit + pad;
+    if (yHit - sp.r > wall.gapHeight) {
+      return true;
+    }
+    let seesGap = false;
+    for (let g = 0; g < wall.gaps.length; g += 1) {
+      const gap = wall.gaps[g]!;
+      if (xMax >= gap[0] && xMin <= gap[1]) {
+        seesGap = true;
+        break;
+      }
+    }
+    if (!seesGap) return true;
+  }
+  return false;
+}
+
 interface CachedSphere {
   x: number;
   y: number;
   z: number;
   r: number;
+  hr: number;
 }
 
 function finite(n: number, fallback = 0): number {
@@ -647,7 +710,8 @@ export class DestructibleFx {
         x: px,
         y: py,
         z: pz,
-        r: Math.hypot(sx, sy, sz) * 0.55
+        r: Math.hypot(sx, sy, sz) * 0.55,
+        hr: Math.hypot(sx, sz) * 0.52
       });
       counts[st.kind] = idx + 1;
     }
@@ -686,6 +750,10 @@ export class DestructibleFx {
     this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
 
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+
     for (const kind of PROP_KINDS) {
       const im = this.propMeshes[kind];
       if (!this.propHasData[kind]) {
@@ -698,7 +766,10 @@ export class DestructibleFx {
         const sp = spheres[i]!;
         this.testSphere.center.set(sp.x, sp.y, sp.z);
         this.testSphere.radius = sp.r;
-        if (this.frustum.intersectsSphere(this.testSphere)) {
+        if (
+          this.frustum.intersectsSphere(this.testSphere) &&
+          !isSphereOccludedByWalls(camX, camY, camZ, sp)
+        ) {
           anyInView = true;
           break;
         }
@@ -714,7 +785,10 @@ export class DestructibleFx {
         const sp = this.scorchSpheres[i]!;
         this.testSphere.center.set(sp.x, sp.y, sp.z);
         this.testSphere.radius = sp.r;
-        if (this.frustum.intersectsSphere(this.testSphere)) {
+        if (
+          this.frustum.intersectsSphere(this.testSphere) &&
+          !isSphereOccludedByWalls(camX, camY, camZ, sp)
+        ) {
           anyScorch = true;
           break;
         }
@@ -967,7 +1041,7 @@ export class DestructibleFx {
       this.s.set(info.radius * 2, 1, info.radius * 2);
       this.m.compose(this.p, this.q, this.s);
       this.scorchMesh.setMatrixAt(count, this.m);
-      this.scorchSpheres.push({ x: info.x, y: 0.015, z: info.z, r: info.radius * 1.1 });
+      this.scorchSpheres.push({ x: info.x, y: 0.015, z: info.z, r: info.radius * 1.1, hr: info.radius });
       count += 1;
     }
     this.scorchMesh.count = count;

@@ -1,32 +1,33 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-29 | **Phase:** `v5.3.0` released, packaged, and pushed
+**Branch:** `main` | **Date:** 2026-12-29 | **Phase:** `v5.4.0` WIP checkpoint (unreleased, on top of `v5.3.0`)
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
-## Shipped State (`v5.3.0`)
+## Shipped / Checkpointed State
 
-- **Destructibles, chain blasts & VFX (`destructibles.ts`, `destructible-system.ts`, `destructible-fx.ts`):** 14 zero-overlap wood crates, ribbed steel barrels, red hazard explosive drums, and reflective glass panels with procedural canvas textures, per-instance frustum culling, zero-alloc idle `DestructibleSystem`, shotgun 8-pellet single-blast & staggered `0.18 s` chain-reaction cycle guards, 128-shard bounce physics, fireball/smoke/96 sparks/shockwave/charred scorch decal VFX, smoke-free glass shatter, transient `PointLight`, `destroyedVersion`-gated collider removal, clamped blast knockback + camera shake, and indestructible puzzle carryables.
-- **Scopes, magazines, knife & HUD (`weapons.ts`, `weapon-system.ts`, `input-system.ts`, `camera-rig.ts`, `gltf-character.ts`, `hud.ts`, `style.css`):** `KeyT` scopes (`1x / 2x:40° / 3x:26.7° / 4x:19°` + per-scope sensitivity + breathing sway + `ShiftLeft` hold-breath `● STEADY` + SVG optical reticles + scoped body/gun hiding); `KeyM` mags (`stock / extended +33% / quickdraw -30% / ext-quickdraw`, excess returned to reserve) + snappier reloads; `KeyK` melee knife (`0.38 s` sweep, `48`-tri procedural blade + 3-phase arc on `operator.glb`); X hitmarker flash; non-overlapping right-column HUD bands & scope readout.
-- **Upgraded deterministic Web Audio (`audio-port.ts`, `web-audio-bus.ts`):** layered noise-buffer gunfire crack/body/tail + deterministic shell-casing tink, slide-scrape reload foley, and 7 new cues (`knife-slash`, `knife-hit`, `prop-crack`, `prop-shatter`, `glass-shatter`, `explosion`, `scope-toggle`).
-- **Retained from `v5.2.0` / `v5.1.0` / `v5.0.0`:** CC0 2048² PBR `operator.glb`, PUBG-smooth clip cross-fades, per-weapon GLB barrel muzzle FX, `KeyX` holster, `CameraRig` `alpha` interpolation, open `door/branch-a`, jump takeoff fix.
+- **`v5.4.0` WIP (this session, uncommitted/checkpointed on `main`):**
+  - **Heavy-lag fix (`three-renderer.ts`, `room-geometry.ts`):** sector-aware `InstancedMesh` culling (`0` extra draws; skips non-visible rooms' non-shadow world models, `wall-gauge-clusters`, `wall-valve-stations` using open door states); `KEY_SHADOW_DYNAMIC_REFRESH_MS` `50→100 ms` (`DEGRADED` `66→160 ms`); WebGL `powerPreference: 'high-performance'`; faster adaptive DPR fallback (`45`/`90` frames).
+  - **`finale-south` draw trim (`destructible-fx.ts`):** conservative horizontal ray-vs-doorway wall occlusion culling (`z=8.25`, `z=20.5`) using true horizontal radius `hr` for intact destructibles and scorch decals.
+  - **Knife contrast/scale (`gltf-character.ts`):** single vertex-colored `72`-tri mesh (`#262b30` grip, `#59626c` pommel, `#9c8658` guard, `#c2d0de` blade, `#f0f6fc` edge, `#e2ecf7` swedge, `metalness: 0.56`, `castShadow/receiveShadow: false`).
+  - **Door alignment & plinth clearance (`v4-mission-controller.ts`, `v4-runtime.ts`):** `branch-a` `z: 8.2→8.25`, `branch-b/c` `z: 19.8→19.55`; `s3-vault` `(18.2, 27.6)` and `extraction` `(22.0, 28.6)` clear of plinths/headers; boundary door frames scaled `3.2/2.92` on Y to close `0.28 m` lintel gap.
+  - **Tests (`destructible-fx.test.ts`, `v4-mission-controller.test.ts`):** occlusion vs open-doorway sightlines and door-anchor/plinth clearance tests.
+- **Retained from `v5.3.0` (`f957f21`):** destructibles/chain blasts/VFX, `KeyT` scopes, `KeyM` mags, `KeyK` knife, upgraded Web Audio, CC0 `operator.glb`, smooth clip cross-fades, `KeyX` holster.
 - **Pre-existing untouched files (left uncommitted):** `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
 
-## Last Recorded Verification (`v5.3.0`)
+## Last Recorded Verification (`v5.4.0` WIP)
 
-- `npx tsc --noEmit`: exit 0 · `npx vitest run --reporter=dot`: **`144/144` (`1,456/1,456` tests)** · `npm run build`: exit 0 (`6.87s`).
-- `scripts/browser-check.mjs --production` (`boot`, `title`, `arms`, `hold`, `guns`, `perf`): **6/6 `problems: []`** (`operator.glb` 66 bones / 19,462 tris; `arms` `gripError=0`, `insideBody=0`; `guns` ADS/reload/grabSplit/`?guns=0` passed).
-- **`perf`:** `thermal` **`61.0 fps`** (p95 `16.9`), `hall` `60.0`, `gallery` `61.5`, `works-north` `60.6`, `works-south` `61.5`, `finale-north` `61.6` (`-4` draws), `finale-south` `61.4 fps` (`241` draws), `crucible` `47.4 fps` (teleport shadow spike); continuous sprint **`60.2 fps` / `p95 16.9 ms`**.
-- `1280×720` Chrome screenshots (`0` console errors): textured cluster & non-overlapping HUD bands, charred scorch decal + cleared collider walk-through, `2x`/`4x` scopes (`● STEADY`, clear labels), smoke-free glass shatter + hitmarker, mid-slash `meleeActive=true` (`KNIFE SLASH`), and `gear-a` unbreakable/carried.
+- `npm run typecheck`: exit `0` · `npx vitest run --reporter=dot`: **`144/144` (`1,458/1,458` tests)** · `npm run build`: exit `0` (`7.79s`).
+- `scripts/browser-check.mjs --production` (`boot`, `title`, `arms`, `hold`, `guns`, `perf`): **6/6 `problems: []`**.
+- **`perf` (before → after):** `hall` `38.9→61.1 fps` (`p95 83.1→16.8 ms`, `−22%` tris), `thermal` `505k→284k` tris (`−44%`, `182→177` draws), `crucible` `539k→277k` tris (`−49%`, `p95 33.4→16.9 ms`, `52.0→56.8 fps`), `finale-south` `241→236` draws (`566k→431k` tris, `p95 16.8 ms`), `gallery`/`works-north`/`works-south`/`finale-north` `60.0–61.5 fps` (`p95 ≤ 17.0 ms`). Note: cold-boot DPR fell to `1.0` (`sustained 31.4 ms`).
+- **Not yet checked:** human visual check in real browser for lag feel, knife blade look, and aligned doors.
 
-## Deferred Follow-Ups (`v5.4.0`)
+## Open / Optional
 
-- `finale-south` `241 → <= 240` draws (1 over when all 4 destructible archetypes sit across open doorway).
-- `crucible` teleport shadow spike smoothing & subtle knife-blade contrast/scale polish.
-- Door alignment/colliders (`branch-b`/`c` Z=`19.8` vs `19.55`, `branch-a` `8.2` vs `8.25`, `0.28 m` lintel gap; freestanding `s3-vault`/`extraction` plinth overlaps).
-- Optional legacy v3 pruning pass — ask before pruning.
+- If real-browser lag remains: lower GLB tris (`power_trunk`, `machine_plinth`, `pressure_outlet`, `wall_gauge_cluster`) or add a low-detail toggle (no `bumpMap`/PMREM).
+- Optional legacy v3 pruning — **ask owner before pruning**.
 
 ## Next up (start here)
 
-1. Pick next `v5.4.0` target: `finale-south` draw trim, `crucible` teleport spike, knife blade contrast, door unification, or optional v3 pruning.
+1. Owner check in real browser (lag feel, knife blade contrast, door/lintel alignment); then decide whether to optimize further, prune legacy v3, or bump/release `v5.4.0`.
 2. Keep `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` uncommitted and untouched.

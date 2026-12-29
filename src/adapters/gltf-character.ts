@@ -1720,32 +1720,53 @@ export class GltfCharacterBody implements PlayerBody {
    * prone stances — instead of inheriting forearm tilt (which stood rifles vertically in prone
    * and tilted them ~45° across the chest while standing). Zero allocations; no full-tree sync.
    */
-  /** Build once: single merged procedural tactical combat knife (`<= 60` tris, `+Z` blade axis). */
+  /** Build once: single merged vertex-colored procedural combat knife (`72` tris, `+Z` blade axis). */
   private ensureKnifeMesh(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
     if (this.knifeMesh !== null) return this.knifeMesh;
     const parts: THREE.BufferGeometry[] = [];
-    // Grip handle along -Z..0
-    const grip = new THREE.BoxGeometry(0.024, 0.032, 0.115);
+    const paint = (geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
+      const col = new THREE.Color(hex);
+      const count = geo.getAttribute('position').count;
+      const arr = new Float32Array(count * 3);
+      for (let i = 0; i < count; i += 1) {
+        arr[i * 3] = col.r;
+        arr[i * 3 + 1] = col.g;
+        arr[i * 3 + 2] = col.b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return geo;
+    };
+    // Matte charcoal grip handle along -Z..0
+    const grip = paint(new THREE.BoxGeometry(0.026, 0.036, 0.12), 0x262b30);
     grip.translate(0, 0, -0.04);
     parts.push(grip);
-    // Pommel cap
-    const pommel = new THREE.BoxGeometry(0.028, 0.036, 0.022);
-    pommel.translate(0, 0, -0.105);
+    // Gunmetal pommel cap
+    const pommel = paint(new THREE.BoxGeometry(0.032, 0.042, 0.024), 0x59626c);
+    pommel.translate(0, 0, -0.108);
     parts.push(pommel);
-    // Crossguard
-    const guard = new THREE.BoxGeometry(0.036, 0.072, 0.016);
-    guard.translate(0, 0.004, 0.022);
+    // Warm anodized steel crossguard separating grip and blade
+    const guard = paint(new THREE.BoxGeometry(0.042, 0.088, 0.018), 0x9c8658);
+    guard.translate(0, 0.004, 0.024);
     parts.push(guard);
-    // Blade extending along +Z (0.03 .. 0.25)
-    const blade = new THREE.BoxGeometry(0.008, 0.034, 0.22);
-    blade.translate(0, 0.006, 0.14);
+    // Satin brushed steel blade flat extending along +Z (0.033 .. 0.278)
+    const blade = paint(new THREE.BoxGeometry(0.011, 0.036, 0.245), 0xc2d0de);
+    blade.translate(0, 0.012, 0.155);
     parts.push(blade);
+    // Bright high-contrast cutting edge strip along lower blade edge
+    const edge = paint(new THREE.BoxGeometry(0.005, 0.014, 0.248), 0xf0f6fc);
+    edge.translate(0, -0.010, 0.157);
+    parts.push(edge);
+    // Clip-point false edge / swedge highlight toward tip
+    const swedge = paint(new THREE.BoxGeometry(0.006, 0.010, 0.095), 0xe2ecf7);
+    swedge.translate(0, 0.031, 0.232);
+    parts.push(swedge);
     const merged = mergeGeometries(parts, false) ?? grip.clone();
     for (const part of parts) part.dispose();
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xc8d2dc,
-      roughness: 0.28,
-      metalness: 0.85
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.30,
+      metalness: 0.56
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.name = 'tactical_combat_knife';

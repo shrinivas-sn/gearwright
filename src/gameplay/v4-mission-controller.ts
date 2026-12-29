@@ -50,12 +50,12 @@ export const DEFAULT_V4_ANCHORS: V4SpatialAnchors = {
     'room/s4-core': { x: 21.5, y: 0.4, z: 30.8 }
   },
   doors: {
-    'door/branch-a': { x: -6.0, y: 0, z: 8.2 },
+    'door/branch-a': { x: -6.0, y: 0, z: 8.25 },
     'door/s1-vault': { x: -10.0, y: 0, z: -3.0 },
-    'door/branch-b': { x: 0.0, y: 0, z: 19.8 },
-    'door/branch-c': { x: 12.0, y: 0, z: 19.8 },
-    'door/s3-vault': { x: 16.5, y: 0, z: 25.5 },
-    'door/extraction': { x: 21.5, y: 0, z: 32.2 }
+    'door/branch-b': { x: 0.0, y: 0, z: 19.55 },
+    'door/branch-c': { x: 12.0, y: 0, z: 19.55 },
+    'door/s3-vault': { x: 18.2, y: 0, z: 27.6 },
+    'door/extraction': { x: 22.0, y: 0, z: 28.6 }
   },
   threats: {
     'cam/s1-entry': { x: -6.0, y: 2.8, z: 6.2 },

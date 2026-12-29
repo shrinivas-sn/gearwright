@@ -661,6 +661,11 @@ export class V4Runtime {
       const group = new THREE.Group();
       group.name = `v4_door_${doorId}`;
       group.position.set(pos.x, pos.y, pos.z);
+      // Boundary door frames (`security_door_frame.glb`) are authored 2.92 m tall;
+      // scale Y on hub/branch openings to seat flush against the 3.20 m wall lintels (0 extra draws).
+      if (BOUNDARY_DOOR_SECTORS[doorId] !== undefined) {
+        group.scale.y = 3.2 / 2.92;
+      }
       this.worldGroup.add(group);
       this.doorVisuals.set(doorId, {
         group,

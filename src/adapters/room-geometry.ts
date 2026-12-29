@@ -41,8 +41,8 @@ export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
 export const KEY_SHADOW_MAP_SIZE = 1024;
 export const KEY_SHADOW_HALF_EXTENT = 10;
 export const KEY_SHADOW_CELL_SIZE = 3.0;
-export const KEY_SHADOW_DYNAMIC_REFRESH_MS = 50;
-export const KEY_SHADOW_DEGRADED_REFRESH_MS = 66;
+export const KEY_SHADOW_DYNAMIC_REFRESH_MS = 100;
+export const KEY_SHADOW_DEGRADED_REFRESH_MS = 160;
 export const KEY_SHADOW_MOVE_EPS = 0.05;
 export const KEY_SHADOW_YAW_EPS = 0.12;
 

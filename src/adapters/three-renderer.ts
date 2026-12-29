@@ -235,6 +235,25 @@ export {
 } from './room-geometry.ts';
 
 
+const WORLD_SECTOR_GALLERY = 1;
+const WORLD_SECTOR_HUB = 2;
+const WORLD_SECTOR_WORKS = 4;
+const WORLD_SECTOR_CRUCIBLE = 8;
+
+function classifyWorldSector(x: number, z: number): number {
+  if (z < 8.25) return WORLD_SECTOR_GALLERY;
+  if (z <= 20.5) return WORLD_SECTOR_HUB;
+  if (x < 8.5) return WORLD_SECTOR_WORKS;
+  return WORLD_SECTOR_CRUCIBLE;
+}
+
+interface SectorInstancedRecord {
+  readonly mesh: THREE.InstancedMesh;
+  readonly sectors: Uint8Array;
+  readonly matrices: Float32Array;
+  readonly total: number;
+}
+
 /** One pooled carryable visual: the mesh plus its own material (per-object tint). */
 interface CarryableVisual {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -283,6 +302,9 @@ export class ThreeRenderer implements RenderPort {
   private keyShadowPlayerStance = -1;
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
+  private sectorInstanced: SectorInstancedRecord[] = [];
+  private lastWorldSectorMask = -1;
+  private worldOpenDoorsMask = 0;
   private pendingWorldModelBatches: Map<
     string,
     {
@@ -642,7 +664,11 @@ export class ThreeRenderer implements RenderPort {
     let renderer: THREE.WebGLRenderer;
     try {
       // a low-poly scene should not force a laptop's discrete GPU on
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'default' });
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: 'high-performance'
+      });
     } catch {
       // No WebGL2 / context creation refused -> caller surfaces EC-BRN-10.
       return false;
@@ -717,6 +743,8 @@ export class ThreeRenderer implements RenderPort {
     for (const id of WORLD_MODEL_IDS) {
       this.worldModelSlots[id].meshes = [];
     }
+    this.sectorInstanced = [];
+    this.lastWorldSectorMask = -1;
     this.labGroup.clear();
 
     // One merged mesh per surface + colour: same look, a fraction of the draw calls.
@@ -976,6 +1004,11 @@ export class ThreeRenderer implements RenderPort {
     this.mountWallGaugeClusters(meshes);
     this.mountWallValveStations(meshes);
     this.updateDoorBeacons(meshes);
+    const doorStates = resolveDoorBeaconStates(meshes);
+    this.worldOpenDoorsMask =
+      (doorStates.get('door/branch-a') === true ? WORLD_SECTOR_GALLERY : 0) |
+      (doorStates.get('door/branch-b') === true ? WORLD_SECTOR_WORKS : 0) |
+      (doorStates.get('door/branch-c') === true ? WORLD_SECTOR_CRUCIBLE : 0);
     this.updateRegulatorCore(meshes);
     this.markShadowDirty(true);
     this.prewarmShaders();
@@ -2065,13 +2098,13 @@ export class ThreeRenderer implements RenderPort {
       );
     }
     this.renderedFrames += 1;
-    // Two-stage adaptive DPR keeps laptops locked at 60 FPS without abrupt quality drops.
-    if (!this.dprSteppedDown && !this.degraded && this.renderedFrames > 120 && this.frameEmaMs > 19.5 && this.pixelRatio > 1.25) {
+    // Two-stage adaptive DPR reacts quickly so lagging laptops drop fillrate within ~1–2 s.
+    if (!this.dprSteppedDown && !this.degraded && this.renderedFrames > 45 && this.frameEmaMs > 19.5 && this.pixelRatio > 1.25) {
       this.dprSteppedDown = true;
       this.pixelRatio = 1.25;
       this.applyViewport();
     }
-    if (!this.degraded && this.renderedFrames > 180 && this.frameEmaMs > 24) {
+    if (!this.degraded && this.renderedFrames > 90 && this.frameEmaMs > 24) {
       this.degraded = true;
       this.dprSteppedDown = true;
       this.pixelRatio = 1;
@@ -2142,6 +2175,7 @@ export class ThreeRenderer implements RenderPort {
       }
     }
 
+    this.updateWorldSectorVisibility(camera);
     this.destructibleFx.updateVisibility(camera);
     renderer.render(scene, camera);
   }
@@ -2433,6 +2467,9 @@ export class ThreeRenderer implements RenderPort {
     this.wallValveStationMaterial = null;
     this.wallValveStationMeshes = [];
     this.doorBeaconMaterials.clear();
+    this.sectorInstanced = [];
+    this.lastWorldSectorMask = -1;
+    this.worldOpenDoorsMask = 0;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
     this.regulatorCoreState = DEFAULT_REGULATOR_CORE_STATE;
@@ -2553,11 +2590,15 @@ export class ThreeRenderer implements RenderPort {
       const castShadow = !NO_SHADOW_WORLD_MODELS.has(modelId);
       if (entries.length > 4) {
         const instanced = new THREE.InstancedMesh(geometry, material, entries.length);
+        const sectors = new Uint8Array(entries.length);
+        const matrices = new Float32Array(entries.length * 16);
         for (let i = 0; i < entries.length; i += 1) {
           const entry = entries[i]!;
           quat.setFromAxisAngle(yAxis, entry.rotationY);
           matrix.compose(entry.position, quat, entry.scale);
           instanced.setMatrixAt(i, matrix);
+          sectors[i] = classifyWorldSector(entry.position.x, entry.position.z);
+          matrices.set(matrix.elements, i * 16);
         }
         instanced.instanceMatrix.needsUpdate = true;
         instanced.computeBoundingSphere();
@@ -2568,6 +2609,9 @@ export class ThreeRenderer implements RenderPort {
         this.worldDisposables.push(instanced);
         this.labGroup.add(instanced);
         slot.meshes.push(instanced);
+        if (!castShadow) {
+          this.sectorInstanced.push({ mesh: instanced, sectors, matrices, total: entries.length });
+        }
         continue;
       }
       for (const entry of entries) {
@@ -2745,6 +2789,52 @@ export class ThreeRenderer implements RenderPort {
     pmrem.dispose();
   }
 
+  private computeVisibleWorldSectorMask(camera: THREE.Camera): number {
+    let mask = classifyWorldSector(camera.position.x, camera.position.z);
+    if (Number.isFinite(this.keyShadowPlayerX) && Number.isFinite(this.keyShadowPlayerZ)) {
+      mask |= classifyWorldSector(this.keyShadowPlayerX, this.keyShadowPlayerZ);
+    }
+    const open = this.worldOpenDoorsMask;
+    if ((open & WORLD_SECTOR_GALLERY) !== 0) {
+      if ((mask & WORLD_SECTOR_HUB) !== 0) mask |= WORLD_SECTOR_GALLERY;
+      if ((mask & WORLD_SECTOR_GALLERY) !== 0) mask |= WORLD_SECTOR_HUB;
+    }
+    if ((open & WORLD_SECTOR_WORKS) !== 0) {
+      if ((mask & WORLD_SECTOR_HUB) !== 0) mask |= WORLD_SECTOR_WORKS;
+      if ((mask & WORLD_SECTOR_WORKS) !== 0) mask |= WORLD_SECTOR_HUB;
+    }
+    if ((open & WORLD_SECTOR_CRUCIBLE) !== 0) {
+      if ((mask & WORLD_SECTOR_HUB) !== 0) mask |= WORLD_SECTOR_CRUCIBLE;
+      if ((mask & WORLD_SECTOR_CRUCIBLE) !== 0) mask |= WORLD_SECTOR_HUB;
+    }
+    return mask;
+  }
+
+  private updateWorldSectorVisibility(camera: THREE.Camera): void {
+    const records = this.sectorInstanced;
+    if (records.length === 0) return;
+    const mask = this.computeVisibleWorldSectorMask(camera);
+    if (mask === this.lastWorldSectorMask) return;
+    this.lastWorldSectorMask = mask;
+    for (let r = 0; r < records.length; r += 1) {
+      const rec = records[r]!;
+      const arr = rec.mesh.instanceMatrix.array as Float32Array;
+      let written = 0;
+      for (let i = 0; i < rec.total; i += 1) {
+        if ((mask & rec.sectors[i]!) === 0) continue;
+        arr.set(rec.matrices.subarray(i * 16, i * 16 + 16), written * 16);
+        written += 1;
+      }
+      rec.mesh.count = written;
+      rec.mesh.visible = written > 0;
+      if (written > 0) {
+        rec.mesh.instanceMatrix.clearUpdateRanges();
+        rec.mesh.instanceMatrix.addUpdateRange(0, written * 16);
+        rec.mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
+
   private buildWallPropInstancedMesh(
     name: string,
     placements: ReadonlyArray<WallGaugeClusterSpec>,
@@ -2756,6 +2846,8 @@ export class ThreeRenderer implements RenderPort {
   ): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
     const instanced = new THREE.InstancedMesh(geometry, material, placements.length);
     instanced.name = name;
+    const sectors = new Uint8Array(placements.length);
+    const matrices = new Float32Array(placements.length * 16);
     const localOffset = this.scratchOffsetMatrix;
     this.scratchPos.set(0, 0, depth / 2);
     this.scratchQuat.identity();
@@ -2778,6 +2870,8 @@ export class ThreeRenderer implements RenderPort {
       this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
       this.scratchMatrix.multiply(localOffset);
       instanced.setMatrixAt(i, this.scratchMatrix);
+      sectors[i] = classifyWorldSector(spec.x, spec.z);
+      matrices.set(this.scratchMatrix.elements, i * 16);
     }
     instanced.instanceMatrix.needsUpdate = true;
     instanced.computeBoundingSphere();
@@ -2787,6 +2881,7 @@ export class ThreeRenderer implements RenderPort {
     instanced.updateMatrix();
     this.worldDisposables.push(instanced);
     this.labGroup.add(instanced);
+    this.sectorInstanced.push({ mesh: instanced, sectors, matrices, total: placements.length });
     return instanced;
   }
 

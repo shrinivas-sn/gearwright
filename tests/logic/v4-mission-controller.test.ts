@@ -98,4 +98,35 @@ describe('V4MissionController — lean mission, pickup, stealth & save orchestra
     expect(out.resetTo).toBeDefined();
     expect(mc.integrity).toBe(100);
   });
+
+  it('aligns boundary door anchors with hub walls and clears branch-c plinths/headers', () => {
+    expect(DEFAULT_V4_ANCHORS.doors['door/branch-a']!.z).toBeCloseTo(8.25, 4);
+    expect(DEFAULT_V4_ANCHORS.doors['door/branch-b']!.z).toBeCloseTo(19.55, 4);
+    expect(DEFAULT_V4_ANCHORS.doors['door/branch-c']!.z).toBeCloseTo(19.55, 4);
+
+    // Frame footprint: 2.60 m wide (±1.30) x 0.48 m deep (±0.24)
+    const solids: ReadonlyArray<readonly [number, number, number, number, string]> = [
+      [9.5, 23.0, 10.5, 24.0, 'c1-boiler-plinth'],
+      [14.55, 23.0, 15.4, 24.0, 'c1-tuyere-post'],
+      [19.3, 24.3, 20.3, 25.3, 'c3-boiler-plinth'],
+      [15.2, 24.3, 18.4, 25.3, 'c3-header'],
+      [14.7, 25.5, 15.3, 26.1, 'c2-gauge-post'],
+      [14.5, 28.5, 15.5, 29.5, 'c2-furnace-plinth'],
+      [15.9, 31.4, 16.9, 32.6, 'cm3-vessel-plinth'],
+      [19.6, 31.6, 20.4, 32.4, 'cm3-outlet-post'],
+      [21.5, 31.5, 22.5, 32.5, 'cm3-furnace-plinth'],
+      [12.4, 30.4, 19.2, 30.8, 'cm3-panel']
+    ];
+    for (const id of ['door/s3-vault', 'door/extraction'] as const) {
+      const p = DEFAULT_V4_ANCHORS.doors[id]!;
+      const minX = p.x - 1.3;
+      const maxX = p.x + 1.3;
+      const minZ = p.z - 0.24;
+      const maxZ = p.z + 0.24;
+      for (const [sMinX, sMinZ, sMaxX, sMaxZ, label] of solids) {
+        const overlaps = minX < sMaxX && maxX > sMinX && minZ < sMaxZ && maxZ > sMinZ;
+        expect(overlaps, `${id} overlaps ${label}`).toBe(false);
+      }
+    }
+  });
 });

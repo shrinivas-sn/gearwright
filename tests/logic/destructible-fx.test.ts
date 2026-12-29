@@ -205,4 +205,37 @@ describe('DestructibleFx — pooled destructibles, debris shards & layered blast
       fx.dispose();
     }
   });
+
+  it('occlusion-culls destructibles behind solid partition wall while keeping doorway sightlines visible', () => {
+    const fx = new DestructibleFx();
+    try {
+      const barrels = getChild<THREE.InstancedMesh>(fx, 'destruct_barrels');
+      const glasses = getChild<THREE.InstancedMesh>(fx, 'destruct_glass');
+      fx.setDestructibles([
+        { id: 'b1', kind: 'barrel', x: -11.4, y: 0.48, z: 13.8, sx: 0.64, sy: 0.96, sz: 0.64, yaw: 0, damaged01: 0 },
+        { id: 'g1', kind: 'glass-panel', x: -2.5, y: 0.9, z: 10.2, sx: 1.3, sy: 1.8, sz: 0.12, yaw: 0.1, damaged01: 0 }
+      ]);
+
+      // Looking north from gallery (-14.5, 2.76, -6.99) — both sit behind solid partition wall sections.
+      const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100);
+      cam.position.set(-14.5, 2.76, -6.99);
+      cam.lookAt(-14.5, 1.5, 14);
+      cam.updateMatrixWorld(true);
+      fx.updateVisibility(cam);
+      expect(barrels.visible).toBe(false);
+      expect(glasses.visible).toBe(false);
+
+      // Looking north straight through the open branch-a doorway (x = -6) sees a hub crate placed in line.
+      fx.setDestructibles([
+        { id: 'b-door', kind: 'barrel', x: -6.0, y: 0.48, z: 14.0, sx: 0.64, sy: 0.96, sz: 0.64, yaw: 0, damaged01: 0 }
+      ]);
+      cam.position.set(-6.0, 1.6, 4.0);
+      cam.lookAt(-6.0, 0.5, 14.0);
+      cam.updateMatrixWorld(true);
+      fx.updateVisibility(cam);
+      expect(barrels.visible).toBe(true);
+    } finally {
+      fx.dispose();
+    }
+  });
 });
