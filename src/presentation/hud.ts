@@ -203,6 +203,9 @@ export interface HudLogView {
  * `?guns=0` escape hatch), and the whole block is hidden so the pre-pass HUD is untouched.
  * Numbers come from `WeaponSystem`'s own read model — the HUD never derives an ammo count.
  */
+export type HudScopeZoom = '1x' | '2x' | '3x' | '4x';
+export type HudMagMod = 'stock' | 'extended' | 'quickdraw' | 'ext-quickdraw';
+
 export interface HudWeaponView {
   readonly name: string;
   readonly classLabel: string;
@@ -228,6 +231,18 @@ export interface HudWeaponView {
    * silently does nothing is indistinguishable from a broken one, so this is spoken (§33.2).
    */
   readonly notice: string | null;
+  /** v5.3.0 optical scope magnification (`1x` hides the optical reticle overlay). */
+  readonly scope?: HudScopeZoom | undefined;
+  /** True while ADS with a magnified optic active. */
+  readonly scopeActive?: boolean | undefined;
+  /** True while holding breath to steady scoped sway. */
+  readonly holdingBreath?: boolean | undefined;
+  /** Magazine attachment tier. */
+  readonly magMod?: HudMagMod | undefined;
+  /** True while a knife melee slash is active. */
+  readonly meleeActive?: boolean | undefined;
+  /** 0…1 brief center-screen X hitmarker flash intensity. */
+  readonly hitMarker?: number | undefined;
 }
 
 export interface HudSnapshot {
@@ -327,6 +342,70 @@ const TOAST_KIND_LABEL: Readonly<Record<HudToastKind, string>> = {
  */
 const HUD_MARKUP = `
 <div class="gw-hud-reticle" aria-hidden="true"></div>
+<div class="gw-hud-hitmarker gw-hud-hidden" aria-hidden="true">
+  <svg viewBox="0 0 32 32" width="32" height="32" focusable="false">
+    <line x1="6" y1="6" x2="12" y2="12" stroke="#0c0e10" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="26" y1="6" x2="20" y2="12" stroke="#0c0e10" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="6" y1="26" x2="12" y2="20" stroke="#0c0e10" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="26" y1="26" x2="20" y2="20" stroke="#0c0e10" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="6" y1="6" x2="12" y2="12" stroke="#f4f7fa" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="26" y1="6" x2="20" y2="12" stroke="#f4f7fa" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="6" y1="26" x2="12" y2="20" stroke="#f4f7fa" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="26" y1="26" x2="20" y2="20" stroke="#f4f7fa" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>
+</div>
+<div class="gw-hud-scope gw-hud-hidden" aria-hidden="true">
+  <div class="gw-hud-scope-vignette"></div>
+  <svg class="gw-hud-scope-svg gw-hud-scope-svg--2x gw-hud-hidden" viewBox="0 0 240 240" width="240" height="240" focusable="false">
+    <circle cx="120" cy="120" r="96" fill="none" stroke="rgba(12,14,16,0.9)" stroke-width="4"/>
+    <circle cx="120" cy="120" r="94" fill="none" stroke="rgba(216,222,230,0.45)" stroke-width="1.2"/>
+    <circle cx="120" cy="120" r="24" fill="none" stroke="rgba(232,178,58,0.88)" stroke-width="1.5"/>
+    <line x1="68" y1="120" x2="96" y2="120" stroke="rgba(216,222,230,0.8)" stroke-width="1.3"/>
+    <line x1="144" y1="120" x2="172" y2="120" stroke="rgba(216,222,230,0.8)" stroke-width="1.3"/>
+    <line x1="120" y1="68" x2="120" y2="96" stroke="rgba(216,222,230,0.8)" stroke-width="1.3"/>
+    <line x1="120" y1="144" x2="120" y2="172" stroke="rgba(216,222,230,0.8)" stroke-width="1.3"/>
+    <polyline points="114,126 120,119 126,126" fill="none" stroke="rgba(232,178,58,0.96)" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="120" cy="120" r="1.6" fill="#e8b23a"/>
+  </svg>
+  <svg class="gw-hud-scope-svg gw-hud-scope-svg--3x gw-hud-hidden" viewBox="0 0 260 260" width="260" height="260" focusable="false">
+    <circle cx="130" cy="130" r="108" fill="none" stroke="rgba(12,14,16,0.92)" stroke-width="5"/>
+    <circle cx="130" cy="130" r="105" fill="none" stroke="rgba(216,222,230,0.42)" stroke-width="1.2"/>
+    <line x1="25" y1="130" x2="112" y2="130" stroke="rgba(216,222,230,0.78)" stroke-width="1.1"/>
+    <line x1="148" y1="130" x2="235" y2="130" stroke="rgba(216,222,230,0.78)" stroke-width="1.1"/>
+    <line x1="130" y1="25" x2="130" y2="112" stroke="rgba(216,222,230,0.78)" stroke-width="1.1"/>
+    <line x1="130" y1="148" x2="130" y2="235" stroke="rgba(216,222,230,0.78)" stroke-width="1.1"/>
+    <line x1="112" y1="130" x2="148" y2="130" stroke="rgba(232,178,58,0.92)" stroke-width="1.2"/>
+    <line x1="130" y1="112" x2="130" y2="148" stroke="rgba(232,178,58,0.92)" stroke-width="1.2"/>
+    <line x1="123" y1="148" x2="137" y2="148" stroke="rgba(216,222,230,0.88)" stroke-width="1.2"/>
+    <line x1="121" y1="166" x2="139" y2="166" stroke="rgba(216,222,230,0.88)" stroke-width="1.2"/>
+    <line x1="119" y1="184" x2="141" y2="184" stroke="rgba(216,222,230,0.88)" stroke-width="1.2"/>
+    <line x1="117" y1="202" x2="143" y2="202" stroke="rgba(216,222,230,0.88)" stroke-width="1.2"/>
+    <line x1="94" y1="126" x2="94" y2="134" stroke="rgba(216,222,230,0.7)" stroke-width="1.1"/>
+    <line x1="166" y1="126" x2="166" y2="134" stroke="rgba(216,222,230,0.7)" stroke-width="1.1"/>
+    <circle cx="130" cy="130" r="1.8" fill="#e8b23a"/>
+  </svg>
+  <svg class="gw-hud-scope-svg gw-hud-scope-svg--4x gw-hud-hidden" viewBox="0 0 280 280" width="280" height="280" focusable="false">
+    <circle cx="140" cy="140" r="118" fill="none" stroke="rgba(12,14,16,0.94)" stroke-width="6"/>
+    <circle cx="140" cy="140" r="114" fill="none" stroke="rgba(216,222,230,0.4)" stroke-width="1.2"/>
+    <line x1="26" y1="140" x2="112" y2="140" stroke="rgba(216,222,230,0.72)" stroke-width="1.2"/>
+    <line x1="168" y1="140" x2="254" y2="140" stroke="rgba(216,222,230,0.72)" stroke-width="1.2"/>
+    <line x1="140" y1="152" x2="140" y2="252" stroke="rgba(216,222,230,0.85)" stroke-width="1.3"/>
+    <polyline points="131,148 140,138 149,148" fill="none" stroke="#e07b2f" stroke-width="2.1" stroke-linejoin="round"/>
+    <line x1="129" y1="162" x2="151" y2="162" stroke="rgba(216,222,230,0.9)" stroke-width="1.3"/>
+    <line x1="126" y1="178" x2="154" y2="178" stroke="rgba(216,222,230,0.9)" stroke-width="1.3"/>
+    <line x1="123" y1="196" x2="157" y2="196" stroke="rgba(216,222,230,0.9)" stroke-width="1.3"/>
+    <line x1="120" y1="216" x2="160" y2="216" stroke="rgba(216,222,230,0.9)" stroke-width="1.3"/>
+    <line x1="106" y1="135" x2="106" y2="145" stroke="rgba(216,222,230,0.75)" stroke-width="1.1"/>
+    <line x1="88" y1="136" x2="88" y2="144" stroke="rgba(216,222,230,0.65)" stroke-width="1.1"/>
+    <line x1="174" y1="135" x2="174" y2="145" stroke="rgba(216,222,230,0.75)" stroke-width="1.1"/>
+    <line x1="192" y1="136" x2="192" y2="144" stroke="rgba(216,222,230,0.65)" stroke-width="1.1"/>
+    <circle cx="140" cy="140" r="1.4" fill="#e07b2f"/>
+  </svg>
+  <div class="gw-hud-scope-meta">
+    <span class="gw-hud-scope-zoom"></span>
+    <span class="gw-hud-scope-breath gw-hud-hidden">● STEADY</span>
+  </div>
+</div>
 <div class="gw-hud-entry" role="status"></div>
 <div class="gw-hud-surface gw-hud-focus">
   <span class="gw-hud-focus-line">
@@ -366,6 +445,11 @@ const HUD_MARKUP = `
   <span class="gw-hud-weapon-ammo"></span>
   <span class="gw-hud-weapon-mode"></span>
   <span class="gw-hud-weapon-state"></span>
+  <div class="gw-hud-weapon-mods">
+    <span class="gw-hud-weapon-chip gw-hud-weapon-scope"></span>
+    <span class="gw-hud-weapon-chip gw-hud-weapon-mag"></span>
+    <span class="gw-hud-weapon-hints">[T] Scope · [M] Mag · [K] Knife</span>
+  </div>
   <ul class="gw-hud-weapon-slots"></ul>
 </div>
 <div class="gw-hud-surface gw-hud-manipulation">
@@ -397,6 +481,13 @@ const HUD_MARKUP = `
 </div>
 <p class="gw-hud-save-note" role="status"></p>
 `;
+const MAG_MOD_LABEL: Readonly<Record<HudMagMod, string>> = {
+  stock: 'MAG STOCK',
+  extended: 'MAG EXT',
+  quickdraw: 'MAG QD',
+  'ext-quickdraw': 'MAG EXT+QD'
+};
+
 /**
  * How many screen pixels one radian of cone becomes in the drawn crosshair. 0.004 rad (the
  * rifle's first-shot cone) is about 7 px of gap, and the widest authored ceiling (0.12 rad)
@@ -526,10 +617,20 @@ export class Hud {
   private readonly weaponAmmo: HTMLElement;
   private readonly weaponMode: HTMLElement;
   private readonly weaponState: HTMLElement;
+  private readonly weaponScopeChip: HTMLElement;
+  private readonly weaponMagChip: HTMLElement;
   private readonly weaponSlots: HTMLUListElement;
   private readonly weaponSlotRows: HTMLLIElement[] = [];
   private weaponSlotSignature = '\u0000';
   private readonly reticle: HTMLElement;
+  private readonly hitmarker: HTMLElement;
+  private readonly scopeOverlay: HTMLElement;
+  private readonly scopeSvg2x: HTMLElement;
+  private readonly scopeSvg3x: HTMLElement;
+  private readonly scopeSvg4x: HTMLElement;
+  private readonly scopeZoomLabel: HTMLElement;
+  private readonly scopeBreath: HTMLElement;
+  private readonly reducedMotion: boolean;
 
   // Manipulation strip
   private readonly manipulationSurface: HTMLElement;
@@ -605,13 +706,26 @@ export class Hud {
     this.upgradesList = requireChild<HTMLUListElement>(this.host, '.gw-hud-upgrades');
 
     this.reticle = requireChild(this.host, '.gw-hud-reticle');
+    this.hitmarker = requireChild(this.host, '.gw-hud-hitmarker');
+    this.scopeOverlay = requireChild(this.host, '.gw-hud-scope');
+    this.scopeSvg2x = requireChild(this.host, '.gw-hud-scope-svg--2x');
+    this.scopeSvg3x = requireChild(this.host, '.gw-hud-scope-svg--3x');
+    this.scopeSvg4x = requireChild(this.host, '.gw-hud-scope-svg--4x');
+    this.scopeZoomLabel = requireChild(this.host, '.gw-hud-scope-zoom');
+    this.scopeBreath = requireChild(this.host, '.gw-hud-scope-breath');
     this.weaponSurface = requireChild(this.host, '.gw-hud-weapon');
     this.weaponName = requireChild(this.host, '.gw-hud-weapon-name');
     this.weaponClass = requireChild(this.host, '.gw-hud-weapon-class');
     this.weaponAmmo = requireChild(this.host, '.gw-hud-weapon-ammo');
     this.weaponMode = requireChild(this.host, '.gw-hud-weapon-mode');
     this.weaponState = requireChild(this.host, '.gw-hud-weapon-state');
+    this.weaponScopeChip = requireChild(this.host, '.gw-hud-weapon-scope');
+    this.weaponMagChip = requireChild(this.host, '.gw-hud-weapon-mag');
     this.weaponSlots = requireChild<HTMLUListElement>(this.host, '.gw-hud-weapon-slots');
+    this.reducedMotion =
+      typeof doc.defaultView?.matchMedia === 'function' &&
+      doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setClass(this.host, 'gw-hud-reduced-motion', this.reducedMotion);
 
     this.manipulationSurface = requireChild(this.host, '.gw-hud-manipulation');
     this.held = requireChild(this.host, '.gw-hud-held');
@@ -677,7 +791,7 @@ export class Hud {
     this.renderResources(snapshot.resources);
     this.renderLog(snapshot.log);
     this.renderHint(snapshot.hint);
-    this.renderWeapon(snapshot.weapon);
+    this.renderWeapon(snapshot.weapon, snapshot.manipulation.heldName !== null);
     this.renderSaveNote(snapshot.saveNote);
     this.renderEntry(snapshot.entry);
   }
@@ -1019,13 +1133,17 @@ export class Hud {
    * cone radius, in steps — never by colour alone (§33.2 rule 4), and a reload or a dead
    * trigger is written out, because a trigger that silently does nothing reads as broken.
    */
-  private renderWeapon(view: HudWeaponView | null): void {
+  private renderWeapon(view: HudWeaponView | null, carrying: boolean): void {
     setHidden(this.weaponSurface, view === null);
     if (view === null) {
       // No weapon: the reticle returns to its authored size rather than freezing at the
       // last spread it was drawn with.
       this.setReticleSpread(0);
       this.reticle.classList.remove('gw-hud-reticle--ads');
+      setHidden(this.reticle, false);
+      setHidden(this.scopeOverlay, true);
+      setHidden(this.scopeBreath, true);
+      this.setHitMarker(0);
       return;
     }
 
@@ -1037,19 +1155,30 @@ export class Hud {
       view.canCycleFireMode ? `${view.fireModeLabel} · B` : view.fireModeLabel
     );
 
-    // One written state line: RELOADING (with the bar's own number), the refusal that just
-    // happened, or the ready state. The player never has to guess which one is true.
+    const scope: HudScopeZoom = view.scope ?? '1x';
+    const magMod: HudMagMod = view.magMod ?? 'stock';
+    setText(this.weaponScopeChip, `OPTIC ${scope}`);
+    setClass(this.weaponScopeChip, 'gw-hud-weapon-chip--active', scope !== '1x');
+    setText(this.weaponMagChip, MAG_MOD_LABEL[magMod]);
+    setClass(this.weaponMagChip, 'gw-hud-weapon-chip--active', magMod !== 'stock');
+
+    // One written state line: RELOADING (with the bar's own number), KNIFE SLASH, the refusal
+    // that just happened, or the ready state. The player never has to guess which one is true.
     const reloadProgress = Number.isFinite(view.reloadProgress)
       ? Math.min(Math.max(view.reloadProgress, 0), 1)
       : 0;
+    const meleeActive = view.meleeActive === true;
     const stateText = view.reloading
       ? `RELOADING ${Math.round(reloadProgress * 100)}%`
-      : view.notice !== null
-        ? view.notice
-        : 'READY';
+      : meleeActive
+        ? 'KNIFE SLASH'
+        : view.notice !== null
+          ? view.notice
+          : 'READY';
     setText(this.weaponState, stateText);
     setClass(this.weaponState, 'gw-hud-weapon-state--notice', view.notice !== null);
     setClass(this.weaponState, 'gw-hud-weapon-state--reloading', view.reloading);
+    setClass(this.weaponState, 'gw-hud-weapon-state--melee', meleeActive && !view.reloading);
 
     // Slot chips: the held one is marked by *weight*, not colour alone.
     const signature = `${view.activeSlot}:${view.slotNames.join('|')}`;
@@ -1068,8 +1197,36 @@ export class Hud {
       });
     }
 
+    const showScope = !carrying && view.scopeActive === true && scope !== '1x';
+    setHidden(this.scopeOverlay, !showScope);
+    setHidden(this.reticle, showScope);
+    if (showScope) {
+      setAttr(this.scopeOverlay, 'data-scope', scope);
+      setHidden(this.scopeSvg2x, scope !== '2x');
+      setHidden(this.scopeSvg3x, scope !== '3x');
+      setHidden(this.scopeSvg4x, scope !== '4x');
+      setText(this.scopeZoomLabel, scope);
+      setHidden(this.scopeBreath, view.holdingBreath !== true);
+    } else {
+      setAttr(this.scopeOverlay, 'data-scope', '');
+      setHidden(this.scopeBreath, true);
+    }
+
+    this.setHitMarker(view.hitMarker ?? 0);
     this.setReticleSpread(view.spread);
     setClass(this.reticle, 'gw-hud-reticle--ads', view.adsBlend > 0.5);
+  }
+
+  private setHitMarker(raw: number): void {
+    const intensity = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 1) : 0;
+    const active = intensity > 0;
+    setHidden(this.hitmarker, !active);
+    if (!active) return;
+    const opacity = String(Math.round(intensity * 1000) / 1000);
+    if (this.hitmarker.style.opacity !== opacity) this.hitmarker.style.opacity = opacity;
+    const scale = this.reducedMotion ? '1' : (0.94 + intensity * 0.22).toFixed(3);
+    const transform = `translate(-50%, -50%) scale(${scale})`;
+    if (this.hitmarker.style.transform !== transform) this.hitmarker.style.transform = transform;
   }
 
   /**

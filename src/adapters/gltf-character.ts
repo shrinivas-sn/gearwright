@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import {
   clipFraction,
@@ -472,6 +473,9 @@ export class GltfCharacterBody implements PlayerBody {
   private carryClipBlend = 0;
   private weaponBlend = 0;
   private activeWeaponIsPistol = false;
+  private activeWeaponObj: THREE.Object3D | null = null;
+  private knifeMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private knifeActive = false;
   private upperBlend = 0;
   private currentUpperAction: THREE.AnimationAction | null = null;
   private prevUpperAction: THREE.AnimationAction | null = null;
@@ -1204,13 +1208,23 @@ export class GltfCharacterBody implements PlayerBody {
     // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
     // gives way to the grip instead of fighting it. The part is held at two points either side
     // of its centre, not both hands on one atom. Exponential damping keeps 30/60/120 Hz smooth.
+    const meleeP =
+      !holding &&
+      state.meleeProgress !== undefined &&
+      Number.isFinite(state.meleeProgress) &&
+      state.meleeProgress > 0 &&
+      state.meleeProgress <= 1
+        ? state.meleeProgress
+        : 0;
+    const meleeOn = meleeP > 0;
+    const ikGripping = gripping && !meleeOn;
     const ikAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 1;
     this.carryBlend += ((holding ? 1 : 0) - this.carryBlend) * ikAlpha;
     if (holding && this.carryBlend > 0.999) this.carryBlend = 1;
     else if (!holding && this.carryBlend < 0.001) this.carryBlend = 0;
-    this.weaponBlend += ((gripping ? 1 : 0) - this.weaponBlend) * ikAlpha;
-    if (gripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
-    else if (!gripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
+    this.weaponBlend += ((ikGripping ? 1 : 0) - this.weaponBlend) * ikAlpha;
+    if (ikGripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
+    else if (!ikGripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
 
     // Visual damped recoil impulse on rising edge of `state.firing` (decays cleanly to exact 0).
     const isFiring = !holding && state.firing === true;
@@ -1256,10 +1270,11 @@ export class GltfCharacterBody implements PlayerBody {
       this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
     }
     this.orientWeaponSocket(
-      !holding ? state.weaponGrip : null,
-      !holding ? this.weaponBlend : 0,
+      !holding && !meleeOn ? state.weaponGrip : null,
+      !holding && !meleeOn ? this.weaponBlend : 0,
       dt
     );
+    this.stepMeleeSlash(meleeP);
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
     if (state.holdTarget !== null) {
@@ -1269,10 +1284,10 @@ export class GltfCharacterBody implements PlayerBody {
       this.hasLastHold = false;
     }
 
-    // A spring arm pulled inside the body would show the inside of the head.
-    this.object.visible = !(
-      Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE
-    );
+    // A spring arm pulled inside the body or an active optical scope hides the mesh cleanly.
+    this.object.visible =
+      state.scoped !== true &&
+      !(Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
   }
 
   /** Names of all resolved bone attachment sockets available on this body. */
@@ -1331,8 +1346,23 @@ export class GltfCharacterBody implements PlayerBody {
    * Detaching does **not** dispose the object. Returns `true` when socket exists.
    */
   setActiveWeaponObject(obj: THREE.Object3D | null): boolean {
+    this.activeWeaponObj = obj;
     this.activeWeaponIsPistol = obj !== null && obj.name.toLowerCase().includes('pistol');
-    return this.mountSocketObject('hand', obj);
+    const socket = this.sockets.get('hand');
+    if (socket === undefined) return false;
+    socket.clear();
+    if (obj !== null) {
+      obj.position.set(0, 0, 0);
+      obj.rotation.set(0, 0, 0);
+      obj.scale.set(1, 1, 1);
+      obj.visible = !this.knifeActive;
+      disableSubtreeFrustumCulling(obj);
+      socket.add(obj);
+    }
+    if (this.knifeActive && this.knifeMesh !== null) {
+      socket.add(this.knifeMesh);
+    }
+    return true;
   }
 
   private mountSocketObject(name: CharacterSocketName, obj: THREE.Object3D | null): boolean {
@@ -1428,6 +1458,14 @@ export class GltfCharacterBody implements PlayerBody {
         if (value instanceof THREE.Texture) textures.add(value);
       }
     }
+    if (this.knifeMesh !== null) {
+      this.knifeMesh.removeFromParent();
+      geometries.add(this.knifeMesh.geometry);
+      materials.add(this.knifeMesh.material);
+      this.knifeMesh = null;
+    }
+    this.activeWeaponObj = null;
+    this.knifeActive = false;
     for (const skeleton of skeletons) skeleton.dispose();
     for (const geometry of geometries) geometry.dispose();
     for (const texture of textures) texture.dispose();
@@ -1682,6 +1720,116 @@ export class GltfCharacterBody implements PlayerBody {
    * prone stances — instead of inheriting forearm tilt (which stood rifles vertically in prone
    * and tilted them ~45° across the chest while standing). Zero allocations; no full-tree sync.
    */
+  /** Build once: single merged procedural tactical combat knife (`<= 60` tris, `+Z` blade axis). */
+  private ensureKnifeMesh(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+    if (this.knifeMesh !== null) return this.knifeMesh;
+    const parts: THREE.BufferGeometry[] = [];
+    // Grip handle along -Z..0
+    const grip = new THREE.BoxGeometry(0.024, 0.032, 0.115);
+    grip.translate(0, 0, -0.04);
+    parts.push(grip);
+    // Pommel cap
+    const pommel = new THREE.BoxGeometry(0.028, 0.036, 0.022);
+    pommel.translate(0, 0, -0.105);
+    parts.push(pommel);
+    // Crossguard
+    const guard = new THREE.BoxGeometry(0.036, 0.072, 0.016);
+    guard.translate(0, 0.004, 0.022);
+    parts.push(guard);
+    // Blade extending along +Z (0.03 .. 0.25)
+    const blade = new THREE.BoxGeometry(0.008, 0.034, 0.22);
+    blade.translate(0, 0.006, 0.14);
+    parts.push(blade);
+    const merged = mergeGeometries(parts, false) ?? grip.clone();
+    for (const part of parts) part.dispose();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xc8d2dc,
+      roughness: 0.28,
+      metalness: 0.85
+    });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.name = 'tactical_combat_knife';
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    this.knifeMesh = mesh;
+    return mesh;
+  }
+
+  /**
+   * Drive a crisp 3-phase combat-knife slash on `socket_hand` + right arm + upper spine:
+   * wind-up (0..0.22) -> cross-body sweep (0.22..0.58) -> recover (0.58..1.0).
+   * Temporarily swaps the knife onto `socket_hand` and hides the equipped gun.
+   */
+  private stepMeleeSlash(progress: number): void {
+    const socket = this.sockets.get('hand');
+    if (progress <= 0 || socket === undefined) {
+      if (this.knifeActive) {
+        this.knifeActive = false;
+        this.knifeMesh?.removeFromParent();
+        if (this.activeWeaponObj !== null) this.activeWeaponObj.visible = true;
+      }
+      return;
+    }
+
+    if (!this.knifeActive) {
+      const knife = this.ensureKnifeMesh();
+      this.knifeActive = true;
+      if (this.activeWeaponObj !== null) this.activeWeaponObj.visible = false;
+      knife.position.set(0, 0, 0);
+      knife.rotation.set(0, 0, 0);
+      socket.add(knife);
+    }
+
+    // Smooth ease curve across wind-up, fast diagonal sweep, and recovery.
+    let twist = 0;
+    let armRaise = 0;
+    let armSweep = 0;
+    let elbowBend = 0;
+    let bladeArc = 0;
+    if (progress < 0.22) {
+      const u = progress / 0.22;
+      const e = u * u * (3 - 2 * u);
+      twist = -0.35 * e;
+      armRaise = 0.85 * e;
+      armSweep = -0.55 * e;
+      elbowBend = -0.7 * e;
+      bladeArc = -0.55 * e;
+    } else if (progress < 0.58) {
+      const u = (progress - 0.22) / 0.36;
+      const e = u * u * (3 - 2 * u);
+      twist = -0.35 + 0.80 * e;
+      armRaise = 0.85 - 0.55 * e;
+      armSweep = -0.55 + 1.55 * e;
+      elbowBend = -0.7 + 0.45 * e;
+      bladeArc = -0.55 + 2.0 * e;
+    } else {
+      const u = (progress - 0.58) / 0.42;
+      const e = 1 - u * u * (3 - 2 * u);
+      twist = 0.45 * e;
+      armRaise = 0.3 * e;
+      armSweep = 1.0 * e;
+      elbowBend = -0.25 * e;
+      bladeArc = 1.45 * e;
+    }
+
+    this.saveOverlayBase();
+    this.syncMatricesOnce();
+    this.syncSpineChain();
+    const b = this.rigBones;
+    const lowerSpine = b.spine1 ?? b.spine;
+    const upperSpine = b.spine2 ?? b.spine1;
+    if (lowerSpine !== null) this.twistAboutUp(lowerSpine, twist * 0.4);
+    if (upperSpine !== null) this.twistAboutUp(upperSpine, twist * 0.6);
+    this.syncArmAncestors();
+    this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, -armRaise);
+    this.rotateBoneAboutAxis(b.rightArm, this.vUp, armSweep);
+    this.rotateBoneAboutAxis(b.rightForeArm, this.vRightAxis, elbowBend);
+    this.eRecoil.set(-0.25 * Math.abs(bladeArc), bladeArc, -0.45 * armRaise, 'XYZ');
+    this.qRecoil.setFromEuler(this.eRecoil);
+    socket.quaternion.copy(this.handSocketBaseQuat).multiply(this.qRecoil);
+  }
+
   private orientWeaponSocket(
     grip: { readonly rear: Vec3; readonly front: Vec3 } | null,
     blend: number,

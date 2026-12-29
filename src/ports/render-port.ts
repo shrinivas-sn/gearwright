@@ -37,6 +37,8 @@ export interface CameraPose {
   readonly fov: number;
   /** Optional roll angle in radians (tactical lean / strafe bank). Absent = 0. */
   readonly roll?: number | undefined;
+  /** v5.3.0: true while looking through an optical scope (`2x`/`3x`/`4x`) — hides body & gun mesh. */
+  readonly scoped?: boolean | undefined;
 }
 
 /**
@@ -135,6 +137,10 @@ export interface PlayerMarkerState {
   readonly adsBlend?: number | undefined;
   /** Exact render frame delta (seconds) from FixedStepLoop, avoiding ad-hoc clock drift. */
   readonly frameDelta?: number | undefined;
+  /** v5.3.0: true while looking through an optical scope (`2x`/`3x`/`4x`). */
+  readonly scoped?: boolean | undefined;
+  /** v5.3.0: melee knife slash progress in (0..1], 0/absent when idle. */
+  readonly meleeProgress?: number | undefined;
 }
 
 /**
@@ -375,6 +381,52 @@ export interface WaypointBeaconState {
   readonly label?: string | undefined;
 }
 
+/** v5.3.0 destructible prop & blast VFX render contracts (shared across L2/L3/L4). */
+export type DestructibleVisualKind = 'crate' | 'barrel' | 'explosive-drum' | 'glass-panel';
+
+export interface DestructibleRenderState {
+  readonly id: string;
+  readonly kind: DestructibleVisualKind;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly sx: number;
+  readonly sy: number;
+  readonly sz: number;
+  readonly yaw: number;
+  /** 0 = pristine, 1 = heavily cracked/charred just before break. */
+  readonly damaged01: number;
+  /** True while an explosive drum fuse is lit before detonation. */
+  readonly burning?: boolean | undefined;
+}
+
+export interface ExplosionRenderState {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+  /** 0 = ignition/shatter start, 1 = dissipated. */
+  readonly progress: number;
+  readonly kind: 'blast' | 'shatter';
+  readonly intensity: number;
+}
+
+export interface DebrisRenderState {
+  readonly kind: DestructibleVisualKind;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly rz: number;
+  readonly sx: number;
+  readonly sy: number;
+  readonly sz: number;
+  /** 1 = opaque fresh shard, 0 = faded out. */
+  readonly alpha: number;
+}
+
 export interface RenderPort {
   /** Stable identifier for diagnostics/debug panels (e.g. `three`). */
   readonly kind: string;
@@ -473,6 +525,15 @@ export interface RenderPort {
 
   /** Draw the diegetic 3D objective waypoint beacon above the active target. Optional. */
   setWaypointBeacon?(state: WaypointBeaconState | null): void;
+
+  /** v5.3.0: Draw intact destructible props (crates, barrels, explosive drums, glass). Optional. */
+  setDestructibles?(states: ReadonlyArray<DestructibleRenderState>): void;
+
+  /** v5.3.0: Draw active blast/shatter VFX (fireball, smoke, sparks, shockwave, scorch). Optional. */
+  setExplosions?(states: ReadonlyArray<ExplosionRenderState>): void;
+
+  /** v5.3.0: Draw tumbling pooled debris shards. Optional. */
+  setDebris?(states: ReadonlyArray<DebrisRenderState>): void;
 
   stats(): RenderStats;
 

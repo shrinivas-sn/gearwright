@@ -43,7 +43,9 @@ import {
   type WeaponMountRequest
 } from './gameplay/phase-world.ts';
 import { WeaponSystem } from './gameplay/weapon-system.ts';
-import { LOADOUT, WEAPON_DEFINITIONS } from './data/weapons.ts';
+import { SHIPPED_DESTRUCTIBLES } from './data/destructibles.ts';
+import { BULLET_DAMAGE_BY_CLASS, DestructibleSystem } from './gameplay/destructible-system.ts';
+import { KNIFE_SPEC, LOADOUT, MAG_MOD_SPECS, SCOPE_SPECS, WEAPON_DEFINITIONS } from './data/weapons.ts';
 import { WeaponEffects } from './presentation/weapon-fx.ts';
 import { DEFAULT_INTERACTION_TUNING, InteractionSystem, type Interactable } from './gameplay/interaction-system.ts';
 import { ManipulationSystem } from './gameplay/manipulation-system.ts';
@@ -829,6 +831,8 @@ function boot(): void {
       ['Aim down sights', 'Right click (hold)'],
       ['Reload', k(b.reload)],
       ['Switch weapon', `${k(b.weaponNext)} · 1–5`],
+      ['Scope · Mag · Knife', `${k(b.scopeCycle ?? 'KeyT')} · ${k(b.magCycle ?? 'KeyM')} · ${k(b.melee ?? 'KeyK')}`],
+      ['Hold breath (ADS)', k(b.run)],
       ['Hint', k(b.hint)],
       ['Pause · release mouse', 'Esc · P']
     ];
@@ -873,6 +877,11 @@ function boot(): void {
   const hazards = new HazardSystem(SHIPPED_HAZARDS);
   let latestHazardStates: ReadonlyArray<HazardState> = [];
   const range = new RangeSystem(SHIPPED_RANGE_TARGETS);
+  const destructibles = new DestructibleSystem(SHIPPED_DESTRUCTIBLES);
+  let lastDestructibleVersion = destructibles.destroyedVersion;
+  let lastDestrRenderVersion = -1;
+  let lastDestrExplosionsActive = false;
+  let lastDestrDebrisActive = false;
   let rangeTargetRenderStates: ReadonlyArray<RangeTargetState> = [];
   let latestRangeTotalHits = 0;
   let hazardPushRemaining = 0;
@@ -1122,7 +1131,8 @@ function boot(): void {
     ...SHIPPED_WORLD.colliders,
     ...hubColliders(branchStateOf),
     ...leverColliders([...WORKS_LEVERS, ...F1_LEVERS]),
-    ...w3CageBoxes(w3CageOpen()).colliders
+    ...w3CageBoxes(w3CageOpen()).colliders,
+    ...destructibles.activeColliders()
   ]);
 
   // --- Clue plates (ARCH §6 beats 5/8) -----------------------------------------
@@ -1730,7 +1740,13 @@ function boot(): void {
       adsBlend: view.adsBlend,
       spread: view.spread,
       canFire: view.canFire,
-      notice: weaponNotice.remaining > 0 ? weaponNotice.text : null
+      notice: weaponNotice.remaining > 0 ? weaponNotice.text : null,
+      scope: view.scope,
+      scopeActive: view.scopeActive,
+      holdingBreath: view.holdingBreath,
+      magMod: view.magMod,
+      meleeActive: view.meleeActive,
+      hitMarker: hitMarkerRemaining > 0 ? Math.min(1, hitMarkerRemaining / 0.22) : 0
     };
   };
 
@@ -1852,7 +1868,8 @@ function boot(): void {
       ...SHIPPED_WORLD.colliders,
       ...hubColliders(branchStateOf),
       ...leverColliders(allLevers),
-      ...w3CageBoxes(w3CageOpen()).colliders
+      ...w3CageBoxes(w3CageOpen()).colliders,
+      ...destructibles.activeColliders()
     ]);
   };
 
@@ -1937,6 +1954,7 @@ function boot(): void {
       weapons === null
         ? undefined
         : [...SHIPPED_RANGE_HIT_VOLUMES, ...SHIPPED_LATCHES.map((latch) => latch.hitVolume)],
+    destructibleTargets: weapons === null ? undefined : () => destructibles.hitVolumes(),
     // §28: a carried part moves at the upgraded rate. Pass the base carry scale (0.6 / 0.85)
     // so `UpgradeSystem.valueOf` lifts it before clamping at 1.0 instead of clamping 1.12 -> 1.
     carrySpeedScale: (base) => upgrades.valueOf('carrySpeedScale', base)
@@ -1996,6 +2014,9 @@ function boot(): void {
   let lastWeaponReloading = false;
   let lastWeaponReloadProgress = 0;
   let lastWeaponAdsBlend = 0;
+  let lastMeleeProgress = 0;
+  let lastScoped = false;
+  let hitMarkerRemaining = 0;
   const lerpVecInto = (a: Vec3, b: Vec3, t: number, out: Vec3): Vec3 => {
     out.x = lerp(a.x, b.x, t);
     out.y = lerp(a.y, b.y, t);
@@ -2062,12 +2083,27 @@ function boot(): void {
           lastWeaponReloading = result.weapon.view.reloading;
           lastWeaponReloadProgress = result.weapon.view.reloadProgress;
           lastWeaponAdsBlend = result.weapon.view.adsBlend;
+          lastMeleeProgress = result.weapon.view.meleeProgress ?? 0;
+          lastScoped = result.weapon.view.scopeActive === true;
+          if (result.weapon.scopeChanged != null) {
+            audio.play({ cue: 'scope-toggle', emitter: null });
+            hud.toast(`Scope: ${SCOPE_SPECS[result.weapon.scopeChanged].label}`, 'info');
+          }
+          if (result.weapon.magModChanged != null) {
+            hud.toast(`Magazine: ${MAG_MOD_SPECS[result.weapon.magModChanged].label}`, 'info');
+          }
+          if (result.weapon.meleeStarted === true) {
+            audio.play({ cue: 'knife-slash', emitter: null });
+          }
         } else {
           lastWeaponFiring = false;
           lastWeaponReloading = false;
           lastWeaponReloadProgress = 0;
           lastWeaponAdsBlend = 0;
+          lastMeleeProgress = 0;
+          lastScoped = false;
         }
+        if (hitMarkerRemaining > 0) hitMarkerRemaining = Math.max(0, hitMarkerRemaining - dt);
         save.addPlaytime(dt);
         if (onboardingStep !== 'done') {
           const moved = Math.hypot(
@@ -2169,6 +2205,61 @@ function boot(): void {
           });
         }
         const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
+        if (result.weapon !== null && result.weapon.impacts.length > 0) {
+          for (let i = 0; i < result.weapon.impacts.length; i += 1) {
+            const imp = result.weapon.impacts[i]!;
+            if (imp.hitKind === 'target' && imp.hitId !== null && destructibles.hasProp(imp.hitId)) {
+              const dmg = BULLET_DAMAGE_BY_CLASS[imp.weaponClass] ?? 24;
+              destructibles.damageProp(imp.hitId, dmg);
+            }
+          }
+        }
+        if (result.weapon?.meleeActive === true && weapons !== null) {
+          const origin = {
+            x: result.player.position.x,
+            y: result.player.position.y + 1.0,
+            z: result.player.position.z
+          };
+          const yaw = result.cameraYaw;
+          const forward = { x: -Math.sin(yaw), y: 0, z: -Math.cos(yaw) };
+          const knifeHits = destructibles.applyMeleeSweep(
+            origin,
+            forward,
+            KNIFE_SPEC.reach,
+            KNIFE_SPEC.damage,
+            weapons.meleeHitSet
+          );
+          if (knifeHits > 0) audio.play({ cue: 'knife-hit', emitter: origin });
+        }
+        const destrStep = destructibles.step(dt, result.player.position);
+        if (destrStep.hitConfirmed) hitMarkerRemaining = 0.22;
+        if (destrStep.cameraShake > 0) camera.addShake(destrStep.cameraShake);
+        if (Math.hypot(destrStep.playerImpulse.x, destrStep.playerImpulse.y, destrStep.playerImpulse.z) > 0.01) {
+          player.applyBlastImpulse(destrStep.playerImpulse.x, destrStep.playerImpulse.y, destrStep.playerImpulse.z);
+        }
+        for (let i = 0; i < destrStep.cracked.length; i += 1) {
+          audio.play({ cue: 'prop-crack', emitter: result.player.position });
+        }
+        for (let i = 0; i < destrStep.explosions.length; i += 1) {
+          const ev = destrStep.explosions[i]!;
+          const cue =
+            ev.kind === 'blast'
+              ? 'explosion'
+              : ev.propKind === 'glass-panel'
+                ? 'glass-shatter'
+                : 'prop-shatter';
+          audio.play({ cue, emitter: ev.origin });
+        }
+        if (destructibles.destroyedVersion !== lastDestructibleVersion) {
+          lastDestructibleVersion = destructibles.destroyedVersion;
+          physics.setStaticColliders([
+            ...SHIPPED_WORLD.colliders,
+            ...hubColliders(branchStateOf),
+            ...leverColliders(allLevers),
+            ...w3CageBoxes(w3CageOpen()).colliders,
+            ...destructibles.activeColliders()
+          ]);
+        }
         if (v4Runtime !== null) {
           const v4Stance = result.player.prone
             ? 'prone'
@@ -2491,6 +2582,8 @@ function boot(): void {
           reloadProgress: manipulation.isHolding ? 0 : lastWeaponReloadProgress,
           firing: lastWeaponFiring && !manipulation.isHolding,
           adsBlend: manipulation.isHolding ? 0 : lastWeaponAdsBlend,
+          meleeProgress: manipulation.isHolding ? 0 : lastMeleeProgress,
+          scoped: lastScoped && !manipulation.isHolding,
           frameDelta,
           walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
           runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
@@ -2614,6 +2707,21 @@ function boot(): void {
         renderPort.setSnapMarkers(snapMarkerStates);
         renderPort.setHazards?.(latestHazardStates);
         if (weapons !== null) renderPort.setRangeTargets?.(rangeTargetRenderStates);
+        const destrRenderVer = destructibles.renderVersion;
+        if (destrRenderVer !== lastDestrRenderVersion) {
+          lastDestrRenderVersion = destrRenderVer;
+          renderPort.setDestructibles?.(destructibles.renderStates());
+        }
+        const hasExplosions = destructibles.activeExplosionCount > 0;
+        if (hasExplosions || lastDestrExplosionsActive) {
+          lastDestrExplosionsActive = hasExplosions;
+          renderPort.setExplosions?.(destructibles.explosionRenderStates());
+        }
+        const hasDebris = destructibles.liveDebrisCount > 0;
+        if (hasDebris || lastDestrDebrisActive) {
+          lastDestrDebrisActive = hasDebris;
+          renderPort.setDebris?.(destructibles.debrisRenderStates());
+        }
 
         const focus = interaction.focus;
         renderPort.setFocusMarker(
@@ -3294,6 +3402,12 @@ function boot(): void {
       rangeState: () => ({
         totalHits: latestRangeTotalHits,
         targets: rangeTargetRenderStates
+      }),
+      destructibles: () => ({
+        intact: destructibles.intactCount,
+        total: destructibles.propCount,
+        debris: destructibles.liveDebrisCount,
+        states: destructibles.renderStates()
       }),
       readUpgrades: () => {
         const next = nextForgeOption();

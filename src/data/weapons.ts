@@ -42,6 +42,49 @@
 
 export type WeaponClass = 'ar' | 'smg' | 'dmr' | 'sniper' | 'shotgun' | 'pistol';
 
+export type ScopeKind = '1x' | '2x' | '3x' | '4x';
+export type MagModKind = 'stock' | 'extended' | 'quickdraw' | 'ext-quickdraw';
+
+export const SCOPE_ORDER: ReadonlyArray<ScopeKind> = ['1x', '2x', '3x', '4x'];
+export const MAG_MOD_ORDER: ReadonlyArray<MagModKind> = ['stock', 'extended', 'quickdraw', 'ext-quickdraw'];
+
+export interface ScopeSpec {
+  readonly label: string;
+  /** Override FOV multiplier against 60° base FOV (`null` = weapon's own `adsFovScale`). */
+  readonly adsFovScale: number | null;
+  readonly sensScale: number;
+  readonly swayAmp: number;
+}
+
+export const SCOPE_SPECS: Readonly<Record<ScopeKind, ScopeSpec>> = {
+  '1x': { label: '1×', adsFovScale: null, sensScale: 1.0, swayAmp: 0.0008 },
+  '2x': { label: '2×', adsFovScale: 40 / 60, sensScale: 0.72, swayAmp: 0.0022 },
+  '3x': { label: '3×', adsFovScale: 26.7 / 60, sensScale: 0.48, swayAmp: 0.0036 },
+  '4x': { label: '4×', adsFovScale: 19 / 60, sensScale: 0.34, swayAmp: 0.0052 }
+};
+
+export interface MagModSpec {
+  readonly label: string;
+  readonly capScale: number;
+  readonly reloadScale: number;
+}
+
+export const MAG_MOD_SPECS: Readonly<Record<MagModKind, MagModSpec>> = {
+  stock: { label: 'STOCK', capScale: 1.0, reloadScale: 1.0 },
+  extended: { label: 'EXT', capScale: 1.33, reloadScale: 1.0 },
+  quickdraw: { label: 'QD', capScale: 1.0, reloadScale: 0.7 },
+  'ext-quickdraw': { label: 'EXT+QD', capScale: 1.33, reloadScale: 0.7 }
+};
+
+export const KNIFE_SPEC = {
+  durationSec: 0.38,
+  activeStartSec: 0.1,
+  activeEndSec: 0.22,
+  cooldownSec: 0.48,
+  reach: 2.0,
+  damage: 40
+} as const;
+
 export type FireMode = 'auto' | 'single' | 'burst';
 
 /** The human-readable name of each fire mode (the HUD speaks data's words, §33.2 rule 1). */
@@ -180,8 +223,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 630,
     magazineSize: 30,
     reserveAmmo: 120,
-    reloadTime: 1.9,
-    reloadEmptyTime: 2.6,
+    reloadTime: 1.6,
+    reloadEmptyTime: 2.2,
     pellets: 1,
     bulletSpeed: 165,
     bulletDrop: 9.8,
@@ -207,8 +250,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 900,
     magazineSize: 25,
     reserveAmmo: 100,
-    reloadTime: 1.6,
-    reloadEmptyTime: 2.2,
+    reloadTime: 1.35,
+    reloadEmptyTime: 1.85,
     pellets: 1,
     bulletSpeed: 120,
     bulletDrop: 11.5,
@@ -243,8 +286,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 200,
     magazineSize: 10,
     reserveAmmo: 60,
-    reloadTime: 2.2,
-    reloadEmptyTime: 2.9,
+    reloadTime: 1.85,
+    reloadEmptyTime: 2.45,
     pellets: 1,
     bulletSpeed: 220,
     bulletDrop: 7.4,
@@ -275,8 +318,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 45,
     magazineSize: 5,
     reserveAmmo: 25,
-    reloadTime: 2.8,
-    reloadEmptyTime: 3.6,
+    reloadTime: 2.4,
+    reloadEmptyTime: 3.1,
     pellets: 1,
     bulletSpeed: 300,
     bulletDrop: 5.6,
@@ -303,8 +346,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 70,
     magazineSize: 2,
     reserveAmmo: 24,
-    reloadTime: 2.4,
-    reloadEmptyTime: 3.1,
+    reloadTime: 2.0,
+    reloadEmptyTime: 2.6,
     pellets: 8,
     bulletSpeed: 95,
     bulletDrop: 12,
@@ -330,8 +373,8 @@ export const WEAPON_DEFINITIONS: ReadonlyArray<WeaponDefinition> = [
     rpm: 400,
     magazineSize: 15,
     reserveAmmo: 60,
-    reloadTime: 1.3,
-    reloadEmptyTime: 1.8,
+    reloadTime: 1.1,
+    reloadEmptyTime: 1.5,
     pellets: 1,
     bulletSpeed: 140,
     bulletDrop: 10.4,

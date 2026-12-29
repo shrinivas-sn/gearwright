@@ -19,6 +19,8 @@ export interface CameraPoseState {
   readonly fov: number;
   /** v2.0.0: camera roll in radians (tactical lean / strafe tilt). */
   readonly roll: number;
+  /** v5.3.0: true while zoomed through a 2x/3x/4x optical scope. */
+  readonly scoped?: boolean;
 }
 
 export interface CameraPlayerState {
@@ -153,6 +155,10 @@ export interface CameraStepInput {
   readonly groundY?: number | undefined;
   readonly landDip?: number | undefined;
   readonly reduceMotion?: boolean | undefined;
+  /** v5.3.0: optical scope sensitivity scale, breathing sway offset, and scoped flag. */
+  readonly lookSensScale?: number | undefined;
+  readonly scopeSway?: { readonly pitch: number; readonly yaw: number } | undefined;
+  readonly scoped?: boolean | undefined;
 }
 
 export interface OrbitConfig {
@@ -204,6 +210,13 @@ export class CameraRig {
   private prevArmLength: number;
   private prevFov: number;
   private prevRoll = 0;
+  private shakeIntensity = 0;
+  private shakePitch = 0;
+  private shakeYaw = 0;
+  private swayPitch = 0;
+  private swayYaw = 0;
+  private scopedView = false;
+  private lookSensScale = 1;
   private occludedDistance: number | null = null;
   private isProneView = false;
   private groundFloorY = 0;
@@ -294,6 +307,23 @@ export class CameraRig {
     }
 
     this.applyRecoil(input, clampedDt);
+    this.lookSensScale =
+      input.lookSensScale !== undefined && Number.isFinite(input.lookSensScale)
+        ? clamp(input.lookSensScale, 0.15, 1.5)
+        : 1;
+    this.scopedView = input.scoped === true;
+    this.swayPitch = input.scopeSway !== undefined && Number.isFinite(input.scopeSway.pitch) ? input.scopeSway.pitch : 0;
+    this.swayYaw = input.scopeSway !== undefined && Number.isFinite(input.scopeSway.yaw) ? input.scopeSway.yaw : 0;
+    if (this.shakeIntensity > 0) {
+      this.shakeIntensity *= Math.exp(-10 * clampedDt);
+      if (this.shakeIntensity < 0.005) this.shakeIntensity = 0;
+      const amp = input.reduceMotion ? 0 : this.shakeIntensity * 0.028;
+      this.shakePitch = Math.sin(this.breathTime * 47) * amp;
+      this.shakeYaw = Math.cos(this.breathTime * 59) * amp * 0.8;
+    } else {
+      this.shakePitch = 0;
+      this.shakeYaw = 0;
+    }
     this.integrateLook(input, clampedDt);
     this.applyAds(input);
     this.isProneView = input.stance === 'prone' || input.prone === true;
@@ -348,6 +378,16 @@ export class CameraRig {
     return this.snapshot();
   }
 
+  /** Add a damped blast camera shake impulse in [0, 1]. */
+  addShake(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.shakeIntensity = Math.min(1, Math.max(this.shakeIntensity, amount));
+  }
+
+  get currentShakeIntensity(): number {
+    return this.shakeIntensity;
+  }
+
   /** Activate or clear cinematic orbit mode (Title / Ending screens). */
   setOrbitMode(config: OrbitConfig | null): void {
     this.orbit = config;
@@ -364,12 +404,13 @@ export class CameraRig {
       eye: { x: this.eye.x, y: this.eye.y, z: this.eye.z },
       target: { x: this.target.x, y: this.target.y, z: this.target.z },
       fov: this.currentFov(),
-      roll: this.roll
+      roll: this.roll,
+      ...(this.scopedView ? { scoped: true } : {})
     };
   }
 
   /** Zero-alloc snapshot writer for hot render/sim loops. */
-  snapshotInto(out: { eye: Vec3; target: Vec3; fov: number; roll: number }): CameraPoseState {
+  snapshotInto(out: { eye: Vec3; target: Vec3; fov: number; roll: number; scoped?: boolean }): CameraPoseState {
     out.eye.x = this.eye.x;
     out.eye.y = this.eye.y;
     out.eye.z = this.eye.z;
@@ -378,6 +419,8 @@ export class CameraRig {
     out.target.z = this.target.z;
     out.fov = this.currentFov();
     out.roll = this.roll;
+    if (this.scopedView) out.scoped = true;
+    else delete out.scoped;
     return out;
   }
 
@@ -484,16 +527,16 @@ export class CameraRig {
       readonly pendingLookY: number;
       readonly dt: number;
     },
-    out: { eye: Vec3; target: Vec3; fov: number; roll: number },
+    out: { eye: Vec3; target: Vec3; fov: number; roll: number; scoped?: boolean },
     alpha = 1
   ): CameraPoseState {
     const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1;
     const dt = Number.isFinite(input.dt) && input.dt > 0 ? input.dt : 1 / 30;
-    const lookX = Number.isFinite(input.pendingLookX) ? input.pendingLookX : 0;
-    const lookY = Number.isFinite(input.pendingLookY) ? input.pendingLookY : 0;
-    const yaw = wrapAngle(this.yaw + this.freeLookYaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw);
+    const lookX = Number.isFinite(input.pendingLookX) ? input.pendingLookX * this.lookSensScale : 0;
+    const lookY = Number.isFinite(input.pendingLookY) ? input.pendingLookY * this.lookSensScale : 0;
+    const yaw = wrapAngle(this.yaw + this.freeLookYaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw + this.swayYaw + this.shakeYaw);
     const pitch = clamp(
-      this.pitch + this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch,
+      this.pitch + this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch + this.swayPitch + this.shakePitch,
       this.tuning.minPitch,
       this.tuning.maxPitch
     );
@@ -563,6 +606,8 @@ export class CameraRig {
     out.target.z = anchor.z;
     out.fov = this.initialised ? this.prevFov + (currFov - this.prevFov) * blend : currFov;
     out.roll = this.initialised ? this.prevRoll + (this.roll - this.prevRoll) * blend : this.roll;
+    if (this.scopedView) out.scoped = true;
+    else delete out.scoped;
     return out;
   }
 
@@ -596,10 +641,10 @@ export class CameraRig {
     this.adsFovScale = clamp(Number.isFinite(fovScale) ? fovScale : 1, 0.05, 1);
   }
 
-  /** The pitch the view is actually solved at: the player's look plus the recoil offset. */
+  /** The pitch the view is actually solved at: the player's look plus the recoil/sway/shake offset. */
   private viewPitch(): number {
     return clamp(
-      this.pitch + this.freeLookPitch + this.recoilPitch,
+      this.pitch + this.freeLookPitch + this.recoilPitch + this.swayPitch + this.shakePitch,
       this.tuning.minPitch,
       this.tuning.maxPitch
     );
@@ -637,8 +682,8 @@ export class CameraRig {
     this.freeLookPitch *= spring;
     if (Math.abs(this.freeLookYaw) < 1e-4) this.freeLookYaw = 0;
     if (Math.abs(this.freeLookPitch) < 1e-4) this.freeLookPitch = 0;
-    this.yaw = wrapAngle(this.yaw - lookX * this.tuning.yawSpeed * dt);
-    const nextPitch = this.pitch + lookY * this.tuning.pitchSpeed * dt;
+    this.yaw = wrapAngle(this.yaw - lookX * this.lookSensScale * this.tuning.yawSpeed * dt);
+    const nextPitch = this.pitch + lookY * this.lookSensScale * this.tuning.pitchSpeed * dt;
     this.pitch = Math.min(this.tuning.maxPitch, Math.max(this.tuning.minPitch, nextPitch));
   }
 
@@ -699,7 +744,7 @@ export class CameraRig {
     // The view angle solved here is the base look *plus* recoil: the kick is a temporary
     // offset owned by this rig, never a write into the player's aim.
     const viewPitch = this.viewPitch();
-    const viewYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw);
+    const viewYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw + this.swayYaw + this.shakeYaw);
     const cosPitch = Math.cos(viewPitch);
     const sinPitch = Math.sin(viewPitch);
 

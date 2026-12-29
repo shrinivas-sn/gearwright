@@ -408,4 +408,53 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       (rifle.material as THREE.Material).dispose();
     }
   });
+
+  it('hides body cleanly while scoped and swaps gun for procedural combat knife during meleeProgress', () => {
+    const { body, handR } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const handSocket = handR.getObjectByName('socket_hand')!;
+    const grip = {
+      rear: { x: 0.04, y: 1.42, z: -0.18 },
+      front: { x: 0.04, y: 1.42, z: -0.36 }
+    };
+    try {
+      body.setActiveWeaponObject(rifle);
+
+      // Scoped view hides body even at normal third-person camera distance.
+      body.update(makeUpdate({ scoped: true, cameraDistance: 4.2, weaponGrip: grip }));
+      expect(body.visible).toBe(false);
+
+      // Unscoping restores visibility immediately.
+      body.update(makeUpdate({ scoped: false, cameraDistance: 4.2, weaponGrip: grip }));
+      expect(body.visible).toBe(true);
+
+      // Active melee slash hides gun and mounts procedural combat knife on socket_hand.
+      body.update(makeUpdate({ weaponGrip: grip, meleeProgress: 0.35, dt: 1 / 60 }));
+      const knife = handSocket.getObjectByName('tactical_combat_knife') as THREE.Mesh | undefined;
+      expect(knife).toBeDefined();
+      expect(knife!.castShadow).toBe(false);
+      expect(rifle.visible).toBe(false);
+      const triCount = knife!.geometry.index
+        ? knife!.geometry.index.count / 3
+        : knife!.geometry.getAttribute('position').count / 3;
+      expect(triCount).toBeLessThanOrEqual(120);
+
+      // Ending melee removes knife and restores rifle visibility.
+      body.update(makeUpdate({ weaponGrip: grip, meleeProgress: 0, dt: 1 / 60 }));
+      expect(handSocket.getObjectByName('tactical_combat_knife')).toBeUndefined();
+      expect(rifle.visible).toBe(true);
+
+      // Disposing after knife was detached still disposes its GPU geometry & material once.
+      const kGeoSpy = vi.spyOn(knife!.geometry, 'dispose');
+      const kMatSpy = vi.spyOn(knife!.material as THREE.Material, 'dispose');
+      body.dispose();
+      expect(kGeoSpy).toHaveBeenCalledTimes(1);
+      expect(kMatSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
 });

@@ -97,6 +97,7 @@ interface AudioListenerLike {
 interface BiquadFilterNodeLike extends AudioNodeLike {
   type: string;
   readonly frequency: AudioParamLike;
+  readonly Q?: AudioParamLike;
 }
 
 interface AudioBufferLike {
@@ -197,9 +198,25 @@ interface AudioTone {
   readonly gain: number;
 }
 
+/** One filtered noise burst layered alongside a recipe's oscillators (gated on Web Audio filter/buffer support). */
+interface AudioNoiseBurst {
+  readonly filterType: 'bandpass' | 'lowpass' | 'highpass';
+  readonly frequency: number;
+  /** Glide target for the filter cutoff across the burst's length. */
+  readonly endFrequency?: number | undefined;
+  readonly q?: number | undefined;
+  readonly startSeconds: number;
+  readonly attackSeconds: number;
+  readonly holdSeconds: number;
+  readonly releaseSeconds: number;
+  readonly gain: number;
+}
+
 interface AudioCueRecipe {
   readonly bus: AudioBusId;
   readonly tones: ReadonlyArray<AudioTone>;
+  /** Optional physical noise transients (skipped automatically on oscillator-only fakes). */
+  readonly noise?: ReadonlyArray<AudioNoiseBurst> | undefined;
   /**
    * How long the cue occupies its voices. Also §32.3's budget check: the completion
    * recipe is the longest allowed (≤1.5 s) and nothing here may exceed it silently.
@@ -392,17 +409,107 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
   // rather than a beep: a **crack** (fast, bright, gone in ~50 ms), a **body** (the
   // pressure wave, low and square) and a **tail** (the room answering). The classes differ
   // in where those three sit, so an SMG and a sniper are recognisably different events.
-  'gunshot-ar': gunshotRecipe({ crackHz: 2600, crackEndHz: 1150, bodyHz: 152, bodyEndHz: 104, tailHz: 88, tailEndHz: 58, seconds: 0.24 }),
-  'gunshot-smg': gunshotRecipe({ crackHz: 3100, crackEndHz: 1650, bodyHz: 196, bodyEndHz: 148, tailHz: 124, tailEndHz: 92, seconds: 0.17 }),
-  'gunshot-dmr': gunshotRecipe({ crackHz: 2150, crackEndHz: 900, bodyHz: 124, bodyEndHz: 82, tailHz: 72, tailEndHz: 48, seconds: 0.32 }),
-  'gunshot-sniper': gunshotRecipe({ crackHz: 1820, crackEndHz: 700, bodyHz: 96, bodyEndHz: 60, tailHz: 56, tailEndHz: 36, seconds: 0.48 }),
+  'gunshot-ar': gunshotRecipe({
+    crackHz: 2600,
+    crackEndHz: 1150,
+    bodyHz: 152,
+    bodyEndHz: 104,
+    tailHz: 88,
+    tailEndHz: 58,
+    seconds: 0.34,
+    noiseCrackHz: 2800,
+    noiseCrackEndHz: 1200,
+    noiseBodyHz: 420,
+    noiseBodyEndHz: 160,
+    tailNoiseSeconds: 0.2,
+    tinkHz: 4650,
+    tinkDelaySeconds: 0.17
+  }),
+  'gunshot-smg': gunshotRecipe({
+    crackHz: 3100,
+    crackEndHz: 1650,
+    bodyHz: 196,
+    bodyEndHz: 148,
+    tailHz: 124,
+    tailEndHz: 92,
+    seconds: 0.24,
+    noiseCrackHz: 3400,
+    noiseCrackEndHz: 1600,
+    noiseBodyHz: 520,
+    noiseBodyEndHz: 220,
+    tailNoiseSeconds: 0.12,
+    tinkHz: 5250,
+    tinkDelaySeconds: 0.14
+  }),
+  'gunshot-dmr': gunshotRecipe({
+    crackHz: 2150,
+    crackEndHz: 900,
+    bodyHz: 124,
+    bodyEndHz: 82,
+    tailHz: 72,
+    tailEndHz: 48,
+    seconds: 0.44,
+    noiseCrackHz: 2300,
+    noiseCrackEndHz: 900,
+    noiseBodyHz: 340,
+    noiseBodyEndHz: 130,
+    tailNoiseSeconds: 0.3,
+    tinkHz: 4450,
+    tinkDelaySeconds: 0.19
+  }),
+  'gunshot-sniper': gunshotRecipe({
+    crackHz: 1820,
+    crackEndHz: 700,
+    bodyHz: 96,
+    bodyEndHz: 60,
+    tailHz: 56,
+    tailEndHz: 36,
+    seconds: 0.68,
+    noiseCrackHz: 1950,
+    noiseCrackEndHz: 700,
+    noiseBodyHz: 280,
+    noiseBodyEndHz: 95,
+    tailNoiseSeconds: 0.56,
+    tinkHz: 4200,
+    tinkDelaySeconds: 0.22
+  }),
   /**
    * Pellets, not a round: the lowest crack of the six over the broadest body, so it reads as
    * one heavy event. Three tones like every other recipe — the voice pool books three per bus
    * (`MAX_VOICES_PER_BUS`), so a fourth layer would make a blast steal from itself.
    */
-  'gunshot-shotgun': gunshotRecipe({ crackHz: 1450, crackEndHz: 620, bodyHz: 118, bodyEndHz: 74, tailHz: 70, tailEndHz: 44, seconds: 0.42 }),
-  'gunshot-pistol': gunshotRecipe({ crackHz: 2350, crackEndHz: 1080, bodyHz: 172, bodyEndHz: 126, tailHz: 104, tailEndHz: 76, seconds: 0.2 }),
+  'gunshot-shotgun': gunshotRecipe({
+    crackHz: 1450,
+    crackEndHz: 620,
+    bodyHz: 118,
+    bodyEndHz: 74,
+    tailHz: 70,
+    tailEndHz: 44,
+    seconds: 0.52,
+    noiseCrackHz: 1650,
+    noiseCrackEndHz: 580,
+    noiseBodyHz: 380,
+    noiseBodyEndHz: 120,
+    tailNoiseSeconds: 0.4,
+    tinkHz: 4350,
+    tinkDelaySeconds: 0.21
+  }),
+  'gunshot-pistol': gunshotRecipe({
+    crackHz: 2350,
+    crackEndHz: 1080,
+    bodyHz: 172,
+    bodyEndHz: 126,
+    tailHz: 104,
+    tailEndHz: 76,
+    seconds: 0.26,
+    noiseCrackHz: 2600,
+    noiseCrackEndHz: 1150,
+    noiseBodyHz: 480,
+    noiseBodyEndHz: 190,
+    tailNoiseSeconds: 0.14,
+    tinkHz: 5400,
+    tinkDelaySeconds: 0.15
+  }),
   /** Magazine out: a catch release, then the slide of a box leaving the well. */
   'mag-out': {
     bus: 'sfx',
@@ -427,6 +534,19 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         holdSeconds: 0.05,
         releaseSeconds: 0.17,
         gain: 0.1
+      }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 1750,
+        endFrequency: 920,
+        q: 2.2,
+        startSeconds: 0.015,
+        attackSeconds: 0.004,
+        holdSeconds: 0.04,
+        releaseSeconds: 0.085,
+        gain: 0.075
       }
     ]
   },
@@ -455,6 +575,30 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         releaseSeconds: 0.2,
         gain: 0.18
       }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 2100,
+        endFrequency: 1150,
+        q: 2.5,
+        startSeconds: 0,
+        attackSeconds: 0.002,
+        holdSeconds: 0.025,
+        releaseSeconds: 0.045,
+        gain: 0.08
+      },
+      {
+        filterType: 'lowpass',
+        frequency: 520,
+        endFrequency: 240,
+        q: 1.1,
+        startSeconds: 0.012,
+        attackSeconds: 0.002,
+        holdSeconds: 0.018,
+        releaseSeconds: 0.07,
+        gain: 0.095
+      }
     ]
   },
   /** Two clicks a beat apart: pull, then release — the audible "ready". */
@@ -481,6 +625,30 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         holdSeconds: 0.006,
         releaseSeconds: 0.05,
         gain: 0.12
+      }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 2800,
+        endFrequency: 1900,
+        q: 3.2,
+        startSeconds: 0.002,
+        attackSeconds: 0.002,
+        holdSeconds: 0.028,
+        releaseSeconds: 0.045,
+        gain: 0.09
+      },
+      {
+        filterType: 'bandpass',
+        frequency: 2200,
+        endFrequency: 1350,
+        q: 2.8,
+        startSeconds: 0.138,
+        attackSeconds: 0.002,
+        holdSeconds: 0.032,
+        releaseSeconds: 0.05,
+        gain: 0.095
       }
     ]
   },
@@ -610,6 +778,211 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
       { waveform: 'triangle', frequency: 440, endFrequency: 440, startSeconds: 0.14, attackSeconds: 0.02, holdSeconds: 0.2, releaseSeconds: 0.55, gain: 0.13 },
       { waveform: 'sine', frequency: 660, endFrequency: 660, startSeconds: 0.3, attackSeconds: 0.02, holdSeconds: 0.28, releaseSeconds: 0.55, gain: 0.14 }
     ]
+  },
+  // --- v5.3.0 melee, destructibles & optical scope cues -------------------------
+  'knife-slash': {
+    bus: 'sfx',
+    seconds: 0.24,
+    tones: [
+      { waveform: 'triangle', frequency: 520, endFrequency: 180, startSeconds: 0, attackSeconds: 0.015, holdSeconds: 0.03, releaseSeconds: 0.14, gain: 0.06 }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 1800,
+        endFrequency: 520,
+        q: 1.8,
+        startSeconds: 0,
+        attackSeconds: 0.02,
+        holdSeconds: 0.045,
+        releaseSeconds: 0.16,
+        gain: 0.19
+      }
+    ]
+  },
+  'knife-hit': {
+    bus: 'sfx',
+    seconds: 0.22,
+    tones: [
+      { waveform: 'sine', frequency: 190, endFrequency: 68, startSeconds: 0, attackSeconds: 0.002, holdSeconds: 0.02, releaseSeconds: 0.12, gain: 0.2 },
+      { waveform: 'triangle', frequency: 2250, endFrequency: 1350, startSeconds: 0.004, attackSeconds: 0.001, holdSeconds: 0.012, releaseSeconds: 0.13, gain: 0.09 }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 1450,
+        endFrequency: 620,
+        q: 2.4,
+        startSeconds: 0,
+        attackSeconds: 0.001,
+        holdSeconds: 0.014,
+        releaseSeconds: 0.075,
+        gain: 0.18
+      }
+    ]
+  },
+  'prop-crack': {
+    bus: 'sfx',
+    seconds: 0.18,
+    tones: [
+      { waveform: 'square', frequency: 420, endFrequency: 165, startSeconds: 0, attackSeconds: 0.001, holdSeconds: 0.01, releaseSeconds: 0.07, gain: 0.11 },
+      { waveform: 'triangle', frequency: 980, endFrequency: 460, startSeconds: 0.018, attackSeconds: 0.001, holdSeconds: 0.008, releaseSeconds: 0.06, gain: 0.09 }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 1900,
+        endFrequency: 780,
+        q: 2.6,
+        startSeconds: 0,
+        attackSeconds: 0.001,
+        holdSeconds: 0.016,
+        releaseSeconds: 0.08,
+        gain: 0.17
+      }
+    ]
+  },
+  'prop-shatter': {
+    bus: 'sfx',
+    seconds: 0.48,
+    tones: [
+      { waveform: 'sine', frequency: 135, endFrequency: 44, startSeconds: 0, attackSeconds: 0.002, holdSeconds: 0.04, releaseSeconds: 0.24, gain: 0.22 },
+      { waveform: 'square', frequency: 310, endFrequency: 140, startSeconds: 0.04, attackSeconds: 0.002, holdSeconds: 0.015, releaseSeconds: 0.12, gain: 0.08 },
+      { waveform: 'triangle', frequency: 640, endFrequency: 280, startSeconds: 0.14, attackSeconds: 0.002, holdSeconds: 0.012, releaseSeconds: 0.11, gain: 0.07 }
+    ],
+    noise: [
+      {
+        filterType: 'lowpass',
+        frequency: 980,
+        endFrequency: 240,
+        q: 1.0,
+        startSeconds: 0,
+        attackSeconds: 0.002,
+        holdSeconds: 0.055,
+        releaseSeconds: 0.28,
+        gain: 0.22
+      },
+      {
+        filterType: 'bandpass',
+        frequency: 1650,
+        endFrequency: 640,
+        q: 1.8,
+        startSeconds: 0.09,
+        attackSeconds: 0.004,
+        holdSeconds: 0.06,
+        releaseSeconds: 0.24,
+        gain: 0.13
+      }
+    ]
+  },
+  'glass-shatter': {
+    bus: 'sfx',
+    seconds: 0.52,
+    tones: [
+      { waveform: 'sine', frequency: 3420, endFrequency: 2740, startSeconds: 0, attackSeconds: 0.001, holdSeconds: 0.02, releaseSeconds: 0.22, gain: 0.11 },
+      { waveform: 'triangle', frequency: 4860, endFrequency: 3980, startSeconds: 0.022, attackSeconds: 0.001, holdSeconds: 0.018, releaseSeconds: 0.26, gain: 0.09 },
+      { waveform: 'sine', frequency: 6180, endFrequency: 4920, startSeconds: 0.075, attackSeconds: 0.001, holdSeconds: 0.015, releaseSeconds: 0.28, gain: 0.075 }
+    ],
+    noise: [
+      {
+        filterType: 'highpass',
+        frequency: 3600,
+        endFrequency: 2200,
+        q: 1.2,
+        startSeconds: 0,
+        attackSeconds: 0.001,
+        holdSeconds: 0.045,
+        releaseSeconds: 0.34,
+        gain: 0.19
+      },
+      {
+        filterType: 'bandpass',
+        frequency: 5400,
+        endFrequency: 3100,
+        q: 3.4,
+        startSeconds: 0.11,
+        attackSeconds: 0.002,
+        holdSeconds: 0.03,
+        releaseSeconds: 0.24,
+        gain: 0.1
+      }
+    ]
+  },
+  explosion: {
+    bus: 'sfx',
+    seconds: 1.25,
+    tones: [
+      { waveform: 'sine', frequency: 110, endFrequency: 28, startSeconds: 0, attackSeconds: 0.004, holdSeconds: 0.14, releaseSeconds: 0.85, gain: 0.32 },
+      { waveform: 'sawtooth', frequency: 165, endFrequency: 42, startSeconds: 0.008, attackSeconds: 0.003, holdSeconds: 0.07, releaseSeconds: 0.42, gain: 0.11 },
+      { waveform: 'triangle', frequency: 74, endFrequency: 32, startSeconds: 0.08, attackSeconds: 0.02, holdSeconds: 0.22, releaseSeconds: 0.72, gain: 0.15 }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 1200,
+        endFrequency: 220,
+        q: 0.9,
+        startSeconds: 0,
+        attackSeconds: 0.002,
+        holdSeconds: 0.08,
+        releaseSeconds: 0.44,
+        gain: 0.3
+      },
+      {
+        filterType: 'lowpass',
+        frequency: 620,
+        endFrequency: 110,
+        q: 0.8,
+        startSeconds: 0.02,
+        attackSeconds: 0.015,
+        holdSeconds: 0.22,
+        releaseSeconds: 0.96,
+        gain: 0.28
+      },
+      {
+        filterType: 'bandpass',
+        frequency: 2400,
+        endFrequency: 980,
+        q: 2.0,
+        startSeconds: 0.22,
+        attackSeconds: 0.004,
+        holdSeconds: 0.05,
+        releaseSeconds: 0.28,
+        gain: 0.11
+      },
+      {
+        filterType: 'bandpass',
+        frequency: 1850,
+        endFrequency: 720,
+        q: 2.2,
+        startSeconds: 0.56,
+        attackSeconds: 0.004,
+        holdSeconds: 0.035,
+        releaseSeconds: 0.24,
+        gain: 0.075
+      }
+    ]
+  },
+  'scope-toggle': {
+    bus: 'ui',
+    seconds: 0.08,
+    tones: [
+      { waveform: 'square', frequency: 2100, endFrequency: 1400, startSeconds: 0, attackSeconds: 0.001, holdSeconds: 0.004, releaseSeconds: 0.025, gain: 0.08 },
+      { waveform: 'triangle', frequency: 1450, endFrequency: 980, startSeconds: 0.026, attackSeconds: 0.001, holdSeconds: 0.004, releaseSeconds: 0.03, gain: 0.07 }
+    ],
+    noise: [
+      {
+        filterType: 'bandpass',
+        frequency: 3600,
+        endFrequency: 2400,
+        q: 4.5,
+        startSeconds: 0,
+        attackSeconds: 0.001,
+        holdSeconds: 0.006,
+        releaseSeconds: 0.022,
+        gain: 0.06
+      }
+    ]
   }
 };
 
@@ -626,6 +999,13 @@ function gunshotRecipe(spec: {
   readonly tailHz: number;
   readonly tailEndHz: number;
   readonly seconds: number;
+  readonly noiseCrackHz: number;
+  readonly noiseCrackEndHz: number;
+  readonly noiseBodyHz: number;
+  readonly noiseBodyEndHz: number;
+  readonly tailNoiseSeconds: number;
+  readonly tinkHz: number;
+  readonly tinkDelaySeconds: number;
 }): AudioCueRecipe {
   return {
     bus: 'sfx',
@@ -639,7 +1019,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.001,
         holdSeconds: 0.006,
         releaseSeconds: 0.05,
-        gain: 0.17
+        gain: 0.14
       },
       {
         waveform: 'square',
@@ -649,7 +1029,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.002,
         holdSeconds: 0.02,
         releaseSeconds: Math.min(0.12, spec.seconds - 0.03),
-        gain: 0.19
+        gain: 0.16
       },
       {
         waveform: 'sine',
@@ -658,8 +1038,58 @@ function gunshotRecipe(spec: {
         startSeconds: 0.01,
         attackSeconds: 0.008,
         holdSeconds: 0.04,
-        releaseSeconds: spec.seconds - 0.06,
-        gain: 0.12
+        releaseSeconds: Math.min(0.32, spec.seconds - 0.06),
+        gain: 0.11
+      }
+    ],
+    noise: [
+      // Sharp muzzle crack transient.
+      {
+        filterType: 'bandpass',
+        frequency: spec.noiseCrackHz,
+        endFrequency: spec.noiseCrackEndHz,
+        q: 1.6,
+        startSeconds: 0,
+        attackSeconds: 0.001,
+        holdSeconds: 0.008,
+        releaseSeconds: 0.065,
+        gain: 0.24
+      },
+      // Pressure-wave body thump.
+      {
+        filterType: 'lowpass',
+        frequency: spec.noiseBodyHz,
+        endFrequency: spec.noiseBodyEndHz,
+        q: 0.9,
+        startSeconds: 0.002,
+        attackSeconds: 0.002,
+        holdSeconds: 0.022,
+        releaseSeconds: Math.min(0.16, spec.seconds - 0.03),
+        gain: 0.22
+      },
+      // Room tail echo.
+      {
+        filterType: 'lowpass',
+        frequency: 620,
+        endFrequency: 130,
+        q: 0.7,
+        startSeconds: 0.025,
+        attackSeconds: 0.012,
+        holdSeconds: 0.03,
+        releaseSeconds: spec.tailNoiseSeconds,
+        gain: 0.11
+      },
+      // Deterministic shell-casing tink (4.2-5.4 kHz, 0.14-0.22 s delay).
+      {
+        filterType: 'bandpass',
+        frequency: spec.tinkHz,
+        endFrequency: spec.tinkHz * 0.94,
+        q: 14,
+        startSeconds: spec.tinkDelaySeconds,
+        attackSeconds: 0.001,
+        holdSeconds: 0.003,
+        releaseSeconds: 0.035,
+        gain: 0.055
       }
     ]
   };
@@ -685,6 +1115,17 @@ interface BusChannel {
 function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(Math.max(value, 0), 1);
+}
+
+/** Deterministic PRNG (xorshift32) for repeatable white noise with zero `Math.random()`. */
+function fillDeterministicNoise(data: Float32Array): void {
+  let state = 0x6d2b79f5;
+  for (let i = 0; i < data.length; i += 1) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    data[i] = ((state >>> 0) / 0xffffffff) * 2 - 1;
+  }
 }
 
 /** The browser's constructor, or nothing. Never throws: absence is the silent path. */
@@ -847,6 +1288,11 @@ export class WebAudioBus implements AudioPort {
     for (const tone of recipe.tones) {
       this.playTone(recipe.bus, tone, emitter, now, scale);
     }
+    if (recipe.noise !== undefined) {
+      for (const burst of recipe.noise) {
+        this.playNoiseBurst(recipe.bus, burst, emitter, now, scale);
+      }
+    }
     this.lastPlayedCue = request.cue;
   }
 
@@ -995,15 +1441,10 @@ export class WebAudioBus implements AudioPort {
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(4000, now);
         targetGain = 0.025;
-        if (this.noiseBuffer === null) {
-          const sampleRate = context.sampleRate ?? 48000;
-          const buffer = context.createBuffer(1, sampleRate, sampleRate);
-          const data = buffer.getChannelData(0);
-          for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-          this.noiseBuffer = buffer;
-        }
+        const buffer = this.ensureNoiseBuffer(context);
+        if (buffer === null) return null;
         const src = context.createBufferSource();
-        src.buffer = this.noiseBuffer;
+        src.buffer = buffer;
         src.loop = true;
         src.connect(filter);
         src.start(now);
@@ -1061,6 +1502,108 @@ export class WebAudioBus implements AudioPort {
   }
 
   // --- internals -----------------------------------------------------------------
+
+  private ensureNoiseBuffer(context: AudioContextLike): AudioBufferLike | null {
+    if (this.noiseBuffer !== null) return this.noiseBuffer;
+    if (!context.createBuffer || !context.createBufferSource) return null;
+    try {
+      const sampleRate = context.sampleRate ?? 48000;
+      const buffer = context.createBuffer(1, sampleRate, sampleRate);
+      fillDeterministicNoise(buffer.getChannelData(0));
+      this.noiseBuffer = buffer;
+      return buffer;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Optional physical noise transient layer (gunfire crack/body/tail/tink, reload scrape,
+   * shatter, explosion). Gated on `createBuffer`/`createBufferSource`/`createBiquadFilter`
+   * so oscillator-only test fakes never break and the pooled oscillator cap is untouched.
+   */
+  private playNoiseBurst(
+    bus: AudioBusId,
+    burst: AudioNoiseBurst,
+    emitter: AudioPoint,
+    now: number,
+    scale: number
+  ): void {
+    const context = this.context;
+    const channel = this.channels.get(bus);
+    if (
+      context === null ||
+      channel === undefined ||
+      !context.createBuffer ||
+      !context.createBufferSource ||
+      !context.createBiquadFilter
+    ) {
+      return;
+    }
+    const buffer = this.ensureNoiseBuffer(context);
+    if (buffer === null) return;
+
+    const createdNodes: AudioNodeLike[] = [];
+    try {
+      const src = context.createBufferSource();
+      createdNodes.push(src);
+      src.buffer = buffer;
+      src.loop = true;
+
+      const filter = context.createBiquadFilter();
+      createdNodes.push(filter);
+      filter.type = burst.filterType;
+
+      const gain = context.createGain();
+      createdNodes.push(gain);
+
+      const panner = context.createPanner();
+      createdNodes.push(panner);
+      panner.panningModel = 'equalpower';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = PANNER_REF_DISTANCE;
+      panner.maxDistance = PANNER_MAX_DISTANCE;
+      panner.rolloffFactor = 1;
+
+      const start = now + Math.max(burst.startSeconds, 0);
+      const attackEnd = start + Math.max(burst.attackSeconds, 0);
+      const holdEnd = attackEnd + Math.max(burst.holdSeconds, 0);
+      const end = holdEnd + Math.max(burst.releaseSeconds, 0);
+      const peak = clampUnit(burst.gain * scale);
+
+      filter.frequency.setValueAtTime(Math.max(burst.frequency, MIN_FREQUENCY_HZ), start);
+      if (burst.endFrequency !== undefined) {
+        filter.frequency.exponentialRampToValueAtTime(
+          Math.max(burst.endFrequency, MIN_FREQUENCY_HZ),
+          end
+        );
+      }
+      if (burst.q !== undefined && filter.Q !== undefined) {
+        filter.Q.setValueAtTime(Math.max(burst.q, 0.1), start);
+      }
+
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(peak, attackEnd);
+      gain.gain.setValueAtTime(peak, holdEnd);
+      gain.gain.linearRampToValueAtTime(0, end);
+
+      this.placePanner(panner, emitter, start);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(panner);
+      panner.connect(channel.gain);
+      src.start(start);
+      src.stop(end + 0.01);
+    } catch {
+      for (const node of createdNodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore hostile or already-disconnected nodes.
+        }
+      }
+    }
+  }
 
   private playTone(
     bus: AudioBusId,

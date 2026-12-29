@@ -679,3 +679,143 @@ describe('WebAudioBus — machine ambience loops (PLAN-readability Task 3.2)', (
     expect(context.bufferSources[0]?.stopCalls).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('WebAudioBus — v5.3.0 realism & new cue recipes', () => {
+  const NEW_CUES = [
+    'knife-slash',
+    'knife-hit',
+    'prop-crack',
+    'prop-shatter',
+    'glass-shatter',
+    'explosion',
+    'scope-toggle'
+  ] as const;
+
+  it('defines all 7 new cues with noise bursts finishing inside recipe.seconds (<= 1.5s)', () => {
+    for (const cue of NEW_CUES) {
+      const recipe = AUDIO_CUE_RECIPES[cue];
+      expect(recipe, cue).toBeDefined();
+      expect(recipe.seconds, cue).toBeGreaterThan(0);
+      expect(recipe.seconds, cue).toBeLessThanOrEqual(1.5);
+      expect(recipe.tones.length, cue).toBeGreaterThan(0);
+      for (const burst of recipe.noise ?? []) {
+        expect(burst.frequency, cue).toBeGreaterThan(0);
+        if (burst.endFrequency !== undefined) {
+          expect(burst.endFrequency, cue).toBeGreaterThan(0);
+        }
+        const ends =
+          burst.startSeconds + burst.attackSeconds + burst.holdSeconds + burst.releaseSeconds;
+        expect(ends, cue).toBeLessThanOrEqual(recipe.seconds + 1e-9);
+      }
+    }
+    expect(AUDIO_CUE_RECIPES['scope-toggle'].bus).toBe('ui');
+    expect(AUDIO_CUE_RECIPES['explosion'].bus).toBe('sfx');
+
+    // Verify all gunfire noise layers (crack/body/tail/tink) stay inside budget & tink range.
+    const gunshots = [
+      'gunshot-ar',
+      'gunshot-smg',
+      'gunshot-dmr',
+      'gunshot-sniper',
+      'gunshot-shotgun',
+      'gunshot-pistol'
+    ] as const;
+    for (const id of gunshots) {
+      const recipe = AUDIO_CUE_RECIPES[id];
+      expect(recipe.noise?.length, id).toBe(4);
+      const tink = recipe.noise![3]!;
+      expect(tink.frequency, id).toBeGreaterThanOrEqual(4200);
+      expect(tink.frequency, id).toBeLessThanOrEqual(5400);
+      expect(tink.startSeconds, id).toBeGreaterThanOrEqual(0.14);
+      expect(tink.startSeconds, id).toBeLessThanOrEqual(0.22);
+      for (const burst of recipe.noise ?? []) {
+        const ends =
+          burst.startSeconds + burst.attackSeconds + burst.holdSeconds + burst.releaseSeconds;
+        expect(ends, id).toBeLessThanOrEqual(recipe.seconds + 1e-9);
+      }
+    }
+  });
+
+  it('layers gunfire noise + deterministic shell tink without exceeding MAX_VOICES_PER_BUS', () => {
+    const context = new FakeAudioContext({ state: 'running' });
+    const bus = busOver(context);
+    expect(bus.init()).toBe(true);
+
+    bus.play({ cue: 'gunshot-ar', emitter: { x: 1, y: 1.5, z: 2 } });
+    expect(context.oscillators.length).toBe(MAX_VOICES_PER_BUS);
+    expect(context.bufferSources.length).toBe(4);
+    expect(context.filters.length).toBe(4);
+    expect(context.bufferSources.every((src) => src.startCalls === 1 && src.stopCalls === 1)).toBe(
+      true
+    );
+
+    // Reload foley adds slide-scrape noise bursts.
+    const beforeReload = context.bufferSources.length;
+    bus.play({ cue: 'mag-out', emitter: null });
+    bus.play({ cue: 'mag-in', emitter: null });
+    bus.play({ cue: 'bolt-cycle', emitter: null });
+    expect(context.bufferSources.length - beforeReload).toBe(5);
+    expect(context.oscillators.length).toBe(MAX_VOICES_PER_BUS);
+  });
+
+  it('produces identical deterministic noise buffers across fresh buses without Math.random()', () => {
+    const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+      throw new Error('Math.random must not be called for deterministic audio noise');
+    });
+    try {
+      const ctxA = new FakeAudioContext({ state: 'running' });
+      const ctxB = new FakeAudioContext({ state: 'running' });
+      const busA = busOver(ctxA);
+      const busB = busOver(ctxB);
+      busA.init();
+      busB.init();
+
+      busA.play({ cue: 'explosion', emitter: null });
+      busB.play({ cue: 'explosion', emitter: null });
+
+      const sampleA = ctxA.bufferSources[0]?.buffer?.getChannelData(0);
+      const sampleB = ctxB.bufferSources[0]?.buffer?.getChannelData(0);
+      expect(sampleA).toBeDefined();
+      expect(sampleB).toBeDefined();
+      expect(sampleA!.slice(0, 64)).toEqual(sampleB!.slice(0, 64));
+      expect(randomSpy).not.toHaveBeenCalled();
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it('plays gunfire, reload, and all 7 new cues cleanly on an oscillator-only fake context', () => {
+    const oscOnly = {
+      currentTime: 0,
+      state: 'running',
+      destination: new FakeNode(),
+      listener: {
+        positionX: new FakeParam(),
+        positionY: new FakeParam(),
+        positionZ: new FakeParam(),
+        forwardX: new FakeParam(),
+        forwardY: new FakeParam(),
+        forwardZ: new FakeParam()
+      },
+      createGain: () => new FakeGain(),
+      createOscillator: () => new FakeOscillator(),
+      createPanner: () => new FakePanner(),
+      resume: () => Promise.resolve(),
+      close: () => Promise.resolve()
+    };
+
+    const bus = new WebAudioBus({ contextFactory: () => oscOnly });
+    expect(bus.init()).toBe(true);
+    for (const cue of [
+      'gunshot-ar',
+      'gunshot-sniper',
+      'mag-out',
+      'mag-in',
+      'bolt-cycle',
+      ...NEW_CUES
+    ] as const) {
+      expect(() => bus.play({ cue, emitter: { x: 0, y: 1, z: 0 } }), cue).not.toThrow();
+      expect(bus.lastCue).toBe(cue);
+    }
+  });
+});

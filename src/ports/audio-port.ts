@@ -83,7 +83,15 @@ export type AudioCueId =
   | 'land-thud'
   | 'vault-climb'
   | 'stance-shift'
-  | 'act-complete';
+  | 'act-complete'
+  /** v5.3.0 melee, destructibles & optical scope cues (synthesised). */
+  | 'knife-slash'
+  | 'knife-hit'
+  | 'prop-crack'
+  | 'prop-shatter'
+  | 'glass-shatter'
+  | 'explosion'
+  | 'scope-toggle';
 
 /**
  * What the bus reports about itself. `unavailable` is the honest silent state: no

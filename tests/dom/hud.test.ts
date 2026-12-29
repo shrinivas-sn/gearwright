@@ -705,6 +705,116 @@ describe('Hud — the weapon block (weapons pass)', () => {
     expect(root.querySelector('.gw-hud-reticle')?.classList.contains('gw-hud-reticle--ads')).toBe(false);
     root.remove();
   });
+
+  it('renders scope SVG overlays (2x/3x/4x), hold-breath indicator, and hides when 1x, hipfire, carrying, or ?guns=0', () => {
+    const { root, hud } = mountHud();
+    const emptyHands = {
+      heldName: null,
+      rotateKey: 'Q',
+      confirmKey: 'E',
+      cancelKey: 'Esc',
+      socketState: 'none' as const
+    };
+    const scopeEl = root.querySelector<HTMLElement>('.gw-hud-scope')!;
+    const reticle = root.querySelector<HTMLElement>('.gw-hud-reticle')!;
+    const breath = root.querySelector<HTMLElement>('.gw-hud-scope-breath')!;
+
+    // Hidden at 1x even when scopeActive is true.
+    hud.render(makeSnapshot({ manipulation: emptyHands, weapon: { ...VIEW, scope: '1x', scopeActive: true } }));
+    expect(scopeEl.classList.contains('gw-hud-hidden')).toBe(true);
+    expect(reticle.classList.contains('gw-hud-hidden')).toBe(false);
+
+    // Hidden when not ADS (scopeActive false).
+    hud.render(makeSnapshot({ manipulation: emptyHands, weapon: { ...VIEW, scope: '2x', scopeActive: false } }));
+    expect(scopeEl.classList.contains('gw-hud-hidden')).toBe(true);
+
+    // Visible for 2x/3x/4x with matching SVG and hidden hipfire reticle.
+    for (const zoom of ['2x', '3x', '4x'] as const) {
+      hud.render(
+        makeSnapshot({
+          manipulation: emptyHands,
+          weapon: { ...VIEW, scope: zoom, scopeActive: true, holdingBreath: zoom === '4x' }
+        })
+      );
+      expect(scopeEl.classList.contains('gw-hud-hidden'), zoom).toBe(false);
+      expect(scopeEl.getAttribute('data-scope'), zoom).toBe(zoom);
+      expect(reticle.classList.contains('gw-hud-hidden'), zoom).toBe(true);
+      expect(
+        root.querySelector(`.gw-hud-scope-svg--${zoom}`)?.classList.contains('gw-hud-hidden'),
+        zoom
+      ).toBe(false);
+      expect(breath.classList.contains('gw-hud-hidden'), zoom).toBe(zoom !== '4x');
+    }
+
+    // Hidden when carrying a part.
+    hud.render(makeSnapshot({ weapon: { ...VIEW, scope: '4x', scopeActive: true, holdingBreath: true } }));
+    expect(scopeEl.classList.contains('gw-hud-hidden')).toBe(true);
+    expect(reticle.classList.contains('gw-hud-hidden')).toBe(false);
+
+    // Hidden when weapon is null (?guns=0).
+    hud.render(makeSnapshot({ manipulation: emptyHands, weapon: null }));
+    expect(scopeEl.classList.contains('gw-hud-hidden')).toBe(true);
+    expect(breath.classList.contains('gw-hud-hidden')).toBe(true);
+    root.remove();
+  });
+
+  it('renders Scope + Mag chips, hint line, melee state, and X hitmarker flash with clamping', () => {
+    const { root, hud } = mountHud();
+    hud.render(
+      makeSnapshot({
+        weapon: {
+          ...VIEW,
+          scope: '3x',
+          magMod: 'ext-quickdraw',
+          meleeActive: true,
+          hitMarker: 0.75
+        }
+      })
+    );
+
+    const scopeChip = root.querySelector('.gw-hud-weapon-scope');
+    const magChip = root.querySelector('.gw-hud-weapon-mag');
+    expect(scopeChip?.textContent).toBe('OPTIC 3x');
+    expect(scopeChip?.classList.contains('gw-hud-weapon-chip--active')).toBe(true);
+    expect(magChip?.textContent).toBe('MAG EXT+QD');
+    expect(magChip?.classList.contains('gw-hud-weapon-chip--active')).toBe(true);
+    expect(root.querySelector('.gw-hud-weapon-hints')?.textContent).toBe(
+      '[T] Scope · [M] Mag · [K] Knife'
+    );
+    expect(root.querySelector('.gw-hud-weapon-state')?.textContent).toBe('KNIFE SLASH');
+    expect(root.querySelector('.gw-hud-weapon-state')?.classList.contains('gw-hud-weapon-state--melee')).toBe(true);
+
+    const hitmarker = root.querySelector<HTMLElement>('.gw-hud-hitmarker')!;
+    expect(hitmarker.classList.contains('gw-hud-hidden')).toBe(false);
+    expect(hitmarker.style.opacity).toBe('0.75');
+
+    // Clamp > 1 and hide on NaN / 0 / null weapon.
+    hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: 2 } }));
+    expect(hitmarker.style.opacity).toBe('1');
+    hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: Number.NaN } }));
+    expect(hitmarker.classList.contains('gw-hud-hidden')).toBe(true);
+    hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: 0.5 } }));
+    expect(hitmarker.classList.contains('gw-hud-hidden')).toBe(false);
+    hud.render(makeSnapshot({ weapon: null }));
+    expect(hitmarker.classList.contains('gw-hud-hidden')).toBe(true);
+    root.remove();
+  });
+
+  it('applies gw-hud-reduced-motion when prefers-reduced-motion matches', () => {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true });
+    try {
+      const { root, hud } = mountHud();
+      expect(root.querySelector('.gw-hud')?.classList.contains('gw-hud-reduced-motion')).toBe(true);
+      hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: 0.8 } }));
+      expect(root.querySelector<HTMLElement>('.gw-hud-hitmarker')?.style.transform).toBe(
+        'translate(-50%, -50%) scale(1)'
+      );
+      root.remove();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
 });
 
 describe('Hud — overhaul T1.1 bindings', () => {

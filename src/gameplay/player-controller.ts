@@ -603,6 +603,23 @@ export class PlayerController {
     this.position.z = this.resolved.z;
   }
 
+  /** Apply a clamped blast knockback velocity impulse (m/s; safe against NaN/Inf). */
+  applyBlastImpulse(vx: number, vy: number, vz: number): void {
+    if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) return;
+    const hLen = Math.hypot(vx, vz);
+    const maxH = 12;
+    const scale = hLen > maxH ? maxH / hLen : 1;
+    this.velocity.x += vx * scale;
+    this.velocity.z += vz * scale;
+    const addY = Math.min(Math.max(vy, 0), 8);
+    if (addY > 0.5) {
+      this.velocity.y = Math.max(this.velocity.y, addY);
+      this.grounded = false;
+      this.jumpCooldown = 1e-3;
+      this.jumpPhase = 'takeoff';
+    }
+  }
+
   /** Instantly relocate (spawn / checkpoint respawn); zeroes velocity. */
   teleport(position: Vec3): void {
     if (!isFiniteVec3(position)) return;

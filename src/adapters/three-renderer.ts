@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
+import { DestructibleFx } from './destructible-fx.ts';
 import { PowerFlowLayer } from './fx/power-flow.ts';
 import {
   applyWorldBoxUVs,
@@ -28,7 +29,10 @@ import {
   type CameraPose,
   type CarryableRenderState,
   type CharacterFacts,
+  type DebrisRenderState,
   type DebugRayState,
+  type DestructibleRenderState,
+  type ExplosionRenderState,
   type FeedbackPulseKind,
   type FeedbackPulseState,
   type FocusMarkerState,
@@ -351,6 +355,8 @@ export class ThreeRenderer implements RenderPort {
   private weaponDrawn = false;
   private legacyWeaponVisible = true;
   private bodyHiddenByCamera = false;
+  private cameraScoped = false;
+  private readonly destructibleFx = new DestructibleFx();
   private lastMarkerAt = 0;
   private readonly labGroup: THREE.Group;
   private readonly focusMarker: THREE.Mesh;
@@ -684,6 +690,7 @@ export class ThreeRenderer implements RenderPort {
     scene.add(this.tracerLine);
     scene.add(this.flashMesh);
     scene.add(this.impactMesh);
+    scene.add(this.destructibleFx.group);
     this.mountWaypointBeacon(scene);
     this.mountAmbientDust(scene);
     this.powerFlow = new PowerFlowLayer(scene);
@@ -693,6 +700,12 @@ export class ThreeRenderer implements RenderPort {
 
   setView(pose: CameraPose): void {
     this.view = pose;
+    this.cameraScoped = pose.scoped === true;
+    if (this.cameraScoped) {
+      this.body.object.visible = false;
+      this.bodyHiddenByCamera = true;
+      this.weaponGroup.visible = false;
+    }
   }
 
   /** Rebuilds the static world: frees the previous build, then one merged mesh per colour. */
@@ -1319,6 +1332,14 @@ export class ThreeRenderer implements RenderPort {
     else delete update.adsBlend;
     if (state.frameDelta !== undefined) update.frameDelta = state.frameDelta;
     else delete update.frameDelta;
+    const isScoped = state.scoped === true || this.cameraScoped;
+    if (isScoped) update.scoped = true;
+    else delete update.scoped;
+    if (state.meleeProgress !== undefined && state.meleeProgress > 0) {
+      update.meleeProgress = state.meleeProgress;
+    } else {
+      delete update.meleeProgress;
+    }
     update.holdTarget = this.holding ? this.heldPartGrip : null;
     update.weaponGrip = !this.holding && this.weaponDrawn ? this.weaponGripPair : null;
     // Copied into one mutable buffer: the rig keeps no reference to the caller's snapshot.
@@ -2121,6 +2142,7 @@ export class ThreeRenderer implements RenderPort {
       }
     }
 
+    this.destructibleFx.updateVisibility(camera);
     renderer.render(scene, camera);
   }
 
@@ -2159,7 +2181,7 @@ export class ThreeRenderer implements RenderPort {
     );
     // Aiming brings the weapon up to the sights: a small, readable shift rather than a rig.
     this.weaponGroup.position.y += 0.05 * clamp01Finite(state.adsBlend);
-    this.weaponGroup.visible = this.legacyWeaponVisible && !this.bodyHiddenByCamera;
+    this.weaponGroup.visible = this.legacyWeaponVisible && !this.bodyHiddenByCamera && !this.cameraScoped;
     // The body's two-handed grip, read off the same mount the mesh draws: the rear hand on the
     // stock, the front hand on the barrel, measured back from the muzzle along the shot line.
     this.weaponGripRear.x = muzzle.x - this.aimScratch.x * WEAPON_REAR_GRIP_OFFSET;
@@ -2336,8 +2358,24 @@ export class ThreeRenderer implements RenderPort {
     return null;
   }
 
+  /** v5.3.0: Update intact destructible prop batches. */
+  setDestructibles(states: ReadonlyArray<DestructibleRenderState>): void {
+    this.destructibleFx.setDestructibles(states);
+  }
+
+  /** v5.3.0: Update blast/shatter VFX (fireball, smoke, sparks, shockwaves, scorch, flash light). */
+  setExplosions(states: ReadonlyArray<ExplosionRenderState>): void {
+    this.destructibleFx.setExplosions(states);
+  }
+
+  /** v5.3.0: Update tumbling debris shard pools. */
+  setDebris(states: ReadonlyArray<DebrisRenderState>): void {
+    this.destructibleFx.setDebris(states);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.destructibleFx.dispose();
     for (const item of this.worldDisposables) item.dispose();
     this.worldDisposables = [];
     this.powerFlow?.dispose();

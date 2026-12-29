@@ -116,6 +116,8 @@ export interface WorldSystems {
   readonly weaponMount?: ((request: WeaponMountRequest) => WeaponMount) | undefined;
   /** Optional sandbox range targets (`kind: 'target'`) merged into bullet hit volumes. */
   readonly rangeTargets?: ReadonlyArray<HitVolume> | undefined;
+  /** Optional dynamic provider for destructible prop bullet hit volumes. */
+  readonly destructibleTargets?: (() => ReadonlyArray<HitVolume>) | undefined;
 }
 
 export interface WorldStepResult {
@@ -167,6 +169,9 @@ export class PhaseWorld {
   private reduceMotion = false;
   private shoulderSide: -1 | 1 = 1;
   private readonly cameraAds = { blend: 0, fovScale: 1 };
+  private cameraLookSensScale = 1;
+  private cameraScopeSway = { pitch: 0, yaw: 0 };
+  private cameraScoped = false;
   /** The weapon's ADS locomotion scale, applied to the player on the following step. */
   private weaponMoveScale = 1;
   /** Stable per-part volumes, mutated in place so a fired step allocates nothing. */
@@ -306,6 +311,9 @@ export class PhaseWorld {
       // for "what is my own pose" takes: a request plus a blend, never a pose write.
       recoil: this.reduceMotion ? { pitch: 0, yaw: 0 } : this.pendingRecoil,
       ads: this.cameraAds,
+      lookSensScale: this.cameraLookSensScale,
+      scopeSway: this.cameraScopeSway,
+      scoped: this.cameraScoped && !holding,
       freeLook: actions.freeLook,
       shoulderSide: this.shoulderSide,
       lean: actions.lean,
@@ -427,6 +435,10 @@ export class PhaseWorld {
     if (this.systems.rangeTargets && this.systems.rangeTargets.length > 0) {
       for (const target of this.systems.rangeTargets) hitVolumes.push(target);
     }
+    if (this.systems.destructibleTargets) {
+      const destr = this.systems.destructibleTargets();
+      for (let i = 0; i < destr.length; i += 1) hitVolumes.push(destr[i]!);
+    }
     const result = weapons.step(dt, {
       firePressed: actions.fire,
       fireHeld: actions.fireHeld,
@@ -434,6 +446,10 @@ export class PhaseWorld {
       ads: actions.ads && !holding,
       reload: actions.reload,
       fireModeNext: actions.fireModeNext,
+      scopeCycle: !holding && actions.scopeCycle === true,
+      magCycle: !holding && actions.magCycle === true,
+      holdBreath: !holding && actions.holdBreath === true,
+      melee: !holding && actions.melee === true,
       switchNext: actions.weaponNext,
       slot: actions.weaponSlot,
       crouched: player.crouched,
@@ -449,6 +465,15 @@ export class PhaseWorld {
     this.pendingRecoil.yaw = result.recoilKick.yaw;
     this.cameraAds.blend = result.view.adsBlend;
     this.cameraAds.fovScale = result.view.adsFovScale;
+    this.cameraLookSensScale = result.view.lookSensScale ?? 1;
+    if (result.view.scopeSway !== undefined) {
+      this.cameraScopeSway.pitch = result.view.scopeSway.pitch;
+      this.cameraScopeSway.yaw = result.view.scopeSway.yaw;
+    } else {
+      this.cameraScopeSway.pitch = 0;
+      this.cameraScopeSway.yaw = 0;
+    }
+    this.cameraScoped = result.view.scopeActive === true;
     this.weaponMoveScale = result.view.moveScale;
     return result;
   }
@@ -576,6 +601,10 @@ export class PhaseWorld {
     this.pendingRecoil.yaw = 0;
     this.cameraAds.blend = 0;
     this.cameraAds.fovScale = 1;
+    this.cameraLookSensScale = 1;
+    this.cameraScopeSway.pitch = 0;
+    this.cameraScopeSway.yaw = 0;
+    this.cameraScoped = false;
     this.weaponMoveScale = 1;
     // Both the input and interaction contexts return to Exploration: play resumes
     // in the base context with no held object and no stale one-shot latches.

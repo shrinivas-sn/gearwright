@@ -162,6 +162,10 @@ export interface CharacterUpdate {
   adsBlend?: number;
   /** Exact render frame delta (seconds) from FixedStepLoop. */
   frameDelta?: number;
+  /** v5.3.0: true while looking through an optical scope (`2x`/`3x`/`4x`). */
+  scoped?: boolean;
+  /** v5.3.0: melee knife slash progress in (0..1], 0/absent when idle. */
+  meleeProgress?: number;
 }
 
 /** How fast a foot's ground height is followed (1/s), so a step onto a crate is not a snap. */
@@ -517,7 +521,9 @@ export class CharacterRig implements PlayerBody {
     this.material.emissive.setHex(state.carrying ? 0x5c4212 : 0x261c12);
 
     // A spring arm pulled inside the body would show the inside of the head.
-    this.mesh.visible = !(Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
+    this.mesh.visible =
+      state.scoped !== true &&
+      !(Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
   }
 
   /** True while the body is drawn (the rig tests read this instead of poking at three). */

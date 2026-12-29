@@ -47,10 +47,17 @@ import {
 import type { PhysicsPort } from '../ports/physics-port.ts';
 import {
   FIRE_MODE_LABEL,
+  KNIFE_SPEC,
+  MAG_MOD_ORDER,
+  MAG_MOD_SPECS,
+  SCOPE_ORDER,
+  SCOPE_SPECS,
   SPREAD_PATTERN,
   WEAPON_CLASS_LABEL,
   weaponDefinitionOf,
   type FireMode,
+  type MagModKind,
+  type ScopeKind,
   type WeaponClass,
   type WeaponDefinition
 } from '../data/weapons.ts';
@@ -89,6 +96,11 @@ export interface WeaponStepInput {
   readonly reload: boolean;
   /** `B` edge: cycle the current weapon's fire mode. */
   readonly fireModeNext: boolean;
+  /** v5.3.0 optional tactical combat edges/states. */
+  readonly scopeCycle?: boolean | undefined;
+  readonly magCycle?: boolean | undefined;
+  readonly holdBreath?: boolean | undefined;
+  readonly melee?: boolean | undefined;
   /** `Q` edge: move to the next slot. */
   readonly switchNext: boolean;
   /** Digit key this step as a 0-based slot, or null. */
@@ -167,6 +179,15 @@ export interface WeaponView {
   /** Locomotion multiplier the player step applies (ADS slows the walk). */
   readonly moveScale: number;
   readonly liveBullets: number;
+  /** v5.3.0 optional scope/mag/knife/sway read model. */
+  readonly scope?: ScopeKind;
+  readonly scopeActive?: boolean;
+  readonly holdingBreath?: boolean;
+  readonly lookSensScale?: number;
+  readonly scopeSway?: { readonly pitch: number; readonly yaw: number };
+  readonly magMod?: MagModKind;
+  readonly meleeActive?: boolean;
+  readonly meleeProgress?: number;
 }
 
 export interface WeaponStepResult {
@@ -176,6 +197,10 @@ export interface WeaponStepResult {
   readonly reloadFinished: boolean;
   readonly switchedTo: number | null;
   readonly fireModeChanged: FireMode | null;
+  readonly scopeChanged?: ScopeKind | null;
+  readonly magModChanged?: MagModKind | null;
+  readonly meleeStarted?: boolean;
+  readonly meleeActive?: boolean;
   /** A trigger pull that could not fire, and why (the honest answer to a dead trigger). */
   readonly refused: 'empty' | 'reloading' | 'swapping' | 'cooldown' | null;
   /**
@@ -258,6 +283,14 @@ interface MutableView {
   canFire: boolean;
   moveScale: number;
   liveBullets: number;
+  scope: ScopeKind;
+  scopeActive: boolean;
+  holdingBreath: boolean;
+  lookSensScale: number;
+  scopeSway: { pitch: number; yaw: number };
+  magMod: MagModKind;
+  meleeActive: boolean;
+  meleeProgress: number;
 }
 
 /** A box entry test's answer: distance along the segment, plus the face that was crossed. */
@@ -291,6 +324,13 @@ export class WeaponSystem {
 
   private activeSlot = 0;
   private fireModeIndex = 0;
+  private scopeIndex = 0;
+  private magModIndex = 0;
+  private swayClock = 0;
+  private holdingBreath = false;
+  private meleeTimer = 0;
+  private meleeCooldown = 0;
+  private readonly meleeHitIds = new Set<string>();
   /** Counts down between rounds; ≤ 0 means the weapon may fire. */
   private fireCooldown = 0;
   private swapTimer = 0;
@@ -400,7 +440,15 @@ export class WeaponSystem {
       spread: first.spread.base,
       canFire: true,
       moveScale: 1,
-      liveBullets: 0
+      liveBullets: 0,
+      scope: '1x',
+      scopeActive: false,
+      holdingBreath: false,
+      lookSensScale: 1,
+      scopeSway: { pitch: 0, yaw: 0 },
+      magMod: 'stock',
+      meleeActive: false,
+      meleeProgress: 0
     };
   }
 
@@ -415,6 +463,33 @@ export class WeaponSystem {
 
   get holstered(): boolean {
     return this.isHolstered;
+  }
+
+  get currentScope(): ScopeKind {
+    return SCOPE_ORDER[this.scopeIndex] ?? '1x';
+  }
+
+  get currentMagMod(): MagModKind {
+    return MAG_MOD_ORDER[this.magModIndex] ?? 'stock';
+  }
+
+  get isMeleeActive(): boolean {
+    return this.meleeTimer > 0;
+  }
+
+  get meleeSweepActive(): boolean {
+    if (this.meleeTimer <= 0) return false;
+    const elapsed = KNIFE_SPEC.durationSec - this.meleeTimer;
+    return elapsed >= KNIFE_SPEC.activeStartSec && elapsed <= KNIFE_SPEC.activeEndSec;
+  }
+
+  get meleeHitSet(): Set<string> {
+    return this.meleeHitIds;
+  }
+
+  effectiveMagazineSize(def: WeaponDefinition = this.definition): number {
+    const spec = MAG_MOD_SPECS[this.currentMagMod];
+    return Math.max(1, Math.ceil(def.magazineSize * spec.capScale));
   }
 
   /** True while a reload is running (the HUD's progress bar reads it). */
@@ -510,6 +585,13 @@ export class WeaponSystem {
     this.bloom = 0;
     this.patternIndex = 0;
     this.adsBlend = 0;
+    this.scopeIndex = 0;
+    this.magModIndex = 0;
+    this.swayClock = 0;
+    this.holdingBreath = false;
+    this.meleeTimer = 0;
+    this.meleeCooldown = 0;
+    this.meleeHitIds.clear();
     this.triggerHeldLastStep = false;
     this.kickPitch = 0;
     this.kickYaw = 0;
@@ -551,7 +633,11 @@ export class WeaponSystem {
       };
     }
 
-    // ---- 2. Fire-mode cycle ----------------------------------------------------------
+    // ---- 2. Fire-mode, scope, mag mod & knife ---------------------------------------
+    this.swayClock += clampedDt;
+    if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - clampedDt);
+    if (this.meleeTimer > 0) this.meleeTimer = Math.max(0, this.meleeTimer - clampedDt);
+
     let fireModeChanged: FireMode | null = null;
     if (input.fireModeNext && this.definition.fireModes.length > 1) {
       this.fireModeIndex = (this.fireModeIndex + 1) % this.definition.fireModes.length;
@@ -559,11 +645,43 @@ export class WeaponSystem {
       fireModeChanged = this.fireMode;
     }
 
+    let scopeChanged: ScopeKind | null = null;
+    if (input.scopeCycle === true) {
+      this.scopeIndex = (this.scopeIndex + 1) % SCOPE_ORDER.length;
+      scopeChanged = this.currentScope;
+    }
+
+    let magModChanged: MagModKind | null = null;
+    if (input.magCycle === true) {
+      this.magModIndex = (this.magModIndex + 1) % MAG_MOD_ORDER.length;
+      this.cancelReload();
+      // Preserve excess rounds in reserve when shrinking back to stock/quickdraw.
+      for (const s of this.slots) {
+        const cap = this.effectiveMagazineSize(s.definition);
+        if (s.magazine > cap) {
+          s.reserve += s.magazine - cap;
+          s.magazine = cap;
+        }
+      }
+      magModChanged = this.currentMagMod;
+    }
+
+    let meleeStarted = false;
+    if (input.melee === true && this.meleeTimer <= 0 && this.meleeCooldown <= 0) {
+      this.meleeTimer = KNIFE_SPEC.durationSec;
+      this.meleeCooldown = KNIFE_SPEC.cooldownSec;
+      this.meleeHitIds.clear();
+      this.cancelReload();
+      this.burstRemaining = 0;
+      meleeStarted = true;
+    }
+
     // ---- 3. Aim stance ---------------------------------------------------------------
-    const adsGoal = input.ads && !this.reloading ? 1 : 0;
+    const adsGoal = input.ads && !this.reloading && this.meleeTimer <= 0 ? 1 : 0;
     const adsBlendStep = 1 - Math.exp(-this.tuning.adsBlendRate * clampedDt);
     this.adsBlend += (adsGoal - this.adsBlend) * adsBlendStep;
     if (this.adsBlend < 1e-4) this.adsBlend = 0;
+    this.holdingBreath = input.holdBreath === true && this.adsBlend > 0.25 && this.meleeTimer <= 0;
 
     // ---- 4. Timers -------------------------------------------------------------------
     if (this.swapTimer > 0) this.swapTimer = Math.max(0, this.swapTimer - clampedDt);
@@ -576,9 +694,9 @@ export class WeaponSystem {
 
     // ---- 5. Reload request -----------------------------------------------------------
     let reloadStarted = false;
-    if (input.reload && !this.reloading && this.swapTimer <= 0) {
+    if (input.reload && !this.reloading && this.swapTimer <= 0 && this.meleeTimer <= 0) {
       const slot = this.slot();
-      if (slot.magazine < slot.definition.magazineSize && slot.reserve > 0) {
+      if (slot.magazine < this.effectiveMagazineSize(slot.definition) && slot.reserve > 0) {
         reloadStarted = this.beginReload();
       }
     }
@@ -600,7 +718,10 @@ export class WeaponSystem {
     const shots: WeaponShot[] = [];
     let refused: WeaponStepResult['refused'] = null;
     if (triggerActive) {
-      if (this.swapTimer > 0) {
+      if (this.meleeTimer > 0) {
+        refused = 'cooldown';
+        this.burstRemaining = 0;
+      } else if (this.swapTimer > 0) {
         refused = 'swapping';
         this.burstRemaining = 0;
       } else if (this.reloading) {
@@ -639,6 +760,10 @@ export class WeaponSystem {
       reloadFinished,
       switchedTo,
       fireModeChanged,
+      scopeChanged,
+      magModChanged,
+      meleeStarted,
+      meleeActive: this.meleeSweepActive,
       refused,
       recoilKick: { pitch: this.kickPitch, yaw: this.kickYaw },
       view: this.view
@@ -757,8 +882,9 @@ export class WeaponSystem {
   private beginReload(): boolean {
     const slot = this.slot();
     const empty = slot.magazine <= 0;
+    const reloadScale = MAG_MOD_SPECS[this.currentMagMod].reloadScale;
     this.reloading = true;
-    this.reloadDuration = empty ? slot.definition.reloadEmptyTime : slot.definition.reloadTime;
+    this.reloadDuration = (empty ? slot.definition.reloadEmptyTime : slot.definition.reloadTime) * reloadScale;
     this.reloadTimer = this.reloadDuration;
     this.burstRemaining = 0;
     this.reloads += 1;
@@ -770,7 +896,7 @@ export class WeaponSystem {
     this.reloading = false;
     this.reloadTimer = 0;
     this.reloadDuration = 0;
-    const needed = slot.definition.magazineSize - slot.magazine;
+    const needed = this.effectiveMagazineSize(slot.definition) - slot.magazine;
     const taken = Math.min(needed, slot.reserve);
     slot.magazine += taken;
     slot.reserve -= taken;
@@ -956,8 +1082,12 @@ export class WeaponSystem {
     this.view.activeSlot = this.activeSlot;
     this.view.slotCount = this.slots.length;
     this.view.slotNames = this.slotNames;
+    const scope = this.currentScope;
+    const scopeSpec = SCOPE_SPECS[scope];
+    const magMod = this.currentMagMod;
+    const magCap = this.effectiveMagazineSize(definition);
     this.view.magazine = slot.magazine;
-    this.view.magazineSize = definition.magazineSize;
+    this.view.magazineSize = magCap;
     this.view.reserve = slot.reserve;
     this.view.fireMode = this.fireMode;
     this.view.fireModeLabel = FIRE_MODE_LABEL[this.fireMode];
@@ -969,11 +1099,27 @@ export class WeaponSystem {
         : 0;
     this.view.swapping = this.swapTimer > 0;
     this.view.adsBlend = this.adsBlend;
-    this.view.adsFovScale = definition.adsFovScale;
+    this.view.adsFovScale = scopeSpec.adsFovScale ?? definition.adsFovScale;
+    this.view.scope = scope;
+    this.view.scopeActive = scope !== '1x' && this.adsBlend > 0.35 && this.meleeTimer <= 0;
+    this.view.holdingBreath = this.holdingBreath;
+    this.view.lookSensScale = this.adsBlend > 0.25 ? scopeSpec.sensScale : 1;
+    const swayAmp =
+      this.adsBlend > 0.1
+        ? scopeSpec.swayAmp * this.adsBlend * (this.holdingBreath ? 0.15 : 1)
+        : 0;
+    this.view.scopeSway.pitch = swayAmp > 0 ? Math.sin(this.swayClock * 1.9) * swayAmp : 0;
+    this.view.scopeSway.yaw = swayAmp > 0 ? Math.cos(this.swayClock * 1.3) * swayAmp * 0.65 : 0;
+    this.view.magMod = magMod;
+    this.view.meleeActive = this.meleeSweepActive;
+    this.view.meleeProgress =
+      this.meleeTimer > 0
+        ? Math.min(1, Math.max(0, 1 - this.meleeTimer / KNIFE_SPEC.durationSec))
+        : 0;
     // Between steps the last *stepped* cone is the honest one; the base cone is only the
     // pre-first-step answer, and even that is a real cone the first shot would use.
     this.view.spread = input === undefined ? this.view.spread : this.currentSpread(input);
-    this.view.canFire = this.swapTimer <= 0 && !this.reloading && slot.magazine > 0;
+    this.view.canFire = this.swapTimer <= 0 && !this.reloading && this.meleeTimer <= 0 && slot.magazine > 0;
     this.view.moveScale = 1 + (definition.adsMoveScale - 1) * this.adsBlend;
     this.view.liveBullets = this.liveBullets;
   }

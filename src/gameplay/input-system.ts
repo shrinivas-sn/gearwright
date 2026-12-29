@@ -53,6 +53,11 @@ export interface ActionState {
   readonly weaponNext: boolean;
   /** `B` edge: cycle the current weapon's fire mode (single ⇄ auto ⇄ burst). */
   readonly fireModeNext: boolean;
+  /** v5.3.0: scope cycle (`KeyT`), mag mod cycle (`KeyM`), melee knife (`KeyK`), hold breath (`ShiftLeft` while ADS). */
+  readonly scopeCycle?: boolean;
+  readonly magCycle?: boolean;
+  readonly melee?: boolean;
+  readonly holdBreath?: boolean;
   /** Digit key this step as a 0-based slot, or null when none was pressed. */
   readonly weaponSlot: number | null;
   /** Camera-relative move intent, components in [-1, 1]. Zero when inapplicable. */
@@ -87,6 +92,10 @@ export const EMPTY_ACTIONS: ActionState = {
   reload: false,
   weaponNext: false,
   fireModeNext: false,
+  scopeCycle: false,
+  magCycle: false,
+  melee: false,
+  holdBreath: false,
   weaponSlot: null,
   moveX: 0,
   moveZ: 0,
@@ -136,6 +145,10 @@ export interface InputBindings {
   readonly weaponNext: string;
   /** Cycle the held weapon's fire mode. `B`, the key the class of game uses for it. */
   readonly fireMode: string;
+  /** v5.3.0 tactical combat bindings (optional for backwards compatibility). */
+  readonly scopeCycle?: string;
+  readonly magCycle?: string;
+  readonly melee?: string;
   /** Slot keys, index 0 first. Authored data, so the HUD can print them (§15 rule). */
   readonly weaponSlots: ReadonlyArray<string>;
   /** Screen pixels of mouse travel mapped to one look unit. */
@@ -166,6 +179,9 @@ export const DEFAULT_BINDINGS: InputBindings = {
   reload: 'KeyR',
   weaponNext: 'KeyQ',
   fireMode: 'KeyB',
+  scopeCycle: 'KeyT',
+  magCycle: 'KeyM',
+  melee: 'KeyK',
   weaponSlots: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'],
   lookSensitivity: 300,
   // Guards pointer-lock spike events only; real flicks reach ~600 px per step.
@@ -341,6 +357,10 @@ export class InputSystem {
         reload: false,
         weaponNext: false,
         fireModeNext: false,
+        scopeCycle: false,
+        magCycle: false,
+        melee: false,
+        holdBreath: false,
         weaponSlot: null,
         moveX,
         moveZ,
@@ -391,6 +411,10 @@ export class InputSystem {
     const runHeld = shiftRun || (doubleTapRun && !crouchHeld);
     if (crouchHeld || runHeld || jump) this.proneLatched = false;
     const adsHeld = raw.secondaryHeld;
+    const holdBreath = adsHeld && held.has(this.bindings.run);
+    const scopeCycle = raw.pressed.has(this.bindings.scopeCycle ?? 'KeyT');
+    const magCycle = raw.pressed.has(this.bindings.magCycle ?? 'KeyM');
+    const melee = raw.pressed.has(this.bindings.melee ?? 'KeyK');
     // Tactical lean: Q/E while ADS (zero conflict with E grab or Q/F carry rotate).
     const lean = adsHeld
       ? (held.has('KeyE') ? 1 : 0) - (held.has('KeyQ') ? 1 : 0)
@@ -410,6 +434,10 @@ export class InputSystem {
       reload: raw.pressed.has(this.bindings.reload),
       weaponNext: adsHeld ? false : raw.pressed.has(this.bindings.weaponNext),
       fireModeNext: raw.pressed.has(this.bindings.fireMode),
+      scopeCycle,
+      magCycle,
+      melee,
+      holdBreath,
       weaponSlot: this.slotFrom(raw),
       moveX,
       moveZ,

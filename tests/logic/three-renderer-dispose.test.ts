@@ -6301,4 +6301,72 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.worldModelSlots['valve-manifold']!.meshes[0]!.castShadow).toBe(false);
     renderer.dispose();
   });
+
+  it('hides player body and legacy weapon while scoped and forwards destructibles/explosions/debris cleanly', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      body: { object: THREE.Object3D };
+      weaponGroup: THREE.Group;
+      bodyHiddenByCamera: boolean;
+      destructibleFx: { scorchCount: number };
+    };
+    renderer.setView({
+      eye: { x: 0, y: 1.5, z: 4 },
+      target: { x: 0, y: 1.4, z: 0 },
+      fov: 19,
+      scoped: true
+    });
+    expect(internal.body.object.visible).toBe(false);
+    expect(internal.bodyHiddenByCamera).toBe(true);
+    expect(internal.weaponGroup.visible).toBe(false);
+
+    renderer.setWeaponView({
+      weaponId: 'weapon/sniper-tallpine',
+      weaponClass: 'sniper',
+      adsBlend: 1,
+      holstered: false,
+      muzzle: { x: 0, y: 1.4, z: 0 },
+      aimDirection: { x: 0, y: 0, z: -1 }
+    });
+    expect(internal.weaponGroup.visible).toBe(false);
+
+    // Unscoping allows weaponGroup to show again when not holstered.
+    renderer.setView({
+      eye: { x: 0, y: 1.5, z: 4 },
+      target: { x: 0, y: 1.4, z: 0 },
+      fov: 60,
+      scoped: false
+    });
+    renderer.syncPlayerMarker({
+      position: { x: 0, y: 0, z: 0 },
+      facingYaw: 0,
+      grounded: true,
+      speed: 0,
+      walkSpeed: 4,
+      runSpeed: 8
+    });
+    renderer.setWeaponView({
+      weaponId: 'weapon/sniper-tallpine',
+      weaponClass: 'sniper',
+      adsBlend: 0,
+      holstered: false,
+      muzzle: { x: 0, y: 1.4, z: 0 },
+      aimDirection: { x: 0, y: 0, z: -1 }
+    });
+    expect(internal.body.object.visible).toBe(true);
+    expect(internal.weaponGroup.visible).toBe(true);
+
+    renderer.setDestructibles([
+      { id: 'c1', kind: 'crate', x: 1, y: 0.4, z: 1, sx: 0.8, sy: 0.8, sz: 0.8, yaw: 0, damaged01: 0 }
+    ]);
+    renderer.setDebris([
+      { kind: 'crate', x: 1, y: 0.5, z: 1, rx: 0, ry: 0, rz: 0, sx: 0.2, sy: 0.1, sz: 0.1, alpha: 1 }
+    ]);
+    renderer.setExplosions([
+      { id: 'ex1', x: 1, y: 0.5, z: 1, radius: 4.5, progress: 0.2, kind: 'blast', intensity: 1 }
+    ]);
+    expect(internal.destructibleFx.scorchCount).toBe(1);
+
+    renderer.dispose();
+  });
 });

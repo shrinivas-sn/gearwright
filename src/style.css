@@ -432,17 +432,20 @@ body {
    objective column is top-left). */
 .gw-hud-weapon {
   right: 16px;
-  top: 16px;
+  top: 12px;
+  padding: 5px 9px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 10px;
-  row-gap: 1px;
-  min-width: 196px;
-  max-width: min(300px, 34vw);
+  column-gap: 8px;
+  row-gap: 0;
+  min-width: 248px;
+  max-width: min(352px, 34vw);
   font-variant-numeric: tabular-nums;
 }
 
 .gw-hud-weapon-name {
+  font-size: 13px;
+  line-height: 1.25;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -451,33 +454,36 @@ body {
 
 .gw-hud-weapon-class {
   justify-self: end;
-  font-size: 14px;
+  font-size: 11px;
+  line-height: 1.25;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   color: var(--gw-muted);
   white-space: nowrap;
 }
 
 /* The magazine is the one number a player reads mid-fight: larger, tabular, first. */
 .gw-hud-weapon-ammo {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .gw-hud-weapon-mode {
   justify-self: end;
   align-self: end;
-  font-size: 14px;
+  font-size: 11px;
+  line-height: 1.2;
   color: var(--gw-muted);
   white-space: nowrap;
 }
 
 .gw-hud-weapon-state {
   grid-column: 1 / -1;
-  font-size: 14px;
+  font-size: 11px;
+  line-height: 1.2;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--gw-muted);
 }
 
@@ -496,8 +502,8 @@ body {
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 4px 0 0;
+  gap: 3px;
+  margin: 3px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -507,8 +513,8 @@ body {
   padding: 1px 5px;
   border: 1px solid var(--gw-concrete);
   border-radius: 3px;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--gw-muted);
   white-space: nowrap;
 }
@@ -658,7 +664,7 @@ body {
 .gw-hud-toasts {
   position: absolute;
   right: 16px;
-  top: 152px;
+  top: 288px;
   width: auto;
   max-width: min(56ch, 44vw);
   zoom: var(--gw-ui-scale, 1);
@@ -1808,4 +1814,128 @@ body[data-screen='ending'] .gw-banner {
 .gw-inv-empty {
   color: var(--gw-muted);
   font-size: 12px;
+}
+
+/* === v5.3.0 — Weapon chips, optical scope reticles & hitmarker (flat CSS, no @-rules) === */
+
+.gw-hud-weapon-state--melee {
+  color: var(--gw-powered);
+  font-weight: 700;
+}
+
+.gw-hud-weapon-mods {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  margin-top: 3px;
+}
+
+.gw-hud-weapon-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--gw-concrete);
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  color: var(--gw-muted);
+  background: rgb(27 29 32 / 78%);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gw-hud-weapon-chip--active {
+  color: var(--gw-interactive);
+  border-color: var(--gw-compatible);
+  background: rgb(58 63 69 / 65%);
+  font-weight: 700;
+}
+
+.gw-hud-weapon-hints {
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  color: var(--gw-muted);
+  white-space: nowrap;
+}
+
+.gw-hud-hitmarker {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 14;
+  transition: opacity 40ms linear;
+}
+
+.gw-hud-reduced-motion .gw-hud-hitmarker {
+  transition: none;
+}
+
+.gw-hud-scope {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.gw-hud-scope-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%, transparent 18%, rgb(8 10 12 / 72%) 34%, rgb(6 8 10 / 94%) 62%);
+}
+
+.gw-hud-scope-svg {
+  position: relative;
+  width: min(352px, 60vmin);
+  height: min(352px, 60vmin);
+  z-index: 1;
+}
+
+.gw-hud-scope-meta {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + min(152px, 27vmin));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: rgb(12 14 16 / 86%);
+  border: 1px solid var(--gw-concrete);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+  color: var(--gw-interactive);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.gw-hud-scope-breath {
+  color: var(--gw-compatible);
+  font-weight: 700;
+}
+
+.gw-hud-reduced-motion .gw-hud-scope {
+  transition: none;
+}
+
+/* Re-declare hiding after v5.3.0 fixed-position overlays so `.gw-hud-hidden` always wins. */
+.gw-hud .gw-hud-hitmarker.gw-hud-hidden,
+.gw-hud .gw-hud-scope.gw-hud-hidden,
+.gw-hud .gw-hud-scope-svg.gw-hud-hidden,
+.gw-hud .gw-hud-scope-breath.gw-hud-hidden {
+  display: none;
 }
