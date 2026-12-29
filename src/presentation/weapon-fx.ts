@@ -29,6 +29,7 @@
 
 import type { RenderPort } from '../ports/render-port.ts';
 import type { Vec3 } from '../core/vec3.ts';
+import { resolveVisualMuzzle } from '../core/weapon-mount.ts';
 import type { WeaponStepResult, WeaponView } from '../gameplay/weapon-system.ts';
 
 /** Presentation tuning. Feel, not content: recorded with the other tuning numbers. */
@@ -108,6 +109,7 @@ export class WeaponEffects {
   private readonly impactList: MutableImpactView[] = [];
   private readonly shotEffects: MutableShotEffectsView;
   private readonly weaponView: MutableWeaponView;
+  private readonly visualMuzzleScratch = { x: 0, y: 0, z: 0 };
   private flashRemaining = 0;
   /**
    * Last hand-off, so a steady frame writes nothing (the scanner's own discipline).
@@ -199,16 +201,26 @@ export class WeaponEffects {
                 z: shot.origin.z + shot.direction.z * this.tuning.missTracerDistance
               }
             : impact.point;
-        this.addTracer(shot.origin, end);
+        const visualOrigin = resolveVisualMuzzle(
+          shot.origin,
+          shot.direction,
+          shot.weaponId || view.weaponId,
+          this.visualMuzzleScratch
+        );
+        this.addTracer(visualOrigin, end);
       }
       for (const impact of impacts) {
         this.addImpact(impact.point, impact.normal);
       }
       if (result.shots.length > 0) {
+        const firstShot = result.shots[0]!;
         this.flashRemaining = this.tuning.flashSeconds;
-        this.shotEffects.flashPoint.x = result.shots[0]?.origin.x ?? 0;
-        this.shotEffects.flashPoint.y = result.shots[0]?.origin.y ?? 0;
-        this.shotEffects.flashPoint.z = result.shots[0]?.origin.z ?? 0;
+        resolveVisualMuzzle(
+          firstShot.origin,
+          firstShot.direction,
+          firstShot.weaponId || view.weaponId,
+          this.shotEffects.flashPoint
+        );
       }
     }
 

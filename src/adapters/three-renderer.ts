@@ -2055,19 +2055,25 @@ export class ThreeRenderer implements RenderPort {
       this.dprSteppedDown = true;
       this.pixelRatio = 1;
       this.applyViewport();
+      let shadowResized = false;
       for (const light of this.lights) {
         if (light instanceof THREE.DirectionalLight && light.castShadow) {
-          light.shadow.mapSize.set(1024, 1024);
-          light.shadow.dispose();
-          light.shadow.map = null;
-          light.shadow.mapPass = null;
-          light.shadow.needsUpdate = true;
+          if (light.shadow.mapSize.x !== 1024 || light.shadow.mapSize.y !== 1024) {
+            light.shadow.mapSize.set(1024, 1024);
+            light.shadow.dispose();
+            light.shadow.map = null;
+            light.shadow.mapPass = null;
+            light.shadow.needsUpdate = true;
+            shadowResized = true;
+          }
         }
       }
-      if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
-      this.keyShadowDirty = false;
-      this.keyShadowForceImmediate = false;
-      this.keyShadowLastRefreshAt = now;
+      if (shadowResized) {
+        if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+        this.keyShadowDirty = false;
+        this.keyShadowForceImmediate = false;
+        this.keyShadowLastRefreshAt = now;
+      }
       console.info(`[render] sustained ${this.frameEmaMs.toFixed(1)} ms frames — pixel ratio 1, shadow map 1024`);
     }
 
@@ -2558,7 +2564,7 @@ export class ThreeRenderer implements RenderPort {
 
   private prewarmShaders(): void {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
-    if (!this.shaderPrewarmed || this.worldModelSlots !== undefined) {
+    if (!this.shaderPrewarmed) {
       void this.prewarmShadersAsync();
     }
   }

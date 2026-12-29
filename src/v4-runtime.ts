@@ -69,6 +69,9 @@ const BOUNDARY_DOOR_SECTORS: Readonly<Record<string, readonly [V4Sector, V4Secto
   'door/branch-b': ['hub', 'works'],
   'door/branch-c': ['hub', 'crucible']
 };
+const BOUNDARY_DOOR_ENTRIES = Object.entries(BOUNDARY_DOOR_SECTORS) as ReadonlyArray<
+  readonly [string, readonly [V4Sector, V4Sector]]
+>;
 
 function classifyV4Sector(pos: Vec3): V4Sector {
   if (pos.z < 8.25) return 'gallery';
@@ -310,11 +313,25 @@ export class V4Runtime {
     return this.drawerOpen;
   }
 
-  /** Register doors opened externally (e.g. v3 hub progression) so sector culling never hides visible rooms. */
+  /** Register doors opened externally (e.g. v3 hub progression) so sector culling and visuals stay open. */
   setExternalOpenDoors(doorIds: ReadonlyArray<string>): void {
     this.externalOpenDoors.clear();
     for (let i = 0; i < doorIds.length; i += 1) {
       this.externalOpenDoors.add(doorIds[i]!);
+    }
+    for (const [id, vis] of this.doorVisuals) {
+      if (!this.externalOpenDoors.has(id)) continue;
+      vis.prevProgress = 1;
+      vis.currProgress = 1;
+      if (vis.left !== null) {
+        vis.lastRenderedProgress = 1;
+        applyDoorProgress(vis.left, vis.right, 1);
+      } else {
+        vis.lastRenderedProgress = -1;
+      }
+      if (vis.frameNodes !== null) {
+        applyCachedObjectiveStatus(vis.frameNodes, 'done');
+      }
     }
     if (!this.disposed) {
       this.updateVisibleSectors(this.lastPos, this.lastCameraEye);
@@ -616,7 +633,8 @@ export class V4Runtime {
     if (cameraEye !== undefined && cameraEye !== null) {
       mask |= SECTOR_BITS[classifyV4Sector(cameraEye)];
     }
-    for (const [doorId, [a, b]] of Object.entries(BOUNDARY_DOOR_SECTORS)) {
+    for (let i = 0; i < BOUNDARY_DOOR_ENTRIES.length; i += 1) {
+      const [doorId, [a, b]] = BOUNDARY_DOOR_ENTRIES[i]!;
       const doorOpen =
         this.externalOpenDoors.has(doorId) ||
         (this.controller.doors[doorId]?.progress ?? 0) > 0.01;
@@ -858,22 +876,25 @@ export class V4Runtime {
         }
         vis.lastRenderedProgress = -1;
       }
-      vis.prevProgress = vis.currProgress;
-      vis.currProgress = state.progress;
+      const isExternallyOpen = this.externalOpenDoors.has(id);
+      const effectiveProgress = isExternallyOpen ? 1 : state.progress;
+      const effectiveStatus = isExternallyOpen ? 'open' : state.status;
+      vis.prevProgress = isExternallyOpen ? 1 : vis.currProgress;
+      vis.currProgress = effectiveProgress;
       const boundary = BOUNDARY_DOOR_SECTORS[id];
       vis.group.visible =
         boundary !== undefined
           ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
           : this.isSectorVisible(vis.sector);
       if (!vis.group.visible) continue;
-      if (vis.left !== null && vis.lastRenderedProgress < 0) {
-        vis.lastRenderedProgress = state.progress;
-        applyDoorProgress(vis.left, vis.right, state.progress);
+      if (vis.left !== null && (vis.lastRenderedProgress < 0 || Math.abs(effectiveProgress - vis.lastRenderedProgress) > 1e-4 && isExternallyOpen)) {
+        vis.lastRenderedProgress = effectiveProgress;
+        applyDoorProgress(vis.left, vis.right, effectiveProgress);
       }
       if (vis.frameNodes !== null) {
         applyCachedObjectiveStatus(
           vis.frameNodes,
-          state.status === 'locked' ? 'locked' : state.status === 'open' ? 'done' : 'active'
+          effectiveStatus === 'locked' ? 'locked' : effectiveStatus === 'open' ? 'done' : 'active'
         );
       }
     }

@@ -45,6 +45,70 @@ export const WEAPON_SIDE_OFFSET = 0.04;
  * (At 0.55 the fore-end was 0.48 m out: unreachable, and the supporting hand sat clamped.)
  */
 export const WEAPON_MUZZLE_LEAD = 0.48;
+/**
+ * Metres back from `WEAPON_MUZZLE_LEAD` where the weapon GLB pivot (`socket_hand` rear grip) sits.
+ * Matches `WEAPON_REAR_GRIP_OFFSET` in `three-renderer.ts` so visual muzzle offsets resolve
+ * straight from each weapon's measured GLB barrel tip without changing IK reach.
+ */
+export const WEAPON_GRIP_BACK_OFFSET = 0.30;
+/**
+ * Measured forward barrel tip (`max.z`, metres, rear-grip origin) for each shipped weapon GLB
+ * (`assets/models/weapon_*.glb`). Keeps flash/tracer origins pinned to the rendered barrel tip
+ * while `WEAPON_MUZZLE_LEAD` continues to govern the reachable arm-IK envelope.
+ */
+export const WEAPON_MUZZLE_LOCAL_Z: Readonly<Record<string, number>> = {
+  'weapon/pistol-fitter': 0.171,
+  'weapon/smg-rumble': 0.349,
+  'weapon/ar-vanguard': 0.585,
+  'weapon/shotgun-yardboss': 0.640,
+  'weapon/dmr-longline': 0.766,
+  'weapon/sniper-tallpine': 0.916
+};
+
+/** Return the weapon GLB's local barrel tip Z (metres), or `null` for unknown weapon IDs. */
+export function weaponMuzzleLocalZ(weaponId: string | null | undefined): number | null {
+  if (typeof weaponId !== 'string' || weaponId.length === 0) return null;
+  const z = WEAPON_MUZZLE_LOCAL_Z[weaponId];
+  return typeof z === 'number' && Number.isFinite(z) ? z : null;
+}
+
+/**
+ * Shift a simulation shot origin (`WEAPON_MUZZLE_LEAD` ahead of shoulder) along the shot
+ * direction onto the rendered weapon GLB's barrel tip, writing into `out` (zero allocations).
+ * Falls back to copying `shotOrigin` verbatim when `weaponId` has no authored muzzle offset.
+ */
+export function resolveVisualMuzzle(
+  shotOrigin: Vec3,
+  shotDirection: Vec3,
+  weaponId: string | null | undefined,
+  out: { x: number; y: number; z: number }
+): { x: number; y: number; z: number } {
+  const ox = finite(shotOrigin.x);
+  const oy = finite(shotOrigin.y);
+  const oz = finite(shotOrigin.z);
+  const localZ = weaponMuzzleLocalZ(weaponId);
+  if (localZ === null) {
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
+  }
+  const dx = finite(shotDirection.x);
+  const dy = finite(shotDirection.y);
+  const dz = finite(shotDirection.z);
+  const len = Math.hypot(dx, dy, dz);
+  if (!(len > 1e-6) || !Number.isFinite(len)) {
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
+  }
+  const shift = localZ - WEAPON_GRIP_BACK_OFFSET;
+  out.x = ox + (dx / len) * shift;
+  out.y = oy + (dy / len) * shift;
+  out.z = oz + (dz / len) * shift;
+  return out;
+}
 /** How far along the camera's line the aim is converged, metres. */
 export const AIM_CONVERGENCE_M = 60;
 

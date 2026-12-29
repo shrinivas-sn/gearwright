@@ -563,4 +563,38 @@ describe('CameraRig — non-finite input hardening', () => {
     rig.setFov(20);
     expect(rig.currentFov()).toBeCloseTo(50, 5);
   });
+
+  it('previewPoseInto interpolates armLength, fov, and roll across alpha [0, 1]', () => {
+    const rig = new CameraRig(new FakePhysics());
+    step(rig);
+    const hipFov = rig.currentFov();
+    const hipArm = DEFAULT_CAMERA_TUNING.distance;
+
+    const next = rig.step(DT, {
+      lookDeltaX: 0,
+      lookDeltaY: 0,
+      player: { position: vec3(0, 0, 0), facingYaw: 0 },
+      mode: 'follow',
+      idleTime: 0,
+      ads: { blend: 1, fovScale: 0.5 },
+      lean: 1
+    });
+    const out0 = { eye: vec3(), target: vec3(), fov: 0, roll: 0 };
+    const outMid = { eye: vec3(), target: vec3(), fov: 0, roll: 0 };
+    const out1 = { eye: vec3(), target: vec3(), fov: 0, roll: 0 };
+    const anchor = next.target;
+    rig.previewPoseInto({ anchor, pendingLookX: 0, pendingLookY: 0, dt: DT }, out0, 0);
+    rig.previewPoseInto({ anchor, pendingLookX: 0, pendingLookY: 0, dt: DT }, outMid, 0.5);
+    rig.previewPoseInto({ anchor, pendingLookX: 0, pendingLookY: 0, dt: DT }, out1, 1);
+
+    expect(out0.fov).toBeCloseTo(hipFov, 4);
+    expect(out1.fov).toBeCloseTo(hipFov * 0.5, 4);
+    expect(outMid.fov).toBeCloseTo(hipFov * 0.75, 4);
+    expect(eyeDistance(out0)).toBeCloseTo(hipArm, 4);
+    expect(eyeDistance(out1)).toBeCloseTo(hipArm - DEFAULT_CAMERA_TUNING.adsArmShorten, 4);
+    expect(eyeDistance(outMid)).toBeCloseTo(hipArm - DEFAULT_CAMERA_TUNING.adsArmShorten * 0.5, 4);
+    expect(out0.roll).toBeCloseTo(0, 5);
+    expect(Math.abs(out1.roll)).toBeGreaterThan(0.01);
+    expect(outMid.roll).toBeCloseTo(out1.roll * 0.5, 5);
+  });
 });

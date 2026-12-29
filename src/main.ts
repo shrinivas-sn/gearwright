@@ -10,6 +10,7 @@ import './v4.css';
 import { V4Runtime } from './v4-runtime.ts';
 import {
   shouldRouteWeaponKeyToLegacy,
+  shouldSuppressHandWeapon,
   syncLegacyWeaponToV4Slot
 } from './adapters/v4-assets.ts';
 
@@ -1406,6 +1407,7 @@ function boot(): void {
   // Read-model consumer + intent emitter (§33.2 rule 2): it renders a snapshot and
   // reports intents; the systems below own every decision those intents name.
   const hud = new Hud(hudRoot);
+  let explicitLegacyHolster = false;
   const v4Enabled = new URLSearchParams(window.location.search).get('v4') !== '0';
   let v4Runtime: V4Runtime | null = null;
   v4Runtime = v4Enabled
@@ -1421,6 +1423,7 @@ function boot(): void {
           (renderPort as Partial<{ setLegacyWeaponVisible(v: boolean): void }>).setLegacyWeaponVisible?.(visible);
         },
         onWeaponSlotSelect: (slot) => {
+          explicitLegacyHolster = false;
           if (weapons === null || v4Runtime === null) return;
           syncLegacyWeaponToV4Slot(weapons, slot, v4Runtime.controller.loadout, LOADOUT);
         }
@@ -2045,7 +2048,15 @@ function boot(): void {
         interp.anchor.y = cameraBefore.target.y;
         interp.anchor.z = cameraBefore.target.z;
         interp.primed = true;
+        const wasLegacyHolstered = weapons !== null ? weapons.holstered : true;
         const result = world.step(dt, raw);
+        if (weapons !== null) {
+          if (!weapons.holstered) {
+            explicitLegacyHolster = false;
+          } else if (!wasLegacyHolstered && result.actions.weaponSlot !== null) {
+            explicitLegacyHolster = true;
+          }
+        }
         if (result.weapon !== null) {
           lastWeaponFiring = result.weapon.shots.length > 0;
           lastWeaponReloading = result.weapon.view.reloading;
@@ -2090,6 +2101,7 @@ function boot(): void {
         }
         if (result.actions.holster === true && weapons !== null) {
           weapons.selectSlot(weapons.activeSlotIndex);
+          explicitLegacyHolster = weapons.holstered;
         }
         // v2.0.0 movement & stance audio feedback (stride-driven, zero idle spam).
         const horizMoved = Math.hypot(
@@ -2167,10 +2179,18 @@ function boot(): void {
             (result.player.crouched || result.player.prone) &&
             !physics.isPoseValid(result.player.position, DEFAULT_PLAYER_TUNING.capsule);
           const isCarrying = manipulation.isHolding;
+          const legacyHolstered = weapons !== null && weapons.holstered;
           const activeLegacyWeaponId =
-            weapons !== null && !weapons.holstered && !isCarrying
+            weapons !== null && !legacyHolstered && !isCarrying
               ? weapons.snapshot().weaponId
               : null;
+          const suppressHandWeapon = shouldSuppressHandWeapon(
+            isCarrying,
+            legacyHolstered,
+            explicitLegacyHolster,
+            v4Runtime.controller.loadout,
+            LOADOUT
+          );
           const v4Outcome = v4Runtime.step(
             dt,
             result.player.position,
@@ -2179,7 +2199,7 @@ function boot(): void {
             result.weapon?.impacts,
             v4CeilingBlocked,
             activeLegacyWeaponId,
-            isCarrying
+            suppressHandWeapon
           );
           if (v4Outcome.resetTo !== undefined) {
             player.teleport(v4Outcome.resetTo);
@@ -2393,7 +2413,8 @@ function boot(): void {
             pendingLookY: pendingY,
             dt: DEFAULT_LOOP_CONFIG.fixedDt
           },
-          previewPoseOut
+          previewPoseOut,
+          blend
         );
         renderPort.setView(cameraPose);
         v4Runtime?.present(blend, cameraPose.eye);
@@ -2466,10 +2487,10 @@ function boot(): void {
           turnRate: playerState.turnRate,
           accelBankX: playerState.accelBankX,
           accelBankZ: playerState.accelBankZ,
-          reloading: lastWeaponReloading,
-          reloadProgress: lastWeaponReloadProgress,
-          firing: lastWeaponFiring,
-          adsBlend: lastWeaponAdsBlend,
+          reloading: lastWeaponReloading && !manipulation.isHolding,
+          reloadProgress: manipulation.isHolding ? 0 : lastWeaponReloadProgress,
+          firing: lastWeaponFiring && !manipulation.isHolding,
+          adsBlend: manipulation.isHolding ? 0 : lastWeaponAdsBlend,
           frameDelta,
           walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
           runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
@@ -3069,6 +3090,15 @@ function boot(): void {
     if (v4Runtime === null || event.repeat) return;
     if (titleScreen?.visible === true || endingScreen.visible) return;
     if (app.snapshot().lifecycle !== 'running') return;
+    // While carrying a part and the v4 drawer is closed, never silently unholster/switch
+    // weapons via v4 keys (prevents a newly selected weapon from popping out on drop).
+    if (
+      !v4Runtime.isDrawerOpen &&
+      manipulation.isHolding &&
+      (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3')
+    ) {
+      return;
+    }
     // While the v4 drawer is closed, let Digit1–Digit3 fall through to legacy WeaponSystem
     // when the corresponding v4 slot is empty or holds a weapon absent from LOADOUT (notably
     // the default Fitter P9 sidearm on Digit3, so legacy slot 3 Longline DMR still switches);

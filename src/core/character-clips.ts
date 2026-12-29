@@ -262,31 +262,24 @@ export function sampleLocomotionBlend(
     return out;
   }
 
-  // 2. Airborne states: jump takeoff -> falling loop.
+  // 2. Airborne states: smooth takeoff -> falling cross-fade (no hard vy step).
   if (!input.grounded) {
     const vy = finiteOr(input.verticalVelocity, 0);
     const airTime = Math.max(finiteOr(input.airTime, 0), 0);
-    if (vy > 0.6 && airTime < 0.24) {
-      w.jumpStart = 1;
-      out.primary = 'jumpStart';
-    } else {
-      const fallBlend = clamp01((airTime - 0.08) / 0.14);
-      if (vy > 0.2) {
-        w.jumpStart = 1 - fallBlend;
-        w.fall = fallBlend;
-        out.primary = fallBlend > 0.5 ? 'fall' : 'jumpStart';
-      } else {
-        w.fall = 1;
-        out.primary = 'fall';
-      }
-    }
+    const byTime = clamp01((airTime - 0.06) / 0.18);
+    const byVy = clamp01((0.9 - vy) / 1.4);
+    const fallBlend = Math.max(byTime, byVy);
+    w.jumpStart = 1 - fallBlend;
+    w.fall = fallBlend;
+    out.primary = fallBlend > 0.5 ? 'fall' : 'jumpStart';
     return out;
   }
 
   // 3. Turn-in-place pulse when stationary standing.
   const turnRate = finiteOr(input.turnRate, 0);
   const landDip = clamp01(finiteOr(input.landDip, 0));
-  const stationary = hSpeed < 0.08;
+  // Smooth stationary envelope (0.04..0.16 m/s) avoids a hard snap starting/stopping walk.
+  const stationaryBlend = 1 - clamp01((hSpeed - 0.04) / 0.12);
 
   // 4. Prone stance: strictly idle vs crawl (zero walk/run leak!).
   if (input.stance === 'prone') {
@@ -312,52 +305,154 @@ export function sampleLocomotionBlend(
   }
 
   // 6. Standing locomotion: idle / turn-in-place / 4-way walk / jog / forward sprint.
-  //    Landing dip blends cleanly over the standing base (never hides gait).
-  const landWeight = landDip > 0.18 && stationary ? Math.min(landDip * 0.85, 1) : 0;
+  //    Landing dip blends cleanly over the standing base without snapping at 0.08 m/s.
+  const landWeight = Math.min(landDip * 0.85, 1) * clamp01((landDip - 0.08) / 0.2) * stationaryBlend;
   const baseScale = 1 - landWeight;
 
-  if (stationary) {
-    if (Math.abs(turnRate) > 0.85 && landWeight < 0.5) {
-      const turnWeight = clamp01((Math.abs(turnRate) - 0.85) / 2.2) * baseScale;
-      if (turnRate > 0) {
-        w.turnL = turnWeight;
-        out.primary = 'turnLeft';
-      } else {
-        w.turnR = turnWeight;
-        out.primary = 'turnRight';
-      }
-      w.idle = baseScale - turnWeight;
-      w.land = landWeight;
-      return out;
-    }
-    w.idle = baseScale;
-    w.land = landWeight;
-    out.primary = landWeight > 0.35 ? 'land' : 'idle';
-    return out;
+  const turnWeightRaw =
+    Math.abs(turnRate) > 0.65 && landWeight < 0.6
+      ? clamp01((Math.abs(turnRate) - 0.65) / 2.2) * baseScale * stationaryBlend
+      : 0;
+  if (turnWeightRaw > 0) {
+    if (turnRate > 0) w.turnL = turnWeightRaw;
+    else w.turnR = turnWeightRaw;
   }
 
-  const moving = clamp01((hSpeed - 0.05) / Math.max(walk - 0.05, 0.1));
+  const moving = clamp01((hSpeed - 0.04) / Math.max(walk - 0.04, 0.1));
   const jogCeiling = walk + (run - walk) * 0.52;
   // Forward cone allows full jog->sprint; strafe/backpedal stay inside directional walk blend.
   const fwdSprintFactor = clamp01((nz - 0.2) / 0.65);
   const aboveWalk = clamp01((hSpeed - walk) / Math.max(jogCeiling - walk, 0.1)) * fwdSprintFactor;
   const toSprint = clamp01((hSpeed - jogCeiling) / Math.max(run - jogCeiling, 0.1)) * fwdSprintFactor;
 
+  const locoBudget = Math.max(0, baseScale - turnWeightRaw);
   const walkShare = moving * (1 - aboveWalk);
   const jogShare = moving * aboveWalk * (1 - toSprint);
   const sprintShare = moving * aboveWalk * toSprint;
 
-  w.idle = (1 - moving) * baseScale;
-  w.fwd = walkShare * sFwd * baseScale;
-  w.back = walkShare * sBack * baseScale;
-  w.left = walkShare * sLeft * baseScale;
-  w.right = walkShare * sRight * baseScale;
-  w.jog = jogShare * baseScale;
-  w.sprint = sprintShare * baseScale;
+  w.idle = (1 - moving) * locoBudget;
+  w.fwd = walkShare * sFwd * locoBudget;
+  w.back = walkShare * sBack * locoBudget;
+  w.left = walkShare * sLeft * locoBudget;
+  w.right = walkShare * sRight * locoBudget;
+  w.jog = jogShare * locoBudget;
+  w.sprint = sprintShare * locoBudget;
   w.land = landWeight;
 
-  if (sprintShare > 0.35) out.primary = 'sprint';
+  if (stationaryBlend > 0.6 && moving < 0.15) {
+    if (turnWeightRaw > 0.15) out.primary = turnRate > 0 ? 'turnLeft' : 'turnRight';
+    else out.primary = landWeight > 0.35 ? 'land' : 'idle';
+  } else if (sprintShare > 0.35) out.primary = 'sprint';
   else if (jogShare > 0.35) out.primary = 'jog';
   else out.primary = 'walk';
   return out;
+}
+
+/**
+ * Exponentially damp `current` toward `target` by `alpha` (0..1) and renormalize active weights
+ * so the sum stays 1.0 (zero allocations, zero T-pose/double-pose gaps). Tiny residuals snap to 0
+ * so inactive clips cleanly settle out of blending.
+ */
+export function smoothDirectionalWeights(
+  current: DirectionalWeights,
+  target: DirectionalWeights,
+  alpha: number
+): DirectionalWeights {
+  const t = clamp01(finiteOr(alpha, 1));
+  if (t >= 0.999) {
+    current.idle = target.idle;
+    current.fwd = target.fwd;
+    current.back = target.back;
+    current.left = target.left;
+    current.right = target.right;
+    current.jog = target.jog;
+    current.sprint = target.sprint;
+    current.crouchIdle = target.crouchIdle;
+    current.crouchFwd = target.crouchFwd;
+    current.crouchBack = target.crouchBack;
+    current.crouchLeft = target.crouchLeft;
+    current.crouchRight = target.crouchRight;
+    current.proneIdle = target.proneIdle;
+    current.proneCrawl = target.proneCrawl;
+    current.jumpStart = target.jumpStart;
+    current.fall = target.fall;
+    current.land = target.land;
+    current.vault = target.vault;
+    current.turnL = target.turnL;
+    current.turnR = target.turnR;
+    return current;
+  }
+
+  const damp = (c: number, g: number): number => {
+    const v = c + (g - c) * t;
+    return v < 1e-4 && g === 0 ? 0 : v < 0 ? 0 : v;
+  };
+  current.idle = damp(current.idle, target.idle);
+  current.fwd = damp(current.fwd, target.fwd);
+  current.back = damp(current.back, target.back);
+  current.left = damp(current.left, target.left);
+  current.right = damp(current.right, target.right);
+  current.jog = damp(current.jog, target.jog);
+  current.sprint = damp(current.sprint, target.sprint);
+  current.crouchIdle = damp(current.crouchIdle, target.crouchIdle);
+  current.crouchFwd = damp(current.crouchFwd, target.crouchFwd);
+  current.crouchBack = damp(current.crouchBack, target.crouchBack);
+  current.crouchLeft = damp(current.crouchLeft, target.crouchLeft);
+  current.crouchRight = damp(current.crouchRight, target.crouchRight);
+  current.proneIdle = damp(current.proneIdle, target.proneIdle);
+  current.proneCrawl = damp(current.proneCrawl, target.proneCrawl);
+  current.jumpStart = damp(current.jumpStart, target.jumpStart);
+  current.fall = damp(current.fall, target.fall);
+  current.land = damp(current.land, target.land);
+  current.vault = damp(current.vault, target.vault);
+  current.turnL = damp(current.turnL, target.turnL);
+  current.turnR = damp(current.turnR, target.turnR);
+
+  const sum =
+    current.idle +
+    current.fwd +
+    current.back +
+    current.left +
+    current.right +
+    current.jog +
+    current.sprint +
+    current.crouchIdle +
+    current.crouchFwd +
+    current.crouchBack +
+    current.crouchLeft +
+    current.crouchRight +
+    current.proneIdle +
+    current.proneCrawl +
+    current.jumpStart +
+    current.fall +
+    current.land +
+    current.vault +
+    current.turnL +
+    current.turnR;
+  if (sum > 1e-5 && Math.abs(sum - 1) > 1e-6) {
+    const inv = 1 / sum;
+    current.idle *= inv;
+    current.fwd *= inv;
+    current.back *= inv;
+    current.left *= inv;
+    current.right *= inv;
+    current.jog *= inv;
+    current.sprint *= inv;
+    current.crouchIdle *= inv;
+    current.crouchFwd *= inv;
+    current.crouchBack *= inv;
+    current.crouchLeft *= inv;
+    current.crouchRight *= inv;
+    current.proneIdle *= inv;
+    current.proneCrawl *= inv;
+    current.jumpStart *= inv;
+    current.fall *= inv;
+    current.land *= inv;
+    current.vault *= inv;
+    current.turnL *= inv;
+    current.turnR *= inv;
+  } else if (!(sum > 1e-5)) {
+    current.idle = 1;
+  }
+  return current;
 }

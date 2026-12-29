@@ -5,6 +5,10 @@ import {
   CHARACTER_SOCKET_SPECS,
   GltfCharacterBody
 } from '../../src/adapters/gltf-character.ts';
+import {
+  createDirectionalWeights,
+  smoothDirectionalWeights
+} from '../../src/core/character-clips.ts';
 import type { CharacterUpdate } from '../../src/adapters/character-rig.ts';
 
 function makeUpdate(overrides: Partial<CharacterUpdate> = {}): CharacterUpdate {
@@ -339,6 +343,63 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       // Release weapon grip (holster / carry) restores authored socket_hand base rotation.
       body.update(makeUpdate({ carrying: true, weaponGrip: null, holdTarget: { x: 0, y: 1.2, z: -0.5 }, dt: 0.05 }));
       expect(handSocket.quaternion.angleTo(baseQuat)).toBeLessThan(1e-4);
+
+      body.setActiveWeaponObject(null);
+    } finally {
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+
+  it('smoothDirectionalWeights exponentially cross-fades while keeping total weight normalized to 1.0', () => {
+    const current = createDirectionalWeights();
+    const target = createDirectionalWeights();
+    target.idle = 0;
+    target.sprint = 1;
+
+    smoothDirectionalWeights(current, target, 0.25);
+    expect(current.idle).toBeCloseTo(0.75, 4);
+    expect(current.sprint).toBeCloseTo(0.25, 4);
+    expect(current.idle + current.sprint).toBeCloseTo(1, 5);
+
+    for (let i = 0; i < 40; i += 1) {
+      smoothDirectionalWeights(current, target, 0.25);
+      const sum = Object.values(current).reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(1, 4);
+    }
+    expect(current.idle).toBe(0);
+    expect(current.sprint).toBeCloseTo(1, 4);
+  });
+
+  it('applies damped physical recoil kick on firing rising edge and decays cleanly back to zero drift', () => {
+    const { body, handR } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const handSocket = handR.getObjectByName('socket_hand')!;
+    const grip = {
+      rear: { x: 0.04, y: 1.42, z: -0.18 },
+      front: { x: 0.04, y: 1.42, z: -0.36 }
+    };
+    try {
+      body.setActiveWeaponObject(rifle);
+      for (let i = 0; i < 15; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, firing: false, dt: 0.05 }));
+      }
+      const restQuat = handSocket.quaternion.clone();
+      const restPos = handSocket.position.clone();
+
+      // Rising edge of firing kicks socket_hand rotation & position backward.
+      body.update(makeUpdate({ weaponGrip: grip, firing: true, dt: 1 / 60 }));
+      expect(handSocket.quaternion.angleTo(restQuat)).toBeGreaterThan(0.005);
+      expect(handSocket.position.distanceTo(restPos)).toBeGreaterThan(0.005);
+
+      // Decay back to exact rest pose once firing stops (0 idle drift).
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, firing: false, dt: 0.05 }));
+      }
+      expect(handSocket.quaternion.angleTo(restQuat)).toBeLessThan(1e-4);
+      expect(handSocket.position.distanceTo(restPos)).toBeLessThan(1e-4);
 
       body.setActiveWeaponObject(null);
     } finally {

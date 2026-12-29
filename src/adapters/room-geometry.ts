@@ -37,11 +37,11 @@ export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
 /** Directional key light offset from the shadow bounds center. */
 export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
 
-/** Tight player-centered shadow map defaults (~2.34 cm/texel over 24 m with 4x less fill than 2048). */
+/** Tight player-centered shadow map defaults (~1.95 cm/texel over 20 m with 4x less fill than 2048). */
 export const KEY_SHADOW_MAP_SIZE = 1024;
-export const KEY_SHADOW_HALF_EXTENT = 12;
-export const KEY_SHADOW_CELL_SIZE = 2.0;
-export const KEY_SHADOW_DYNAMIC_REFRESH_MS = 33;
+export const KEY_SHADOW_HALF_EXTENT = 10;
+export const KEY_SHADOW_CELL_SIZE = 3.0;
+export const KEY_SHADOW_DYNAMIC_REFRESH_MS = 50;
 export const KEY_SHADOW_DEGRADED_REFRESH_MS = 66;
 export const KEY_SHADOW_MOVE_EPS = 0.05;
 export const KEY_SHADOW_YAW_EPS = 0.12;
@@ -2099,7 +2099,11 @@ export function resolveRegulatorCoreState(
 
 export const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
 
-/** Structural/trim world models whose shadows are omitted to stay inside the draw-call budget. */
+/**
+ * Structural/trim and heavy static machinery world models whose shadows are omitted to
+ * keep shadow-map refreshes fast while sprinting through `crucible` and `hall`
+ * (walls, doors, floor, player, carryables, and hazards remain crisp shadow casters).
+ */
 export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldModelId>([
   'machine-plinth',
   'frame-rail',
@@ -2111,7 +2115,15 @@ export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldMo
   'control-panel',
   'bearing-block',
   'stopcock-lever',
-  'staged-prop'
+  'staged-prop',
+  'boiler-vessel',
+  'pressure-outlet',
+  'valve-manifold',
+  'drive-shaft',
+  'crucible-vessel',
+  'bm1-dynamo',
+  'governor',
+  'turbine'
 ]);
 
 export interface WorldModelSlot {

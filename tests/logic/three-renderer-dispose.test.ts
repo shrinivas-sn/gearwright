@@ -6014,7 +6014,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(busyVisual!.mesh.visible).toBe(false);
   });
 
-  it('disables shadow casting on listed structural/trim world models while keeping hero machines shadow-casting', () => {
+  it('disables shadow casting on structural/trim and static machinery models while keeping door slabs shadow-casting', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       worldModelSlots: Record<string, { meshes: THREE.Mesh[] }>;
@@ -6028,7 +6028,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
       'clue-plate',
       'door-post',
       'control-panel',
-      'bearing-block'
+      'bearing-block',
+      'boiler-vessel',
+      'crucible-vessel',
+      'valve-manifold'
     ] as const;
 
     renderer.setLabWorld([
@@ -6041,10 +6044,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
       })),
       {
         kind: 'box' as const,
-        min: { x: 20, y: 0, z: 0 },
-        max: { x: 21, y: 2, z: 1 },
+        min: { x: 26, y: 0, z: 0 },
+        max: { x: 27, y: 2, z: 1 },
         color: 0x6f7b86,
-        model: 'boiler-vessel' as const
+        model: 'door-slab' as const
       }
     ]);
 
@@ -6055,9 +6058,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
         expect(mesh.castShadow, id).toBe(false);
       }
     }
-    const boilerMeshes = internal.worldModelSlots['boiler-vessel']!.meshes;
-    expect(boilerMeshes.length).toBeGreaterThan(0);
-    expect(boilerMeshes[0]!.castShadow).toBe(true);
+    const doorSlabMeshes = internal.worldModelSlots['door-slab']!.meshes;
+    expect(doorSlabMeshes.length).toBeGreaterThan(0);
+    expect(doorSlabMeshes[0]!.castShadow).toBe(true);
     renderer.dispose();
   });
 
@@ -6099,7 +6102,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(instDisposeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('centers the key light shadow camera 12 m around the player as they move', () => {
+  it('centers the key light shadow camera 10 m around the player as they move', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       keyLight: THREE.DirectionalLight | null;
@@ -6111,7 +6114,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.lights.push(key);
 
     renderer.syncPlayerMarker({
-      position: { x: 10, y: 0, z: 20 },
+      position: { x: 9, y: 0, z: 21 },
       facingYaw: 0,
       speed: 0,
       walkSpeed: 4,
@@ -6119,16 +6122,16 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
 
-    expect(key.target.position.x).toBeCloseTo(10, 3);
-    expect(key.target.position.z).toBeCloseTo(20, 3);
-    expect(key.shadow.camera.left).toBe(-12);
-    expect(key.shadow.camera.right).toBe(12);
-    expect(key.shadow.camera.top).toBe(12);
-    expect(key.shadow.camera.bottom).toBe(-12);
+    expect(key.target.position.x).toBeCloseTo(9, 3);
+    expect(key.target.position.z).toBeCloseTo(21, 3);
+    expect(key.shadow.camera.left).toBe(-10);
+    expect(key.shadow.camera.right).toBe(10);
+    expect(key.shadow.camera.top).toBe(10);
+    expect(key.shadow.camera.bottom).toBe(-10);
     renderer.dispose();
   });
 
-  it('snaps key-light shadow target to 2 m cells and avoids redundant projection matrix updates on sub-cell moves', () => {
+  it('snaps key-light shadow target to 3 m cells and avoids redundant projection matrix updates on sub-cell moves', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       keyLight: THREE.DirectionalLight | null;
@@ -6149,12 +6152,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
-    expect(key.target.position.x).toBe(10);
-    expect(key.target.position.z).toBe(20);
+    expect(key.target.position.x).toBe(9);
+    expect(key.target.position.z).toBe(21);
 
-    // Move 0.8 m inside the same 2 m cell: target stays snapped, projection matrix is untouched.
+    // Move 1.2 m inside the same 3 m cell: target stays snapped, projection matrix is untouched.
     renderer.syncPlayerMarker({
-      position: { x: 10.8, y: 0, z: 19.3 },
+      position: { x: 10.2, y: 0, z: 20.8 },
       facingYaw: 0,
       speed: 2,
       walkSpeed: 4,
@@ -6162,12 +6165,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
-    expect(key.target.position.x).toBe(10);
-    expect(key.target.position.z).toBe(20);
+    expect(key.target.position.x).toBe(9);
+    expect(key.target.position.z).toBe(21);
 
     // Move past the cell boundary: target snaps to 12, projection matrix still untouched.
     renderer.syncPlayerMarker({
-      position: { x: 11.4, y: 0, z: 20.0 },
+      position: { x: 11.0, y: 0, z: 20.0 },
       facingYaw: 0,
       speed: 2,
       walkSpeed: 4,
@@ -6176,7 +6179,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
     expect(key.target.position.x).toBe(12);
-    expect(key.target.position.z).toBe(20);
+    expect(key.target.position.z).toBe(21);
     renderer.dispose();
   });
 
@@ -6233,6 +6236,69 @@ describe('ThreeRenderer constructor resource disposal', () => {
       expect(child.matrixAutoUpdate).toBe(false);
     }
     expect(internal.worldModelSlots['staged-prop']!.meshes[0]!.castShadow).toBe(false);
+    renderer.dispose();
+  });
+
+  it('prewarmShaders calls compileAsync only once and degrade skips shadow.dispose when mapSize is already 1024', () => {
+    const renderer = new ThreeRenderer();
+    const compileAsync = vi.fn().mockResolvedValue(undefined);
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.castShadow = true;
+    light.shadow.mapSize.set(1024, 1024);
+    const disposeSpy = vi.spyOn(light.shadow, 'dispose');
+    const internal = renderer as unknown as {
+      renderer: unknown;
+      scene: THREE.Scene;
+      camera: THREE.PerspectiveCamera;
+      lights: THREE.Light[];
+      renderedFrames: number;
+      frameEmaMs: number;
+      lastRenderAt: number;
+      degraded: boolean;
+      pixelRatio: number;
+      prewarmShaders: () => void;
+    };
+    internal.renderer = {
+      compileAsync,
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn(),
+      shadowMap: { autoUpdate: false, needsUpdate: false }
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    internal.lights = [light];
+
+    internal.prewarmShaders();
+    internal.prewarmShaders();
+    internal.prewarmShaders();
+    expect(compileAsync).toHaveBeenCalledTimes(1);
+
+    internal.renderedFrames = 200;
+    internal.frameEmaMs = 30;
+    internal.lastRenderAt = 0;
+    internal.pixelRatio = 1.5;
+    renderer.render(1);
+    expect(internal.degraded).toBe(true);
+    expect(disposeSpy).not.toHaveBeenCalled();
+
+    renderer.dispose();
+  });
+
+  it('omits shadow casting on heavy static machinery models', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      worldModelSlots: Record<string, { meshes: THREE.Mesh[] }>;
+    };
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, color: 0x555555, model: 'boiler-vessel' },
+      { kind: 'box', min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 }, color: 0x555555, model: 'crucible-vessel' },
+      { kind: 'box', min: { x: 4, y: 0, z: 0 }, max: { x: 5, y: 1, z: 1 }, color: 0x555555, model: 'valve-manifold' }
+    ]);
+    expect(internal.worldModelSlots['boiler-vessel']!.meshes[0]!.castShadow).toBe(false);
+    expect(internal.worldModelSlots['crucible-vessel']!.meshes[0]!.castShadow).toBe(false);
+    expect(internal.worldModelSlots['valve-manifold']!.meshes[0]!.castShadow).toBe(false);
     renderer.dispose();
   });
 });

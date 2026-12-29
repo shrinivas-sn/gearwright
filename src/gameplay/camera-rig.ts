@@ -88,13 +88,10 @@ export const DEFAULT_CAMERA_TUNING: CameraTuning = {
   maxPitch: 0.55,
   yawSpeed: 0.25,
   pitchSpeed: 0.18,
-  // Follow feel (19/10/2026): the old 14/18 rates left a ~70 ms positional trail, so at the
-  // new 8 m/s sprint the body slid forward under the camera before the eye caught up — the
-  // "not moving smoothly" half of the report. 20/26 cuts that trail to ~50/38 ms while still
-  // being a spring arm rather than a rigid parent (it must stay visibly damped for the
-  // manipulation framing to ease instead of snap).
-  positionBlend: 20,
-  targetBlend: 26,
+  // Follow feel (v5.2.0): crisp PUBG-like third-person chase follow (cuts lag from ~50/38 ms
+  // to ~36/29 ms during 8 m/s sprint while remaining smoothly damped for manipulation framing).
+  positionBlend: 28,
+  targetBlend: 34,
   skin: 0.16,
   collisionRadius: 0.24,
   recenterDelay: 2.5,
@@ -204,6 +201,9 @@ export class CameraRig {
   private pitch = -0.32;
   private distance: number;
   private armLength: number;
+  private prevArmLength: number;
+  private prevFov: number;
+  private prevRoll = 0;
   private occludedDistance: number | null = null;
   private isProneView = false;
   private groundFloorY = 0;
@@ -242,6 +242,8 @@ export class CameraRig {
     this.baseFov = this.tuning.fov;
     this.distance = this.tuning.distance;
     this.armLength = this.tuning.distance;
+    this.prevArmLength = this.tuning.distance;
+    this.prevFov = this.baseFov;
     this.eye = vec3();
     this.desired = vec3();
     this.target = vec3();
@@ -260,6 +262,9 @@ export class CameraRig {
   step(dt: number, input: CameraStepInput): CameraPoseState {
     const clampedDt = Number.isFinite(dt) && dt > 0 && dt <= 0.25 ? dt : 1 / 30;
     this.breathTime += clampedDt;
+    this.prevArmLength = this.armLength;
+    this.prevFov = this.currentFov();
+    this.prevRoll = this.roll;
 
     if (this.orbit !== null) {
       this.orbitAngle = wrapAngle(this.orbitAngle + this.orbit.speed * clampedDt);
@@ -479,8 +484,10 @@ export class CameraRig {
       readonly pendingLookY: number;
       readonly dt: number;
     },
-    out: { eye: Vec3; target: Vec3; fov: number; roll: number }
+    out: { eye: Vec3; target: Vec3; fov: number; roll: number },
+    alpha = 1
   ): CameraPoseState {
+    const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1;
     const dt = Number.isFinite(input.dt) && input.dt > 0 ? input.dt : 1 / 30;
     const lookX = Number.isFinite(input.pendingLookX) ? input.pendingLookX : 0;
     const lookY = Number.isFinite(input.pendingLookY) ? input.pendingLookY : 0;
@@ -532,7 +539,9 @@ export class CameraRig {
       }
     }
 
-    let arm = this.armLength;
+    let arm = this.initialised
+      ? this.prevArmLength + (this.armLength - this.prevArmLength) * blend
+      : this.armLength;
     const minDist = this.isProneView ? Math.max(this.tuning.minDistance, PRONE_MIN_DISTANCE) : this.tuning.minDistance;
     const hit = this.physics.castSphere(anchor, this.tuning.collisionRadius, dir, arm + this.tuning.skin);
     if (hit && Number.isFinite(hit.distance)) {
@@ -545,14 +554,15 @@ export class CameraRig {
     const rawEyeY = anchor.y + dir.y * arm + closeLift;
     const eyeY = this.isProneView ? Math.max(rawEyeY, this.groundFloorY + PRONE_FLOOR_CLEARANCE) : rawEyeY;
 
+    const currFov = this.currentFov();
     out.eye.x = anchor.x + dir.x * arm;
     out.eye.y = eyeY;
     out.eye.z = anchor.z + dir.z * arm;
     out.target.x = anchor.x;
     out.target.y = anchor.y;
     out.target.z = anchor.z;
-    out.fov = this.currentFov();
-    out.roll = this.roll;
+    out.fov = this.initialised ? this.prevFov + (currFov - this.prevFov) * blend : currFov;
+    out.roll = this.initialised ? this.prevRoll + (this.roll - this.prevRoll) * blend : this.roll;
     return out;
   }
 
@@ -602,7 +612,7 @@ export class CameraRig {
     this.leanBlend += (leanGoal - this.leanBlend) * (1 - Math.exp(-11 * dt));
     this.roll = input.reduceMotion ? 0 : -this.leanBlend * 0.105;
     const sprintGoal = input.sprinting && !input.reduceMotion && this.adsBlend < 0.1 ? 1 : 0;
-    this.sprintFovBlend += (sprintGoal - this.sprintFovBlend) * (1 - Math.exp(-7 * dt));
+    this.sprintFovBlend += (sprintGoal - this.sprintFovBlend) * (1 - Math.exp(-8.5 * dt));
     const stance: Stance = input.stance ?? (input.prone ? 'prone' : input.crouched ? 'crouch' : 'stand');
     const stanceGoal = STANCE_SPECS[stance].eyeHeight - this.tuning.targetHeight;
     this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-STANCE_HEIGHT_LERP_RATE * dt));

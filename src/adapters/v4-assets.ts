@@ -10,11 +10,18 @@
 import * as THREE from 'three';
 
 import {
+  WEAPON_MUZZLE_LOCAL_Z,
+  resolveVisualMuzzle,
+  weaponMuzzleLocalZ
+} from '../core/weapon-mount.ts';
+import {
   disposePropObject,
   loadMultiPartProp,
   type MultiPartProp,
   type MultiPartPropOptions
 } from './gltf-props.ts';
+
+export { WEAPON_MUZZLE_LOCAL_Z as V4_WEAPON_MUZZLE_Z, resolveVisualMuzzle, weaponMuzzleLocalZ };
 
 /** Structural mirror of L1 `WeaponSlot` / `LoadoutState` (keeps L4 free of `/game-state/` imports). */
 export type GearSlot = 'primary1' | 'primary2' | 'sidearm';
@@ -325,6 +332,30 @@ export function weaponSlotForKey(code: string): GearSlot | null {
   if (code === 'Digit2') return 'primary2';
   if (code === 'Digit3') return 'sidearm';
   return null;
+}
+
+/**
+ * Determine whether `hand_r` should be cleared (`suppressHandWeapon = true`):
+ * - Always cleared while carrying a part (`carrying === true`).
+ * - Cleared when the player explicitly holstered (`KeyX` / double-tap `Digit1`) while legacy
+ *   `WeaponSystem` is holstered — preventing `syncCharacterGear` from silently re-mounting v4's
+ *   default `Fitter P9` sidearm when the weapon HUD block is hidden.
+ * - Leaves `hand_r` alone on initial boot or when a non-`LOADOUT` v4 weapon is deliberately active.
+ */
+export function shouldSuppressHandWeapon(
+  carrying: boolean,
+  legacyHolstered: boolean,
+  explicitHolster: boolean,
+  loadout: GearLoadoutView,
+  legacyLoadout: ReadonlyArray<string>
+): boolean {
+  if (carrying) return true;
+  if (!legacyHolstered) return false;
+  if (explicitHolster) return true;
+  const active = loadout.activeSlot;
+  if (active === null) return true;
+  const entry = loadout.slots[active];
+  return entry === null || legacyLoadout.includes(entry.defId);
 }
 
 /**

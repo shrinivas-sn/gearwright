@@ -79,8 +79,8 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   // v3.0.0 movement feel pass: crisp, grounded acceleration and foot-plant stop
   // without the sluggish 110 ms/85 ms drift from v2.0.0 (95% speed in ~185 ms,
   // 95% stop in ~145 ms, clean zero-snap below stop threshold).
-  accelerationTime: 0.062,
-  decelerationTime: 0.048,
+  accelerationTime: 0.055,
+  decelerationTime: 0.045,
   capsule: { ...STANCE_SPECS.stand.capsule },
   crouchCapsule: { ...STANCE_SPECS.crouch.capsule },
   crouchSpeedScale: STANCE_SPECS.crouch.speedScale,
@@ -891,12 +891,12 @@ function clampSpeedScale(scale: number | undefined): number {
 // 14 rad/s turn takes ~0.22 s to reverse, which reads as the body lagging the thumb. 18
 // keeps the turn visibly eased (no snapping) while the feet follow the input inside one
 // stride.
-const PLAYER_TURN_RATE = 14;
-const SPRINT_TURN_RATE = 10.5;
+const PLAYER_TURN_RATE = 16;
+const SPRINT_TURN_RATE = 12.5;
 const CROUCH_TURN_RATE = 12;
 const PRONE_TURN_RATE = 4.2;
 // Exponential smoothing time constant (s) for eased yaw convergence inside the rate cap.
-const PLAYER_TURN_SMOOTH_TIME = 0.055;
+const PLAYER_TURN_SMOOTH_TIME = 0.048;
 // Horizontal speed below which coasting snaps cleanly to rest (no micro-slide drift).
 const STOP_EPSILON_SPEED = 0.04;
 // Downward stick speed applied while grounded so contact is never marginal.

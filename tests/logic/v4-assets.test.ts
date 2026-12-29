@@ -16,10 +16,13 @@ import {
   applyObjectiveStatus,
   createCharacterGearSyncState,
   DOOR_LEAF_SLIDE_SPAN,
+  resolveVisualMuzzle,
   shouldRouteWeaponKeyToLegacy,
+  shouldSuppressHandWeapon,
   syncCharacterGear,
   syncLegacyWeaponToV4Slot,
   V4_ASSET_URLS,
+  V4_WEAPON_MUZZLE_Z,
   V4AssetCache,
   type GearMountTarget
 } from '../../src/adapters/v4-assets.ts';
@@ -416,5 +419,52 @@ describe('v4-assets cache, gear sync & world visual helpers', () => {
     expect(mounted.holster.sidearm).toBeNull();
 
     cache.dispose();
+  });
+
+  it('exposes measured per-weapon GLB muzzle Z offsets and resolves visual muzzle origins accurately', () => {
+    expect(V4_WEAPON_MUZZLE_Z['weapon/pistol-fitter']).toBeCloseTo(0.171, 3);
+    expect(V4_WEAPON_MUZZLE_Z['weapon/smg-rumble']).toBeCloseTo(0.349, 3);
+    expect(V4_WEAPON_MUZZLE_Z['weapon/ar-vanguard']).toBeCloseTo(0.585, 3);
+    expect(V4_WEAPON_MUZZLE_Z['weapon/shotgun-yardboss']).toBeCloseTo(0.640, 3);
+    expect(V4_WEAPON_MUZZLE_Z['weapon/dmr-longline']).toBeCloseTo(0.766, 3);
+    expect(V4_WEAPON_MUZZLE_Z['weapon/sniper-tallpine']).toBeCloseTo(0.916, 3);
+
+    const out = { x: 0, y: 0, z: 0 };
+    const origin = { x: 0, y: 1.4, z: -0.48 };
+    const dir = { x: 0, y: 0, z: -1 };
+
+    // Pistol tip (0.171) is 0.129 m behind the 0.30 m rear-grip->sim-muzzle offset.
+    resolveVisualMuzzle(origin, dir, 'weapon/pistol-fitter', out);
+    expect(out.z).toBeCloseTo(-0.48 + (0.30 - 0.171), 4);
+
+    // Sniper tip (0.916) is 0.616 m ahead of the sim muzzle.
+    resolveVisualMuzzle(origin, dir, 'weapon/sniper-tallpine', out);
+    expect(out.z).toBeCloseTo(-0.48 - (0.916 - 0.30), 4);
+
+    // Unknown weapon id copies origin unchanged.
+    resolveVisualMuzzle(origin, dir, 'weapon/unknown', out);
+    expect(out).toEqual(origin);
+  });
+
+  it('shouldSuppressHandWeapon clears hand_r on carry or explicit KeyX holster without breaking non-LOADOUT sidearm', () => {
+    const defaultLoadout = createDefaultLoadout('weapon/pistol-fitter', 15, 30);
+    // Carrying always suppresses hand_r.
+    expect(shouldSuppressHandWeapon(true, false, false, defaultLoadout, LOADOUT)).toBe(true);
+    // Active legacy weapon never suppresses.
+    expect(shouldSuppressHandWeapon(false, false, false, defaultLoadout, LOADOUT)).toBe(false);
+    // Explicit holster (KeyX / double-tap Digit1) suppresses even default Fitter P9 sidearm.
+    expect(shouldSuppressHandWeapon(false, true, true, defaultLoadout, LOADOUT)).toBe(true);
+    // Non-explicit legacy holster with non-LOADOUT v4 sidearm preserves sidearm in hand_r.
+    expect(shouldSuppressHandWeapon(false, true, false, defaultLoadout, LOADOUT)).toBe(false);
+    // Non-explicit legacy holster when v4 active slot is in LOADOUT (e.g. AR) suppresses hand_r.
+    const withAr: LoadoutState = {
+      ...defaultLoadout,
+      activeSlot: 'primary1',
+      slots: { ...defaultLoadout.slots, primary1: { defId: 'weapon/ar-vanguard', mag: 30 } }
+    };
+    expect(shouldSuppressHandWeapon(false, true, false, withAr, LOADOUT)).toBe(true);
+    // Null active slot while legacy holstered suppresses hand_r.
+    const emptyActive: LoadoutState = { ...defaultLoadout, activeSlot: null };
+    expect(shouldSuppressHandWeapon(false, true, false, emptyActive, LOADOUT)).toBe(true);
   });
 });

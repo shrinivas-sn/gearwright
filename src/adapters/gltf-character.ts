@@ -28,10 +28,13 @@ import * as THREE from 'three';
 import {
   clipFraction,
   createClipWeights,
+  createDirectionalWeights,
   createLocomotionBlendState,
   sampleClipWeights,
   sampleLocomotionBlend,
+  smoothDirectionalWeights,
   type ClipWeights,
+  type DirectionalWeights,
   type LocomotionBlendState
 } from '../core/character-clips.ts';
 import { GaitDriver } from '../core/character-pose.ts';
@@ -83,6 +86,15 @@ const TWIST_SHARES = [0.35, 0.65] as const;
 /** How fast the chest turns toward the aim (1/s), and how fast it returns. */
 const AIM_TWIST_RATE = 10;
 const AIM_TWIST_RELEASE_RATE = 6;
+/** Exponential clip cross-fade & socket/recoil tuning (v5.2.0 PUBG-smooth feel). */
+const LOWER_BLEND_RATE = 14;
+const UPPER_BLEND_RATE = 12;
+const UPPER_SWAP_RATE = 14;
+const SOCKET_AIM_RATE = 28;
+const RECOIL_DECAY_RATE = 16;
+const RECOIL_KICK_PITCH = 0.042;
+const RECOIL_KICK_YAW = 0.008;
+const RECOIL_KICK_BACK = 0.018;
 
 export type GearSocketSlot = 'primary1' | 'primary2' | 'sidearm';
 export type CharacterSocketName = 'backpack' | GearSocketSlot | 'hand';
@@ -409,6 +421,8 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly gait = new GaitDriver();
   private readonly weights: ClipWeights = createClipWeights();
   private readonly blendState: LocomotionBlendState = createLocomotionBlendState();
+  private readonly smoothedLower: DirectionalWeights = createDirectionalWeights();
+  private lowerWeightsPrimed = false;
   private readonly blendInput: {
     horizontalSpeed: number;
     walkSpeed: number;
@@ -457,6 +471,17 @@ export class GltfCharacterBody implements PlayerBody {
   private carryBlend = 0;
   private carryClipBlend = 0;
   private weaponBlend = 0;
+  private activeWeaponIsPistol = false;
+  private upperBlend = 0;
+  private currentUpperAction: THREE.AnimationAction | null = null;
+  private prevUpperAction: THREE.AnimationAction | null = null;
+  private upperSwapBlend = 1;
+  private wasFiring = false;
+  private recoilSign = 1;
+  private recoilPitch = 0;
+  private recoilYaw = 0;
+  private recoilBack = 0;
+  private handSocketEngaged = false;
   private overlaysDirty = false;
   private overlaysSavedThisFrame = false;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
@@ -511,6 +536,8 @@ export class GltfCharacterBody implements PlayerBody {
   private bodyRightX = 1;
   private bodyRightZ = 0;
   private readonly vChestRight = { x: 1, z: 0 };
+  private readonly vHeadRight = { x: 1, z: 0 };
+  private readonly vHeadPitchAxis = new THREE.Vector3(1, 0, 0);
   private readonly vLookOut = { yaw: 0, pitch: 0 };
   /** The two hands' points on a carried part, world space. */
   private readonly carryLeft: GripPoint = { x: 0, y: 0, z: 0 };
@@ -543,6 +570,9 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly vDecompScale = new THREE.Vector3();
   private readonly vInward = new THREE.Vector3();
   private readonly handSocketBaseQuat = new THREE.Quaternion();
+  private readonly handSocketBasePos = new THREE.Vector3();
+  private readonly qRecoil = new THREE.Quaternion();
+  private readonly eRecoil = new THREE.Euler(0, 0, 0, 'XYZ');
   private readonly vWeaponFwd = new THREE.Vector3();
   private readonly vWeaponRight = new THREE.Vector3();
   private readonly vWeaponUp = new THREE.Vector3();
@@ -782,10 +812,15 @@ export class GltfCharacterBody implements PlayerBody {
     for (const bone of Object.values(this.rigBones)) {
       if (bone !== null && !restMap.has(bone)) restMap.set(bone, bone.quaternion.clone());
     }
-    this.overlayRestQuats = Array.from(restMap, ([bone, quat]) => ({ bone, quat }));
     this.upperBones = bones
       .filter((b) => isUpperBodyTrack(b.name ?? ''))
       .map((bone) => ({ bone, lowerQuat: bone.quaternion.clone() }));
+    // Include clavicles & finger bones in overlay restore so upper-body clips never leave them
+    // stuck when entering prone, holstering, or switching clips on stationary idle bones.
+    for (const entry of this.upperBones) {
+      if (!restMap.has(entry.bone)) restMap.set(entry.bone, entry.bone.quaternion.clone());
+    }
+    this.overlayRestQuats = Array.from(restMap, ([bone, quat]) => ({ bone, quat }));
 
     // 7. Static bone attachment sockets (backpack, slung weapons, hip holster, active hand).
     //    Created once at load so attached gear follows animation with zero per-frame JS math.
@@ -812,6 +847,7 @@ export class GltfCharacterBody implements PlayerBody {
       sockets.set(socketName, socket);
       if (socketName === 'hand') {
         this.handSocketBaseQuat.copy(socket.quaternion);
+        this.handSocketBasePos.copy(socket.position);
       }
     }
     this.sockets = sockets;
@@ -998,7 +1034,9 @@ export class GltfCharacterBody implements PlayerBody {
     bi.freeLook = Math.abs(state.freeLookYaw ?? 0) > 0.01 || Math.abs(state.freeLookPitch ?? 0) > 0.01;
     bi.lean = this.leanBlend;
     const blend = sampleLocomotionBlend(bi, this.blendState);
-    const lw = blend.lower;
+    const lowerAlpha = !this.lowerWeightsPrimed || dt <= 0 ? 1 : 1 - Math.exp(-LOWER_BLEND_RATE * dt);
+    this.lowerWeightsPrimed = true;
+    const lw = smoothDirectionalWeights(this.smoothedLower, blend.lower, lowerAlpha);
 
     const proneMask = this.hasProneClip ? Math.min(1, Math.max(this.proneBlend, 0)) : 0;
     const crouchMask = this.hasCrouchClips
@@ -1143,11 +1181,12 @@ export class GltfCharacterBody implements PlayerBody {
     this.mixer?.update(dt);
 
     // Optional upper-body weapon/reload overlay blended cleanly onto spine_01+ ONLY
-    // (lower body stays 100% pure 2D locomotion, zero weight dilution!).
+    // (lower body stays 100% pure 2D locomotion, zero weight dilution!). Keeps ticking while
+    // `upperBlend > 0` so entering prone or holstering fades out smoothly instead of popping.
     const handSocket = this.sockets.get('hand');
     const hasHandWeapon = !holding && handSocket !== undefined && handSocket.children.length > 0;
-    if (this.upperMixer !== null && this.hasUpperClips && proneMask < 0.5) {
-      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, hasHandWeapon, dt);
+    if (this.upperMixer !== null && this.hasUpperClips && (proneMask < 0.5 || this.upperBlend > 0.001)) {
+      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, hasHandWeapon, proneMask, dt);
     }
 
     // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
@@ -1164,14 +1203,31 @@ export class GltfCharacterBody implements PlayerBody {
 
     // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
     // gives way to the grip instead of fighting it. The part is held at two points either side
-    // of its centre, not both hands on one atom.
-    const blendStep = dt * CARRY_BLEND_RATE;
-    this.carryBlend = holding
-      ? Math.min(1, this.carryBlend + blendStep)
-      : Math.max(0, this.carryBlend - blendStep);
-    this.weaponBlend = gripping
-      ? Math.min(1, this.weaponBlend + blendStep)
-      : Math.max(0, this.weaponBlend - blendStep);
+    // of its centre, not both hands on one atom. Exponential damping keeps 30/60/120 Hz smooth.
+    const ikAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 1;
+    this.carryBlend += ((holding ? 1 : 0) - this.carryBlend) * ikAlpha;
+    if (holding && this.carryBlend > 0.999) this.carryBlend = 1;
+    else if (!holding && this.carryBlend < 0.001) this.carryBlend = 0;
+    this.weaponBlend += ((gripping ? 1 : 0) - this.weaponBlend) * ikAlpha;
+    if (gripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
+    else if (!gripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
+
+    // Visual damped recoil impulse on rising edge of `state.firing` (decays cleanly to exact 0).
+    const isFiring = !holding && state.firing === true;
+    if (isFiring && !this.wasFiring) {
+      this.recoilSign = -this.recoilSign;
+      this.recoilPitch = Math.min(this.recoilPitch + RECOIL_KICK_PITCH, 0.09);
+      this.recoilYaw = this.recoilYaw * 0.35 + RECOIL_KICK_YAW * this.recoilSign;
+      this.recoilBack = Math.min(this.recoilBack + RECOIL_KICK_BACK, 0.032);
+    }
+    this.wasFiring = isFiring;
+    const recoilDecay = dt > 0 ? Math.exp(-RECOIL_DECAY_RATE * dt) : 0;
+    this.recoilPitch *= recoilDecay;
+    this.recoilYaw *= recoilDecay;
+    this.recoilBack *= recoilDecay;
+    if (this.recoilPitch < 1e-4) this.recoilPitch = 0;
+    if (Math.abs(this.recoilYaw) < 1e-4) this.recoilYaw = 0;
+    if (this.recoilBack < 1e-4) this.recoilBack = 0;
     // Reset elbow planes when neither IK mode is active so re-engaging after a spin never pops.
     if (this.carryBlend === 0 && this.weaponBlend === 0) {
       this.elbowPoleLeft.reset();
@@ -1201,7 +1257,8 @@ export class GltfCharacterBody implements PlayerBody {
     }
     this.orientWeaponSocket(
       !holding ? state.weaponGrip : null,
-      !holding ? this.weaponBlend : 0
+      !holding ? this.weaponBlend : 0,
+      dt
     );
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
@@ -1274,6 +1331,7 @@ export class GltfCharacterBody implements PlayerBody {
    * Detaching does **not** dispose the object. Returns `true` when socket exists.
    */
   setActiveWeaponObject(obj: THREE.Object3D | null): boolean {
+    this.activeWeaponIsPistol = obj !== null && obj.name.toLowerCase().includes('pistol');
     return this.mountSocketObject('hand', obj);
   }
 
@@ -1626,7 +1684,8 @@ export class GltfCharacterBody implements PlayerBody {
    */
   private orientWeaponSocket(
     grip: { readonly rear: Vec3; readonly front: Vec3 } | null,
-    blend: number
+    blend: number,
+    dt: number
   ): void {
     const socket = this.sockets.get('hand');
     if (socket === undefined) return;
@@ -1634,6 +1693,10 @@ export class GltfCharacterBody implements PlayerBody {
       if (!socket.quaternion.equals(this.handSocketBaseQuat)) {
         socket.quaternion.copy(this.handSocketBaseQuat);
       }
+      if (!socket.position.equals(this.handSocketBasePos)) {
+        socket.position.copy(this.handSocketBasePos);
+      }
+      this.handSocketEngaged = false;
       return;
     }
     const fx = grip.front.x - grip.rear.x;
@@ -1642,6 +1705,8 @@ export class GltfCharacterBody implements PlayerBody {
     const flen = Math.hypot(fx, fy, fz);
     if (!Number.isFinite(flen) || flen < MIN_AXIS) {
       socket.quaternion.copy(this.handSocketBaseQuat);
+      socket.position.copy(this.handSocketBasePos);
+      this.handSocketEngaged = false;
       return;
     }
     this.vWeaponFwd.set(fx / flen, fy / flen, fz / flen);
@@ -1660,16 +1725,43 @@ export class GltfCharacterBody implements PlayerBody {
     this.updateBoneMatrixWorld(socket.parent);
     socket.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     this.qDelta.copy(this.qParent).invert().multiply(this.qWorld);
+
+    // Apply physical damped recoil kick in socket-local space (zero drift when idle).
+    if (this.recoilPitch > 0 || this.recoilYaw !== 0) {
+      this.eRecoil.set(-this.recoilPitch, this.recoilYaw, 0, 'XYZ');
+      this.qRecoil.setFromEuler(this.eRecoil);
+      this.qDelta.multiply(this.qRecoil);
+    }
+    if (this.recoilBack > 0) {
+      const kickLocal = this.recoilBack * this.modelInvScale;
+      socket.position.set(
+        this.handSocketBasePos.x,
+        this.handSocketBasePos.y,
+        this.handSocketBasePos.z - kickLocal
+      );
+    } else if (!socket.position.equals(this.handSocketBasePos)) {
+      socket.position.copy(this.handSocketBasePos);
+    }
+
     if (blend >= 0.99) {
-      socket.quaternion.copy(this.qDelta);
+      if (!this.handSocketEngaged || dt <= 0 || socket.quaternion.angleTo(this.qDelta) < 1e-4) {
+        socket.quaternion.copy(this.qDelta);
+      } else {
+        const aimAlpha = 1 - Math.exp(-SOCKET_AIM_RATE * dt);
+        socket.quaternion.slerp(this.qDelta, aimAlpha);
+      }
+      this.handSocketEngaged = true;
     } else {
       socket.quaternion.copy(this.handSocketBaseQuat).slerp(this.qDelta, Math.max(blend, 0));
+      this.handSocketEngaged = blend > 0.05;
     }
   }
 
   /**
    * Apply upper-body weapon/interact clips onto `spine_01+` ONLY after lower-body mixer sampling.
    * Lower legs and pelvis stay 100% driven by the 2D directional locomotion blendspace.
+   * Uses exponential engage/release (`upperBlend`) and cross-fading (`upperSwapBlend`) so
+   * draw/holster/fire/reload/prone transitions never pop.
    */
   private stepUpperBodyLayer(
     state: CharacterUpdate,
@@ -1678,16 +1770,76 @@ export class GltfCharacterBody implements PlayerBody {
     runSpeed: number,
     gripping: boolean,
     hasHandWeapon: boolean,
+    proneMask: number,
     dt: number
   ): void {
     const um = this.upperMixer;
     if (um === null) return;
     const reload = state.reloading === true;
     const fire = state.firing === true;
-    const active = gripping || hasHandWeapon || reload || fire;
-    if (!active) return;
+    const active = proneMask < 0.5 && (gripping || hasHandWeapon || reload || fire);
+    const targetWeight = active ? (reload || fire ? 0.95 : 0.85) : 0;
+    const blendRate = active ? UPPER_BLEND_RATE : UPPER_BLEND_RATE * 1.4;
+    const blendAlpha = dt > 0 ? 1 - Math.exp(-blendRate * dt) : 1;
+    this.upperBlend += (targetWeight - this.upperBlend) * blendAlpha;
+    if (!active && this.upperBlend < 0.002) {
+      this.upperBlend = 0;
+      this.prevUpperAction = null;
+      this.currentUpperAction = null;
+      this.upperSwapBlend = 1;
+      return;
+    }
 
-    // Reset all upper action weights, then activate the matching state cleanly.
+    let chosen: THREE.AnimationAction | null = this.currentUpperAction;
+    if (active) {
+      const usePistol =
+        this.activeWeaponIsPistol &&
+        (this.pistolIdleUpper !== null || this.pistolAimUpper !== null || this.pistolReloadUpper !== null);
+      if (reload) {
+        chosen = usePistol
+          ? (this.pistolReloadUpper ?? this.rifleReloadUpper)
+          : (this.rifleReloadUpper ?? this.pistolReloadUpper);
+        if (chosen !== null) {
+          const prog = Math.min(Math.max(state.reloadProgress ?? 0, 0), 1);
+          const dur = chosen === this.rifleReloadUpper ? this.rifleReloadDuration : this.pistolReloadDuration;
+          chosen.time = prog * dur;
+        }
+      } else if (fire) {
+        chosen = usePistol
+          ? (this.pistolShootUpper ?? this.rifleFireUpper)
+          : (this.rifleFireUpper ?? this.pistolShootUpper);
+      } else if (usePistol) {
+        chosen =
+          (state.adsBlend ?? 0) > 0.25
+            ? (this.pistolAimUpper ?? this.pistolIdleUpper)
+            : (this.pistolIdleUpper ?? this.pistolAimUpper);
+      } else if (speed > walkSpeed + (runSpeed - walkSpeed) * 0.4 && this.rifleRunUpper !== null) {
+        chosen = this.rifleRunUpper;
+      } else if (speed > 0.2 && this.rifleWalkUpper !== null) {
+        chosen = this.rifleWalkUpper;
+      } else if ((state.adsBlend ?? 0) > 0.25 && this.rifleIdleUpper !== null) {
+        chosen = this.rifleIdleUpper;
+      } else {
+        chosen = this.rifleIdleUpper ?? this.pistolIdleUpper ?? this.pistolAimUpper;
+      }
+    }
+    if (chosen === null) return;
+
+    if (chosen !== this.currentUpperAction) {
+      this.prevUpperAction = this.currentUpperAction;
+      this.currentUpperAction = chosen;
+      this.upperSwapBlend = this.prevUpperAction === null ? 1 : 0;
+    }
+    if (this.upperSwapBlend < 1) {
+      const swapAlpha = dt > 0 ? 1 - Math.exp(-UPPER_SWAP_RATE * dt) : 1;
+      this.upperSwapBlend += (1 - this.upperSwapBlend) * swapAlpha;
+      if (this.upperSwapBlend > 0.995) {
+        this.upperSwapBlend = 1;
+        this.prevUpperAction = null;
+      }
+    }
+
+    // Reset all upper action weights, then blend prev -> chosen smoothly.
     this.rifleIdleUpper?.setEffectiveWeight(0);
     this.rifleWalkUpper?.setEffectiveWeight(0);
     this.rifleRunUpper?.setEffectiveWeight(0);
@@ -1699,39 +1851,18 @@ export class GltfCharacterBody implements PlayerBody {
     this.pistolReloadUpper?.setEffectiveWeight(0);
     this.pickUpUpper?.setEffectiveWeight(0);
 
-    let chosen: THREE.AnimationAction | null = null;
-    if (reload && (this.rifleReloadUpper !== null || this.pistolReloadUpper !== null)) {
-      const prog = Math.min(Math.max(state.reloadProgress ?? 0, 0), 1);
-      chosen = this.rifleReloadUpper ?? this.pistolReloadUpper;
-      if (chosen !== null) {
-        const dur = chosen === this.rifleReloadUpper ? this.rifleReloadDuration : this.pistolReloadDuration;
-        chosen.time = prog * dur;
-      }
-    } else if (fire && (this.rifleFireUpper !== null || this.pistolShootUpper !== null)) {
-      chosen = this.rifleFireUpper ?? this.pistolShootUpper;
-    } else if (hasHandWeapon && !gripping && (this.pistolAimUpper !== null || this.pistolIdleUpper !== null)) {
-      // Active weapon mounted on `socket_hand` without two-hand IK: hold forward upright ready pose
-      // (`hand_r` + `socket_hand` Euler [-PI/2, 0, PI] => muzzle +Z, top rail +Y).
-      chosen = (state.adsBlend ?? 0) > 0.25 ? (this.pistolAimUpper ?? this.pistolIdleUpper) : (this.pistolIdleUpper ?? this.pistolAimUpper);
-    } else if (speed > walkSpeed + (runSpeed - walkSpeed) * 0.4 && this.rifleRunUpper !== null) {
-      chosen = this.rifleRunUpper;
-    } else if (speed > 0.2 && this.rifleWalkUpper !== null) {
-      chosen = this.rifleWalkUpper;
-    } else if ((state.adsBlend ?? 0) > 0.25 && this.pistolAimUpper !== null) {
-      chosen = this.pistolAimUpper;
-    } else {
-      chosen = this.pistolIdleUpper ?? this.pistolAimUpper ?? this.rifleIdleUpper;
-    }
-    if (chosen === null) return;
-
-    // Snapshot lower-body upper-spine pose, sample upper clip, then slerp cleanly at weight!
+    // Save overlay base so clavicles & fingers restore cleanly when upper layer stops.
+    this.saveOverlayBase();
     for (const entry of this.upperBones) entry.lowerQuat.copy(entry.bone.quaternion);
-    chosen.setEffectiveWeight(1);
+    if (this.prevUpperAction !== null && this.upperSwapBlend < 1) {
+      this.prevUpperAction.setEffectiveWeight(1 - this.upperSwapBlend);
+    }
+    chosen.setEffectiveWeight(this.upperSwapBlend);
     um.update(dt);
-    const upperWeight = reload || fire ? 0.95 : 0.85;
+    const w = this.upperBlend;
     for (const entry of this.upperBones) {
       this.qBlend.copy(entry.bone.quaternion);
-      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, upperWeight);
+      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, w);
     }
   }
 
@@ -1774,13 +1905,20 @@ export class GltfCharacterBody implements PlayerBody {
     this.saveOverlayBase();
     this.syncMatricesOnce();
     this.syncSpineChain();
+    chestRightFromTwist(
+      this.bodyRightX,
+      this.bodyRightZ,
+      this.aimTwist + this.headLookYaw,
+      this.vHeadRight
+    );
+    this.vHeadPitchAxis.set(this.vHeadRight.x, 0, this.vHeadRight.z);
     if (neck !== null) {
       this.twistAboutUp(neck, this.headLookYaw * NECK_LOOK_SHARE);
-      this.rotateBoneAboutAxis(neck, this.vRightAxis, this.headLookPitch * NECK_LOOK_SHARE);
+      this.rotateBoneAboutAxis(neck, this.vHeadPitchAxis, this.headLookPitch * NECK_LOOK_SHARE);
     }
     if (head !== null) {
       this.twistAboutUp(head, this.headLookYaw * HEAD_LOOK_SHARE);
-      this.rotateBoneAboutAxis(head, this.vRightAxis, this.headLookPitch * HEAD_LOOK_SHARE);
+      this.rotateBoneAboutAxis(head, this.vHeadPitchAxis, this.headLookPitch * HEAD_LOOK_SHARE);
     }
   }
 
@@ -1813,7 +1951,8 @@ export class GltfCharacterBody implements PlayerBody {
       desired = clampTwist(aimYawOf(localX, localZ), MAX_AIM_TWIST) * uprightFactor;
     }
     const rate = Math.abs(desired) > Math.abs(this.aimTwist) ? AIM_TWIST_RATE : AIM_TWIST_RELEASE_RATE;
-    this.aimTwist += (desired - this.aimTwist) * Math.min(dt * rate, 1);
+    const twistAlpha = dt > 0 ? 1 - Math.exp(-rate * dt) : 1;
+    this.aimTwist += (desired - this.aimTwist) * twistAlpha;
     if (!Number.isFinite(this.aimTwist)) this.aimTwist = 0;
 
     if (Math.abs(this.aimTwist) > 1e-4 && this.twistBones.length > 0) {

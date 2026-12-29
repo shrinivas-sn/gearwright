@@ -447,3 +447,25 @@ describe('v5.0.0 — FootGrounding dirty cache & InputSystem prone-preserve', ()
     expect(s.grounded).toBe(true);
   });
 });
+
+describe('v5.2.0 — coyote double-jump guard', () => {
+  it('blocks a second airborne jump immediately after a coyote hop', () => {
+    const ledgePhys = new KinematicPhysics();
+    ledgePhys.setStaticColliders([
+      box([-10, -1, -10], [10, 0, 10]),
+      box([-1, 0, -1], [1, 2, 1])
+    ]);
+    const groundedPc = new PlayerController(ledgePhys, vec3(0.95, 2.002, 0));
+    let s = groundedPc.step(DT, NEUTRAL);
+    expect(s.grounded).toBe(true);
+    // Walk right off the platform into the coyote window.
+    for (let i = 0; i < 6 && s.grounded; i += 1) {
+      s = groundedPc.step(DT, { ...NEUTRAL, moveX: 1 });
+    }
+    expect(s.grounded).toBe(false);
+    const coyoteHop = groundedPc.step(DT, { ...NEUTRAL, jump: true });
+    expect(coyoteHop.velocity.y).toBeCloseTo(4.6, 5);
+    const secondPress = groundedPc.step(DT, { ...NEUTRAL, jump: true });
+    expect(secondPress.velocity.y).toBeLessThan(4.5);
+  });
+});
