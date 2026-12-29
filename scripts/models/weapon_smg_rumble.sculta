@@ -1,0 +1,40 @@
+# Rumble SMG (9mm compact submachine gun) — Gearwright v4.0.0
+# Sculpta Z-up -> glTF Y-up: muzzle points -Y (glTF +Z), up is +Z (glTF +Y), rear grip palm at origin (0,0,0).
+# Multi-material PBR assembly exported with --scene.
+
+# --- Compact boxy receiver, stub barrel, shrouded muzzle, wire PDW stock (gunmetal) ---
+_upper_recv = box(0.048, 0.228, 0.062) | bevel(all, 0.005, segs=1) | move(0, -0.076, 0.086)
+_lower_recv = box(0.042, 0.160, 0.036) | move(0, -0.056, 0.042)
+_top_rail = box(0.024, 0.200, 0.010) | move(0, -0.072, 0.121)
+_barrel = cyl(r=0.012, h=0.098, segs=8, axis=y) | move(0, -0.236, 0.086)
+_shroud = cyl(r=0.019, h=0.082, segs=8, axis=y) | move(0, -0.308, 0.086)
+_trig_guard = box(0.014, 0.062, 0.008) | move(0, -0.048, 0.004)
+_trig_front = box(0.014, 0.010, 0.030) | move(0, -0.076, 0.016)
+_pdw_rod_l = box(0.008, 0.172, 0.012) | move(-0.022, 0.120, 0.080)
+_pdw_rod_r = box(0.008, 0.172, 0.012) | move(0.022, 0.120, 0.080)
+_pdw_hinge = box(0.052, 0.020, 0.048) | move(0, 0.044, 0.080)
+_reflex_base = box(0.030, 0.048, 0.014) | move(0, -0.032, 0.132)
+_reflex_hood = box(0.034, 0.044, 0.030) | move(0, -0.032, 0.152)
+
+receiver = _upper_recv | add(_lower_recv) | add(_top_rail) | add(_barrel) | add(_shroud) | add(_trig_guard) | add(_trig_front) | add(_pdw_rod_l) | add(_pdw_rod_r) | add(_pdw_hinge) | add(_reflex_base) | add(_reflex_hood) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("smg_gunmetal", color=(0.29, 0.31, 0.36), metallic=0.88, roughness=0.34) | pivot("origin")
+
+# --- Slate polymer grip, stub forend, vertical foregrip, long straight 9mm stick mag, buttplate ---
+_grip = box(0.032, 0.044, 0.104) | bevel(all, 0.004, segs=1) | rot(15, 0, 0) | move(0, 0.005, -0.006)
+_forend = box(0.052, 0.106, 0.054) | bevel(all, 0.004, segs=1) | move(0, -0.204, 0.072)
+_vert_grip = box(0.028, 0.032, 0.086) | rot(4, 0, 0) | move(0, -0.214, 0.008)
+_stick_mag = box(0.028, 0.042, 0.184) | rot(-5, 0, 0) | move(0, -0.114, -0.058)
+_mag_foot = box(0.032, 0.048, 0.014) | rot(-5, 0, 0) | move(0, -0.122, -0.148)
+_buttplate = box(0.052, 0.020, 0.106) | move(0, 0.204, 0.064)
+
+polymer = _grip | add(_forend) | add(_vert_grip) | add(_stick_mag) | add(_mag_foot) | add(_buttplate) | smooth(angle=50, weighted=true) | mat("smg_polymer", color=(0.21, 0.25, 0.30), metallic=0.0, roughness=0.68) | pivot("origin")
+
+# --- Industrial amber-brass controls, charging lever & muzzle collar ---
+_chg_handle = box(0.028, 0.020, 0.014) | move(-0.028, -0.168, 0.104)
+_ej_port = box(0.008, 0.052, 0.018) | move(0.023, -0.054, 0.090)
+_muzzle_ring = cyl(r=0.021, h=0.014, segs=8, axis=y) | move(0, -0.278, 0.086)
+_selector = cyl(r=0.007, h=0.048, segs=8, axis=x) | move(0, -0.004, 0.048)
+_trigger = box(0.008, 0.010, 0.024) | rot(-14, 0, 0) | move(0, -0.048, 0.018)
+
+accent = _chg_handle | add(_ej_port) | add(_muzzle_ring) | add(_selector) | add(_trigger) | smooth(angle=50, weighted=true) | mat("smg_brass", color=(0.86, 0.62, 0.22), metallic=0.90, roughness=0.28) | pivot("origin")
+
+optic_lens = cyl(r=0.010, h=0.048, segs=8, axis=y) | move(0, -0.032, 0.152) | smooth(angle=50, weighted=true) | mat("smg_optic_lens", color=(0.45, 0.28, 0.06), metallic=0.10, roughness=0.08, emissive=(0.68, 0.40, 0.08)) | pivot("origin")

@@ -79,6 +79,68 @@ const TWIST_SHARES = [0.35, 0.65] as const;
 const AIM_TWIST_RATE = 10;
 const AIM_TWIST_RELEASE_RATE = 6;
 
+export type GearSocketSlot = 'primary1' | 'primary2' | 'sidearm';
+export type CharacterSocketName = 'backpack' | GearSocketSlot | 'hand';
+
+interface SocketSpec {
+  readonly bones: readonly string[];
+  /** Offset from parent bone in **world meters** (`hazmat.glb` frame: `+X` left, `+Y` up, `+Z` forward). */
+  readonly offset: readonly [number, number, number];
+  /** Local Euler rotation (radians, XYZ) orienting attached gear relative to the bone. */
+  readonly rotation: readonly [number, number, number];
+}
+
+/**
+ * Single source of truth for gear & weapon bone-socket mounts (zero per-frame JS matrix math).
+ * Measured from `assets/characters/hazmat.glb`: `spine_03` back surface sits ~0.155 m at `-Z`,
+ * right hip sits at `-X` on `pelvis` (avoids `thigh_r` swing wobble).
+ * Sockets apply `1 / modelScale` so attached packs/weapons render at exact real-world meter sizes.
+ * Weapon GLBs have muzzle along `+Z`, top rail `+Y`, flat side `±X`, grip pivot `(0, 0, 0)`:
+ * - `primary1` Euler `[-π/2, +0.42, +π/2]` -> muzzle `[+0.41, +0.91, 0]` (up-left), side `[0,0,-1]`.
+ * - `primary2` Euler `[-π/2, -0.42, -π/2]` -> muzzle `[-0.41, +0.91, 0]` (up-right), side `[0,0,+1]`.
+ */
+const BACKPACK_MOUNT_Z = -0.155;
+const SLING_CLEARANCE_Z = 0.04;
+const SLING_STACK_GAP_Z = 0.025;
+
+export const CHARACTER_SOCKET_SPECS: Readonly<Record<CharacterSocketName, SocketSpec>> = {
+  backpack: {
+    bones: ['spine_03', 'spine2', 'spine_02', 'spine1'],
+    // Backpack GLBs (modeler-gear): flat rear pad at glTF max.z = 0, pack extends along -Z
+    // (0.136 / 0.188 / 0.226 m for Lv1/2/3). Rotation [0,0,0] matches hazmat.glb's +Z forward frame.
+    offset: [0, 0.02, BACKPACK_MOUNT_Z],
+    rotation: [0, 0, 0]
+  },
+  primary1: {
+    bones: ['spine_03', 'spine2', 'spine_02', 'spine1'],
+    // Auto-shifted behind equipped backpack depth by `setBackpackObject()`.
+    offset: [0.0, -0.04, BACKPACK_MOUNT_Z - SLING_CLEARANCE_Z],
+    rotation: [-Math.PI / 2, 0.42, Math.PI / 2]
+  },
+  primary2: {
+    bones: ['spine_03', 'spine2', 'spine_02', 'spine1'],
+    // Symmetric diagonal sling; slightly behind primary1 so crossed rifles never z-fight.
+    offset: [0.0, -0.04, BACKPACK_MOUNT_Z - SLING_CLEARANCE_Z - SLING_STACK_GAP_Z],
+    rotation: [-Math.PI / 2, -0.42, -Math.PI / 2]
+  },
+  sidearm: {
+    bones: ['pelvis', 'hips'],
+    offset: [-0.22, -0.04, 0.02],
+    rotation: [0.15, Math.PI, 0]
+  },
+  hand: {
+    bones: ['hand_r', 'righthand'],
+    offset: [0, 0.05, 0.03],
+    rotation: [0, Math.PI / 2, -Math.PI / 2]
+  }
+};
+
+function disableSubtreeFrustumCulling(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (node instanceof THREE.Mesh) node.frustumCulled = false;
+  });
+}
+
 interface ArmChain {
   /** Upper-arm bone: its origin is the shoulder joint. */
   readonly upper: THREE.Object3D;
@@ -233,6 +295,9 @@ export class GltfCharacterBody implements PlayerBody {
   /** Model forward is not always the game's forward: measured from the feet at load. */
   private readonly yawOffset: number;
   private readonly arms: { readonly left: ArmChain; readonly right: ArmChain } | null;
+  private readonly sockets: ReadonlyMap<CharacterSocketName, THREE.Group>;
+  private readonly modelInvScale: number;
+  private readonly facingFlip: number;
   private readonly boneCount: number;
   private readonly triangles: number;
 
@@ -247,6 +312,7 @@ export class GltfCharacterBody implements PlayerBody {
   private carryBlend = 0;
   private carryClipBlend = 0;
   private weaponBlend = 0;
+  private overlaysDirty = false;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
   private readonly twistBones: ReadonlyArray<{ bone: THREE.Object3D; share: number }>;
   /** Real skeletal bones for crouch, prone, lean, sprint, and landing articulation (zero root tipping/squash). */
@@ -463,6 +529,32 @@ export class GltfCharacterBody implements PlayerBody {
     }
     this.overlayRestQuats = Array.from(restMap, ([bone, quat]) => ({ bone, quat }));
 
+    // 7. Static bone attachment sockets (backpack, slung weapons, hip holster, active hand).
+    //    Created once at load so attached gear follows animation with zero per-frame JS math.
+    const sockets = new Map<CharacterSocketName, THREE.Group>();
+    const invScale = scale > 1e-4 ? 1 / scale : 1;
+    const facingFlip = this.yawOffset === 0 ? -1 : 1;
+    this.modelInvScale = invScale;
+    this.facingFlip = facingFlip;
+    for (const [socketName, spec] of Object.entries(CHARACTER_SOCKET_SPECS) as Array<
+      [CharacterSocketName, SocketSpec]
+    >) {
+      const parentBone = findBone(bones, spec.bones);
+      if (parentBone === null) continue;
+      const socket = new THREE.Group();
+      socket.name = `socket_${socketName}`;
+      socket.position.set(
+        spec.offset[0] * invScale * facingFlip,
+        spec.offset[1] * invScale,
+        spec.offset[2] * invScale * facingFlip
+      );
+      socket.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2]);
+      socket.scale.setScalar(invScale);
+      parentBone.add(socket);
+      sockets.set(socketName, socket);
+    }
+    this.sockets = sockets;
+
     this.object.visible = false;
 
     // One line of instrumented truth, so a run records what was *measured* about this model rather
@@ -611,10 +703,13 @@ export class GltfCharacterBody implements PlayerBody {
       this.crawlAction.time = fraction * this.crawlDuration;
     }
 
-    // Reset overlay bones to bind pose before mixer evaluation so clips that omit a track never
-    // accumulate stance/twist/IK rotations across frames.
-    for (const entry of this.overlayRestQuats) {
-      entry.bone.quaternion.copy(entry.quat);
+    // Reset overlay bones to bind pose only when a previous frame wrote an overlay, so clips
+    // that omit a track never accumulate rotations while clean clip-only frames do zero work.
+    if (this.overlaysDirty) {
+      for (const entry of this.overlayRestQuats) {
+        entry.bone.quaternion.copy(entry.quat);
+      }
+      this.overlaysDirty = false;
     }
 
     this.mixer?.update(dt);
@@ -657,6 +752,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.syncMatricesOnce();
       this.aimArm(this.arms.left, this.carryLeft, 'left', this.carryBlend, dt, true);
       this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt, true);
+      this.overlaysDirty = true;
     }
     // A drawn weapon aims each hand at its own end of the gun (rear + front) — the same
     // IK, one target per arm. Carrying wins: a held part keeps both hands.
@@ -664,6 +760,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.syncMatricesOnce();
       this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt, false);
       this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
+      this.overlaysDirty = true;
     }
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
@@ -680,9 +777,82 @@ export class GltfCharacterBody implements PlayerBody {
     );
   }
 
+  /** Names of all resolved bone attachment sockets available on this body. */
+  getSocketNames(): readonly CharacterSocketName[] {
+    return Array.from(this.sockets.keys());
+  }
+
+  /**
+   * Mount or detach a backpack object on the `spine_03` socket. Detaching does **not** dispose
+   * the object (caller owns pooled/shared gear lifetime). Auto-seats `primary1`/`primary2`
+   * slings flush behind the equipped pack's measured Z depth. Returns `true` when socket exists.
+   */
+  setBackpackObject(obj: THREE.Object3D | null): boolean {
+    const ok = this.mountSocketObject('backpack', obj);
+    if (!ok) return false;
+    let depth = 0;
+    if (obj !== null) {
+      // Measure Z depth in the backpack's own local frame (independent of character yaw/stance).
+      const localBox = new THREE.Box3();
+      const childBox = new THREE.Box3();
+      obj.traverse((node) => {
+        if (!(node instanceof THREE.Mesh) || !(node.geometry instanceof THREE.BufferGeometry)) return;
+        if (node.geometry.boundingBox === null) node.geometry.computeBoundingBox();
+        if (node.geometry.boundingBox === null || node.geometry.boundingBox.isEmpty()) return;
+        childBox.copy(node.geometry.boundingBox);
+        if (node !== obj) {
+          node.updateMatrix();
+          childBox.applyMatrix4(node.matrix);
+        }
+        localBox.union(childBox);
+      });
+      if (!localBox.isEmpty()) {
+        const dz = localBox.max.z - localBox.min.z;
+        depth = Number.isFinite(dz) ? Math.min(Math.max(dz, 0), 0.35) : 0;
+      }
+    }
+    const p1 = this.sockets.get('primary1');
+    const p2 = this.sockets.get('primary2');
+    const z1 = (BACKPACK_MOUNT_Z - depth - SLING_CLEARANCE_Z) * this.modelInvScale * this.facingFlip;
+    const z2 = (BACKPACK_MOUNT_Z - depth - SLING_CLEARANCE_Z - SLING_STACK_GAP_Z) * this.modelInvScale * this.facingFlip;
+    if (p1 !== undefined) p1.position.z = z1;
+    if (p2 !== undefined) p2.position.z = z2;
+    return true;
+  }
+
+  /**
+   * Mount or detach a holstered/slung weapon on `primary1`, `primary2`, or `sidearm`.
+   * Detaching does **not** dispose the object. Returns `true` when socket exists.
+   */
+  setHolsteredWeapon(slot: GearSocketSlot, obj: THREE.Object3D | null): boolean {
+    return this.mountSocketObject(slot, obj);
+  }
+
+  /**
+   * Mount or detach the currently equipped weapon on the `hand_r` socket.
+   * Detaching does **not** dispose the object. Returns `true` when socket exists.
+   */
+  setActiveWeaponObject(obj: THREE.Object3D | null): boolean {
+    return this.mountSocketObject('hand', obj);
+  }
+
+  private mountSocketObject(name: CharacterSocketName, obj: THREE.Object3D | null): boolean {
+    const socket = this.sockets.get(name);
+    if (socket === undefined) return false;
+    socket.clear();
+    if (obj !== null) {
+      obj.position.set(0, 0, 0);
+      obj.rotation.set(0, 0, 0);
+      obj.scale.set(1, 1, 1);
+      disableSubtreeFrustumCulling(obj);
+      socket.add(obj);
+    }
+    return true;
+  }
+
   facts(): CharacterFacts {
-    // Refresh world matrices: the harness reads facts without rendering a frame first.
-    this.object.updateMatrixWorld(true);
+    // Reuse world matrices when `update()` already refreshed them this frame.
+    this.syncMatricesOnce();
     const handL = this.arms?.left.wrist ?? null;
     const handR = this.arms?.right.wrist ?? null;
     const worldL = handL === null ? null : handL.getWorldPosition(this.vShoulder);
@@ -1032,6 +1202,7 @@ export class GltfCharacterBody implements PlayerBody {
         this.twistAboutUp(bone, this.aimTwist * share);
       }
       this.syncArmAncestors();
+      this.overlaysDirty = true;
     }
   }
 
@@ -1087,6 +1258,7 @@ export class GltfCharacterBody implements PlayerBody {
     if (!hasArticulation) return;
 
     this.syncMatricesOnce();
+    this.overlaysDirty = true;
 
     // Balanced athletic crouch + landing knee bend (strictly matched to hip drop so boots stay planted flat).
     const knee = Math.min(1, c + land * 0.55);

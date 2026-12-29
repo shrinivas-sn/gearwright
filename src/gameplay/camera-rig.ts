@@ -7,6 +7,7 @@
  * per step beyond small scratch tuples, and identical inputs reproduce poses.
  */
 
+import { STANCE_SPECS, type Stance } from '../core/stance.ts';
 import { vec3, vec3Cross, vec3Normalize, type Vec3 } from '../core/vec3.ts';
 import type { PhysicsPort } from '../ports/physics-port.ts';
 
@@ -79,7 +80,7 @@ export interface CameraTuning {
 }
 
 export const DEFAULT_CAMERA_TUNING: CameraTuning = {
-  targetHeight: 1.4,
+  targetHeight: STANCE_SPECS.stand.eyeHeight,
   distance: 4.2,
   minDistance: 0.8,
   maxDistance: 4.2,
@@ -94,8 +95,8 @@ export const DEFAULT_CAMERA_TUNING: CameraTuning = {
   // manipulation framing to ease instead of snap).
   positionBlend: 20,
   targetBlend: 26,
-  skin: 0.18,
-  collisionRadius: 0.3,
+  skin: 0.16,
+  collisionRadius: 0.24,
   recenterDelay: 2.5,
   recenterSpeed: 1.6,
   manipulationOffset: 0.9,
@@ -148,6 +149,9 @@ export interface CameraStepInput {
   readonly sprinting?: boolean | undefined;
   readonly crouched?: boolean | undefined;
   readonly prone?: boolean | undefined;
+  /** v4.0.0: optional authoritative stance & ground height for smooth eye lerp + floor clamp. */
+  readonly stance?: Stance | undefined;
+  readonly groundY?: number | undefined;
   readonly landDip?: number | undefined;
   readonly reduceMotion?: boolean | undefined;
 }
@@ -163,6 +167,13 @@ export interface OrbitConfig {
 }
 
 const FULL_CIRCLE = Math.PI * 2;
+const OCCLUSION_HYSTERESIS = 0.08;
+const OCCLUSION_RECOVER_RATE = 10;
+const STANCE_HEIGHT_LERP_RATE = 12;
+const PRONE_MIN_DISTANCE = 1.1;
+const PRONE_FLOOR_CLEARANCE = 0.32;
+const PRONE_CLOSE_BIAS_RANGE = 2.2;
+const PRONE_CLOSE_BIAS_LIFT = 0.22;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -192,6 +203,8 @@ export class CameraRig {
   private distance: number;
   private armLength: number;
   private occludedDistance: number | null = null;
+  private isProneView = false;
+  private groundFloorY = 0;
   /** 0 = follow framing, 1 = fully in manipulation framing (eased, never snapped). */
   private modeBlend = 0;
   /** Weapons pass: accumulated, clamped and self-recovering recoil offset (radians). */
@@ -270,6 +283,12 @@ export class CameraRig {
     this.applyRecoil(input, clampedDt);
     this.integrateLook(input, clampedDt);
     this.applyAds(input);
+    this.isProneView = input.stance === 'prone' || input.prone === true;
+    this.groundFloorY = Number.isFinite(input.groundY)
+      ? (input.groundY as number)
+      : Number.isFinite(input.player.position.y)
+        ? input.player.position.y
+        : this.groundFloorY;
     this.advanceCameraFeel(input, clampedDt);
     if (!input.freeLook) this.recentreBehindPlayer(input, clampedDt);
     this.advanceModeBlend(input, clampedDt);
@@ -292,7 +311,7 @@ export class CameraRig {
       this.tuning.adsTargetLift * this.adsBlend;
     this.desiredTarget.z = this.lastPlayerPosition.z;
     this.applyShoulderOffset();
-    this.placeAndCollide();
+    this.placeAndCollide(clampedDt);
 
     if (!this.initialised) {
       this.eye.x = this.desired.x;
@@ -305,6 +324,9 @@ export class CameraRig {
     } else {
       this.damp(this.eye, this.desired, this.tuning.positionBlend, clampedDt);
       this.damp(this.target, this.desiredTarget, this.tuning.targetBlend, clampedDt);
+      if (this.isProneView && this.eye.y < this.groundFloorY + PRONE_FLOOR_CLEARANCE) {
+        this.eye.y = this.groundFloorY + PRONE_FLOOR_CLEARANCE;
+      }
     }
 
     return this.snapshot();
@@ -384,14 +406,17 @@ export class CameraRig {
     // `armLength` is the arm `solveDistances` already solved for this frame's stance, ADS
     // included — the preview must not shorten it a second time.
     let arm = this.armLength;
+    const minDist = this.isProneView ? Math.max(this.tuning.minDistance, PRONE_MIN_DISTANCE) : this.tuning.minDistance;
     const hit = this.physics.castSphere(input.anchor, this.tuning.collisionRadius, direction, arm + this.tuning.skin);
     if (hit && Number.isFinite(hit.distance)) {
-      arm = Math.min(arm, Math.max(this.tuning.minDistance, hit.distance - this.tuning.skin));
+      arm = Math.min(arm, Math.max(minDist, hit.distance - this.tuning.skin));
     }
+    const rawEyeY = input.anchor.y + direction.y * arm;
+    const eyeY = this.isProneView ? Math.max(rawEyeY, this.groundFloorY + PRONE_FLOOR_CLEARANCE) : rawEyeY;
     return {
       eye: {
         x: input.anchor.x + direction.x * arm,
-        y: input.anchor.y + direction.y * arm,
+        y: eyeY,
         z: input.anchor.z + direction.z * arm
       },
       target: { x: input.anchor.x, y: input.anchor.y, z: input.anchor.z },
@@ -447,8 +472,9 @@ export class CameraRig {
     this.roll = input.reduceMotion ? 0 : -this.leanBlend * 0.105;
     const sprintGoal = input.sprinting && !input.reduceMotion && this.adsBlend < 0.1 ? 1 : 0;
     this.sprintFovBlend += (sprintGoal - this.sprintFovBlend) * (1 - Math.exp(-7 * dt));
-    const stanceGoal = input.prone ? -0.92 : input.crouched ? -0.45 : 0;
-    this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-10 * dt));
+    const stance: Stance = input.stance ?? (input.prone ? 'prone' : input.crouched ? 'crouch' : 'stand');
+    const stanceGoal = STANCE_SPECS[stance].eyeHeight - this.tuning.targetHeight;
+    this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-STANCE_HEIGHT_LERP_RATE * dt));
     const dipGoal = clamp(Number.isFinite(input.landDip) ? (input.landDip ?? 0) : 0, 0, 1);
     this.landDipBlend += (dipGoal - this.landDipBlend) * (1 - Math.exp(-16 * dt));
   }
@@ -528,7 +554,7 @@ export class CameraRig {
     this.distance = Math.max(this.tuning.minDistance, framed);
   }
 
-  private placeAndCollide(): void {
+  private placeAndCollide(dt: number): void {
     // The view angle solved here is the base look *plus* recoil: the kick is a temporary
     // offset owned by this rig, never a write into the player's aim.
     const viewPitch = this.viewPitch();
@@ -536,21 +562,13 @@ export class CameraRig {
     const cosPitch = Math.cos(viewPitch);
     const sinPitch = Math.sin(viewPitch);
 
-    // Direction from the look target out to the camera: with yaw 0 the eye sits
-    // on +Z behind a player facing -Z, and the camera looks toward -Z (three.js
-    // convention). `view = -direction` is what camera-relative movement follows.
-    //
-    // The height term is `-sin(pitch)` because pitch is the *view* angle: looking
-    // down (negative pitch) puts the eye ABOVE the target. The DOM reports
-    // `+movementY` for downward travel and the sample is passed through unnegated;
-    // `integrateLook` maps that onto a *rising* view (inverted vertical), so the eye
-    // drops below the anchor as the mouse travels down.
     this.direction.x = Math.sin(viewYaw) * cosPitch;
     this.direction.y = -sinPitch;
     this.direction.z = Math.cos(viewYaw) * cosPitch;
     vec3Normalize(this.direction, this.direction);
 
     const anchor = this.desiredTarget;
+    const minDist = this.isProneView ? Math.max(this.tuning.minDistance, PRONE_MIN_DISTANCE) : this.tuning.minDistance;
     const previousOccluded = this.occludedDistance;
     const hit = this.physics.castSphere(
       anchor,
@@ -559,24 +577,29 @@ export class CameraRig {
       this.distance + this.tuning.skin
     );
 
-    // Occlusion hysteresis (EC-PC-06): entering is eager, leaving is a smoothed
-    // return (ARCH §17) that only releases past a clearance margin, so the
-    // camera never strobes between two occluders and never sticks once clear.
+    // Pull in immediately on hit; smooth back out at 10/s with 0.08 m hysteresis (no strobe).
     if (hit && Number.isFinite(hit.distance)) {
-      const pulled = Math.max(this.tuning.minDistance, hit.distance - this.tuning.skin);
+      const pulled = Math.max(minDist, hit.distance - this.tuning.skin);
       this.occludedDistance = previousOccluded === null ? pulled : Math.min(previousOccluded, pulled);
     } else if (previousOccluded !== null) {
-      const recovered = previousOccluded + this.tuning.skin * 2;
-      this.occludedDistance = recovered >= this.distance - this.tuning.skin * 2 ? null : recovered;
+      const next = previousOccluded + (this.distance - previousOccluded) * (1 - Math.exp(-OCCLUSION_RECOVER_RATE * dt));
+      this.occludedDistance = next >= this.distance - OCCLUSION_HYSTERESIS ? null : next;
     }
 
     const effective = this.occludedDistance ?? this.distance;
-    const clamped = Math.min(Math.max(effective, this.tuning.minDistance), this.tuning.maxDistance);
+    const clamped = Math.min(Math.max(effective, minDist), this.tuning.maxDistance);
     this.armLength = clamped;
 
+    const closeLift =
+      this.isProneView && clamped < PRONE_CLOSE_BIAS_RANGE
+        ? ((PRONE_CLOSE_BIAS_RANGE - clamped) / (PRONE_CLOSE_BIAS_RANGE - PRONE_MIN_DISTANCE)) * PRONE_CLOSE_BIAS_LIFT
+        : 0;
     this.desired.x = anchor.x + this.direction.x * clamped;
-    this.desired.y = anchor.y + this.direction.y * clamped;
+    this.desired.y = anchor.y + this.direction.y * clamped + closeLift;
     this.desired.z = anchor.z + this.direction.z * clamped;
+    if (this.isProneView && this.desired.y < this.groundFloorY + PRONE_FLOOR_CLEARANCE) {
+      this.desired.y = this.groundFloorY + PRONE_FLOOR_CLEARANCE;
+    }
 
     // Camera-right = up × (target→eye), kept hot for manipulation framing (Phase 4).
     vec3Cross(this.right, this.up, this.direction);

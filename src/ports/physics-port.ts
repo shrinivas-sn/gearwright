@@ -66,6 +66,7 @@ export interface SocketVolume {
  * pipeline's assigned-pose test.
  */
 export interface OrientedBox {
+  readonly id?: string;
   readonly center: Vec3;
   readonly halfExtents: Vec3;
   readonly yaw: number;
@@ -133,6 +134,18 @@ export interface PhysicsPort {
    * Absent ports fall back to the rotated AABB via `isBoxBlocked`.
    */
   isOrientedBoxBlocked?(center: Vec3, halfExtents: Vec3, yaw: number): boolean;
+
+  /**
+   * Optional (v4.0.0): does the prone horizontal body OBB at `feet` / `facingYaw`
+   * overlap any static collider or non-ignored dynamic solid?
+   */
+  isProneBoxBlocked?(feet: Vec3, facingYaw: number, ignoreId?: string): boolean;
+
+  /**
+   * Optional (v4.0.0): nearest static OR oriented carryable hit along a ray,
+   * optionally skipping one dynamic id (so loot drops/shots collide with crates/parts).
+   */
+  castRayDynamic?(origin: Vec3, direction: Vec3, maxDistance: number, ignoreId?: string): RayHit | null;
 
   /**
    * Move a capsule by `displacement` with axis-separated sliding, step-up

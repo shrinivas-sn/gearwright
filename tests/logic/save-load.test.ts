@@ -278,6 +278,47 @@ describe('save/load — round-trip + version + malformed data (TEST §11)', () =
     expect(decoded.save).toEqual(codecInstance.capture(captureInput()));
   });
 
+  it('a v2 save migrates forward to v3 with default loadout + empty rooms', () => {
+    const codecInstance = codec();
+    const v2 = { ...codecInstance.capture(captureInput()), version: 2 } as Record<string, unknown>;
+    delete v2['loadout'];
+    delete v2['rooms'];
+    const decoded = codecInstance.decode(JSON.stringify(v2));
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.save.version).toBe(3);
+    expect(decoded.save.loadout.backpackTier).toBe(0);
+    expect(decoded.save.loadout.slots.sidearm?.defId).toBe('weapon/pistol-fitter');
+    expect(decoded.save.rooms).toEqual({});
+  });
+
+  it('encodes FNV-1a checksum, rejects tampered payloads, and round-trips v3 player/loadout/rooms', () => {
+    const codecInstance = codec();
+    const save = codecInstance.capture(captureInput({
+      loadout: {
+        backpackTier: 2,
+        activeSlot: 'primary1',
+        slots: {
+          primary1: { defId: 'weapon/ar-vanguard', mag: 24 },
+          primary2: null,
+          sidearm: { defId: 'weapon/pistol-fitter', mag: 15 }
+        },
+        reserveAmmo: { 'ammo/762': 60 },
+        items: [{ defId: 'keycard/sector-b', kind: 'keycard', qty: 1 }]
+      },
+      rooms: { 'room-1': { completed: true } },
+      player: { pose: { center: { x: 1, y: 0, z: -2 }, yaw: 0.4 }, stance: 'prone' }
+    }));
+    const encoded = codecInstance.encode(save);
+    expect(encoded).toContain('"checksum":"');
+    const decoded = codecInstance.decode(encoded);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) expect(decoded.save).toEqual(save);
+
+    const tampered = encoded.replace('"mag":24', '"mag":99');
+    expect(codecInstance.decode(tampered)).toMatchObject({ ok: false, reason: 'checksum' });
+  });
+
   it('duplicate ids in reward/inventory sets are rejected before any owner is touched', () => {
     const codecInstance = codec();
     const duplicated = codecInstance.capture(captureInput({ ledger: { grantedIds: ['a:x', 'a:x'] } }));

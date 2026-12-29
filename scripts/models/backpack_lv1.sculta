@@ -1,0 +1,38 @@
+# PUBG-style Tactical Backpack Lv1 — Light Sling Pack / Satchel
+# Coordinate convention: Sculpta Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
+# Mounting plane: flat rear pad sits flush at Sculpta Y = 0 (glTF Z = 0).
+# Pack extends outward into Sculpta +Y (glTF -Z), away from torso back.
+# Vertical center at Z = 0 (glTF Y = 0). Target scale: ~0.28 W x 0.36 H x 0.13 D m.
+
+# --- Material 1: Olive Drab matte canvas/nylon ---
+_body_main = box(0.26, 0.094, 0.325) | move(0, 0.053, -0.005) | bevel(all, 0.014)
+_top_flap = box(0.256, 0.104, 0.125) | move(0, 0.058, 0.100) | bevel(all, 0.012)
+_front_pouch = box(0.195, 0.032, 0.120) | move(0, 0.108, -0.088) | bevel(all, 0.008)
+_side_gusset_l = box(0.022, 0.062, 0.145) | move(-0.132, 0.052, -0.055)
+_side_gusset_r = box(0.022, 0.062, 0.145) | move(0.132, 0.052, -0.055)
+
+lv1_canvas = _body_main | add(_top_flap) | add(_front_pouch) | add(_side_gusset_l) | add(_side_gusset_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv1_canvas_olive", color=(0.34, 0.40, 0.27), metallic=0.0, roughness=0.82)
+
+# --- Material 2: Dark charcoal webbing, rear pad & diagonal sling anchors ---
+_sling_pad = box(0.175, 0.014, 0.255) | move(0, 0.007, -0.005)
+_grab_bar = cyl(r=0.009, h=0.094, segs=10, axis=x) | move(0, 0.044, 0.174)
+_grab_post_l = box(0.018, 0.018, 0.020) | move(-0.040, 0.044, 0.163)
+_grab_post_r = box(0.018, 0.018, 0.020) | move(0.040, 0.044, 0.163)
+_strap_v_l = box(0.028, 0.016, 0.160) | move(-0.066, 0.108, 0.046)
+_strap_v_r = box(0.028, 0.016, 0.160) | move(0.066, 0.108, 0.046)
+_molle_1 = box(0.165, 0.012, 0.016) | move(0, 0.123, -0.072)
+_molle_2 = box(0.165, 0.012, 0.016) | move(0, 0.123, -0.108)
+_sling_top_r = box(0.028, 0.018, 0.030) | move(0.096, 0.009, 0.145)
+_sling_bot_l = box(0.028, 0.018, 0.030) | move(-0.096, 0.009, -0.148)
+
+lv1_webbing = _sling_pad | add(_grab_bar) | add(_grab_post_l) | add(_grab_post_r) | add(_strap_v_l) | add(_strap_v_r) | add(_molle_1) | add(_molle_2) | add(_sling_top_r) | add(_sling_bot_l) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv1_webbing_dark", color=(0.12, 0.13, 0.13), metallic=0.10, roughness=0.58)
+
+# --- Material 3: Brushed steel buckles, sling D-rings & zip bar ---
+_buckle_l = box(0.038, 0.020, 0.032) | move(-0.066, 0.118, 0.038)
+_buckle_r = box(0.038, 0.020, 0.032) | move(0.066, 0.118, 0.038)
+_dring_top = cyl(r=0.013, h=0.012, segs=10, axis=y) | move(0.112, 0.016, 0.156)
+_dring_bot = cyl(r=0.013, h=0.012, segs=10, axis=y) | move(-0.112, 0.016, -0.156)
+_zip_bar = box(0.140, 0.012, 0.011) | move(0, 0.123, -0.042)
+_zip_pull = box(0.015, 0.016, 0.022) | move(0.048, 0.128, -0.052)
+
+lv1_hardware = _buckle_l | add(_buckle_r) | add(_dring_top) | add(_dring_bot) | add(_zip_bar) | add(_zip_pull) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv1_hardware_steel", color=(0.70, 0.72, 0.74), metallic=0.85, roughness=0.32)

@@ -1,0 +1,49 @@
+# Longline DMR (7.62 marksman rifle) — Gearwright v4.0.0
+# Sculpta Z-up -> glTF Y-up: muzzle points -Y (glTF +Z), up is +Z (glTF +Y), rear grip palm at origin (0,0,0).
+# Multi-material PBR assembly exported with --scene.
+
+# --- Long billet receiver, free-float rail, fluted barrel, muzzle brake, scope (gunmetal) ---
+_upper_recv = box(0.050, 0.280, 0.056) | bevel(all, 0.004, segs=1) | move(0, -0.052, 0.092)
+_lower_recv = box(0.046, 0.200, 0.046) | move(0, -0.038, 0.046)
+_magwell = box(0.048, 0.072, 0.048) | move(0, -0.108, 0.028)
+_top_rail = box(0.026, 0.560, 0.011) | move(0, -0.214, 0.123)
+_barrel = cyl(r=0.012, h=0.310, segs=12, axis=y) | move(0, -0.575, 0.090)
+_brake = box(0.026, 0.056, 0.028) | bevel(all, 0.003, segs=1) | move(0, -0.738, 0.090)
+_trig_guard = box(0.014, 0.072, 0.008) | move(0, -0.050, 0.004)
+_trig_front = box(0.014, 0.010, 0.030) | move(0, -0.082, 0.016)
+_bipod_hub = box(0.038, 0.044, 0.024) | move(0, -0.452, 0.046)
+_bipod_l = cyl(r=0.007, h=0.145, segs=8, axis=y) | move(-0.024, -0.390, 0.036)
+_bipod_r = cyl(r=0.007, h=0.145, segs=8, axis=y) | move(0.024, -0.390, 0.036)
+_scope_ring_f = box(0.030, 0.020, 0.036) | move(0, -0.126, 0.142)
+_scope_ring_r = box(0.030, 0.020, 0.036) | move(0, 0.008, 0.142)
+_scope_tube = cyl(r=0.016, h=0.220, segs=12, axis=y) | move(0, -0.058, 0.162)
+_scope_obj = cyl(r=0.024, h=0.068, segs=12, axis=y) | move(0, -0.184, 0.162)
+_scope_eye = cyl(r=0.021, h=0.054, segs=8, axis=y) | move(0, 0.058, 0.162)
+_buffer_tube = cyl(r=0.016, h=0.156, segs=8, axis=y) | move(0, 0.152, 0.084)
+
+receiver = _upper_recv | add(_lower_recv) | add(_magwell) | add(_top_rail) | add(_barrel) | add(_brake) | add(_trig_guard) | add(_trig_front) | add(_bipod_hub) | add(_bipod_l) | add(_bipod_r) | add(_scope_ring_f) | add(_scope_ring_r) | add(_scope_tube) | add(_scope_obj) | add(_scope_eye) | add(_buffer_tube) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("dmr_gunmetal", color=(0.31, 0.33, 0.36), metallic=0.88, roughness=0.34) | pivot("origin")
+
+# --- Industrial tan-drab polymer furniture (grip, long forend, 10-rd short mag, marksman stock) ---
+_grip = box(0.034, 0.046, 0.112) | bevel(all, 0.004, segs=1) | rot(13, 0, 0) | move(0, 0.006, -0.008)
+_hg_long = box(0.046, 0.308, 0.056) | bevel(all, 0.005, segs=1) | move(0, -0.336, 0.086)
+_mag_10 = box(0.032, 0.060, 0.094) | rot(-5, 0, 0) | move(0, -0.110, -0.026)
+_stock_body = box(0.044, 0.168, 0.082) | bevel(all, 0.005, segs=1) | move(0, 0.214, 0.068)
+_cheek_riser = box(0.040, 0.118, 0.028) | move(0, 0.204, 0.112)
+_butt_pad = box(0.046, 0.022, 0.134) | move(0, 0.296, 0.056)
+
+polymer = _grip | add(_hg_long) | add(_mag_10) | add(_stock_body) | add(_cheek_riser) | add(_butt_pad) | smooth(angle=50, weighted=true) | mat("dmr_tan", color=(0.39, 0.35, 0.26), metallic=0.0, roughness=0.68) | pivot("origin")
+
+# --- Brass turrets, gas block, bolt accent, trigger ---
+_gas_block = box(0.032, 0.034, 0.036) | move(0, -0.542, 0.090)
+_turret_top = cyl(r=0.010, h=0.018, segs=8, axis=z) | move(0, -0.058, 0.184)
+_turret_side = cyl(r=0.009, h=0.018, segs=8, axis=x) | move(0.022, -0.058, 0.162)
+_ej_port = box(0.008, 0.072, 0.022) | move(0.024, -0.068, 0.094)
+_trigger = box(0.008, 0.011, 0.026) | rot(-14, 0, 0) | move(0, -0.050, 0.020)
+_brake_collar = cyl(r=0.016, h=0.014, segs=8, axis=y) | move(0, -0.706, 0.090)
+
+accent = _gas_block | add(_turret_top) | add(_turret_side) | add(_ej_port) | add(_trigger) | add(_brake_collar) | smooth(angle=50, weighted=true) | mat("dmr_brass", color=(0.82, 0.66, 0.34), metallic=0.90, roughness=0.28) | pivot("origin")
+
+# --- Emissive scope lenses ---
+_lens_f = cyl(r=0.019, h=0.010, segs=12, axis=y) | move(0, -0.216, 0.162)
+_lens_r = cyl(r=0.016, h=0.010, segs=8, axis=y) | move(0, 0.084, 0.162)
+optic_lens = _lens_f | add(_lens_r) | smooth(angle=50, weighted=true) | mat("dmr_optic_lens", color=(0.06, 0.28, 0.42), metallic=0.10, roughness=0.08, emissive=(0.10, 0.46, 0.66)) | pivot("origin")

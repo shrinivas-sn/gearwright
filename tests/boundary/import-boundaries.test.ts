@@ -184,7 +184,7 @@ describe('dependency boundaries — layer rules', () => {
 
 describe('dependency boundaries — composition root containment', () => {
   it('only the composition roots may import across nearly every layer', () => {
-    const compositionRoots = new Set(['main.ts', 'app.ts']);
+    const compositionRoots = new Set(['main.ts', 'app.ts', 'v4-runtime.ts']);
     const crossLayerUsers: string[] = [];
 
     for (const file of listTsFiles(SRC_ROOT)) {
@@ -211,7 +211,7 @@ describe('dependency boundaries — composition root containment', () => {
     // Stronger than the span heuristic above and it counts *type-only* imports too:
     // L1/L2 must depend on ports, never on the engine-touching implementations
     // (rule R4 "everything engine-touching sits behind a port").
-    const compositionRoots = new Set(['main.ts', 'app.ts']);
+    const compositionRoots = new Set(['main.ts', 'app.ts', 'v4-runtime.ts']);
     const violators: string[] = [];
 
     for (const file of listTsFiles(SRC_ROOT)) {

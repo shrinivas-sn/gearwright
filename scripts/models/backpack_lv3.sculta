@@ -1,0 +1,54 @@
+# PUBG-style Tactical Backpack Lv3 — Heavy Armored Pack w/ Radio Antenna & Bedroll
+# Coordinate convention: Sculpta Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
+# Mounting plane: flat rear pad sits flush at Sculpta Y = 0 (glTF Z = 0).
+# Pack extends outward into Sculpta +Y (glTF -Z), away from torso back.
+# Vertical center at Z = 0 (glTF Y = 0). Target body: ~0.40 W x 0.48 H x 0.24 D m (+ antenna/bedroll).
+
+# --- Material 1: Tactical Slate Cordura nylon body & rolled bedroll ---
+_core = box(0.32, 0.170, 0.43) | move(0, 0.091, -0.015) | bevel(all, 0.016)
+_lower_pod = box(0.285, 0.052, 0.135) | move(0, 0.176, -0.132) | bevel(all, 0.010)
+_bedroll = cyl(r=0.056, h=0.295, segs=10, axis=x) | move(0, 0.114, 0.236)
+_pouch_l = box(0.060, 0.114, 0.150) | move(-0.172, 0.094, -0.118)
+_pouch_r = box(0.060, 0.114, 0.150) | move(0.172, 0.094, -0.118)
+_holster_l = box(0.050, 0.092, 0.110) | move(-0.168, 0.094, 0.032)
+_holster_r = box(0.050, 0.092, 0.110) | move(0.168, 0.094, 0.032)
+
+lv3_canvas = _core | add(_lower_pod) | add(_bedroll) | add(_pouch_l) | add(_pouch_r) | add(_holster_l) | add(_holster_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv3_cordura_slate", color=(0.32, 0.38, 0.43), metallic=0.0, roughness=0.82)
+
+# --- Material 2: Hard-shell ballistic armor carapace, webbing & yokes ---
+_shell_main = box(0.280, 0.048, 0.285) | move(0, 0.188, 0.045) | bevel(all, 0.012)
+_shell_ridge = box(0.168, 0.024, 0.195) | move(0, 0.212, 0.052) | bevel(all, 0.007)
+_shell_rib_1 = box(0.248, 0.016, 0.020) | move(0, 0.212, 0.112)
+_shell_rib_2 = box(0.248, 0.016, 0.020) | move(0, 0.212, -0.006)
+_bumper_top = box(0.328, 0.102, 0.042) | move(0, 0.100, 0.190)
+_bumper_bot = box(0.308, 0.166, 0.032) | move(0, 0.098, -0.222)
+_back_pad = box(0.270, 0.018, 0.390) | move(0, 0.009, -0.010)
+_yoke_l = box(0.056, 0.034, 0.080) | move(-0.116, 0.017, 0.172)
+_yoke_r = box(0.056, 0.034, 0.080) | move(0.116, 0.017, 0.172)
+_bed_strap_l = cyl(r=0.062, h=0.024, segs=10, axis=x) | move(-0.092, 0.114, 0.236)
+_bed_strap_r = cyl(r=0.062, h=0.024, segs=10, axis=x) | move(0.092, 0.114, 0.236)
+_radio_box = box(0.056, 0.058, 0.048) | move(0.172, 0.094, 0.184)
+_molle_l = box(0.190, 0.012, 0.020) | move(0, 0.203, -0.108)
+_molle_b = box(0.190, 0.012, 0.020) | move(0, 0.203, -0.152)
+
+lv3_armor = _shell_main | add(_shell_ridge) | add(_shell_rib_1) | add(_shell_rib_2) | add(_bumper_top) | add(_bumper_bot) | add(_back_pad) | add(_yoke_l) | add(_yoke_r) | add(_bed_strap_l) | add(_bed_strap_r) | add(_radio_box) | add(_molle_l) | add(_molle_b) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv3_armor_plate", color=(0.19, 0.21, 0.24), metallic=0.25, roughness=0.52)
+
+# --- Material 3: Titanium/steel frame, side canisters, quad latches & radio antenna ---
+_can_l = cyl(r=0.035, h=0.190, segs=10, axis=z) | move(-0.184, 0.094, 0.055)
+_can_l_cap = cyl(r=0.041, h=0.024, segs=10, axis=z) | move(-0.184, 0.094, 0.148)
+_can_l_bot = cyl(r=0.039, h=0.020, segs=10, axis=z) | move(-0.184, 0.094, -0.038)
+_can_r = cyl(r=0.035, h=0.190, segs=10, axis=z) | move(0.184, 0.094, 0.055)
+_can_r_cap = cyl(r=0.041, h=0.024, segs=10, axis=z) | move(0.184, 0.094, 0.148)
+_can_r_bot = cyl(r=0.039, h=0.020, segs=10, axis=z) | move(0.184, 0.094, -0.038)
+_frame_top = cyl(r=0.013, h=0.326, segs=10, axis=x) | move(0, 0.036, 0.284)
+_frame_l = cyl(r=0.012, h=0.105, segs=10, axis=z) | move(-0.152, 0.036, 0.236)
+_frame_r = cyl(r=0.012, h=0.105, segs=10, axis=z) | move(0.152, 0.036, 0.236)
+_ant_base = cyl(r=0.015, h=0.032, segs=10, axis=z) | move(0.172, 0.094, 0.220)
+_ant_mast = cyl(r=0.006, h=0.205, segs=10, axis=z) | move(0.172, 0.094, 0.334)
+_ant_tip = cyl(r=0.009, h=0.020, segs=10, axis=z) | move(0.172, 0.094, 0.442)
+_latch_tl = box(0.036, 0.020, 0.030) | move(-0.096, 0.216, 0.158)
+_latch_tr = box(0.036, 0.020, 0.030) | move(0.096, 0.216, 0.158)
+_latch_bl = box(0.036, 0.020, 0.030) | move(-0.096, 0.216, -0.056)
+_latch_br = box(0.036, 0.020, 0.030) | move(0.096, 0.216, -0.056)
+
+lv3_hardware = _can_l | add(_can_l_cap) | add(_can_l_bot) | add(_can_r) | add(_can_r_cap) | add(_can_r_bot) | add(_frame_top) | add(_frame_l) | add(_frame_r) | add(_ant_base) | add(_ant_mast) | add(_ant_tip) | add(_latch_tl) | add(_latch_tr) | add(_latch_bl) | add(_latch_br) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv3_hardware_steel", color=(0.72, 0.75, 0.78), metallic=0.85, roughness=0.32)

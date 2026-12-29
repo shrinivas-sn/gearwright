@@ -1,0 +1,340 @@
+/**
+ * L3/L4 ADAPTER — v4.0.0 multi-part PBR asset registry, cache & visual sync helpers.
+ *
+ * Bridges headless `LoadoutState` / door / threat / objective state to authored Sculta 3D GLBs
+ * loaded via `loadMultiPartProp()` (`gltf-props.ts`) and mounted on `GltfCharacterBody` bone
+ * sockets (`gltf-character.ts`). Keeps Three.js strictly inside `src/adapters/` with zero
+ * per-frame allocations on unchanged state.
+ */
+
+import * as THREE from 'three';
+
+import {
+  disposePropObject,
+  loadMultiPartProp,
+  type MultiPartProp,
+  type MultiPartPropOptions
+} from './gltf-props.ts';
+
+/** Structural mirror of L1 `WeaponSlot` / `LoadoutState` (keeps L4 free of `/game-state/` imports). */
+export type GearSlot = 'primary1' | 'primary2' | 'sidearm';
+
+export interface GearLoadoutView {
+  readonly backpackTier: 0 | 1 | 2 | 3;
+  readonly activeSlot: GearSlot | null;
+  readonly slots: Readonly<Record<GearSlot, { readonly defId: string; readonly mag: number } | null>>;
+}
+
+export const V4_ASSET_URLS = {
+  // Backpacks (rear pad flush at glTF max.z = 0, pack extends along -Z)
+  backpack_lv1: new URL('../../assets/models/backpack_lv1.glb', import.meta.url).href,
+  backpack_lv2: new URL('../../assets/models/backpack_lv2.glb', import.meta.url).href,
+  backpack_lv3: new URL('../../assets/models/backpack_lv3.glb', import.meta.url).href,
+  // Weapons (pivot at rear grip origin, muzzle +Z)
+  weapon_ar_vanguard: new URL('../../assets/models/weapon_ar_vanguard.glb', import.meta.url).href,
+  weapon_smg_rumble: new URL('../../assets/models/weapon_smg_rumble.glb', import.meta.url).href,
+  weapon_dmr_longline: new URL('../../assets/models/weapon_dmr_longline.glb', import.meta.url).href,
+  weapon_sniper_tallpine: new URL('../../assets/models/weapon_sniper_tallpine.glb', import.meta.url).href,
+  weapon_shotgun_yardboss: new URL('../../assets/models/weapon_shotgun_yardboss.glb', import.meta.url).href,
+  weapon_pistol_fitter: new URL('../../assets/models/weapon_pistol_fitter.glb', import.meta.url).href,
+  // World pickups (base pivot min.y = 0)
+  ammo_box: new URL('../../assets/models/ammo_box.glb', import.meta.url).href,
+  fuse_cell: new URL('../../assets/models/fuse_cell.glb', import.meta.url).href,
+  med_injector: new URL('../../assets/models/med_injector.glb', import.meta.url).href,
+  keycard_pickup: new URL('../../assets/models/keycard_pickup.glb', import.meta.url).href,
+  // Room objectives, security doors & ADR-020 Option B threats
+  security_door_frame: new URL('../../assets/models/security_door_frame.glb', import.meta.url).href,
+  security_door_leaf: new URL('../../assets/models/security_door_leaf.glb', import.meta.url).href,
+  keycard_panel: new URL('../../assets/models/keycard_panel.glb', import.meta.url).href,
+  terminal_console: new URL('../../assets/models/terminal_console.glb', import.meta.url).href,
+  supply_crate: new URL('../../assets/models/supply_crate.glb', import.meta.url).href,
+  security_camera: new URL('../../assets/models/security_camera.glb', import.meta.url).href,
+  wall_breaker_panel: new URL('../../assets/models/wall_breaker_panel.glb', import.meta.url).href,
+  wall_turret: new URL('../../assets/models/wall_turret.glb', import.meta.url).href,
+  laser_emitter: new URL('../../assets/models/laser_emitter.glb', import.meta.url).href
+} as const;
+
+export type V4AssetKey = keyof typeof V4_ASSET_URLS;
+
+export const V4_WEAPON_ASSET_KEYS: Readonly<Record<string, V4AssetKey>> = {
+  'weapon/ar-vanguard': 'weapon_ar_vanguard',
+  'weapon/smg-rumble': 'weapon_smg_rumble',
+  'weapon/dmr-longline': 'weapon_dmr_longline',
+  'weapon/sniper-tallpine': 'weapon_sniper_tallpine',
+  'weapon/shotgun-yardboss': 'weapon_shotgun_yardboss',
+  'weapon/pistol-fitter': 'weapon_pistol_fitter'
+};
+
+export const V4_BACKPACK_ASSET_KEYS: readonly [null, V4AssetKey, V4AssetKey, V4AssetKey] = [
+  null,
+  'backpack_lv1',
+  'backpack_lv2',
+  'backpack_lv3'
+];
+
+export const DOOR_LEAF_SLIDE_SPAN = 1.06;
+
+const DEFAULT_EMISSIVE_NODES = [
+  'status_light',
+  'status_led',
+  'screen_display',
+  'camera_led',
+  'turret_optic',
+  'laser_lens',
+  'fuse_amber_glow'
+] as const;
+
+const STATUS_COLORS = {
+  locked: 0xff3322,
+  active: 0xffaa18,
+  done: 0x22ee77,
+  off: 0x000000
+} as const;
+
+export type ObjectiveVisualStatus = 'locked' | 'active' | 'done';
+
+export type V4PropLoader = (
+  url: string,
+  options?: MultiPartPropOptions
+) => Promise<MultiPartProp | null>;
+
+/**
+ * Lazy-loading prototype cache for v4.0.0 GLBs.
+ * Each asset fetches once (failures are cached as `null` so retries never spam the network).
+ * Spawned instances share prototype geometries/materials and may clone only emissive nodes.
+ */
+export class V4AssetCache {
+  private readonly loaded = new Map<V4AssetKey, MultiPartProp | null>();
+  private readonly inflight = new Map<V4AssetKey, Promise<MultiPartProp | null>>();
+  private readonly loader: V4PropLoader;
+  private disposed = false;
+
+  constructor(loader: V4PropLoader = loadMultiPartProp) {
+    this.loader = loader;
+  }
+
+  /** Synchronously return a cached prototype (`null` if failed or not loaded yet). */
+  peek(key: V4AssetKey): MultiPartProp | null {
+    return this.loaded.get(key) ?? null;
+  }
+
+  /** True when `key` has settled (either loaded successfully or recorded as failed). */
+  isSettled(key: V4AssetKey): boolean {
+    return this.loaded.has(key);
+  }
+
+  /** Fetch and cache a prototype once. Deduplicates concurrent calls. */
+  load(key: V4AssetKey): Promise<MultiPartProp | null> {
+    if (this.disposed) return Promise.resolve(null);
+    if (this.loaded.has(key)) return Promise.resolve(this.loaded.get(key) ?? null);
+    const existing = this.inflight.get(key);
+    if (existing !== undefined) return existing;
+
+    // Disable shadow casting on world-prop prototypes (keeps receiveShadow: true for grounding)
+    // so small pickups, panels, threats, and doors don't double draw calls across shadow passes.
+    const promise = this.loader(V4_ASSET_URLS[key], { center: 'none', castShadow: false })
+      .catch(() => null)
+      .then((prop) => {
+        this.inflight.delete(key);
+        if (this.disposed) {
+          if (prop !== null) disposePropObject(prop.root);
+          return null;
+        }
+        this.loaded.set(key, prop);
+        return prop;
+      });
+    this.inflight.set(key, promise);
+    return promise;
+  }
+
+  /** Clone a cached prototype sharing geometry/base materials; clones emissive node materials when requested. */
+  spawnInstance(
+    key: V4AssetKey,
+    options?: { readonly cloneEmissiveNodes?: readonly string[] }
+  ): THREE.Object3D | null {
+    const proto = this.loaded.get(key);
+    if (proto === undefined || proto === null) return null;
+    const instance = proto.root.clone(true);
+    const names = options?.cloneEmissiveNodes ?? [];
+    if (names.length > 0) {
+      const targetSet = new Set(names);
+      instance.traverse((node) => {
+        if (!targetSet.has(node.name)) return;
+        cloneEmissiveMaterials(node);
+      });
+    }
+    return instance;
+  }
+
+  async loadAndSpawn(
+    key: V4AssetKey,
+    options?: { readonly cloneEmissiveNodes?: readonly string[] }
+  ): Promise<THREE.Object3D | null> {
+    const prop = await this.load(key);
+    if (prop === null || this.disposed) return null;
+    return this.spawnInstance(key, options);
+  }
+
+  /** Dispose all cached prototype GPU resources and reset cache state. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const prop of this.loaded.values()) {
+      if (prop !== null) disposePropObject(prop.root);
+    }
+    this.loaded.clear();
+    this.inflight.clear();
+  }
+}
+
+export interface GearMountTarget {
+  setBackpackObject(obj: THREE.Object3D | null): boolean;
+  setHolsteredWeapon(slot: GearSlot, obj: THREE.Object3D | null): boolean;
+  setActiveWeaponObject(obj: THREE.Object3D | null): boolean;
+}
+
+export interface CharacterGearSyncState {
+  signature: string;
+  /** True once every asset referenced by `signature` has settled in `cache`. */
+  settled: boolean;
+}
+
+export function createCharacterGearSyncState(): CharacterGearSyncState {
+  return { signature: '', settled: false };
+}
+
+/**
+ * Diff-checked sync between headless `LoadoutState` and character bone sockets.
+ * Returns `true` only when sockets were actually updated; zero work on unchanged frames.
+ * Any not-yet-loaded asset triggers a background fetch and leaves `state.settled = false`
+ * so the next frame mounts it automatically once ready.
+ */
+export function syncCharacterGear(
+  body: GearMountTarget,
+  loadout: GearLoadoutView,
+  cache: V4AssetCache,
+  state: CharacterGearSyncState
+): boolean {
+  const p1 = loadout.slots.primary1?.defId ?? '';
+  const p2 = loadout.slots.primary2?.defId ?? '';
+  const sa = loadout.slots.sidearm?.defId ?? '';
+  const active = loadout.activeSlot ?? '';
+  const signature = `${loadout.backpackTier}|${p1}|${p2}|${sa}|${active}`;
+
+  if (state.signature === signature && state.settled) return false;
+
+  let allSettled = true;
+  const resolveInstance = (key: V4AssetKey | undefined | null): THREE.Object3D | null => {
+    if (key === undefined || key === null) return null;
+    if (!cache.isSettled(key)) {
+      allSettled = false;
+      void cache.load(key);
+      return null;
+    }
+    return cache.spawnInstance(key);
+  };
+
+  // Backpack socket (tier 0 = none).
+  const packKey = V4_BACKPACK_ASSET_KEYS[loadout.backpackTier];
+  body.setBackpackObject(resolveInstance(packKey));
+
+  // Weapon sockets: active weapon sits in hand_r; non-active weapons sit on sling/hip holster.
+  const slots: readonly GearSlot[] = ['primary1', 'primary2', 'sidearm'];
+  let activeObj: THREE.Object3D | null = null;
+  for (const slot of slots) {
+    const entry = loadout.slots[slot];
+    const key = entry !== null ? V4_WEAPON_ASSET_KEYS[entry.defId] : undefined;
+    if (loadout.activeSlot === slot) {
+      body.setHolsteredWeapon(slot, null);
+      activeObj = resolveInstance(key);
+    } else {
+      body.setHolsteredWeapon(slot, resolveInstance(key));
+    }
+  }
+  body.setActiveWeaponObject(activeObj);
+
+  state.signature = signature;
+  state.settled = allSettled;
+  return true;
+}
+
+/** Slide split security door leaves symmetrically (`-X` / `+X`) across `DOOR_LEAF_SLIDE_SPAN`. */
+export function applyDoorProgress(
+  leftLeaf: THREE.Object3D | null,
+  rightLeaf: THREE.Object3D | null,
+  open01: number
+): void {
+  const t = Number.isFinite(open01) ? Math.min(Math.max(open01, 0), 1) : 0;
+  const shift = t * DOOR_LEAF_SLIDE_SPAN;
+  if (leftLeaf !== null) leftLeaf.position.x = -shift;
+  if (rightLeaf !== null) rightLeaf.position.x = shift;
+}
+
+/** Rotate a camera/turret swivel head (`camera_head` / `turret_head`) and tint `camera_led` / `turret_optic` / `laser_lens`. */
+export function applyCameraThreat(
+  cameraObj: THREE.Object3D | null,
+  yawRad: number,
+  detected01: number,
+  disabled: boolean
+): void {
+  if (cameraObj === null) return;
+  const head = cameraObj.getObjectByName('camera_head') ?? cameraObj.getObjectByName('turret_head');
+  if (head !== undefined && Number.isFinite(yawRad)) {
+    head.rotation.y = yawRad;
+  }
+  const led =
+    cameraObj.getObjectByName('camera_led') ??
+    cameraObj.getObjectByName('turret_optic') ??
+    cameraObj.getObjectByName('laser_lens');
+  if (led === undefined) return;
+  if (disabled) {
+    setSubtreeEmissive(led, STATUS_COLORS.off, 0);
+  } else if (detected01 >= 0.7) {
+    setSubtreeEmissive(led, STATUS_COLORS.locked, 2.0);
+  } else if (detected01 >= 0.25) {
+    setSubtreeEmissive(led, STATUS_COLORS.active, 1.5);
+  } else {
+    setSubtreeEmissive(led, STATUS_COLORS.done, 1.0);
+  }
+}
+
+/** Update emissive tint across objective/door indicator nodes (`status_light`, `status_led`, `screen_display`, etc.). */
+export function applyObjectiveStatus(
+  obj: THREE.Object3D | null,
+  status: ObjectiveVisualStatus
+): void {
+  if (obj === null) return;
+  const color = STATUS_COLORS[status];
+  const intensity = status === 'done' ? 1.6 : status === 'active' ? 1.4 : 1.2;
+  for (const name of DEFAULT_EMISSIVE_NODES) {
+    const node = obj.getObjectByName(name);
+    if (node !== undefined) setSubtreeEmissive(node, color, intensity);
+  }
+}
+
+function cloneEmissiveMaterials(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    if (Array.isArray(node.material)) {
+      node.material = node.material.map((m) => (m instanceof THREE.Material ? m.clone() : m));
+    } else if (node.material instanceof THREE.Material) {
+      node.material = node.material.clone();
+    }
+  });
+}
+
+function setSubtreeEmissive(root: THREE.Object3D, hex: number, intensity: number): void {
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const apply = (mat: unknown): void => {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+      mat.emissive.setHex(hex);
+      mat.emissiveIntensity = intensity;
+    };
+    if (Array.isArray(node.material)) {
+      for (const m of node.material) apply(m);
+    } else {
+      apply(node.material);
+    }
+  });
+}

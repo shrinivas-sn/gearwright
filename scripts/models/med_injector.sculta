@@ -1,0 +1,23 @@
+# Field Integrity / Med Injector Canister — World Loot Pickup
+# Z-up in Sculta -> Y-up in glTF. Base pivot at Z = 0 (glTF Y = 0).
+# Target scale: ~0.11 D x 0.24 H m. Crisp white/teal industrial kit + metal nozzle.
+
+# --- Part 1: Clean matte white canister body, tapered shoulder & neck ---
+_body = cyl(r=0.044, h=0.144, segs=10, axis=z) | move(0, 0, 0.084)
+_shoulder = cone(0.044, 0.026, 0.032, segs=10) | move(0, 0, 0.150)
+_neck = cyl(r=0.026, h=0.032, segs=10, axis=z) | move(0, 0, 0.184)
+med_body = _body | add(_shoulder) | add(_neck) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("med_shell_white", color=(0.86, 0.88, 0.87), metallic=0.05, roughness=0.44)
+
+# --- Part 2: Industrial teal ID stripe & cross accent ---
+_stripe_main = cyl(r=0.047, h=0.044, segs=10, axis=z) | move(0, 0, 0.090)
+_cross_h = box(0.030, 0.010, 0.010) | move(0, -0.046, 0.090)
+_cross_v = box(0.010, 0.010, 0.030) | move(0, -0.046, 0.090)
+med_stripe = _stripe_main | add(_cross_h) | add(_cross_v) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("med_stripe_teal", color=(0.08, 0.56, 0.56), metallic=0.08, roughness=0.40)
+
+# --- Part 3: Brushed steel base foot, collar, nozzle tip & protective clip ---
+_base_foot = cyl(r=0.054, h=0.018, segs=10, axis=z) | move(0, 0, 0.009)
+_collar = cyl(r=0.032, h=0.014, segs=10, axis=z) | move(0, 0, 0.194)
+_nozzle = cyl(r=0.013, h=0.034, segs=10, axis=z) | move(0, 0, 0.214)
+_tip_cap = cyl(r=0.020, h=0.012, segs=10, axis=z) | move(0, 0, 0.232)
+_clip_bar = box(0.010, 0.018, 0.118) | move(0.048, 0, 0.088)
+med_metal = _base_foot | add(_collar) | add(_nozzle) | add(_tip_cap) | add(_clip_bar) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("med_metal_steel", color=(0.72, 0.75, 0.77), metallic=0.88, roughness=0.26)

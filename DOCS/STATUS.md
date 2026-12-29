@@ -1,25 +1,25 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-28 | **Phase:** `v3.0.0` shipped & pushed (`origin/main` + tag `v3.0.0`)
-**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; archive `DOCS/WORK/archive.md`; playtest guide `DOCS/PLAYTEST.md`)
-**Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
+**Branch:** `main` | **Date:** 2026-12-29 | **Phase:** `v4.0.0` WIP checkpointed (fix wave complete; re-verification in flight)
+**Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`; design `v4-system-design.md` in conversation artifacts)
+**Live:** https://shrinivas-sn.github.io/gearwright/ (`v3.0.0`) · **Repository:** https://github.com/shrinivas-sn/gearwright
 
-## Shipped / Release state
+## Shipped / In-Progress State
 
-- **`v3.0.0` — Workshop Ready (28/12/2026), committed, tagged & pushed to `origin/main` + `v3.0.0`:**
-  - **Performance & lag fixes:** `shadowMap.autoUpdate = false`, `1024×1024` snapped shadow map, instanced wall gauges/valves (-22 draws), zero-upload dust drift, static `matrixAutoUpdate = false`, pooled `seen*` sets, cached `buildPowerSegments`, diff-throttled HUD overlays.
-  - **CC0 1.0 industrial character & hands:** replaced `sophia.glb` (CC-SA 4.0) with **Mesh2Motion CC0 1.0** `assets/characters/hazmat.glb` (382 KB, 66 bones, 976 tris, sha256 in `PROVENANCE.md`) + 7 in-place CC0 animation GLBs via lazy `MeshoptDecoder`; watertight fallback rig shoulder pivots (`character-rig.ts`); carry-pose `faceYaw` torso alignment (`player-controller.ts` + `phase-world.ts`).
-  - **Preload gate, orbits & UI polish:** early lazy `preloadGltfCharacter` + 20 s `#boot-status` safety gate (`'loading character…'`, 0-frame fast-path dismiss); elevated front 3/4 Title/Ending orbits (`startAngle`, `eye.y = 5.3–5.4 m`, zero wall/truss clipping); unclipped `.gw-hud-entry` & compact toast at `1280×720`; Arrow-key parity + `280 ms` double-tap sprint; deduplicated 3-step `HintCard`; W3 open cage + machined latch hardware.
-- **Pre-existing uncommitted files (left untouched):** `scripts/auto-loop.ps1`, `DOCS/USER-INBOX.md`, `scripts/models/wall_breaker_panel.sculta`, `assets/models/wall_breaker_panel.glb`.
+- **`v3.0.0`** shipped & pushed at `ea8ec35` (tag `v3.0.0`).
+- **`v4.0.0` WIP built & wired (side-by-side with v3; ADR-020 Option B approved):**
+  - **22 multi-material PBR `sculta-3d` GLBs** (21 new + wired pre-existing `wall_breaker_panel.glb`): 6 weapons, 3 backpacks, 3 pickups, 7 IGI room/objective props, 2 ADR-020 threats (`wall_turret`, `laser_emitter`). Retired `assets/characters/vanguard.glb` (-2.16 MB; updated `CREDITS.md`/`PROVENANCE.md`). Total GLB payload: **4,108,000 B / 74 GLBs (-27.0% vs v3's 5.63 MB)**.
+  - **Physics, Renderer & Context Recovery:** `src/core/stance.ts`, 2D XZ spatial hash + prone horizontal OBB/scoot/yaw-pushback (`kinematic-physics.ts`, `player-controller.ts`), vault ceiling check, prone weapon mount (`0.38 m`), camera spring-arm & prone pullback (`camera-rig.ts`), `room-geometry.ts` extracted (`three-renderer.ts` 5,093 → 3,088 LOC), r186 `restoreContextResources()`, `weapon-system.ts` prone stability + `bulletId` + `castRayDynamic` + tie-break, `weapon-fx.ts` tracer pairing fix.
+  - **Character, Gear, Loadout & IGI Rooms:** `gltf-character.ts` 5 static bone sockets (`backpack` + auto-seated diagonal `primary1`/`primary2` slings + `sidearm` + `hand`) + `overlaysDirty` + zero-traversal `crawl`; `gltf-props.ts` lazy multi-part PBR/AO/Meshopt loader; `v4-assets.ts` (structural `GearLoadoutView`, `castShadow: false` on props); `loadout.ts`, `room-objectives.ts` (6 archetypes + cameras/lasers/turrets/integrity), `save-codec.ts` v2→v3 + FNV-1a checksum, `v4-sectors.ts`, `v4-mission-controller.ts`, `inventory-drawer.ts` (single key owner, friendly labels, flat CSS in `style.css`), `v4-hud.ts` + `v4.css` (zero `1280×720` overlaps), `v4-runtime.ts` + thin `main.ts` integration (`?v4=0` hatch).
+- **Pre-existing untouched files (left uncommitted):** `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
 
-## Verification
+## Verification & Limits
 
-- **28/12/2026 release verification:**
-  - `npx tsc --noEmit`: 0 errors · `npx vitest run --reporter=dot`: **129/129 files, 1,342/1,342 passed** · `npm run package`: `release/gearwright-3.0.0.zip` built cleanly.
-  - `scripts/browser-check.mjs`: **12/12 PASS (`problems: []`)** — `boot --production`, `title --production`, `perf` (**59–200 draws**, **342k–533k tris**, **60.0–61.5 FPS** across all 7 warmed views), `arms`, `hold`, `focus`, `guns --production`, `bm1`, `crucible`, `dock`, `decoy`, `forge`.
-  - Visual sign-off complete on fresh `01-title.png`..`12-fallback-rig.png` (Regulator core crowns title, live `hazmat.glb`, unclipped entry bar/toast, flanking carry grip, watertight fallback shoulders).
+- **Post-fix-wave targeted suites GREEN:** `npm run build` (`tsc --noEmit && vite build`) exit 0 in **5.32s**; affected suites all passed (`import-boundaries`, `stylesheet-integrity`, `phase-world`, `phase-b2`, `loadout`, `v4-mission-controller`, `inventory-drawer` **58/58**; `three-renderer-dispose`, `gltf-character`, `v4-assets`, `import-boundaries` **83/83**; `v4-hud`, `stance`, `camera-rig*` **50/50**).
+- **Re-verification NOT yet recorded complete:** `@verifier` pass (`#51`) was still running on `dist/` when save-check fired — must confirm **140/140 Vitest files**, `browser-check.mjs` (`boot`, `title`, `arms`, `hold`, `guns`, `perf` verifying `crucible` & `finale-south` `<=300` draws vs prior 309/363), live `Tab`/`Esc` drawer toggle, and fresh `v2-01..05` screenshots.
+- **LOC truth:** `src/` is **47,610 LOC** (+4,443 vs v3's 43,167) because v4 sits side-by-side with legacy v3; hitting the ~20–24k target requires a separate legacy-pruning pass (retire `room-geometry.ts` procedural boxes, legacy pipe puzzles/`hud.ts`/`manipulation-system.ts`, fallback `character-rig.ts`, trim `web-audio-bus.ts`).
 
 ## Next up (start here)
 
-1. External playtesting (`DOCS/PLAYTEST.md`) and verification of the live GitHub Pages deployment for `v3.0.0`.
-2. Triage the 4 pre-existing uncommitted files above (`wall_breaker_panel.*`, `auto-loop.ps1`, `DOCS/USER-INBOX.md`).
+1. Read latest swarm board after `#51` (or re-run full `npx vitest run --reporter=dot`, `scripts/browser-check.mjs` `boot`/`title`/`arms`/`hold`/`guns`/`perf`, and live v4 screenshots at `1280×720`) to verify all fix-wave items (`<=300` draws in `crucible`/`finale-south`, diagonal back-slung AR, no floating legacy box-gun in prone, `Tab`/`Esc` single owner, zero HUD overlap).
+2. Fix any remaining finding from #1, bump `package.json` to `4.0.0` once green, and decide whether to run the optional legacy v3 pruning pass (~20–24k `src/` LOC target) before tagging `v4.0.0`.

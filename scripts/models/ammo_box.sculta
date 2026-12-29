@@ -1,0 +1,25 @@
+# Tactical Steel Ammo Box — World Loot Pickup (Z-up in Sculta -> Y-up in glTF)
+# Base pivot at Z = 0 (glTF Y = 0). Target scale: ~0.30 L x 0.16 W x 0.19 H m.
+# Front clasp faces -Y in Sculta (+Z in glTF).
+
+# --- Part 1: Olive military steel body & beveled overhanging lid ---
+_can_body = box(0.280, 0.140, 0.154) | move(0, 0, 0.077) | bevel(all, 0.008)
+_can_lid = box(0.296, 0.156, 0.034) | move(0, 0, 0.163) | bevel(all, 0.006)
+ammo_body = _can_body | add(_can_lid) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("ammo_steel_olive", color=(0.28, 0.33, 0.24), metallic=0.52, roughness=0.48)
+
+# --- Part 2: Dark steel carry handle, hinged front latch & rear barrel hinge ---
+_handle_bar = cyl(r=0.008, h=0.128, segs=10, axis=x) | move(0, 0, 0.198)
+_handle_pl = box(0.016, 0.022, 0.022) | move(-0.058, 0, 0.186)
+_handle_pr = box(0.016, 0.022, 0.022) | move(0.058, 0, 0.186)
+_latch_plate = box(0.048, 0.016, 0.068) | move(0, -0.074, 0.130)
+_latch_bail = box(0.038, 0.014, 0.026) | move(0, -0.083, 0.098)
+_hinge_pin = cyl(r=0.010, h=0.136, segs=10, axis=x) | move(0, 0.076, 0.148)
+ammo_handle = _handle_bar | add(_handle_pl) | add(_handle_pr) | add(_latch_plate) | add(_latch_bail) | add(_hinge_pin) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("ammo_hardware_dark", color=(0.14, 0.15, 0.16), metallic=0.80, roughness=0.38)
+
+# --- Part 3: Brass ammo band accent & clasp pin ---
+_band_front = box(0.288, 0.008, 0.024) | move(0, -0.070, 0.056)
+_band_back = box(0.288, 0.008, 0.024) | move(0, 0.070, 0.056)
+_band_l = box(0.008, 0.148, 0.024) | move(-0.140, 0, 0.056)
+_band_r = box(0.008, 0.148, 0.024) | move(0.140, 0, 0.056)
+_clasp_pin = cyl(r=0.006, h=0.056, segs=10, axis=x) | move(0, -0.079, 0.146)
+ammo_brass = _band_front | add(_band_back) | add(_band_l) | add(_band_r) | add(_clasp_pin) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("ammo_brass_band", color=(0.82, 0.64, 0.28), metallic=0.88, roughness=0.28)

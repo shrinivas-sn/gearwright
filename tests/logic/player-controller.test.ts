@@ -345,15 +345,17 @@ describe('PlayerController — stance pass: crouch', () => {
     expect(physics.lastCapsule?.height).toBe(DEFAULT_PLAYER_TUNING.capsule.height);
   });
 
-  it('still hops while crouched, and a teleport clears the stance', () => {
+  it('disallows hopping while crouched (STANCE_SPECS), and a teleport clears the stance', () => {
     const physics = new FakePhysics();
     const controller = new PlayerController(physics, vec3(0, 0, 0));
 
-    const hop = controller.step(DT, { ...NEUTRAL, crouch: true, jump: true });
-    expect(hop.velocity.y).toBeCloseTo(DEFAULT_PLAYER_TUNING.jumpSpeed, 5);
+    const attempt = controller.step(DT, { ...NEUTRAL, crouch: true, jump: true });
+    expect(attempt.velocity.y).toBeLessThan(0);
+    expect(attempt.stance).toBe('crouch');
 
     controller.teleport(vec3(3, 0, 3));
     expect(controller.snapshot().crouched).toBe(false);
+    expect(controller.snapshot().stance).toBe('stand');
   });
 });
 

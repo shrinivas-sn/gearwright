@@ -39,7 +39,10 @@ describe('ThreeRenderer lifecycle and hazard visual hygiene', () => {
   });
 
   it('deduplicates tiled and single world-model placement via WORLD_MODEL_SPECS', () => {
-    const ceilMatches = source.match(/Math\.ceil\(span\s*\//g) ?? [];
+    const geomSource = stripComments(
+      readFileSync(join(process.cwd(), 'src', 'adapters', 'room-geometry.ts'), 'utf8')
+    );
+    const ceilMatches = (source + '\n' + geomSource).match(/Math\.ceil\(span\s*\//g) ?? [];
     expect(ceilMatches).toHaveLength(1);
 
     const labStart = source.indexOf('setLabWorld(meshes: ReadonlyArray<LabWorldMesh>): void {');

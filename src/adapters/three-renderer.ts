@@ -77,9 +77,6 @@ const SCANNER_ROUTE_CAPACITY = 64;
  * `setWeaponView` mount implies, and the front hand on the barrel — both measured back from the
  * muzzle along the shot direction, so the IK targets and the drawn mesh can never disagree.
  */
-const WEAPON_BODY_LENGTH = 0.34;
-const WEAPON_BARREL_LENGTH = 0.3;
-const WEAPON_STOCK_LENGTH = 0.24;
 /** Metres back from the muzzle the rear hand grips (the stock the weapon mesh draws). */
 export const WEAPON_REAR_GRIP_OFFSET = 0.30;
 /** Metres back from the muzzle the front hand grips (mid-barrel on the drawn mesh). */
@@ -87,2233 +84,153 @@ export const WEAPON_FRONT_GRIP_OFFSET = 0.12;
 /** Minimum aim-vector length accepted by `setWeaponView()` (matches `sqrt(1e-9)`). */
 const MIN_WEAPON_AIM_LENGTH = 3.1622776601683795e-5;
 
-export interface ShadowBounds {
-  readonly min: { readonly x: number; readonly y: number; readonly z: number };
-  readonly max: { readonly x: number; readonly y: number; readonly z: number };
-}
+import {
+  SHIPPED_SHADOW_BOUNDS,
+  KEY_LIGHT_OFFSET,
+  KEY_SHADOW_MAP_SIZE,
+  KEY_SHADOW_HALF_EXTENT,
+  KEY_SHADOW_CELL_SIZE,
+  KEY_SHADOW_DYNAMIC_REFRESH_MS,
+  KEY_SHADOW_DEGRADED_REFRESH_MS,
+  KEY_SHADOW_MOVE_EPS,
+  KEY_SHADOW_YAW_EPS,
+  SHIPPED_PRACTICAL_LIGHTS,
+  DOOR_BEACON_COLORS,
+  DOOR_BEACON_OFFSET_X,
+  DOOR_BEACON_BEZEL_SIZE,
+  DOOR_BEACON_BEZEL_DEPTH,
+  DOOR_BEACON_LENS_RADIUS,
+  SHIPPED_DOOR_SIGNAGE,
+  resolveDoorBeaconStates,
+  type ZoneSignageSpec,
+  SHIPPED_ZONE_SIGNAGE,
+  type WallTrimBox,
+  WALL_TRIM_SPECS,
+  computeRoomWallTrim,
+  WALL_PILASTER_SPECS,
+  computeWallPilasterBoxes,
+  type WallGaugeClusterSpec,
+  WALL_GAUGE_CLUSTER_SPECS,
+  computeWallGaugeClusterPlacements,
+  WALL_VALVE_STATION_SPECS,
+  computeWallValveStationPlacements,
+  WALL_PIPE_SPECS,
+  computeWallPipeBoxes,
+  FLOOR_CONDUIT_SPECS,
+  resolveFloorConduitStates,
+  computeFloorConduitGeometry,
+  FLOOR_GRATE_SPECS,
+  computeFloorGrateBoxes,
+  CEILING_TRUSS_SPECS,
+  computeCeilingTrussBoxes,
+  OVERHEAD_CABLE_BRIDGE_SPECS,
+  computeOverheadCableBridgeBoxes,
+  computeKeyLightShadowConfig,
+  MOVING_PRESS_GEOMETRY,
+  clamp01Finite,
+  isFinitePoint,
+  computeMovingPressHeadY,
+  type WorldModelId,
+  type PropModelUrls,
+  type WorldModelEmissiveState,
+  WORLD_MODEL_SPECS,
+  resolveWorldModelEmissive,
+  type RegulatorCoreStageState,
+  DEFAULT_REGULATOR_CORE_STATE,
+  resolveRegulatorCoreState,
+  WORLD_MODEL_IDS,
+  NO_SHADOW_WORLD_MODELS,
+  type WorldModelSlot,
+  createWorldModelSlots,
+  computeTiledBayTransforms,
+  TRACER_CAPACITY,
+  IMPACT_CAPACITY,
+  buildWeaponGeometry,
+  buildGearGeometry,
+  buildPipeGeometry
+} from './room-geometry.ts';
+export {
+  type ShadowBounds,
+  type KeyLightShadowConfig,
+  SHIPPED_SHADOW_BOUNDS,
+  KEY_LIGHT_OFFSET,
+  type PracticalLightMount,
+  type PracticalLightSpec,
+  SHIPPED_PRACTICAL_LIGHTS,
+  type DoorSignageSpec,
+  DOOR_BEACON_COLORS,
+  DOOR_BEACON_OFFSET_X,
+  DOOR_BEACON_BEZEL_SIZE,
+  DOOR_BEACON_BEZEL_DEPTH,
+  DOOR_BEACON_LENS_RADIUS,
+  SHIPPED_DOOR_SIGNAGE,
+  resolveDoorBeaconStates,
+  type ZoneSignageSpec,
+  SHIPPED_ZONE_SIGNAGE,
+  type RoomWallTrim,
+  type WallTrimBox,
+  WALL_TRIM_SPECS,
+  computeRoomWallTrim,
+  type WallPilasterNormal,
+  type WallPilasterSpec,
+  WALL_PILASTER_SPECS,
+  SHIPPED_WALL_PILASTERS,
+  computeWallPilasterBoxes,
+  type WallGaugeClusterSpec,
+  WALL_GAUGE_CLUSTER_SPECS,
+  SHIPPED_WALL_GAUGE_CLUSTERS,
+  computeWallGaugeClusterPlacements,
+  WALL_VALVE_STATION_SPECS,
+  SHIPPED_WALL_VALVE_STATIONS,
+  computeWallValveStationPlacements,
+  type CornerRiserSpec,
+  type PerimeterPipeRunSpec,
+  WALL_PIPE_SPECS,
+  SHIPPED_CORNER_RISERS,
+  SHIPPED_PERIMETER_PIPE_RUNS,
+  computeWallPipeBoxes,
+  type FloorConduitSegment,
+  type FloorConduitRunSpec,
+  FLOOR_CONDUIT_SPECS,
+  SHIPPED_FLOOR_CONDUITS,
+  resolveFloorConduitStates,
+  computeFloorConduitGeometry,
+  type FloorGrateKind,
+  type FloorGrateSpec,
+  FLOOR_GRATE_SPECS,
+  SHIPPED_FLOOR_GRATES,
+  computeFloorGrateBoxes,
+  type CeilingTrussAxis,
+  type CeilingTrussSpec,
+  type CeilingPurlinSpec,
+  CEILING_TRUSS_SPECS,
+  SHIPPED_CEILING_TRUSSES,
+  SHIPPED_CEILING_PURLINS,
+  computeCeilingTrussBoxes,
+  type OverheadCableBridgeAxis,
+  type OverheadCableBridgeSpec,
+  OVERHEAD_CABLE_BRIDGE_SPECS,
+  SHIPPED_OVERHEAD_CABLE_BRIDGES,
+  computeOverheadCableBridgeBoxes,
+  computeKeyLightShadowConfig,
+  MOVING_PRESS_GEOMETRY,
+  computeMovingPressHeadY,
+  type WorldModelId,
+  type PropModelUrls,
+  type TiledWorldModelConfig,
+  type WorldModelEmissiveConfig,
+  type WorldModelEmissiveState,
+  type WorldModelSpec,
+  type TiledBayTransform,
+  WORLD_MODEL_SPECS,
+  resolveWorldModelEmissive,
+  type RegulatorCoreStageState,
+  REGULATOR_CORE_STAGE_STATES,
+  resolveRegulatorCoreState,
+  NO_SHADOW_WORLD_MODELS,
+  computeTiledBayTransforms
+} from './room-geometry.ts';
 
-export interface KeyLightShadowConfig {
-  readonly target: { readonly x: number; readonly y: number; readonly z: number };
-  readonly position: { readonly x: number; readonly y: number; readonly z: number };
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-  readonly near: number;
-  readonly far: number;
-}
-
-/** World AABB enclosing Crucible Hall, Branches A/B/C, and the Great Regulator core. */
-export const SHIPPED_SHADOW_BOUNDS: ShadowBounds = {
-  min: { x: -21, y: -1, z: -21 },
-  max: { x: 25, y: 8, z: 34 }
-};
-
-/** Directional key light offset from the shadow bounds center. */
-export const KEY_LIGHT_OFFSET = { x: 12, y: 24, z: 10 } as const;
-
-/** Tight player-centered shadow map defaults (~2.34 cm/texel over 24 m with 4x less fill than 2048). */
-const KEY_SHADOW_MAP_SIZE = 1024;
-const KEY_SHADOW_HALF_EXTENT = 12;
-const KEY_SHADOW_CELL_SIZE = 2.0;
-const KEY_SHADOW_DYNAMIC_REFRESH_MS = 33;
-const KEY_SHADOW_DEGRADED_REFRESH_MS = 66;
-const KEY_SHADOW_MOVE_EPS = 0.05;
-const KEY_SHADOW_YAW_EPS = 0.12;
-
-export interface PracticalLightMount {
-  readonly anchor: { readonly x: number; readonly z: number };
-  readonly armY: number;
-}
-
-export interface PracticalLightSpec {
-  readonly id: string;
-  readonly color: number;
-  readonly intensity: number;
-  readonly distance: number;
-  readonly decay: number;
-  readonly position: { readonly x: number; readonly y: number; readonly z: number };
-  readonly mount: PracticalLightMount;
-}
-
-/**
- * Four non-shadow-casting physical practical accent lights giving each wing a distinct
- * warm/cool lighting read while keeping total active lights at 6 (<= 6 MVP budget,
- * <= 8 ceiling in `DEFAULT_PERF_BUDGET`; 1 shadow caster). Each declares a wall or
- * column `mount` anchor so its pendant fixture connects physically to real architecture.
- */
-export const SHIPPED_PRACTICAL_LIGHTS: ReadonlyArray<PracticalLightSpec> = [
-  {
-    id: 'hub-regulator-forge',
-    color: 0xffae5e,
-    intensity: 22,
-    distance: 20,
-    decay: 2,
-    position: { x: 0, y: 2.8, z: 12.6 },
-    mount: { anchor: { x: 0, z: 15.0 }, armY: 3.34 }
-  },
-  {
-    id: 'branch-a-gallery',
-    color: 0xffbe73,
-    intensity: 24,
-    distance: 22,
-    decay: 2,
-    position: { x: 0, y: 3.3, z: -13.5 },
-    mount: { anchor: { x: 0, z: -20.0 }, armY: 3.84 }
-  },
-  {
-    id: 'branch-b-thermal',
-    color: 0x8fd0f0,
-    intensity: 22,
-    distance: 18,
-    decay: 2,
-    position: { x: 0, y: 3.3, z: 27.5 },
-    mount: { anchor: { x: 0, z: 33.0 }, armY: 3.84 }
-  },
-  {
-    id: 'branch-c-crucible',
-    color: 0xff9248,
-    intensity: 26,
-    distance: 20,
-    decay: 2,
-    position: { x: 16, y: 3.3, z: 28.0 },
-    mount: { anchor: { x: 16, z: 33.0 }, armY: 3.84 }
-  }
-];
-
-export interface DoorSignageSpec {
-  readonly doorId: string;
-  readonly label: string;
-  readonly accent: number;
-  readonly position: { readonly x: number; readonly y: number; readonly z: number };
-  readonly width: number;
-  readonly height: number;
-  readonly rotationY: number;
-  readonly threshold: {
-    readonly x: number;
-    readonly z: number;
-    readonly width: number;
-    readonly depth: number;
-  };
-}
-
-/**
- * Overhead lintel stencil signboards and painted floor hazard thresholds for all 3 branch doors,
- * mounted flush on Crucible Hall's doorway lintels above the 3.2 m opening and clear of trunks.
- */
-export const DOOR_BEACON_COLORS = {
-  open: 0x5fb8a6,
-  sealed: 0xd25543
-} as const;
-
-export const DOOR_BEACON_OFFSET_X = 1.44;
-export const DOOR_BEACON_BEZEL_SIZE = 0.22;
-export const DOOR_BEACON_BEZEL_DEPTH = 0.05;
-export const DOOR_BEACON_LENS_RADIUS = 0.066;
-
-export const SHIPPED_DOOR_SIGNAGE: ReadonlyArray<DoorSignageSpec> = [
-  {
-    doorId: 'door/branch-a',
-    label: 'A: PRESSURE GALLERY',
-    accent: 0xffbe73,
-    position: { x: -6, y: 3.6, z: 8.5 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: 0,
-    threshold: { x: -6, z: 8.75, width: 2.0, depth: 0.46 }
-  },
-  {
-    doorId: 'door/branch-b',
-    label: 'B: THERMAL LINE',
-    accent: 0x8fd0f0,
-    position: { x: 0, y: 3.6, z: 20.0 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: Math.PI,
-    threshold: { x: 0, z: 19.05, width: 2.0, depth: 0.46 }
-  },
-  {
-    doorId: 'door/branch-c',
-    label: 'C: GREAT CRUCIBLE',
-    accent: 0xff9248,
-    position: { x: 12, y: 3.6, z: 20.0 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: Math.PI,
-    threshold: { x: 12, z: 19.05, width: 2.0, depth: 0.46 }
-  }
-];
-
-/**
- * Pure helper mapping each shipped branch doorway to `true` (open: flanking posts present, no
- * blocking `door-slab`) or `false` (sealed / absent) from the current `LabWorldMesh` array.
- */
-export function resolveDoorBeaconStates(meshes: ReadonlyArray<LabWorldMesh>): Map<string, boolean> {
-  const states = new Map<string, boolean>();
-  for (const spec of SHIPPED_DOOR_SIGNAGE) {
-    let hasPost = false;
-    let hasSlab = false;
-    for (const mesh of meshes) {
-      if (mesh.model !== 'door-post' && mesh.model !== 'door-slab') continue;
-      if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
-      const cx = (mesh.min.x + mesh.max.x) / 2;
-      const cz = (mesh.min.z + mesh.max.z) / 2;
-      if (Math.abs(cz - spec.position.z) >= 1.0) continue;
-      if (mesh.model === 'door-slab' && Math.abs(cx - spec.position.x) < 1.2) {
-        hasSlab = true;
-      } else if (mesh.model === 'door-post' && Math.abs(cx - spec.position.x) < 1.5) {
-        hasPost = true;
-      }
-    }
-    states.set(spec.doorId, hasPost && !hasSlab);
-  }
-  return states;
-}
-
-export interface ZoneSignageSpec {
-  readonly id: string;
-  readonly label: string;
-  readonly accent: number;
-  readonly position: { readonly x: number; readonly y: number; readonly z: number };
-  readonly width: number;
-  readonly height: number;
-  readonly rotationY: number;
-  readonly floorMarking: {
-    readonly x: number;
-    readonly z: number;
-    readonly width: number;
-    readonly depth: number;
-    readonly squareUVs?: boolean;
-  };
-}
-
-/**
- * Wall-mounted stencil signboards and painted floor hazard markings for the live-fire range bay
- * and both industrial hazards, sharing the same GPU geometry and stripe texture as door signage.
- */
-export const SHIPPED_ZONE_SIGNAGE: ReadonlyArray<ZoneSignageSpec> = [
-  {
-    id: 'range/live-fire',
-    label: 'RANGE: LIVE FIRE',
-    accent: 0xe8b23a,
-    position: { x: 7.2, y: 3.15, z: 8.5 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: 0,
-    floorMarking: { x: 7.2, z: 11.4, width: 4.8, depth: 0.38 }
-  },
-  {
-    id: 'hazard/steam-jet-b',
-    label: 'CAUTION: STEAM VENT',
-    accent: 0x8fd0f0,
-    position: { x: 8.0, y: 3.15, z: 27.0 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: -Math.PI / 2,
-    floorMarking: { x: 6.2, z: 27.0, width: 2.0, depth: 1.8, squareUVs: true }
-  },
-  {
-    id: 'hazard/moving-press-c',
-    label: 'CAUTION: DROP PRESS',
-    accent: 0xff9248,
-    position: { x: 24.0, y: 3.15, z: 22.5 },
-    width: 2.24,
-    height: 0.56,
-    rotationY: -Math.PI / 2,
-    floorMarking: { x: 22.0, z: 22.5, width: 2.0, depth: 2.0, squareUVs: true }
-  }
-];
-
-export interface RoomWallTrim {
-  readonly copingLower: WallTrimBox | null;
-  readonly copingUpper: WallTrimBox | null;
-  readonly baseboard: WallTrimBox | null;
-}
-
-export interface WallTrimBox {
-  readonly min: { readonly x: number; readonly y: number; readonly z: number };
-  readonly max: { readonly x: number; readonly y: number; readonly z: number };
-}
-
-/**
- * Architectural room-shell trim dimensions for 4.0 m walls and 3.2..4.0 m doorway lintels:
- * a two-tier machined steel parapet cap on top (zero overlap at wall corners) and a
- * ground-level steel kick-plate baseboard (2 mm E-W vs N-S height step avoids corner Z-fighting).
- */
-export const WALL_TRIM_SPECS = {
-  wallHeight: 4.0,
-  lintelBottomY: 3.2,
-  copingLowerTopY: 4.04,
-  copingUpperTopY: 4.09,
-  copingUpperInset: 0.06,
-  baseboardBottomY: 0.004,
-  baseboardHeightEW: 0.16,
-  baseboardHeightNS: 0.158,
-  baseboardProtrude: 0.02,
-  copingColor: 0x4b535c,
-  baseboardColor: 0x1e2226
-} as const;
-
-export function computeRoomWallTrim(
-  min: { readonly x: number; readonly y: number; readonly z: number },
-  max: { readonly x: number; readonly y: number; readonly z: number }
-): RoomWallTrim {
-  const eps = 1e-4;
-  const isWallTop = Math.abs(max.y - WALL_TRIM_SPECS.wallHeight) <= eps;
-  const isFullWall = isWallTop && Math.abs(min.y) <= eps;
-  const isLintel = isWallTop && Math.abs(min.y - WALL_TRIM_SPECS.lintelBottomY) <= eps;
-  if (!isFullWall && !isLintel) {
-    return { copingLower: null, copingUpper: null, baseboard: null };
-  }
-  const sizeX = max.x - min.x;
-  const sizeZ = max.z - min.z;
-  if (sizeX <= eps || sizeZ <= eps) {
-    return { copingLower: null, copingUpper: null, baseboard: null };
-  }
-  const alongX = sizeX >= sizeZ;
-  const inset = Math.min(WALL_TRIM_SPECS.copingUpperInset, (alongX ? sizeZ : sizeX) * 0.25);
-
-  const copingLower: WallTrimBox = {
-    min: { x: min.x, y: max.y, z: min.z },
-    max: { x: max.x, y: WALL_TRIM_SPECS.copingLowerTopY, z: max.z }
-  };
-  const copingUpper: WallTrimBox = alongX
-    ? {
-        min: { x: min.x, y: WALL_TRIM_SPECS.copingLowerTopY, z: min.z + inset },
-        max: { x: max.x, y: WALL_TRIM_SPECS.copingUpperTopY, z: max.z - inset }
-      }
-    : {
-        min: { x: min.x + inset, y: WALL_TRIM_SPECS.copingLowerTopY, z: min.z },
-        max: { x: max.x - inset, y: WALL_TRIM_SPECS.copingUpperTopY, z: max.z }
-      };
-
-  if (!isFullWall) {
-    return { copingLower, copingUpper, baseboard: null };
-  }
-
-  const p = WALL_TRIM_SPECS.baseboardProtrude;
-  const baseboard: WallTrimBox = alongX
-    ? {
-        min: { x: min.x, y: WALL_TRIM_SPECS.baseboardBottomY, z: min.z - p },
-        max: { x: max.x, y: WALL_TRIM_SPECS.baseboardHeightEW, z: max.z + p }
-      }
-    : {
-        min: { x: min.x - p, y: WALL_TRIM_SPECS.baseboardBottomY, z: min.z },
-        max: { x: max.x + p, y: WALL_TRIM_SPECS.baseboardHeightNS, z: max.z }
-      };
-  return { copingLower, copingUpper, baseboard };
-}
-
-export type WallPilasterNormal = '+x' | '-x' | '+z' | '-z';
-
-export interface WallPilasterSpec {
-  readonly id: string;
-  readonly x: number;
-  readonly z: number;
-  readonly normal: WallPilasterNormal;
-}
-
-/**
- * Structural steel bay pilasters mounted flush against full-height room walls across
- * Crucible Hall, Pressure Gallery, Branch B, and Branch C — adding architectural vertical
- * rhythm in a single merged non-shadow-casting draw call (`room-wall-pilasters`).
- */
-export const WALL_PILASTER_SPECS = {
-  bottomY: 0.004,
-  baseTopY: 0.22,
-  capBottomY: 3.78,
-  topY: 3.998,
-  shaftWidth: 0.28,
-  shaftDepth: 0.09,
-  capWidth: 0.4,
-  capDepth: 0.14,
-  color: 0x3f4750,
-  roughness: 0.48,
-  metalness: 0.6
-} as const;
-
-export const SHIPPED_WALL_PILASTERS: ReadonlyArray<WallPilasterSpec> = [
-  // Crucible Hall & Pressure Gallery south wall (z = -20, +z; frames lamp mount at x = 0).
-  { id: 'hall-south-w2', x: -14, z: -20, normal: '+z' },
-  { id: 'hall-south-w1', x: -7, z: -20, normal: '+z' },
-  { id: 'hall-south-e1', x: 7, z: -20, normal: '+z' },
-  { id: 'hall-south-e2', x: 14, z: -20, normal: '+z' },
-  // West wall (x = -20, +x).
-  { id: 'hall-west-s3', x: -20, z: -16, normal: '+x' },
-  { id: 'hall-west-s2', x: -20, z: -10, normal: '+x' },
-  { id: 'hall-west-s1', x: -20, z: -4, normal: '+x' },
-  { id: 'hall-west-s0', x: -20, z: 2, normal: '+x' },
-  { id: 'hall-west-n1', x: -20, z: 14, normal: '+x' },
-  // East wall (x = 20, -x).
-  { id: 'hall-east-s3', x: 20, z: -16, normal: '-x' },
-  { id: 'hall-east-s2', x: 20, z: -10, normal: '-x' },
-  { id: 'hall-east-s1', x: 20, z: -4, normal: '-x' },
-  { id: 'hall-east-s0', x: 20, z: 2, normal: '-x' },
-  { id: 'hall-east-n1', x: 20, z: 14, normal: '-x' },
-  // Crucible Hall north wall (z = 20, -z; clears Branch B & C doorways + beacons).
-  { id: 'hall-north-w2', x: -14, z: 20, normal: '-z' },
-  { id: 'hall-north-w1', x: -10, z: 20, normal: '-z' },
-  { id: 'hall-north-m1', x: 6, z: 20, normal: '-z' },
-  { id: 'hall-north-e1', x: 16, z: 20, normal: '-z' },
-  // Partition wall Hall side (z = 8.5, +z; clears Branch A door & range sign).
-  { id: 'part-north-w2', x: -14, z: 8.5, normal: '+z' },
-  { id: 'part-north-w1', x: -10, z: 8.5, normal: '+z' },
-  { id: 'part-north-e1', x: 2, z: 8.5, normal: '+z' },
-  { id: 'part-north-e2', x: 12, z: 8.5, normal: '+z' },
-  { id: 'part-north-e3', x: 16, z: 8.5, normal: '+z' },
-  // Partition wall Gallery side (z = 8.0, -z; clears Branch A door).
-  { id: 'part-south-w2', x: -14, z: 8.0, normal: '-z' },
-  { id: 'part-south-w1', x: -10, z: 8.0, normal: '-z' },
-  { id: 'part-south-e1', x: 0, z: 8.0, normal: '-z' },
-  { id: 'part-south-e2', x: 8, z: 8.0, normal: '-z' },
-  { id: 'part-south-e3', x: 16, z: 8.0, normal: '-z' },
-  // Branch B — Thermal Line.
-  { id: 'b-west-1', x: -8, z: 24, normal: '+x' },
-  { id: 'b-west-2', x: -8, z: 27, normal: '+x' },
-  { id: 'b-west-3', x: -8, z: 30, normal: '+x' },
-  { id: 'b-east-1', x: 8, z: 24, normal: '-x' },
-  { id: 'b-east-2', x: 8, z: 30, normal: '-x' },
-  { id: 'b-north-w', x: -5, z: 33, normal: '-z' },
-  { id: 'b-north-e', x: 5, z: 33, normal: '-z' },
-  // Branch C — Great Crucible.
-  { id: 'c-west-1', x: 9, z: 24, normal: '+x' },
-  { id: 'c-west-2', x: 9, z: 27, normal: '+x' },
-  { id: 'c-west-3', x: 9, z: 30, normal: '+x' },
-  { id: 'c-east-1', x: 24, z: 26, normal: '-x' },
-  { id: 'c-east-2', x: 24, z: 30, normal: '-x' },
-  { id: 'c-north-w', x: 12, z: 33, normal: '-z' },
-  { id: 'c-north-e', x: 20, z: 33, normal: '-z' },
-  { id: 'c-south-w', x: 16, z: 21, normal: '+z' },
-  { id: 'c-south-e', x: 20, z: 21, normal: '+z' }
-];
-
-function wallPilasterBox(
-  spec: WallPilasterSpec,
-  halfWidth: number,
-  depth: number,
-  minY: number,
-  maxY: number
-): WallTrimBox {
-  switch (spec.normal) {
-    case '+z':
-      return {
-        min: { x: spec.x - halfWidth, y: minY, z: spec.z },
-        max: { x: spec.x + halfWidth, y: maxY, z: spec.z + depth }
-      };
-    case '-z':
-      return {
-        min: { x: spec.x - halfWidth, y: minY, z: spec.z - depth },
-        max: { x: spec.x + halfWidth, y: maxY, z: spec.z }
-      };
-    case '+x':
-      return {
-        min: { x: spec.x, y: minY, z: spec.z - halfWidth },
-        max: { x: spec.x + depth, y: maxY, z: spec.z + halfWidth }
-      };
-    case '-x':
-      return {
-        min: { x: spec.x - depth, y: minY, z: spec.z - halfWidth },
-        max: { x: spec.x, y: maxY, z: spec.z + halfWidth }
-      };
-  }
-}
-
-/**
- * Pure helper generating stepped base/shaft/capital boxes only for pilasters whose full
- * width is backed flush by a real full-height room wall inside `meshes`.
- */
-export function computeWallPilasterBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
-): WallTrimBox[] {
-  const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
-  if (fullWalls.length === 0) return [];
-
-  const halfCap = WALL_PILASTER_SPECS.capWidth / 2;
-  const halfShaft = WALL_PILASTER_SPECS.shaftWidth / 2;
-  const boxes: WallTrimBox[] = [];
-  for (const spec of specs) {
-    const backed = fullWalls.some((w) => {
-      if (spec.normal === '+z') {
-        return Math.abs(spec.z - w.max.z) <= eps && spec.x - halfCap >= w.min.x - eps && spec.x + halfCap <= w.max.x + eps;
-      }
-      if (spec.normal === '-z') {
-        return Math.abs(spec.z - w.min.z) <= eps && spec.x - halfCap >= w.min.x - eps && spec.x + halfCap <= w.max.x + eps;
-      }
-      if (spec.normal === '+x') {
-        return Math.abs(spec.x - w.max.x) <= eps && spec.z - halfCap >= w.min.z - eps && spec.z + halfCap <= w.max.z + eps;
-      }
-      return Math.abs(spec.x - w.min.x) <= eps && spec.z - halfCap >= w.min.z - eps && spec.z + halfCap <= w.max.z + eps;
-    });
-    if (!backed) continue;
-    boxes.push(
-      wallPilasterBox(spec, halfCap, WALL_PILASTER_SPECS.capDepth, WALL_PILASTER_SPECS.bottomY, WALL_PILASTER_SPECS.baseTopY),
-      wallPilasterBox(spec, halfShaft, WALL_PILASTER_SPECS.shaftDepth, WALL_PILASTER_SPECS.baseTopY, WALL_PILASTER_SPECS.capBottomY),
-      wallPilasterBox(spec, halfCap, WALL_PILASTER_SPECS.capDepth, WALL_PILASTER_SPECS.capBottomY, WALL_PILASTER_SPECS.topY)
-    );
-  }
-  return boxes;
-}
-
-export interface WallGaugeClusterSpec {
-  readonly id: string;
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly normal: WallPilasterNormal;
-}
-
-/**
- * Dimensions and material finish for Sculta 3D `wall_gauge_cluster.glb` twin pressure-gauge
- * manifolds mounted flush on full-height perimeter walls at player eye level across all 4
- * facility rooms (`castShadow = false`, `receiveShadow = true`).
- */
-export const WALL_GAUGE_CLUSTER_SPECS = {
-  width: 0.78,
-  height: 0.62,
-  depth: 0.19,
-  defaultY: 2.05,
-  color: 0x5c6670,
-  roughness: 0.44,
-  metalness: 0.62
-} as const;
-
-export const SHIPPED_WALL_GAUGE_CLUSTERS: ReadonlyArray<WallGaugeClusterSpec> = [
-  // Pressure Gallery / Branch A (4).
-  { id: 'gallery-south-w', x: -10.5, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -20, normal: '+z' },
-  { id: 'gallery-south-e', x: 10.5, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -20, normal: '+z' },
-  { id: 'gallery-west-mid', x: -20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -7, normal: '+x' },
-  { id: 'gallery-east-mid', x: 20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: -7, normal: '-x' },
-  // Crucible Hall (4).
-  { id: 'hall-west-mid', x: -20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 16.5, normal: '+x' },
-  { id: 'hall-east-mid', x: 20, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 16.5, normal: '-x' },
-  { id: 'hall-south-w', x: -12, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 8.5, normal: '+z' },
-  { id: 'hall-north-w', x: -12, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 20, normal: '-z' },
-  // Branch B — Thermal Line (2).
-  { id: 'branch-b-west-mid', x: -8, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '+x' },
-  { id: 'branch-b-east-mid', x: 8, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '-x' },
-  // Branch C — Great Crucible (2).
-  { id: 'branch-c-west-mid', x: 9, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 25.5, normal: '+x' },
-  { id: 'branch-c-east-mid', x: 24, y: WALL_GAUGE_CLUSTER_SPECS.defaultY, z: 28, normal: '-x' }
-];
-
-/**
- * Pure helper returning only the wall gauge clusters whose full backplate width is backed
- * flush by a real full-height 4.0 m room wall inside `meshes`.
- */
-function filterWallBackedSpecs<T extends WallGaugeClusterSpec>(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<T>,
-  width: number
-): T[] {
-  const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
-  if (fullWalls.length === 0) return [];
-
-  const halfW = width / 2;
-  const placements: T[] = [];
-  for (const spec of specs) {
-    const backed = fullWalls.some((w) => {
-      if (spec.normal === '+z') {
-        return Math.abs(spec.z - w.max.z) <= eps && spec.x - halfW >= w.min.x - eps && spec.x + halfW <= w.max.x + eps;
-      }
-      if (spec.normal === '-z') {
-        return Math.abs(spec.z - w.min.z) <= eps && spec.x - halfW >= w.min.x - eps && spec.x + halfW <= w.max.x + eps;
-      }
-      if (spec.normal === '+x') {
-        return Math.abs(spec.x - w.max.x) <= eps && spec.z - halfW >= w.min.z - eps && spec.z + halfW <= w.max.z + eps;
-      }
-      return Math.abs(spec.x - w.min.x) <= eps && spec.z - halfW >= w.min.z - eps && spec.z + halfW <= w.max.z + eps;
-    });
-    if (backed) placements.push(spec);
-  }
-  return placements;
-}
-
-export function computeWallGaugeClusterPlacements(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS
-): WallGaugeClusterSpec[] {
-  return filterWallBackedSpecs(meshes, specs, WALL_GAUGE_CLUSTER_SPECS.width);
-}
-
-/**
- * Dimensions and material finish for Sculta 3D `wall_valve_station.glb` shutoff gate-valve
- * stations mounted flush on full-height perimeter walls across all 4 facility rooms
- * (`castShadow = false`, `receiveShadow = true`).
- */
-export const WALL_VALVE_STATION_SPECS = {
-  width: 0.52,
-  height: 0.88,
-  depth: 0.24,
-  defaultY: 1.65,
-  color: 0x6b4b38,
-  roughness: 0.42,
-  metalness: 0.58
-} as const;
-
-export const SHIPPED_WALL_VALVE_STATIONS: ReadonlyArray<WallGaugeClusterSpec> = [
-  // Pressure Gallery / Branch A (4).
-  { id: 'gallery-south-w', x: -17, y: WALL_VALVE_STATION_SPECS.defaultY, z: -20, normal: '+z' },
-  { id: 'gallery-south-e', x: 17, y: WALL_VALVE_STATION_SPECS.defaultY, z: -20, normal: '+z' },
-  { id: 'gallery-west-s', x: -20, y: WALL_VALVE_STATION_SPECS.defaultY, z: -13, normal: '+x' },
-  { id: 'gallery-east-s', x: 20, y: WALL_VALVE_STATION_SPECS.defaultY, z: -13, normal: '-x' },
-  // Crucible Hall (4).
-  { id: 'hall-west-s', x: -20, y: WALL_VALVE_STATION_SPECS.defaultY, z: 11.25, normal: '+x' },
-  { id: 'hall-east-s', x: 20, y: WALL_VALVE_STATION_SPECS.defaultY, z: 11.25, normal: '-x' },
-  { id: 'hall-south-e', x: 14, y: WALL_VALVE_STATION_SPECS.defaultY, z: 8.5, normal: '+z' },
-  { id: 'hall-north-m', x: 4, y: WALL_VALVE_STATION_SPECS.defaultY, z: 20, normal: '-z' },
-  // Branch B — Thermal Line (2).
-  { id: 'branch-b-west-n', x: -8, y: WALL_VALVE_STATION_SPECS.defaultY, z: 28.5, normal: '+x' },
-  { id: 'branch-b-east-n', x: 8, y: WALL_VALVE_STATION_SPECS.defaultY, z: 31.5, normal: '-x' },
-  // Branch C — Great Crucible (2).
-  { id: 'branch-c-west-n', x: 9, y: WALL_VALVE_STATION_SPECS.defaultY, z: 28.5, normal: '+x' },
-  { id: 'branch-c-east-n', x: 24, y: WALL_VALVE_STATION_SPECS.defaultY, z: 31.5, normal: '-x' }
-];
-
-/**
- * Pure helper returning only the wall valve stations whose full backplate width is backed
- * flush by a real full-height 4.0 m room wall inside `meshes`.
- */
-export function computeWallValveStationPlacements(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_VALVE_STATIONS
-): WallGaugeClusterSpec[] {
-  return filterWallBackedSpecs(meshes, specs, WALL_VALVE_STATION_SPECS.width);
-}
-
-export interface CornerRiserSpec {
-  readonly id: string;
-  readonly x: number;
-  readonly z: number;
-  readonly dirX: 1 | -1;
-  readonly dirZ: 1 | -1;
-}
-
-export interface PerimeterPipeRunSpec {
-  readonly id: string;
-  readonly axis: 'x' | 'z';
-  readonly wallCoord: number;
-  readonly normal: WallPilasterNormal;
-  readonly start: number;
-  readonly end: number;
-  readonly capStart?: boolean;
-  readonly capEnd?: boolean;
-}
-
-/**
- * Industrial corner vertical wall-pipe risers and overhead perimeter twin utility pipe runs
- * across all 4 facility rooms. Pipes run in front of steel bay pilaster shafts (clamped by
- * flush saddle plates) and connect cleanly into the corner risers while clearing doorways,
- * beacons, signboards, lamp flanges, and wall coping in one merged draw call (`room-wall-pipes`).
- */
-export const WALL_PIPE_SPECS = {
-  riserBottomY: 0.004,
-  riserBaseTopY: 0.1,
-  riserTopY: 3.998,
-  riserCapBottomY: 3.938,
-  riserBaseOffsetMin: 0.03,
-  riserBaseOffsetMax: 0.25,
-  riserShaftOffsetMin: 0.06,
-  riserShaftOffsetMax: 0.22,
-  riserBandOffsetMin: 0.045,
-  riserBandOffsetMax: 0.235,
-  riserBandYs: [
-    [0.98, 1.06],
-    [1.98, 2.06],
-    [2.98, 3.06]
-  ] as const,
-  mainPipeBottomY: 3.5,
-  mainPipeTopY: 3.6,
-  mainPipeDepthMin: 0.1,
-  mainPipeDepthMax: 0.2,
-  conduitBottomY: 3.63,
-  conduitTopY: 3.69,
-  conduitDepthMin: 0.1,
-  conduitDepthMax: 0.16,
-  clampBottomY: 3.49,
-  clampTopY: 3.7,
-  clampDepthMin: 0.09,
-  clampDepthMax: 0.1,
-  clampHalfWidth: 0.12,
-  capWidth: 0.08,
-  color: 0x3b424b,
-  roughness: 0.44,
-  metalness: 0.68
-} as const;
-
-export const SHIPPED_CORNER_RISERS: ReadonlyArray<CornerRiserSpec> = [
-  // Pressure Gallery interior corners.
-  { id: 'gallery-sw', x: -20, z: -20, dirX: 1, dirZ: 1 },
-  { id: 'gallery-se', x: 20, z: -20, dirX: -1, dirZ: 1 },
-  { id: 'gallery-nw', x: -20, z: 8.0, dirX: 1, dirZ: -1 },
-  { id: 'gallery-ne', x: 20, z: 8.0, dirX: -1, dirZ: -1 },
-  // Crucible Hall interior corners.
-  { id: 'hall-sw', x: -20, z: 8.5, dirX: 1, dirZ: 1 },
-  { id: 'hall-se', x: 20, z: 8.5, dirX: -1, dirZ: 1 },
-  { id: 'hall-nw', x: -20, z: 20, dirX: 1, dirZ: -1 },
-  { id: 'hall-ne', x: 20, z: 20, dirX: -1, dirZ: -1 },
-  // Branch B — Thermal Line interior corners.
-  { id: 'b-sw', x: -8, z: 21, dirX: 1, dirZ: 1 },
-  { id: 'b-se', x: 8, z: 21, dirX: -1, dirZ: 1 },
-  { id: 'b-nw', x: -8, z: 33, dirX: 1, dirZ: -1 },
-  { id: 'b-ne', x: 8, z: 33, dirX: -1, dirZ: -1 },
-  // Branch C — Great Crucible interior corners.
-  { id: 'c-sw', x: 9, z: 21, dirX: 1, dirZ: 1 },
-  { id: 'c-se', x: 24, z: 21, dirX: -1, dirZ: 1 },
-  { id: 'c-nw', x: 9, z: 33, dirX: 1, dirZ: -1 },
-  { id: 'c-ne', x: 24, z: 33, dirX: -1, dirZ: -1 }
-];
-
-export const SHIPPED_PERIMETER_PIPE_RUNS: ReadonlyArray<PerimeterPipeRunSpec> = [
-  // Pressure Gallery.
-  { id: 'gallery-south', axis: 'x', wallCoord: -20, normal: '+z', start: -19.78, end: 19.78 },
-  { id: 'gallery-west', axis: 'z', wallCoord: -20, normal: '+x', start: -19.78, end: 7.78 },
-  { id: 'gallery-east', axis: 'z', wallCoord: 20, normal: '-x', start: -19.78, end: 7.78 },
-  { id: 'gallery-north-w', axis: 'x', wallCoord: 8.0, normal: '-z', start: -19.78, end: -7.8, capEnd: true },
-  { id: 'gallery-north-e', axis: 'x', wallCoord: 8.0, normal: '-z', start: -4.2, end: 19.78, capStart: true },
-  // Crucible Hall.
-  { id: 'hall-west', axis: 'z', wallCoord: -20, normal: '+x', start: 8.72, end: 19.78 },
-  { id: 'hall-east', axis: 'z', wallCoord: 20, normal: '-x', start: 8.72, end: 19.78 },
-  { id: 'hall-south-w', axis: 'x', wallCoord: 8.5, normal: '+z', start: -19.78, end: -7.8, capEnd: true },
-  { id: 'hall-south-e', axis: 'x', wallCoord: 8.5, normal: '+z', start: -4.2, end: 19.78, capStart: true },
-  { id: 'hall-north-w', axis: 'x', wallCoord: 20, normal: '-z', start: -19.78, end: -1.8, capEnd: true },
-  { id: 'hall-north-m', axis: 'x', wallCoord: 20, normal: '-z', start: 1.8, end: 10.2, capStart: true, capEnd: true },
-  { id: 'hall-north-e', axis: 'x', wallCoord: 20, normal: '-z', start: 13.8, end: 19.78, capStart: true },
-  // Branch B — Thermal Line.
-  { id: 'b-west', axis: 'z', wallCoord: -8, normal: '+x', start: 21.22, end: 32.78 },
-  { id: 'b-east', axis: 'z', wallCoord: 8, normal: '-x', start: 21.22, end: 32.78 },
-  { id: 'b-north', axis: 'x', wallCoord: 33, normal: '-z', start: -7.78, end: 7.78 },
-  { id: 'b-south-w', axis: 'x', wallCoord: 21, normal: '+z', start: -7.78, end: -1.8, capEnd: true },
-  { id: 'b-south-e', axis: 'x', wallCoord: 21, normal: '+z', start: 1.8, end: 7.78, capStart: true },
-  // Branch C — Great Crucible.
-  { id: 'c-west', axis: 'z', wallCoord: 9, normal: '+x', start: 21.22, end: 32.78 },
-  { id: 'c-east', axis: 'z', wallCoord: 24, normal: '-x', start: 21.22, end: 32.78 },
-  { id: 'c-north', axis: 'x', wallCoord: 33, normal: '-z', start: 9.22, end: 23.78 },
-  { id: 'c-south-w', axis: 'x', wallCoord: 21, normal: '+z', start: 9.22, end: 10.2, capEnd: true },
-  { id: 'c-south-e', axis: 'x', wallCoord: 21, normal: '+z', start: 13.8, end: 23.78, capStart: true }
-];
-
-function cornerOffsetRange(
-  origin: number,
-  dir: 1 | -1,
-  offsetMin: number,
-  offsetMax: number
-): [number, number] {
-  return dir > 0 ? [origin + offsetMin, origin + offsetMax] : [origin - offsetMax, origin - offsetMin];
-}
-
-function wallDepthRange(
-  wallCoord: number,
-  normal: WallPilasterNormal,
-  depthMin: number,
-  depthMax: number
-): [number, number] {
-  return normal === '+x' || normal === '+z'
-    ? [wallCoord + depthMin, wallCoord + depthMax]
-    : [wallCoord - depthMax, wallCoord - depthMin];
-}
-
-function perimeterWallBox(
-  axis: 'x' | 'z',
-  wallCoord: number,
-  normal: WallPilasterNormal,
-  minAlong: number,
-  maxAlong: number,
-  depthMin: number,
-  depthMax: number,
-  minY: number,
-  maxY: number
-): WallTrimBox {
-  const [dMin, dMax] = wallDepthRange(wallCoord, normal, depthMin, depthMax);
-  if (axis === 'x') {
-    return {
-      min: { x: minAlong, y: minY, z: dMin },
-      max: { x: maxAlong, y: maxY, z: dMax }
-    };
-  }
-  return {
-    min: { x: dMin, y: minY, z: minAlong },
-    max: { x: dMax, y: maxY, z: maxAlong }
-  };
-}
-
-/**
- * Pure helper generating non-overlapping corner vertical wall-pipe risers, horizontal twin
- * perimeter utility pipe runs, pilaster saddle clamps, and doorway-end return riser stubs —
- * emitted only when backed by real full-height 4 m room walls inside `meshes`.
- */
-export function computeWallPipeBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  risers: ReadonlyArray<CornerRiserSpec> = SHIPPED_CORNER_RISERS,
-  runs: ReadonlyArray<PerimeterPipeRunSpec> = SHIPPED_PERIMETER_PIPE_RUNS,
-  pilasters: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
-): WallTrimBox[] {
-  const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
-  if (fullWalls.length === 0) return [];
-
-  const wallBackedAt = (wallCoord: number, normal: WallPilasterNormal, minAlong: number, maxAlong: number): boolean =>
-    fullWalls.some((w) => {
-      if (normal === '+z') {
-        return Math.abs(wallCoord - w.max.z) <= eps && minAlong >= w.min.x - eps && maxAlong <= w.max.x + eps;
-      }
-      if (normal === '-z') {
-        return Math.abs(wallCoord - w.min.z) <= eps && minAlong >= w.min.x - eps && maxAlong <= w.max.x + eps;
-      }
-      if (normal === '+x') {
-        return Math.abs(wallCoord - w.max.x) <= eps && minAlong >= w.min.z - eps && maxAlong <= w.max.z + eps;
-      }
-      return Math.abs(wallCoord - w.min.x) <= eps && minAlong >= w.min.z - eps && maxAlong <= w.max.z + eps;
-    });
-
-  const s = WALL_PIPE_SPECS;
-  const boxes: WallTrimBox[] = [];
-
-  for (const r of risers) {
-    const normalX: WallPilasterNormal = r.dirX > 0 ? '+x' : '-x';
-    const normalZ: WallPilasterNormal = r.dirZ > 0 ? '+z' : '-z';
-    if (!wallBackedAt(r.x, normalX, r.z, r.z)) continue;
-    if (!wallBackedAt(r.z, normalZ, r.x, r.x)) continue;
-
-    const pushCornerTier = (offMin: number, offMax: number, minY: number, maxY: number) => {
-      const [xMin, xMax] = cornerOffsetRange(r.x, r.dirX, offMin, offMax);
-      const [zMin, zMax] = cornerOffsetRange(r.z, r.dirZ, offMin, offMax);
-      boxes.push({ min: { x: xMin, y: minY, z: zMin }, max: { x: xMax, y: maxY, z: zMax } });
-    };
-
-    pushCornerTier(s.riserBaseOffsetMin, s.riserBaseOffsetMax, s.riserBottomY, s.riserBaseTopY);
-    let cursorY: number = s.riserBaseTopY;
-    for (const [bandMinY, bandMaxY] of s.riserBandYs) {
-      pushCornerTier(s.riserShaftOffsetMin, s.riserShaftOffsetMax, cursorY, bandMinY);
-      pushCornerTier(s.riserBandOffsetMin, s.riserBandOffsetMax, bandMinY, bandMaxY);
-      cursorY = bandMaxY;
-    }
-    pushCornerTier(s.riserShaftOffsetMin, s.riserShaftOffsetMax, cursorY, s.riserCapBottomY);
-    pushCornerTier(s.riserBaseOffsetMin, s.riserBaseOffsetMax, s.riserCapBottomY, s.riserTopY);
-  }
-
-  for (const run of runs) {
-    if (run.end <= run.start) continue;
-    if (!wallBackedAt(run.wallCoord, run.normal, run.start, run.end)) continue;
-
-    boxes.push(
-      perimeterWallBox(
-        run.axis,
-        run.wallCoord,
-        run.normal,
-        run.start,
-        run.end,
-        s.mainPipeDepthMin,
-        s.mainPipeDepthMax,
-        s.mainPipeBottomY,
-        s.mainPipeTopY
-      ),
-      perimeterWallBox(
-        run.axis,
-        run.wallCoord,
-        run.normal,
-        run.start,
-        run.end,
-        s.conduitDepthMin,
-        s.conduitDepthMax,
-        s.conduitBottomY,
-        s.conduitTopY
-      )
-    );
-
-    if (run.capStart) {
-      boxes.push(
-        perimeterWallBox(
-          run.axis,
-          run.wallCoord,
-          run.normal,
-          run.start,
-          Math.min(run.end, run.start + s.capWidth),
-          s.conduitDepthMin,
-          s.conduitDepthMax,
-          s.conduitTopY,
-          s.riserTopY
-        )
-      );
-    }
-    if (run.capEnd) {
-      boxes.push(
-        perimeterWallBox(
-          run.axis,
-          run.wallCoord,
-          run.normal,
-          Math.max(run.start, run.end - s.capWidth),
-          run.end,
-          s.conduitDepthMin,
-          s.conduitDepthMax,
-          s.conduitTopY,
-          s.riserTopY
-        )
-      );
-    }
-
-    for (const pilaster of pilasters) {
-      if (pilaster.normal !== run.normal) continue;
-      const wallPos = run.axis === 'x' ? pilaster.z : pilaster.x;
-      if (Math.abs(wallPos - run.wallCoord) > eps) continue;
-      const alongPos = run.axis === 'x' ? pilaster.x : pilaster.z;
-      if (alongPos - s.clampHalfWidth < run.start - eps || alongPos + s.clampHalfWidth > run.end + eps) continue;
-      if (!wallBackedAt(run.wallCoord, run.normal, alongPos - s.clampHalfWidth, alongPos + s.clampHalfWidth)) continue;
-      boxes.push(
-        perimeterWallBox(
-          run.axis,
-          run.wallCoord,
-          run.normal,
-          alongPos - s.clampHalfWidth,
-          alongPos + s.clampHalfWidth,
-          s.clampDepthMin,
-          s.clampDepthMax,
-          s.clampBottomY,
-          s.clampTopY
-        )
-      );
-    }
-  }
-
-  return boxes;
-}
-
-export interface FloorConduitSegment {
-  readonly start: { readonly x: number; readonly z: number };
-  readonly end: { readonly x: number; readonly z: number };
-}
-
-export interface FloorConduitRunSpec {
-  readonly doorId: string;
-  readonly trunkX: number;
-  readonly segments: ReadonlyArray<FloorConduitSegment>;
-  readonly junctions: ReadonlyArray<{ readonly x: number; readonly z: number }>;
-}
-
-/**
- * Low-profile floor cable-tray conduit runs guiding the eye from the Great Regulator plinth
- * to all 3 branch doorway thresholds. Outer trays share one merged steel draw call; center
- * conductor rails energise per branch directly from each vertical `power-trunk` colour.
- */
-export const FLOOR_CONDUIT_SPECS = {
-  baseBottomY: 0.004,
-  bedTopY: 0.011,
-  railTopY: 0.024,
-  busBottomY: 0.011,
-  busTopY: 0.021,
-  halfWidth: 0.22,
-  railWidth: 0.045,
-  busHalfWidth: 0.055,
-  rungSpacing: 0.72,
-  rungHalfLen: 0.035,
-  rungTopY: 0.015,
-  junctionHalfSize: 0.26,
-  junctionTopY: 0.028,
-  junctionCapHalfSize: 0.07,
-  junctionCapTopY: 0.032,
-  trayColor: 0x353b42,
-  trayRoughness: 0.56,
-  trayMetalness: 0.58,
-  offColor: 0x3a3f45,
-  onColor: 0xd2b04f,
-  onEmissiveIntensity: 0.55
-} as const;
-
-export const SHIPPED_FLOOR_CONDUITS: ReadonlyArray<FloorConduitRunSpec> = [
-  {
-    doorId: 'door/branch-a',
-    trunkX: -6,
-    segments: [
-      { start: { x: -3.0, z: 15.5 }, end: { x: -5.74, z: 15.5 } },
-      { start: { x: -6.0, z: 15.24 }, end: { x: -6.0, z: 8.98 } }
-    ],
-    junctions: [{ x: -6.0, z: 15.5 }]
-  },
-  {
-    doorId: 'door/branch-b',
-    trunkX: 0,
-    segments: [{ start: { x: 0, z: 17.0 }, end: { x: 0, z: 18.82 } }],
-    junctions: []
-  },
-  {
-    doorId: 'door/branch-c',
-    trunkX: 12,
-    segments: [
-      { start: { x: 3.0, z: 15.5 }, end: { x: 11.74, z: 15.5 } },
-      { start: { x: 12.0, z: 15.76 }, end: { x: 12.0, z: 18.82 } }
-    ],
-    junctions: [{ x: 12.0, z: 15.5 }]
-  }
-];
-
-/**
- * Pure helper mapping each branch doorway's floor conduit run to `true` when its vertical
- * `power-trunk` mesh is energised (`0xd2b04f`), ignoring the horizontal shared bus trunk.
- */
-export function resolveFloorConduitStates(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<FloorConduitRunSpec> = SHIPPED_FLOOR_CONDUITS
-): Map<string, boolean> {
-  const states = new Map<string, boolean>();
-  for (const spec of specs) {
-    let energised = false;
-    for (const mesh of meshes) {
-      if (mesh.model !== 'power-trunk') continue;
-      if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
-      const sizeX = mesh.max.x - mesh.min.x;
-      const sizeZ = mesh.max.z - mesh.min.z;
-      if (sizeZ <= sizeX) continue;
-      const cx = (mesh.min.x + mesh.max.x) / 2;
-      if (Math.abs(cx - spec.trunkX) < 0.25 && mesh.color === FLOOR_CONDUIT_SPECS.onColor) {
-        energised = true;
-        break;
-      }
-    }
-    states.set(spec.doorId, energised);
-  }
-  return states;
-}
-
-/**
- * Pure helper generating non-overlapping floor cable-tray beds, outer flange rails,
- * transverse rungs, corner junction plates, and per-branch conductor strips — emitted only
- * when both the Crucible Hall floor and `regulator-plinth` exist inside `meshes`.
- */
-export function computeFloorConduitGeometry(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<FloorConduitRunSpec> = SHIPPED_FLOOR_CONDUITS
-): { trayBoxes: WallTrimBox[]; busBoxesByDoor: Map<string, WallTrimBox[]> } {
-  const eps = 1e-4;
-  const hasPlinth = meshes.some(
-    (mesh) => mesh.model === 'regulator-plinth' && isFinitePoint(mesh.min) && isFinitePoint(mesh.max)
-  );
-  const hasHallFloor = meshes.some(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      isFloorSurfaceBox(mesh.min, mesh.max) &&
-      mesh.min.x <= -12 + eps &&
-      mesh.max.x >= 13 - eps &&
-      mesh.min.z <= 8.5 + eps &&
-      mesh.max.z >= 19.5 - eps
-  );
-  if (!hasPlinth || !hasHallFloor) {
-    return { trayBoxes: [], busBoxesByDoor: new Map() };
-  }
-
-  const s = FLOOR_CONDUIT_SPECS;
-  const trayBoxes: WallTrimBox[] = [];
-  const busBoxesByDoor = new Map<string, WallTrimBox[]>();
-
-  for (const spec of specs) {
-    const busBoxes: WallTrimBox[] = [];
-    for (const seg of spec.segments) {
-      const dx = seg.end.x - seg.start.x;
-      const dz = seg.end.z - seg.start.z;
-      const alongX = Math.abs(dx) >= Math.abs(dz);
-      const minX = Math.min(seg.start.x, seg.end.x);
-      const maxX = Math.max(seg.start.x, seg.end.x);
-      const minZ = Math.min(seg.start.z, seg.end.z);
-      const maxZ = Math.max(seg.start.z, seg.end.z);
-      const span = alongX ? maxX - minX : maxZ - minZ;
-      if (span <= eps) continue;
-
-      if (alongX) {
-        const cz = (minZ + maxZ) / 2;
-        trayBoxes.push(
-          { min: { x: minX, y: s.baseBottomY, z: cz - s.halfWidth }, max: { x: maxX, y: s.bedTopY, z: cz + s.halfWidth } },
-          { min: { x: minX, y: s.bedTopY, z: cz - s.halfWidth }, max: { x: maxX, y: s.railTopY, z: cz - s.halfWidth + s.railWidth } },
-          { min: { x: minX, y: s.bedTopY, z: cz + s.halfWidth - s.railWidth }, max: { x: maxX, y: s.railTopY, z: cz + s.halfWidth } }
-        );
-        busBoxes.push({
-          min: { x: minX, y: s.busBottomY, z: cz - s.busHalfWidth },
-          max: { x: maxX, y: s.busTopY, z: cz + s.busHalfWidth }
-        });
-        const innerOuter = s.halfWidth - s.railWidth;
-        if (span > s.rungSpacing * 0.6) {
-          const count = Math.max(1, Math.floor(span / s.rungSpacing));
-          const step = span / (count + 1);
-          for (let i = 1; i <= count; i += 1) {
-            const rx = minX + i * step;
-            trayBoxes.push(
-              { min: { x: rx - s.rungHalfLen, y: s.bedTopY, z: cz - innerOuter }, max: { x: rx + s.rungHalfLen, y: s.rungTopY, z: cz - s.busHalfWidth } },
-              { min: { x: rx - s.rungHalfLen, y: s.bedTopY, z: cz + s.busHalfWidth }, max: { x: rx + s.rungHalfLen, y: s.rungTopY, z: cz + innerOuter } }
-            );
-          }
-        }
-      } else {
-        const cx = (minX + maxX) / 2;
-        trayBoxes.push(
-          { min: { x: cx - s.halfWidth, y: s.baseBottomY, z: minZ }, max: { x: cx + s.halfWidth, y: s.bedTopY, z: maxZ } },
-          { min: { x: cx - s.halfWidth, y: s.bedTopY, z: minZ }, max: { x: cx - s.halfWidth + s.railWidth, y: s.railTopY, z: maxZ } },
-          { min: { x: cx + s.halfWidth - s.railWidth, y: s.bedTopY, z: minZ }, max: { x: cx + s.halfWidth, y: s.railTopY, z: maxZ } }
-        );
-        busBoxes.push({
-          min: { x: cx - s.busHalfWidth, y: s.busBottomY, z: minZ },
-          max: { x: cx + s.busHalfWidth, y: s.busTopY, z: maxZ }
-        });
-        const innerOuter = s.halfWidth - s.railWidth;
-        if (span > s.rungSpacing * 0.6) {
-          const count = Math.max(1, Math.floor(span / s.rungSpacing));
-          const step = span / (count + 1);
-          for (let i = 1; i <= count; i += 1) {
-            const rz = minZ + i * step;
-            trayBoxes.push(
-              { min: { x: cx - innerOuter, y: s.bedTopY, z: rz - s.rungHalfLen }, max: { x: cx - s.busHalfWidth, y: s.rungTopY, z: rz + s.rungHalfLen } },
-              { min: { x: cx + s.busHalfWidth, y: s.bedTopY, z: rz - s.rungHalfLen }, max: { x: cx + innerOuter, y: s.rungTopY, z: rz + s.rungHalfLen } }
-            );
-          }
-        }
-      }
-    }
-
-    for (const j of spec.junctions) {
-      trayBoxes.push({
-        min: { x: j.x - s.junctionHalfSize, y: s.baseBottomY, z: j.z - s.junctionHalfSize },
-        max: { x: j.x + s.junctionHalfSize, y: s.junctionTopY, z: j.z + s.junctionHalfSize }
-      });
-      busBoxes.push({
-        min: { x: j.x - s.junctionCapHalfSize, y: s.junctionTopY, z: j.z - s.junctionCapHalfSize },
-        max: { x: j.x + s.junctionCapHalfSize, y: s.junctionCapTopY, z: j.z + s.junctionCapHalfSize }
-      });
-    }
-
-    busBoxesByDoor.set(spec.doorId, busBoxes);
-  }
-
-  return { trayBoxes, busBoxesByDoor };
-}
-
-export type FloorGrateKind = 'grate' | 'hatch';
-
-export interface FloorGrateSpec {
-  readonly id: string;
-  readonly kind: FloorGrateKind;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minZ: number;
-  readonly maxZ: number;
-}
-
-/**
- * Low-profile industrial steel floor drainage grates and bolted inspection hatches placed
- * across open floor bays of all 4 facility rooms. Outer frames, slats, lids, bolts, and
- * handles merge into one steel draw call; recessed dark sump liners merge into one matte
- * backing draw call (`castShadow = false`, `receiveShadow = true`).
- */
-export const FLOOR_GRATE_SPECS = {
-  baseBottomY: 0.004,
-  recessTopY: 0.008,
-  frameTopY: 0.018,
-  frameWidth: 0.08,
-  slatTopY: 0.017,
-  slatWidth: 0.04,
-  slatSpacing: 0.14,
-  tieHalfWidth: 0.025,
-  hatchLidGap: 0.024,
-  hatchLidTopY: 0.019,
-  hatchBoltHalfSize: 0.028,
-  hatchBoltInset: 0.1,
-  hatchBoltTopY: 0.026,
-  hatchCleatHalfWidth: 0.022,
-  hatchHandleHalfLen: 0.14,
-  hatchHandleHalfWidth: 0.022,
-  hatchCleatTopY: 0.025,
-  hatchBarTopY: 0.03,
-  recessColor: 0x15181c,
-  recessRoughness: 0.92,
-  recessMetalness: 0.15,
-  steelColor: 0x3b424a,
-  steelRoughness: 0.48,
-  steelMetalness: 0.64
-} as const;
-
-export const SHIPPED_FLOOR_GRATES: ReadonlyArray<FloorGrateSpec> = [
-  // Crucible Hall (6)
-  { id: 'hall-grate-west', kind: 'grate', minX: -15.0, maxX: -9.0, minZ: 12.6, maxZ: 13.6 },
-  { id: 'hall-grate-east', kind: 'grate', minX: 14.0, maxX: 18.0, minZ: 12.6, maxZ: 13.6 },
-  { id: 'hall-grate-range-side', kind: 'grate', minX: 5.4, maxX: 9.0, minZ: 12.2, maxZ: 13.0 },
-  { id: 'hall-hatch-sw', kind: 'hatch', minX: -16.0, maxX: -14.4, minZ: 9.6, maxZ: 11.2 },
-  { id: 'hall-hatch-nw', kind: 'hatch', minX: -16.0, maxX: -14.4, minZ: 16.8, maxZ: 18.4 },
-  { id: 'hall-hatch-ne', kind: 'hatch', minX: 16.0, maxX: 17.6, minZ: 16.8, maxZ: 18.4 },
-  // Pressure Gallery / Branch A (7)
-  { id: 'gallery-grate-west-aisle', kind: 'grate', minX: -4.0, maxX: -2.8, minZ: -7.0, maxZ: 3.0 },
-  { id: 'gallery-grate-east-aisle', kind: 'grate', minX: 2.8, maxX: 4.0, minZ: -7.0, maxZ: 3.0 },
-  { id: 'gallery-grate-cross', kind: 'grate', minX: -2.2, maxX: 2.2, minZ: -9.2, maxZ: -8.2 },
-  { id: 'gallery-hatch-sw', kind: 'hatch', minX: -15.2, maxX: -13.6, minZ: -14.8, maxZ: -13.2 },
-  { id: 'gallery-hatch-nw', kind: 'hatch', minX: -15.2, maxX: -13.6, minZ: 2.2, maxZ: 3.8 },
-  { id: 'gallery-hatch-se', kind: 'hatch', minX: 13.6, maxX: 15.2, minZ: -14.8, maxZ: -13.2 },
-  { id: 'gallery-hatch-ne', kind: 'hatch', minX: 13.6, maxX: 15.2, minZ: 2.2, maxZ: 3.8 },
-  // Thermal Line / Branch B (3)
-  { id: 'branch-b-grate-center', kind: 'grate', minX: -1.4, maxX: 1.4, minZ: 25.4, maxZ: 26.4 },
-  { id: 'branch-b-grate-west', kind: 'grate', minX: -6.4, maxX: -5.2, minZ: 25.8, maxZ: 29.4 },
-  { id: 'branch-b-hatch-nw', kind: 'hatch', minX: -6.8, maxX: -5.4, minZ: 30.6, maxZ: 32.0 },
-  // Great Crucible / Branch C (3)
-  { id: 'branch-c-grate-east', kind: 'grate', minX: 18.2, maxX: 22.0, minZ: 26.6, maxZ: 27.6 },
-  { id: 'branch-c-grate-south', kind: 'grate', minX: 17.0, maxX: 20.2, minZ: 21.3, maxZ: 22.1 },
-  { id: 'branch-c-hatch-sw', kind: 'hatch', minX: 10.4, maxX: 11.8, minZ: 29.8, maxZ: 31.2 }
-];
-
-/**
- * Pure helper generating strictly non-overlapping recessed pit backing boxes and raised steel
- * frame/slat/lid/bolt/handle boxes for each floor grate or hatch whose XZ footprint sits
- * fully on a real floor mesh inside `meshes`.
- */
-export function computeFloorGrateBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<FloorGrateSpec> = SHIPPED_FLOOR_GRATES
-): { recessBoxes: WallTrimBox[]; steelBoxes: WallTrimBox[] } {
-  const eps = 1e-4;
-  const floorMeshes = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      isFloorSurfaceBox(mesh.min, mesh.max)
-  );
-  if (floorMeshes.length === 0) {
-    return { recessBoxes: [], steelBoxes: [] };
-  }
-
-  const s = FLOOR_GRATE_SPECS;
-  const fw = s.frameWidth;
-  const recessBoxes: WallTrimBox[] = [];
-  const steelBoxes: WallTrimBox[] = [];
-
-  for (const spec of specs) {
-    const supported = floorMeshes.some(
-      (f) =>
-        spec.minX >= f.min.x - eps &&
-        spec.maxX <= f.max.x + eps &&
-        spec.minZ >= f.min.z - eps &&
-        spec.maxZ <= f.max.z + eps
-    );
-    if (!supported) continue;
-
-    const ix0 = spec.minX + fw;
-    const ix1 = spec.maxX - fw;
-    const iz0 = spec.minZ + fw;
-    const iz1 = spec.maxZ - fw;
-    if (ix1 - ix0 <= 0.1 || iz1 - iz0 <= 0.1) continue;
-
-    // 4 disjoint outer perimeter frame rails.
-    steelBoxes.push(
-      { min: { x: spec.minX, y: s.baseBottomY, z: spec.minZ }, max: { x: spec.minX + fw, y: s.frameTopY, z: spec.maxZ } },
-      { min: { x: spec.maxX - fw, y: s.baseBottomY, z: spec.minZ }, max: { x: spec.maxX, y: s.frameTopY, z: spec.maxZ } },
-      { min: { x: ix0, y: s.baseBottomY, z: spec.minZ }, max: { x: ix1, y: s.frameTopY, z: spec.minZ + fw } },
-      { min: { x: ix0, y: s.baseBottomY, z: spec.maxZ - fw }, max: { x: ix1, y: s.frameTopY, z: spec.maxZ } }
-    );
-
-    // Dark matte recessed pit / shadow-gap liner strictly below slats/lid.
-    recessBoxes.push({
-      min: { x: ix0, y: s.baseBottomY, z: iz0 },
-      max: { x: ix1, y: s.recessTopY, z: iz1 }
-    });
-
-    const cx = (ix0 + ix1) / 2;
-    const cz = (iz0 + iz1) / 2;
-
-    if (spec.kind === 'grate') {
-      const innerSpanX = ix1 - ix0;
-      const innerSpanZ = iz1 - iz0;
-      const halfSlat = s.slatWidth / 2;
-      if (innerSpanX >= innerSpanZ) {
-        // E–W trench grate: longitudinal tie strap along X, bearing slats split along Z.
-        steelBoxes.push({
-          min: { x: ix0, y: s.recessTopY, z: cz - s.tieHalfWidth },
-          max: { x: ix1, y: s.slatTopY, z: cz + s.tieHalfWidth }
-        });
-        const count = Math.max(1, Math.floor(innerSpanX / s.slatSpacing));
-        const step = innerSpanX / (count + 1);
-        for (let i = 1; i <= count; i += 1) {
-          const sx = ix0 + i * step;
-          steelBoxes.push(
-            { min: { x: sx - halfSlat, y: s.recessTopY, z: iz0 }, max: { x: sx + halfSlat, y: s.slatTopY, z: cz - s.tieHalfWidth } },
-            { min: { x: sx - halfSlat, y: s.recessTopY, z: cz + s.tieHalfWidth }, max: { x: sx + halfSlat, y: s.slatTopY, z: iz1 } }
-          );
-        }
-      } else {
-        // N–S trench grate: longitudinal tie strap along Z, bearing slats split along X.
-        steelBoxes.push({
-          min: { x: cx - s.tieHalfWidth, y: s.recessTopY, z: iz0 },
-          max: { x: cx + s.tieHalfWidth, y: s.slatTopY, z: iz1 }
-        });
-        const count = Math.max(1, Math.floor(innerSpanZ / s.slatSpacing));
-        const step = innerSpanZ / (count + 1);
-        for (let i = 1; i <= count; i += 1) {
-          const sz = iz0 + i * step;
-          steelBoxes.push(
-            { min: { x: ix0, y: s.recessTopY, z: sz - halfSlat }, max: { x: cx - s.tieHalfWidth, y: s.slatTopY, z: sz + halfSlat } },
-            { min: { x: cx + s.tieHalfWidth, y: s.recessTopY, z: sz - halfSlat }, max: { x: ix1, y: s.slatTopY, z: sz + halfSlat } }
-          );
-        }
-      }
-      continue;
-    }
-
-    // Bolted inspection hatch: inset steel lid, 4 corner hex bolt bosses, and center lift handle.
-    const lx0 = ix0 + s.hatchLidGap;
-    const lx1 = ix1 - s.hatchLidGap;
-    const lz0 = iz0 + s.hatchLidGap;
-    const lz1 = iz1 - s.hatchLidGap;
-    if (lx1 - lx0 <= 0.08 || lz1 - lz0 <= 0.08) continue;
-
-    steelBoxes.push({
-      min: { x: lx0, y: s.recessTopY, z: lz0 },
-      max: { x: lx1, y: s.hatchLidTopY, z: lz1 }
-    });
-
-    const b = s.hatchBoltHalfSize;
-    const inset = s.hatchBoltInset;
-    if (lx1 - lx0 > (inset + b) * 2 && lz1 - lz0 > (inset + b) * 2) {
-      const boltCoords: ReadonlyArray<readonly [number, number]> = [
-        [lx0 + inset, lz0 + inset],
-        [lx1 - inset, lz0 + inset],
-        [lx0 + inset, lz1 - inset],
-        [lx1 - inset, lz1 - inset]
-      ];
-      for (const [bx, bz] of boltCoords) {
-        steelBoxes.push({
-          min: { x: bx - b, y: s.hatchLidTopY, z: bz - b },
-          max: { x: bx + b, y: s.hatchBoltTopY, z: bz + b }
-        });
-      }
-    }
-
-    const hlen = s.hatchHandleHalfLen;
-    const hhw = s.hatchHandleHalfWidth;
-    const chw = s.hatchCleatHalfWidth;
-    if (lx1 - lx0 > hlen * 2 + 0.1) {
-      steelBoxes.push(
-        { min: { x: cx - hlen, y: s.hatchLidTopY, z: cz - hhw }, max: { x: cx - hlen + chw * 2, y: s.hatchCleatTopY, z: cz + hhw } },
-        { min: { x: cx + hlen - chw * 2, y: s.hatchLidTopY, z: cz - hhw }, max: { x: cx + hlen, y: s.hatchCleatTopY, z: cz + hhw } },
-        { min: { x: cx - hlen, y: s.hatchCleatTopY, z: cz - hhw }, max: { x: cx + hlen, y: s.hatchBarTopY, z: cz + hhw } }
-      );
-    }
-  }
-
-  return { recessBoxes, steelBoxes };
-}
-
-export type CeilingTrussAxis = 'x' | 'z';
-
-export interface CeilingTrussSpec {
-  readonly id: string;
-  readonly axis: CeilingTrussAxis;
-  /** Perpendicular coordinate (Z when spanning X, X when spanning Z). */
-  readonly coord: number;
-  /** Inner wall face start coordinate along `axis`. */
-  readonly start: number;
-  /** Inner wall face end coordinate along `axis`. */
-  readonly end: number;
-}
-
-export interface CeilingPurlinSpec {
-  readonly id: string;
-  readonly axis: CeilingTrussAxis;
-  /** Perpendicular coordinate (Z when spanning X, X when spanning Z). */
-  readonly coord: number;
-  /** Inner wall face start coordinate along `axis`. */
-  readonly start: number;
-  /** Inner wall face end coordinate along `axis`. */
-  readonly end: number;
-}
-
-/**
- * Overhead open-bay structural steel ceiling trusses and roof purlins spanning full-height
- * room walls across Pressure Gallery, Crucible Hall, Branch B, and Branch C. Mounted above
- * the upper wall coping (`4.09 m`) and rendered as one merged non-shadow-casting mesh
- * (`room-ceiling-trusses`) so the key directional light and open sky-well over the Great
- * Regulator remain unobstructed.
- */
-export const CEILING_TRUSS_SPECS = {
-  bottomY: WALL_TRIM_SPECS.copingUpperTopY,
-  bottomChordTopY: 4.23,
-  topChordBottomY: 4.71,
-  topChordTopY: 4.87,
-  purlinBottomY: 4.87,
-  purlinTopY: 4.97,
-  bottomChordHalfWidth: 0.1,
-  topChordHalfWidth: 0.12,
-  postHalfWidth: 0.07,
-  postHalfThickness: 0.05,
-  purlinHalfWidth: 0.07,
-  wallBearing: 0.25,
-  targetBayLength: 3.0,
-  color: 0x383f47,
-  roughness: 0.5,
-  metalness: 0.62
-} as const;
-
-export const SHIPPED_CEILING_TRUSSES: ReadonlyArray<CeilingTrussSpec> = [
-  // Pressure Gallery (E-W trusses seated directly above paired west/east wall pilasters).
-  { id: 'gallery-ew-s3', axis: 'x', coord: -16, start: -20, end: 20 },
-  { id: 'gallery-ew-s2', axis: 'x', coord: -10, start: -20, end: 20 },
-  { id: 'gallery-ew-s1', axis: 'x', coord: -4, start: -20, end: 20 },
-  { id: 'gallery-ew-s0', axis: 'x', coord: 2, start: -20, end: 20 },
-  // Crucible Hall (N-S trusses flanking the Great Regulator sky-well atrium).
-  { id: 'hall-ns-w2', axis: 'z', coord: -14, start: 8.5, end: 20 },
-  { id: 'hall-ns-w1', axis: 'z', coord: -10, start: 8.5, end: 20 },
-  { id: 'hall-ns-e1', axis: 'z', coord: 6, start: 8.5, end: 20 },
-  { id: 'hall-ns-e2', axis: 'z', coord: 16, start: 8.5, end: 20 },
-  // Branch B — Thermal Line (E-W trusses seated above west/east pilasters).
-  { id: 'branch-b-ew-1', axis: 'x', coord: 24, start: -8, end: 8 },
-  { id: 'branch-b-ew-2', axis: 'x', coord: 27, start: -8, end: 8 },
-  { id: 'branch-b-ew-3', axis: 'x', coord: 30, start: -8, end: 8 },
-  // Branch C — Great Crucible (E-W trusses clearing lamp mounts and doorways).
-  { id: 'branch-c-ew-1', axis: 'x', coord: 24, start: 9, end: 24 },
-  { id: 'branch-c-ew-2', axis: 'x', coord: 27, start: 9, end: 24 },
-  { id: 'branch-c-ew-3', axis: 'x', coord: 30, start: 9, end: 24 }
-];
-
-export const SHIPPED_CEILING_PURLINS: ReadonlyArray<CeilingPurlinSpec> = [
-  // Pressure Gallery longitudinal tie-purlins.
-  { id: 'gallery-purlin-w', axis: 'z', coord: -12, start: -20, end: 8 },
-  { id: 'gallery-purlin-c', axis: 'z', coord: 0, start: -20, end: 8 },
-  { id: 'gallery-purlin-e', axis: 'z', coord: 12, start: -20, end: 8 },
-  // Branch B purlins framing the central thermal pendant lamp.
-  { id: 'branch-b-purlin-w', axis: 'z', coord: -4, start: 21, end: 33 },
-  { id: 'branch-b-purlin-e', axis: 'z', coord: 4, start: 21, end: 33 },
-  // Branch C purlins clearing Branch C doorway lintel (x = 10.7..13.3) and flanking lamp (x = 16).
-  { id: 'branch-c-purlin-w', axis: 'z', coord: 14, start: 21, end: 33 },
-  { id: 'branch-c-purlin-e', axis: 'z', coord: 20, start: 21, end: 33 }
-];
-
-function ceilingBeamBox(
-  axis: CeilingTrussAxis,
-  coord: number,
-  minAlong: number,
-  maxAlong: number,
-  halfWidth: number,
-  minY: number,
-  maxY: number
-): WallTrimBox {
-  if (axis === 'x') {
-    return {
-      min: { x: minAlong, y: minY, z: coord - halfWidth },
-      max: { x: maxAlong, y: maxY, z: coord + halfWidth }
-    };
-  }
-  return {
-    min: { x: coord - halfWidth, y: minY, z: minAlong },
-    max: { x: coord + halfWidth, y: maxY, z: maxAlong }
-  };
-}
-
-/**
- * Pure helper emitting non-overlapping steel chord, vertical web-post, and roof-purlin
- * boxes only for spans whose both endpoints rest on full-height 4 m room walls in `meshes`.
- */
-export function computeCeilingTrussBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES,
-  purlins: ReadonlyArray<CeilingPurlinSpec> = SHIPPED_CEILING_PURLINS
-): WallTrimBox[] {
-  const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
-  if (fullWalls.length === 0) return [];
-
-  const supported = (axis: CeilingTrussAxis, coord: number, edge: number): boolean =>
-    fullWalls.some((w) => {
-      if (axis === 'x') {
-        return (
-          edge >= w.min.x - eps &&
-          edge <= w.max.x + eps &&
-          coord >= w.min.z - eps &&
-          coord <= w.max.z + eps
-        );
-      }
-      return (
-        edge >= w.min.z - eps &&
-        edge <= w.max.z + eps &&
-        coord >= w.min.x - eps &&
-        coord <= w.max.x + eps
-      );
-    });
-
-  const s = CEILING_TRUSS_SPECS;
-  const boxes: WallTrimBox[] = [];
-
-  for (const truss of trusses) {
-    if (truss.end <= truss.start) continue;
-    if (!supported(truss.axis, truss.coord, truss.start)) continue;
-    if (!supported(truss.axis, truss.coord, truss.end)) continue;
-
-    const minAlong = truss.start - s.wallBearing;
-    const maxAlong = truss.end + s.wallBearing;
-    boxes.push(
-      ceilingBeamBox(truss.axis, truss.coord, minAlong, maxAlong, s.bottomChordHalfWidth, s.bottomY, s.bottomChordTopY),
-      ceilingBeamBox(truss.axis, truss.coord, minAlong, maxAlong, s.topChordHalfWidth, s.topChordBottomY, s.topChordTopY)
-    );
-
-    const span = truss.end - truss.start;
-    const bays = Math.max(2, Math.round(span / s.targetBayLength));
-    const step = span / bays;
-    for (let i = 0; i <= bays; i += 1) {
-      const pos = truss.start + i * step;
-      boxes.push(
-        ceilingBeamBox(
-          truss.axis,
-          truss.coord,
-          pos - s.postHalfThickness,
-          pos + s.postHalfThickness,
-          s.postHalfWidth,
-          s.bottomChordTopY,
-          s.topChordBottomY
-        )
-      );
-    }
-  }
-
-  for (const purlin of purlins) {
-    if (purlin.end <= purlin.start) continue;
-    if (!supported(purlin.axis, purlin.coord, purlin.start)) continue;
-    if (!supported(purlin.axis, purlin.coord, purlin.end)) continue;
-
-    boxes.push(
-      ceilingBeamBox(
-        purlin.axis,
-        purlin.coord,
-        purlin.start - s.wallBearing,
-        purlin.end + s.wallBearing,
-        s.purlinHalfWidth,
-        s.purlinBottomY,
-        s.purlinTopY
-      )
-    );
-  }
-
-  return boxes;
-}
-
-export type OverheadCableBridgeAxis = 'x' | 'z';
-
-export interface OverheadCableBridgeSpec {
-  readonly id: string;
-  readonly axis: OverheadCableBridgeAxis;
-  readonly coord: number;
-  readonly start: number;
-  readonly end: number;
-}
-
-/**
- * Suspended overhead industrial steel cable-bridge ladder spans and twin bundled
- * power/data cable runs crossing all 4 facility rooms below the steel ceiling trusses
- * (`3.74..3.88 m`, clearing player headroom and perimeter wall pipes). Each span anchors
- * flush into full-height 4.0 m room walls at both ends and hangs mid-span from twin
- * vertical steel drop-rods meeting perpendicular ceiling truss bottom chords (`4.09 m`).
- */
-export const OVERHEAD_CABLE_BRIDGE_SPECS = {
-  bottomY: 3.74,
-  rungTopY: 3.77,
-  cableTopY: 3.815,
-  railTopY: 3.88,
-  halfWidth: 0.32,
-  railThickness: 0.05,
-  bracketHalfWidth: 0.38,
-  endBracketDepth: 0.08,
-  rungHalfThickness: 0.0275,
-  targetRungSpacing: 0.95,
-  cableOffset: 0.13,
-  cableHalfWidth: 0.045,
-  hangerHalfSize: 0.02,
-  steelColor: 0x3a424c,
-  steelRoughness: 0.48,
-  steelMetalness: 0.64,
-  cableColor: 0x1f2329,
-  cableRoughness: 0.78,
-  cableMetalness: 0.14
-} as const;
-
-export const SHIPPED_OVERHEAD_CABLE_BRIDGES: ReadonlyArray<OverheadCableBridgeSpec> = [
-  // Pressure Gallery (N-S spans flanking central lamp boom at x = 0, crossing all 4 E-W trusses).
-  { id: 'gallery-ns-w', axis: 'z', coord: -12, start: -20, end: 8.0 },
-  { id: 'gallery-ns-e', axis: 'z', coord: 12, start: -20, end: 8.0 },
-  // Crucible Hall (E-W spans clearing Great Regulator sky-well, crossing all 4 N-S trusses).
-  { id: 'hall-ew-south', axis: 'x', coord: 11.25, start: -20, end: 20 },
-  { id: 'hall-ew-north', axis: 'x', coord: 18.25, start: -20, end: 20 },
-  // Branch B — Thermal Line (N-S spans flanking central lamp boom, crossing all 3 E-W trusses).
-  { id: 'branch-b-ns-w', axis: 'z', coord: -4, start: 21, end: 33 },
-  { id: 'branch-b-ns-e', axis: 'z', coord: 4, start: 21, end: 33 },
-  // Branch C — Great Crucible (N-S spans clearing doorway C & lamp boom, crossing all 3 E-W trusses).
-  { id: 'branch-c-ns-w', axis: 'z', coord: 14.5, start: 21, end: 33 },
-  { id: 'branch-c-ns-e', axis: 'z', coord: 22, start: 21, end: 33 }
-];
-
-function cableBridgeBox(
-  axis: OverheadCableBridgeAxis,
-  minAlong: number,
-  maxAlong: number,
-  minAcross: number,
-  maxAcross: number,
-  minY: number,
-  maxY: number
-): WallTrimBox {
-  if (axis === 'x') {
-    return {
-      min: { x: minAlong, y: minY, z: minAcross },
-      max: { x: maxAlong, y: maxY, z: maxAcross }
-    };
-  }
-  return {
-    min: { x: minAcross, y: minY, z: minAlong },
-    max: { x: maxAcross, y: maxY, z: maxAlong }
-  };
-}
-
-/**
- * Pure helper generating non-overlapping steel channel rails, ladder rungs, wall end
- * mounting brackets, ceiling-truss hanger drop-rods, and bundled cable runs only for spans
- * whose both endpoints rest on full-height 4.0 m room walls inside `meshes`.
- */
-export function computeOverheadCableBridgeBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<OverheadCableBridgeSpec> = SHIPPED_OVERHEAD_CABLE_BRIDGES,
-  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES
-): { steelBoxes: WallTrimBox[]; cableBoxes: WallTrimBox[] } {
-  const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
-  if (fullWalls.length === 0) return { steelBoxes: [], cableBoxes: [] };
-
-  const supported = (axis: OverheadCableBridgeAxis, coord: number, edge: number): boolean =>
-    fullWalls.some((w) =>
-      axis === 'x'
-        ? edge >= w.min.x - eps && edge <= w.max.x + eps && coord >= w.min.z - eps && coord <= w.max.z + eps
-        : edge >= w.min.z - eps && edge <= w.max.z + eps && coord >= w.min.x - eps && coord <= w.max.x + eps
-    );
-
-  const s = OVERHEAD_CABLE_BRIDGE_SPECS;
-  const innerAcrossHalf = s.halfWidth - s.railThickness;
-  const railCenterOffset = s.halfWidth - s.railThickness / 2;
-  const steelBoxes: WallTrimBox[] = [];
-  const cableBoxes: WallTrimBox[] = [];
-
-  for (const spec of specs) {
-    const innerStart = spec.start + s.endBracketDepth;
-    const innerEnd = spec.end - s.endBracketDepth;
-    if (innerEnd <= innerStart + eps) continue;
-    if (!supported(spec.axis, spec.coord, spec.start)) continue;
-    if (!supported(spec.axis, spec.coord, spec.end)) continue;
-
-    // Flush wall anchor brackets at both room-wall endpoints.
-    steelBoxes.push(
-      cableBridgeBox(
-        spec.axis,
-        spec.start,
-        innerStart,
-        spec.coord - s.bracketHalfWidth,
-        spec.coord + s.bracketHalfWidth,
-        s.bottomY,
-        s.railTopY
-      ),
-      cableBridgeBox(
-        spec.axis,
-        innerEnd,
-        spec.end,
-        spec.coord - s.bracketHalfWidth,
-        spec.coord + s.bracketHalfWidth,
-        s.bottomY,
-        s.railTopY
-      )
-    );
-
-    // Left and right outer side channel rails spanning cleanly between end brackets.
-    steelBoxes.push(
-      cableBridgeBox(
-        spec.axis,
-        innerStart,
-        innerEnd,
-        spec.coord - s.halfWidth,
-        spec.coord - innerAcrossHalf,
-        s.bottomY,
-        s.railTopY
-      ),
-      cableBridgeBox(
-        spec.axis,
-        innerStart,
-        innerEnd,
-        spec.coord + innerAcrossHalf,
-        spec.coord + s.halfWidth,
-        s.bottomY,
-        s.railTopY
-      )
-    );
-
-    // Transverse ladder rungs seated flush between the inner faces of the side rails.
-    const span = innerEnd - innerStart;
-    const rungCount = Math.max(2, Math.floor(span / s.targetRungSpacing));
-    const step = span / (rungCount + 1);
-    for (let i = 1; i <= rungCount; i += 1) {
-      const pos = innerStart + i * step;
-      steelBoxes.push(
-        cableBridgeBox(
-          spec.axis,
-          pos - s.rungHalfThickness,
-          pos + s.rungHalfThickness,
-          spec.coord - innerAcrossHalf,
-          spec.coord + innerAcrossHalf,
-          s.bottomY,
-          s.rungTopY
-        )
-      );
-    }
-
-    // Twin bundled power/data cable runs resting flush on top of the ladder rungs.
-    for (const side of [-1, 1] as const) {
-      const cableCenter = spec.coord + side * s.cableOffset;
-      cableBoxes.push(
-        cableBridgeBox(
-          spec.axis,
-          innerStart,
-          innerEnd,
-          cableCenter - s.cableHalfWidth,
-          cableCenter + s.cableHalfWidth,
-          s.rungTopY,
-          s.cableTopY
-        )
-      );
-    }
-
-    // Twin vertical steel hanger drop-rods rising from side rails to overhead ceiling trusses.
-    for (const truss of trusses) {
-      if (truss.axis === spec.axis) continue;
-      if (truss.coord < innerStart + 0.3 || truss.coord > innerEnd - 0.3) continue;
-      if (spec.coord < truss.start + 0.1 || spec.coord > truss.end - 0.1) continue;
-      for (const side of [-1, 1] as const) {
-        const rodCenter = spec.coord + side * railCenterOffset;
-        steelBoxes.push(
-          cableBridgeBox(
-            spec.axis,
-            truss.coord - s.hangerHalfSize,
-            truss.coord + s.hangerHalfSize,
-            rodCenter - s.hangerHalfSize,
-            rodCenter + s.hangerHalfSize,
-            s.railTopY,
-            CEILING_TRUSS_SPECS.bottomY
-          )
-        );
-      }
-    }
-  }
-
-  return { steelBoxes, cableBoxes };
-}
-
-/**
- * Compute an orthographic directional shadow frustum that encloses all 8 corners of `bounds`
- * in light view space so far rooms (Branch B / Branch C) never clip out of the shadow map.
- */
-export function computeKeyLightShadowConfig(
-  bounds: ShadowBounds,
-  offset: { readonly x: number; readonly y: number; readonly z: number },
-  padding = 2
-): KeyLightShadowConfig {
-  const target = {
-    x: (bounds.min.x + bounds.max.x) / 2,
-    y: 0,
-    z: (bounds.min.z + bounds.max.z) / 2
-  };
-  const position = {
-    x: target.x + offset.x,
-    y: target.y + offset.y,
-    z: target.z + offset.z
-  };
-
-  const probe = new THREE.OrthographicCamera();
-  probe.position.set(position.x, position.y, position.z);
-  probe.up.set(0, 1, 0);
-  probe.lookAt(target.x, target.y, target.z);
-  probe.updateMatrixWorld(true);
-
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let minDist = Number.POSITIVE_INFINITY;
-  let maxDist = Number.NEGATIVE_INFINITY;
-
-  const corner = new THREE.Vector3();
-  for (const x of [bounds.min.x, bounds.max.x]) {
-    for (const y of [bounds.min.y, bounds.max.y]) {
-      for (const z of [bounds.min.z, bounds.max.z]) {
-        corner.set(x, y, z).applyMatrix4(probe.matrixWorldInverse);
-        const dist = -corner.z;
-        minX = Math.min(minX, corner.x);
-        maxX = Math.max(maxX, corner.x);
-        minY = Math.min(minY, corner.y);
-        maxY = Math.max(maxY, corner.y);
-        minDist = Math.min(minDist, dist);
-        maxDist = Math.max(maxDist, dist);
-      }
-    }
-  }
-
-  return {
-    target,
-    position,
-    left: minX - padding,
-    right: maxX + padding,
-    bottom: minY - padding,
-    top: maxY + padding,
-    near: Math.max(0.5, minDist - padding),
-    far: maxDist + padding
-  };
-}
-
-/** Shared moving-press mesh proportions so ram contact matches the base plate exactly. */
-export const MOVING_PRESS_GEOMETRY = {
-  baseHeight: 0.08,
-  headBaseHeight: 0.45,
-  headScaleY: 0.55,
-  crownHeightRatio: 0.12
-} as const;
-
-function clamp01Finite(value: number): number {
-  return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0;
-}
-
-function isFinitePoint(point: { readonly x: number; readonly y: number; readonly z: number }): boolean {
-  return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
-}
-
-/**
- * Compute the local Y center of a moving-press ram head so:
- * - `active` seats the bottom of the head flush on the base plate top,
- * - `dormant` parks raised beneath the gantry crown beam,
- * - `warning` lowers/trembles strictly between base contact and crown clearance.
- */
-export function computeMovingPressHeadY(
-  height: number,
-  phase: 'dormant' | 'warning' | 'active',
-  intensity: number
-): number {
-  const sy = Number.isFinite(height) ? Math.max(0.2, height) : 0.2;
-  const headHalfH = (MOVING_PRESS_GEOMETRY.headBaseHeight * MOVING_PRESS_GEOMETRY.headScaleY) / 2;
-  const activeY = MOVING_PRESS_GEOMETRY.baseHeight + headHalfH;
-  const maxY = Math.max(activeY, sy * (1 - MOVING_PRESS_GEOMETRY.crownHeightRatio / 2) - headHalfH);
-  if (phase === 'active') return activeY;
-  if (phase === 'dormant') return Math.min(Math.max(sy * 0.82, activeY), maxY);
-  const clampedIntensity = clamp01Finite(intensity);
-  return Math.min(Math.max(sy * 0.78 - clampedIntensity * 0.25, activeY), maxY);
-}
-
-export type WorldModelId = NonNullable<LabWorldMesh['model']>;
-
-export interface PropModelUrls {
-  readonly gear?: string;
-  readonly valve?: string;
-  readonly pipe?: string;
-  readonly plate?: string;
-  readonly crate?: string;
-  readonly rifle?: string;
-  readonly regulator?: string;
-  readonly target?: string;
-  readonly steamNozzle?: string;
-  readonly pressHead?: string;
-  readonly hazardBase?: string;
-  readonly pressCrown?: string;
-  readonly pressPillar?: string;
-  readonly forgeStation?: string;
-  readonly cluePlate?: string;
-  readonly doorSlab?: string;
-  readonly doorPost?: string;
-  readonly powerTrunk?: string;
-  readonly regulatorColumn?: string;
-  readonly regulatorCap?: string;
-  readonly regulatorPlinth?: string;
-  readonly boilerVessel?: string;
-  readonly pressureOutlet?: string;
-  readonly valveManifold?: string;
-  readonly driveShaft?: string;
-  readonly crucibleVessel?: string;
-  readonly bm1Dynamo?: string;
-  readonly governor?: string;
-  readonly machinePlinth?: string;
-  readonly controlPanel?: string;
-  readonly bearingBlock?: string;
-  readonly stagedProp?: string;
-  readonly frameRail?: string;
-  readonly frameBackPlate?: string;
-  readonly frameTopCap?: string;
-  readonly pendantLamp?: string;
-  readonly wallGaugeCluster?: string;
-  readonly wallValveStation?: string;
-  readonly turbine?: string;
-  readonly gearSmall?: string;
-  readonly gearLarge?: string;
-  readonly gearIdler?: string;
-  readonly valveShutoff?: string;
-  readonly stopcockLever?: string;
-}
-
-export interface TiledWorldModelConfig {
-  readonly maxBayLength: number;
-  readonly nativeAxis: 'x' | 'z';
-}
-
-export interface WorldModelEmissiveConfig {
-  readonly dormantColors: ReadonlyArray<number>;
-  readonly intensity: number;
-}
-
-export interface WorldModelEmissiveState {
-  readonly emissive: number;
-  readonly emissiveIntensity: number;
-}
-
-export interface WorldModelSpec {
-  readonly urlKey: keyof PropModelUrls;
-  readonly roughness: number;
-  readonly metalness: number;
-  readonly tiled?: TiledWorldModelConfig;
-  readonly emissive?: WorldModelEmissiveConfig;
-}
-
-export interface TiledBayTransform {
-  readonly position: { readonly x: number; readonly y: number; readonly z: number };
-  readonly scale: { readonly x: number; readonly y: number; readonly z: number };
-  readonly rotationY: number;
-}
-
-/**
- * Single source of truth for all 21 authored Sculta world models: PBR finish, GLB URL key,
- * and optional axis-aligned bay tiling rules shared by `setLabWorld()`, `upgradePropModels()`,
- * and `dispose()`.
- */
-export const WORLD_MODEL_SPECS: Readonly<Record<WorldModelId, WorldModelSpec>> = {
-  'power-trunk': {
-    urlKey: 'powerTrunk',
-    roughness: 0.42,
-    metalness: 0.55,
-    tiled: { maxBayLength: 2.1, nativeAxis: 'z' },
-    emissive: { dormantColors: [0x3a3f45], intensity: 0.65 }
-  },
-  'control-panel': { urlKey: 'controlPanel', roughness: 0.52, metalness: 0.46, tiled: { maxBayLength: 1.8, nativeAxis: 'x' } },
-  'frame-rail': { urlKey: 'frameRail', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
-  'frame-back-plate': { urlKey: 'frameBackPlate', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
-  'frame-top-cap': { urlKey: 'frameTopCap', roughness: 0.56, metalness: 0.45, tiled: { maxBayLength: 1.2, nativeAxis: 'x' } },
-  'boiler-vessel': { urlKey: 'boilerVessel', roughness: 0.52, metalness: 0.45 },
-  'pressure-outlet': { urlKey: 'pressureOutlet', roughness: 0.48, metalness: 0.45 },
-  'valve-manifold': { urlKey: 'valveManifold', roughness: 0.52, metalness: 0.52 },
-  'drive-shaft': { urlKey: 'driveShaft', roughness: 0.38, metalness: 0.68 },
-  'crucible-vessel': { urlKey: 'crucibleVessel', roughness: 0.44, metalness: 0.58 },
-  'bm1-dynamo': { urlKey: 'bm1Dynamo', roughness: 0.44, metalness: 0.58 },
-  governor: { urlKey: 'governor', roughness: 0.44, metalness: 0.58 },
-  'machine-plinth': { urlKey: 'machinePlinth', roughness: 0.58, metalness: 0.42 },
-  'bearing-block': { urlKey: 'bearingBlock', roughness: 0.48, metalness: 0.52 },
-  'staged-prop': {
-    urlKey: 'stagedProp',
-    roughness: 0.44,
-    metalness: 0.48,
-    emissive: { dormantColors: [0x2f3439], intensity: 0.72 }
-  },
-  'door-slab': { urlKey: 'doorSlab', roughness: 0.58, metalness: 0.42 },
-  'door-post': { urlKey: 'doorPost', roughness: 0.58, metalness: 0.38 },
-  'regulator-column': {
-    urlKey: 'regulatorColumn',
-    roughness: 0.56,
-    metalness: 0.38,
-    emissive: { dormantColors: [0x6f7b86], intensity: 0.25 }
-  },
-  'regulator-cap': { urlKey: 'regulatorCap', roughness: 0.62, metalness: 0.35 },
-  'regulator-plinth': { urlKey: 'regulatorPlinth', roughness: 0.68, metalness: 0.35 },
-  'clue-plate': {
-    urlKey: 'cluePlate',
-    roughness: 0.45,
-    metalness: 0.52,
-    emissive: { dormantColors: [0x2f3439], intensity: 0.5 }
-  },
-  turbine: { urlKey: 'turbine', roughness: 0.42, metalness: 0.72 },
-  'stopcock-lever': { urlKey: 'stopcockLever', roughness: 0.44, metalness: 0.65 }
-};
-
-/**
- * Resolve diegetic emissive glow for stateful Sculta world models (`staged-prop`, `clue-plate`,
- * `power-trunk`, `regulator-column`) directly from the model's authored colour so lit consoles,
- * energised power trunks, awake/read clue plaques, and warming Regulator stages glow in sync with
- * level state with zero extra draw calls.
- */
-export function resolveWorldModelEmissive(
-  modelId: WorldModelId,
-  color: number
-): WorldModelEmissiveState {
-  const cfg = WORLD_MODEL_SPECS[modelId].emissive;
-  if (cfg === undefined || !Number.isFinite(color) || cfg.dormantColors.includes(color)) {
-    return { emissive: 0x000000, emissiveIntensity: 0 };
-  }
-  return { emissive: color, emissiveIntensity: cfg.intensity };
-}
-
-export interface RegulatorCoreStageState {
-  readonly stage: 0 | 1 | 2 | 3 | 4;
-  readonly color: number;
-  readonly emissive: number;
-  readonly emissiveIntensity: number;
-  readonly spinSpeed: number;
-  readonly tiltAmplitude: number;
-  readonly pulseAmplitude: number;
-}
-
-const DEFAULT_REGULATOR_CORE_STATE: RegulatorCoreStageState = {
-  stage: 0,
-  color: 0x74808c,
-  emissive: 0x000000,
-  emissiveIntensity: 0,
-  spinSpeed: 0.00008,
-  tiltAmplitude: 0.04,
-  pulseAmplitude: 0
-};
-
-/**
- * Visual appearance and motion profile for the floating Great Regulator core keyed by the
- * shipped `regulator-column` stage colours in `levels/hub.ts` (dormant cold iron through
- * radiant brass-gold when all three branches are restored).
- */
-export const REGULATOR_CORE_STAGE_STATES: Readonly<Record<number, RegulatorCoreStageState>> = {
-  0x6f7b86: DEFAULT_REGULATOR_CORE_STATE,
-  0x6f9aa6: {
-    stage: 1,
-    color: 0x8fbcc9,
-    emissive: 0x2f5f6d,
-    emissiveIntensity: 0.35,
-    spinSpeed: 0.00022,
-    tiltAmplitude: 0.1,
-    pulseAmplitude: 0.08
-  },
-  0xb08a4a: {
-    stage: 2,
-    color: 0xc9a15a,
-    emissive: 0x6b4712,
-    emissiveIntensity: 0.55,
-    spinSpeed: 0.00038,
-    tiltAmplitude: 0.14,
-    pulseAmplitude: 0.12
-  },
-  0xd2b04f: {
-    stage: 3,
-    color: 0xe8c45e,
-    emissive: 0x9c6e18,
-    emissiveIntensity: 0.85,
-    spinSpeed: 0.00055,
-    tiltAmplitude: 0.18,
-    pulseAmplitude: 0.18
-  },
-  0xffe29a: {
-    stage: 4,
-    color: 0xffe29a,
-    emissive: 0xd9a520,
-    emissiveIntensity: 1.4,
-    spinSpeed: 0.0014,
-    tiltAmplitude: 0.2,
-    pulseAmplitude: 0.2
-  }
-};
-
-/**
- * Resolve the floating Great Regulator core's visual state directly from the `regulator-column`
- * colour in `meshes`, keeping core glow and rotation synchronized with hub progression without
- * extra draw calls or `RenderPort` changes.
- */
-export function resolveRegulatorCoreState(
-  meshes: ReadonlyArray<LabWorldMesh>
-): RegulatorCoreStageState {
-  for (const mesh of meshes) {
-    if (mesh.model !== 'regulator-column') continue;
-    if (Object.hasOwn(REGULATOR_CORE_STAGE_STATES, mesh.color)) {
-      const matched = REGULATOR_CORE_STAGE_STATES[mesh.color];
-      if (matched !== undefined) return matched;
-    }
-  }
-  return DEFAULT_REGULATOR_CORE_STATE;
-}
-
-const WORLD_MODEL_IDS = Object.keys(WORLD_MODEL_SPECS) as ReadonlyArray<WorldModelId>;
-
-/** Structural/trim world models whose shadows are omitted to stay inside the draw-call budget. */
-export const NO_SHADOW_WORLD_MODELS: ReadonlySet<WorldModelId> = new Set<WorldModelId>([
-  'machine-plinth',
-  'frame-rail',
-  'frame-back-plate',
-  'frame-top-cap',
-  'power-trunk',
-  'clue-plate',
-  'door-post',
-  'control-panel',
-  'bearing-block',
-  'stopcock-lever',
-  'staged-prop'
-]);
-
-interface WorldModelSlot {
-  geometry: THREE.BufferGeometry | null;
-  meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
-}
-
-function createWorldModelSlots(): Record<WorldModelId, WorldModelSlot> {
-  const slots = {} as Record<WorldModelId, WorldModelSlot>;
-  for (const id of WORLD_MODEL_IDS) {
-    slots[id] = { geometry: null, meshes: [] };
-  }
-  return slots;
-}
-
-/**
- * Compute seamless equal-length bay transforms along a box's major horizontal axis.
- * Z-native assets (`power-trunk`) keep `scale.z = segLen` and rotate PI/2 when spanning X;
- * X-native assets (`control-panel`, `frame-*`) keep `scale.x = segLen` and rotate PI/2 when spanning Z.
- */
-export function computeTiledBayTransforms(
-  min: { readonly x: number; readonly y: number; readonly z: number },
-  max: { readonly x: number; readonly y: number; readonly z: number },
-  config: TiledWorldModelConfig
-): TiledBayTransform[] {
-  const sizeX = Math.max(0.001, max.x - min.x);
-  const sizeY = Math.max(0.001, max.y - min.y);
-  const sizeZ = Math.max(0.001, max.z - min.z);
-  const alongX = config.nativeAxis === 'z' ? sizeX > sizeZ : sizeX >= sizeZ;
-  const span = alongX ? sizeX : sizeZ;
-  const crossDepth = alongX ? sizeZ : sizeX;
-  const count = Math.max(1, Math.ceil(span / config.maxBayLength));
-  const segLen = span / count;
-  const centerX = min.x + sizeX / 2;
-  const centerY = min.y + sizeY / 2;
-  const centerZ = min.z + sizeZ / 2;
-  const transforms: TiledBayTransform[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const offset = (i + 0.5) * segLen;
-    if (config.nativeAxis === 'z') {
-      transforms.push({
-        position: alongX
-          ? { x: min.x + offset, y: centerY, z: centerZ }
-          : { x: centerX, y: centerY, z: min.z + offset },
-        scale: { x: crossDepth, y: sizeY, z: segLen },
-        rotationY: alongX ? Math.PI / 2 : 0
-      });
-    } else {
-      transforms.push({
-        position: alongX
-          ? { x: min.x + offset, y: centerY, z: centerZ }
-          : { x: centerX, y: centerY, z: min.z + offset },
-        scale: { x: segLen, y: sizeY, z: crossDepth },
-        rotationY: alongX ? 0 : Math.PI / 2
-      });
-    }
-  }
-  return transforms;
-}
-/** Pools, not growth: a sustained fight costs what a single shot costs (the plan's budget rule). */
-const TRACER_CAPACITY = 24;
-const IMPACT_CAPACITY = 16;
-
-/** One procedural weapon: receiver + barrel + stock + magazine, merged into one draw call. */
-function buildWeaponGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const push = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
-    const box = new THREE.BoxGeometry(sx, sy, sz);
-    box.translate(x, y, z);
-    parts.push(box);
-  };
-  // Local −Z is *backwards* from the muzzle (the tip sits at the local origin).
-  push(0, 0, -0.06, 0.07, 0.16, WEAPON_BODY_LENGTH);
-  push(0, 0.015, -0.06 - WEAPON_BODY_LENGTH / 2 - WEAPON_BARREL_LENGTH / 2, 0.035, 0.035, WEAPON_BARREL_LENGTH);
-  push(0, -0.02, -0.06 - WEAPON_BODY_LENGTH / 2 - WEAPON_STOCK_LENGTH / 2, 0.05, 0.1, WEAPON_STOCK_LENGTH);
-  push(0, -0.13, -0.1, 0.05, 0.16, 0.1);
-  const merged = mergeGeometries(parts, false) ?? parts[0] ?? new THREE.BoxGeometry(1, 1, 1);
-  for (const part of parts) part.dispose();
-  return merged;
-}
-
-/** Unit gear (fits a 1×1×1 box, centred, axis = Y) — scaled per part like the box. */
-function buildGearGeometry(teeth: number): THREE.BufferGeometry {
-  const outer = 0.5;
-  const root = 0.4;
-  const shape = new THREE.Shape();
-  const step = (Math.PI * 2) / teeth;
-  for (let i = 0; i < teeth; i += 1) {
-    const a0 = i * step;
-    const points: ReadonlyArray<readonly [number, number]> = [
-      [root, a0],
-      [outer, a0 + step * 0.25],
-      [outer, a0 + step * 0.5],
-      [root, a0 + step * 0.75]
-    ];
-    for (const [radius, angle] of points) {
-      const x = Math.cos(angle) * radius;
-      const y = Math.sin(angle) * radius;
-      if (i === 0 && radius === root && angle === a0) shape.moveTo(x, y);
-      else shape.lineTo(x, y);
-    }
-  }
-  shape.closePath();
-  const hole = new THREE.Path();
-  hole.absarc(0, 0, 0.12, 0, Math.PI * 2, true);
-  shape.holes.push(hole);
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false, curveSegments: 12 });
-  geometry.rotateX(-Math.PI / 2); // extrusion (+Z) becomes +Y
-  geometry.translate(0, -0.5, 0); // centre the thickness
-  return geometry;
-}
-
-/** Unit pipe segment with flanges (fits a 1×1×1 box, axis = X). */
-function buildPipeGeometry(): THREE.BufferGeometry {
-  const body = new THREE.CylinderGeometry(0.42, 0.42, 1, 20);
-  body.rotateZ(Math.PI / 2);
-  const flangeA = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 20);
-  flangeA.rotateZ(Math.PI / 2);
-  flangeA.translate(-0.44, 0, 0);
-  const flangeB = flangeA.clone();
-  flangeB.translate(0.88, 0, 0);
-  const merged = mergeGeometries([body, flangeA, flangeB], false);
-  body.dispose();
-  flangeA.dispose();
-  flangeB.dispose();
-  return merged ?? new THREE.BoxGeometry(1, 1, 1);
-}
 
 /** One pooled carryable visual: the mesh plus its own material (per-object tint). */
 interface CarryableVisual {
@@ -2432,6 +349,8 @@ export class ThreeRenderer implements RenderPort {
   private readonly weaponGripFront = { x: 0, y: 0, z: 0 };
   private readonly weaponGripPair = { rear: this.weaponGripRear, front: this.weaponGripFront };
   private weaponDrawn = false;
+  private legacyWeaponVisible = true;
+  private bodyHiddenByCamera = false;
   private lastMarkerAt = 0;
   private readonly labGroup: THREE.Group;
   private readonly focusMarker: THREE.Mesh;
@@ -3378,6 +1297,11 @@ export class ThreeRenderer implements RenderPort {
       (update.grounded ? 16 : 0);
     this.updateKeyLightShadow(update.position.x, update.position.z, update.facingYaw, stanceMask);
     this.body.update(update);
+    // Keep legacy held weapon synced with body visibility so prone/close camera never leaves it floating.
+    this.bodyHiddenByCamera = !this.body.object.visible;
+    if (this.bodyHiddenByCamera || !this.legacyWeaponVisible) {
+      this.weaponGroup.visible = false;
+    }
   }
 
   setFocusMarker(state: FocusMarkerState | null): void {
@@ -4175,7 +2099,7 @@ export class ThreeRenderer implements RenderPort {
     );
     // Aiming brings the weapon up to the sights: a small, readable shift rather than a rig.
     this.weaponGroup.position.y += 0.05 * clamp01Finite(state.adsBlend);
-    this.weaponGroup.visible = true;
+    this.weaponGroup.visible = this.legacyWeaponVisible && !this.bodyHiddenByCamera;
     // The body's two-handed grip, read off the same mount the mesh draws: the rear hand on the
     // stock, the front hand on the barrel, measured back from the muzzle along the shot line.
     this.weaponGripRear.x = muzzle.x - this.aimScratch.x * WEAPON_REAR_GRIP_OFFSET;
@@ -4266,6 +2190,90 @@ export class ThreeRenderer implements RenderPort {
       geometries: info.memory.geometries,
       textures: info.memory.textures
     };
+  }
+
+  /**
+   * Three.js r186 WebGL context-loss recovery (`webglcontextrestored`):
+   * re-uploads all CPU-backed textures, full `InstancedMesh` buffers (clearing any
+   * stale partial update ranges), and forces shadow map regeneration.
+   */
+  restoreContextResources(): void {
+    const scene = this.scene;
+    const renderer = this.renderer;
+    if (this.disposed || !scene) return;
+    const seenTextures = new Set<THREE.Texture>();
+    const markTex = (tex: unknown): void => {
+      if (tex instanceof THREE.Texture && !seenTextures.has(tex)) {
+        seenTextures.add(tex);
+        tex.needsUpdate = true;
+      }
+    };
+    const markMat = (mat: THREE.Material): void => {
+      const m = mat as THREE.MeshStandardMaterial & Record<string, unknown>;
+      for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'bumpMap', 'aoMap', 'alphaMap', 'envMap']) {
+        markTex(m[key]);
+      }
+    };
+    markTex(this.environment);
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.instanceMatrix.clearUpdateRanges();
+        obj.instanceMatrix.needsUpdate = true;
+        if (obj.instanceColor) {
+          obj.instanceColor.clearUpdateRanges();
+          obj.instanceColor.needsUpdate = true;
+        }
+      }
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          for (const item of mat) markMat(item);
+        } else if (mat) {
+          markMat(mat);
+        }
+      }
+    });
+    if (renderer) renderer.shadowMap.needsUpdate = true;
+    this.keyShadowDirty = true;
+    this.keyShadowForceImmediate = true;
+  }
+
+  /** Toggle legacy 4-box held weapon visibility (hidden while v4 GLB weapon sits in `hand_r`). */
+  setLegacyWeaponVisible(visible: boolean): void {
+    this.legacyWeaponVisible = visible;
+    if (!visible) this.weaponGroup.visible = false;
+  }
+
+  /** Attach a dynamic scene group (e.g. v4 world pickups, doors, threats) to the active scene. */
+  attachSceneGroup(group: THREE.Object3D): boolean {
+    if (this.disposed || this.scene === null) return false;
+    this.scene.add(group);
+    return true;
+  }
+
+  /** Return the active GLTF player body when it exposes bone gear sockets (lazy-chunk-safe). */
+  getGearMountTarget(): {
+    setBackpackObject(obj: THREE.Object3D | null): boolean;
+    setHolsteredWeapon(slot: 'primary1' | 'primary2' | 'sidearm', obj: THREE.Object3D | null): boolean;
+    setActiveWeaponObject(obj: THREE.Object3D | null): boolean;
+  } | null {
+    const candidate = this.body as Partial<{
+      setBackpackObject(obj: THREE.Object3D | null): boolean;
+      setHolsteredWeapon(slot: 'primary1' | 'primary2' | 'sidearm', obj: THREE.Object3D | null): boolean;
+      setActiveWeaponObject(obj: THREE.Object3D | null): boolean;
+    }>;
+    if (
+      typeof candidate.setBackpackObject === 'function' &&
+      typeof candidate.setHolsteredWeapon === 'function' &&
+      typeof candidate.setActiveWeaponObject === 'function'
+    ) {
+      return candidate as {
+        setBackpackObject(obj: THREE.Object3D | null): boolean;
+        setHolsteredWeapon(slot: 'primary1' | 'primary2' | 'sidearm', obj: THREE.Object3D | null): boolean;
+        setActiveWeaponObject(obj: THREE.Object3D | null): boolean;
+      };
+    }
+    return null;
   }
 
   dispose(): void {

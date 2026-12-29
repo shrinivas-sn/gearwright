@@ -1,0 +1,75 @@
+# Industrial Wall-Mounted Electrical Breaker & Junction Cabinet (Z-up in Sculta -> Y-up in glTF)
+# Oriented so the mounting backplate sits at +Y (glTF -Z) and door/lever/louvers/pilot lamps protrude toward -Y (glTF +Z).
+# Mounted with { unitFit: true } scaled to 0.62 x 0.84 x 0.22 m along facility perimeter walls.
+
+# 1. Flat rear mounting backplate & 4 corner flanged anchor ears with hex bolts (back face at +Y = 0.110)
+mount_plate = box(0.62, 0.024, 0.84) | move(0, 0.098, 0)
+ear_tl = box(0.082, 0.028, 0.082) | move(-0.269, 0.096, 0.379)
+ear_tr = box(0.082, 0.028, 0.082) | move(0.269, 0.096, 0.379)
+ear_bl = box(0.082, 0.028, 0.082) | move(-0.269, 0.096, -0.379)
+ear_br = box(0.082, 0.028, 0.082) | move(0.269, 0.096, -0.379)
+bolt_tl = cyl(r=0.020, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.270, 0.075, 0.380)
+bolt_tr = cyl(r=0.020, h=0.022, segs=6) | rot(90, 0, 0) | move(0.270, 0.075, 0.380)
+bolt_bl = cyl(r=0.020, h=0.022, segs=6) | rot(90, 0, 0) | move(-0.270, 0.075, -0.380)
+bolt_br = cyl(r=0.020, h=0.022, segs=6) | rot(90, 0, 0) | move(0.270, 0.075, -0.380)
+
+# 2. Main steel enclosure body, front flanged lip & hinged recessed cabinet door
+cabinet_body = box(0.50, 0.148, 0.68) | move(0, 0.020, 0)
+door_panel = box(0.456, 0.026, 0.636) | move(0, -0.064, 0)
+door_rim_top = box(0.476, 0.016, 0.022) | move(0, -0.060, 0.312)
+door_rim_bot = box(0.476, 0.016, 0.022) | move(0, -0.060, -0.312)
+door_rim_l = box(0.022, 0.016, 0.644) | move(-0.227, -0.060, 0)
+door_rim_r = box(0.022, 0.016, 0.644) | move(0.227, -0.060, 0)
+
+# 3. Top & bottom cast-iron conduit gland hubs with twin flanged cable collars
+hub_top_l = cyl(r=0.044, h=0.076, segs=16) | move(-0.125, 0.022, 0.378)
+hub_top_r = cyl(r=0.044, h=0.076, segs=16) | move(0.125, 0.022, 0.378)
+collar_top_l = cyl(r=0.056, h=0.022, segs=16) | move(-0.125, 0.022, 0.352)
+collar_top_r = cyl(r=0.056, h=0.022, segs=16) | move(0.125, 0.022, 0.352)
+nut_top_l = cyl(r=0.052, h=0.020, segs=6) | move(-0.125, 0.022, 0.410)
+nut_top_r = cyl(r=0.052, h=0.020, segs=6) | move(0.125, 0.022, 0.410)
+
+hub_bot_l = cyl(r=0.040, h=0.076, segs=16) | move(-0.115, 0.022, -0.378)
+hub_bot_r = cyl(r=0.040, h=0.076, segs=16) | move(0.115, 0.022, -0.378)
+collar_bot_l = cyl(r=0.052, h=0.022, segs=16) | move(-0.115, 0.022, -0.352)
+collar_bot_r = cyl(r=0.052, h=0.022, segs=16) | move(0.115, 0.022, -0.352)
+nut_bot_l = cyl(r=0.048, h=0.020, segs=6) | move(-0.115, 0.022, -0.410)
+nut_bot_r = cyl(r=0.048, h=0.020, segs=6) | move(0.115, 0.022, -0.410)
+
+# 4. Left-edge twin heavy barrel hinges & right-edge quarter-turn cam latches
+hinge_up = cyl(r=0.018, h=0.096, segs=12) | move(-0.244, -0.062, 0.195)
+hinge_lo = cyl(r=0.018, h=0.096, segs=12) | move(-0.244, -0.062, -0.195)
+hinge_pin_up = cyl(r=0.010, h=0.112, segs=10) | move(-0.244, -0.062, 0.195)
+hinge_pin_lo = cyl(r=0.010, h=0.112, segs=10) | move(-0.244, -0.062, -0.195)
+latch_up = cyl(r=0.019, h=0.024, segs=6) | rot(90, 0, 0) | move(0.190, -0.080, 0.215)
+latch_lo = cyl(r=0.019, h=0.024, segs=6) | rot(90, 0, 0) | move(0.190, -0.080, -0.215)
+
+# 5. Side-mounted rotary disconnect swing handle (reaches front Y = -0.110 -> glTF +Z = +0.110)
+sw_plate = box(0.068, 0.020, 0.175) | move(0.170, -0.080, 0.010)
+sw_boss = cyl(r=0.024, h=0.026, segs=12) | rot(90, 0, 0) | move(0.170, -0.090, 0.015)
+sw_lever = box(0.026, 0.024, 0.125) | move(0.170, -0.098, -0.032)
+sw_grip = box(0.036, 0.026, 0.034) | move(0.170, -0.097, -0.088)
+
+# 6. Upper gauge/status bezel window frame, 3 circular pilot domes & central riveted warning plaque
+meter_frame = box(0.270, 0.020, 0.118) | move(-0.045, -0.078, 0.178)
+meter_well = box(0.228, 0.012, 0.078) | move(-0.045, -0.086, 0.178)
+pilot_l = cyl(r=0.022, h=0.026, segs=14) | rot(90, 0, 0) | move(-0.118, -0.090, 0.178)
+pilot_m = cyl(r=0.022, h=0.026, segs=14) | rot(90, 0, 0) | move(-0.045, -0.090, 0.178)
+pilot_r = cyl(r=0.022, h=0.026, segs=14) | rot(90, 0, 0) | move(0.028, -0.090, 0.178)
+
+plaque_base = box(0.210, 0.016, 0.096) | move(-0.045, -0.076, 0.022)
+plaque_diamond = box(0.056, 0.016, 0.056) | rot(0, 45, 0) | move(-0.045, -0.084, 0.022)
+plaque_rv_l = cyl(r=0.008, h=0.016, segs=6) | rot(90, 0, 0) | move(-0.132, -0.084, 0.022)
+plaque_rv_r = cyl(r=0.008, h=0.016, segs=6) | rot(90, 0, 0) | move(0.042, -0.084, 0.022)
+
+# 7. Lower recessed breaker vent louver grille (5 angled horizontal ribs inside side rails)
+louver_side_l = box(0.022, 0.022, 0.184) | move(-0.176, -0.078, -0.176)
+louver_side_r = box(0.022, 0.022, 0.184) | move(0.086, -0.078, -0.176)
+louver_1 = box(0.252, 0.022, 0.018) | rot(22, 0, 0) | move(-0.045, -0.080, -0.112)
+louver_2 = box(0.252, 0.022, 0.018) | rot(22, 0, 0) | move(-0.045, -0.080, -0.144)
+louver_3 = box(0.252, 0.022, 0.018) | rot(22, 0, 0) | move(-0.045, -0.080, -0.176)
+louver_4 = box(0.252, 0.022, 0.018) | rot(22, 0, 0) | move(-0.045, -0.080, -0.208)
+louver_5 = box(0.252, 0.022, 0.018) | rot(22, 0, 0) | move(-0.045, -0.080, -0.240)
+
+# Assemble watertight manifold electrical breaker panel
+wall_breaker_panel = mount_plate | add(ear_tl) | add(ear_tr) | add(ear_bl) | add(ear_br) | add(bolt_tl) | add(bolt_tr) | add(bolt_bl) | add(bolt_br) | add(cabinet_body) | add(door_panel) | add(door_rim_top) | add(door_rim_bot) | add(door_rim_l) | add(door_rim_r) | add(hub_top_l) | add(hub_top_r) | add(collar_top_l) | add(collar_top_r) | add(nut_top_l) | add(nut_top_r) | add(hub_bot_l) | add(hub_bot_r) | add(collar_bot_l) | add(collar_bot_r) | add(nut_bot_l) | add(nut_bot_r) | add(hinge_up) | add(hinge_lo) | add(hinge_pin_up) | add(hinge_pin_lo) | add(latch_up) | add(latch_lo) | add(sw_plate) | add(sw_boss) | add(sw_lever) | add(sw_grip) | add(meter_frame) | add(meter_well) | add(pilot_l) | add(pilot_m) | add(pilot_r) | add(plaque_base) | add(plaque_diamond) | add(plaque_rv_l) | add(plaque_rv_r) | add(louver_side_l) | add(louver_side_r) | add(louver_1) | add(louver_2) | add(louver_3) | add(louver_4) | add(louver_5) | mat("wall_breaker_enamel", color=(0.33, 0.37, 0.36), metallic=0.52, roughness=0.46)

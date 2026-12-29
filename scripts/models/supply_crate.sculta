@@ -1,0 +1,53 @@
+# Tactical Reinforced Supply Crate (Z-up in Sculta -> Y-up in glTF)
+# Base footprint: 0.92 m wide (X) x 0.54 m deep (Y) x 0.48 m tall (Z).
+# Bottom sits flush at Z = 0 (glTF Y = 0), pivot("base") at floor center.
+# Lid split line: Z = 0.34 m (glTF Y = 0.34 m).
+# Parent group `crate_lid` pivots at rear hinge axis (0, 0.27, 0.34) -> glTF (0, 0.34, -0.27).
+# Rotating `crate_lid` around glTF X axis (negative angle) swings the front lid open upward.
+
+smooth(38)
+
+# 1. Lower reinforced olive-drab crate tub with molded ribs & recessed cavity rim
+_tub_outer = box(0.88, 0.50, 0.34) | bevel(all, 0.012, segs=1) | move(0, 0, 0.17)
+_tub_cavity = box(0.78, 0.40, 0.06) | move(0, 0, 0.33)
+_tub = _tub_outer | cut(_tub_cavity)
+_rib_front_l = box(0.055, 0.032, 0.24) | move(-0.24, -0.252, 0.17)
+_rib_front_r = box(0.055, 0.032, 0.24) | move(0.24, -0.252, 0.17)
+_rib_back_l = box(0.055, 0.032, 0.24) | move(-0.24, 0.252, 0.17)
+_rib_back_r = box(0.055, 0.032, 0.24) | move(0.24, 0.252, 0.17)
+_skid_l = box(0.14, 0.50, 0.028) | move(-0.30, 0, 0.014)
+_skid_r = box(0.14, 0.50, 0.028) | move(0.30, 0, 0.014)
+
+crate_base = _tub | add(_rib_front_l) | add(_rib_front_r) | add(_rib_back_l) | add(_rib_back_r) | add(_skid_l) | add(_skid_r) | smooth(angle=38, weighted=true) | pivot("base") | mat("crate_olive", color=(0.28, 0.33, 0.24), metallic=0.10, roughness=0.66)
+
+# 2. Gunmetal steel corner bumpers, side carry handles & rear hinge knuckles
+_cf_lo = [box(0.075, 0.075, 0.075) | move(sx * 0.425, -0.235, 0.05) for sx in [-1, 1]]
+_cb_lo = [box(0.075, 0.075, 0.075) | move(sx * 0.425, 0.235, 0.05) for sx in [-1, 1]]
+_cf_hi = [box(0.075, 0.075, 0.075) | move(sx * 0.425, -0.235, 0.30) for sx in [-1, 1]]
+_cb_hi = [box(0.075, 0.075, 0.075) | move(sx * 0.425, 0.235, 0.30) for sx in [-1, 1]]
+_hdl_l = box(0.048, 0.20, 0.030) | move(-0.464, 0, 0.24)
+_hdl_r = box(0.048, 0.20, 0.030) | move(0.464, 0, 0.24)
+_hinge_l = cyl(r=0.020, h=0.088, segs=10) | rot(0, 90, 0) | move(-0.24, 0.268, 0.34)
+_hinge_r = cyl(r=0.020, h=0.088, segs=10) | rot(0, 90, 0) | move(0.24, 0.268, 0.34)
+_padlock_l = cyl(r=0.014, h=0.024, segs=8) | rot(90, 0, 0) | move(-0.24, -0.278, 0.305)
+_padlock_r = cyl(r=0.014, h=0.024, segs=8) | rot(90, 0, 0) | move(0.24, -0.278, 0.305)
+
+crate_hardware = _hdl_l | add(_hdl_r) | add(_hinge_l) | add(_hinge_r) | add(_padlock_l) | add(_padlock_r) | add(_cf_lo) | add(_cb_lo) | add(_cf_hi) | add(_cb_hi) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("crate_steel", color=(0.48, 0.51, 0.54), metallic=0.82, roughness=0.34)
+
+# 3. Hinged ribbed lid assembly grouped at rear hinge axis (0, 0.27, 0.34) -> glTF (0, 0.34, -0.27)
+_lid_slab = box(0.90, 0.52, 0.11) | bevel(all, 0.012, segs=1) | move(0, 0, 0.395)
+_lid_rib_1 = box(0.055, 0.46, 0.036) | move(-0.26, 0, 0.462)
+_lid_rib_2 = box(0.055, 0.46, 0.036) | move(0, 0, 0.462)
+_lid_rib_3 = box(0.055, 0.46, 0.036) | move(0.26, 0, 0.462)
+_lid_bar_f = box(0.84, 0.044, 0.036) | move(0, -0.21, 0.462)
+_lid_bar_b = box(0.84, 0.044, 0.036) | move(0, 0.21, 0.462)
+
+lid_shell = _lid_slab | add(_lid_rib_1) | add(_lid_rib_2) | add(_lid_rib_3) | add(_lid_bar_f) | add(_lid_bar_b) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("lid_olive", color=(0.31, 0.36, 0.26), metallic=0.10, roughness=0.64)
+
+_clasp_l = box(0.072, 0.042, 0.105) | move(-0.24, -0.274, 0.355)
+_clasp_r = box(0.072, 0.042, 0.105) | move(0.24, -0.274, 0.355)
+_stripe_band = box(0.32, 0.018, 0.042) | move(0, -0.264, 0.395)
+
+lid_clasps = _clasp_l | add(_clasp_r) | add(_stripe_band) | smooth(angle=38, weighted=true) | mat("latch_amber", color=(0.82, 0.58, 0.14), metallic=0.72, roughness=0.34)
+
+crate_lid = group("crate_lid", ["lid_shell", "lid_clasps"], pivot=(0, 0.27, 0.34))

@@ -124,7 +124,7 @@ describe('CameraRig — initial placement', () => {
     // Third-person framing: the eye rides ABOVE the torso anchor and looks down. The
     // old pin here was 0.0788 — an ankle-height camera staring up at the player — which
     // is the framing bug the fixed pitch sign removed (see `placeAndCollide`).
-    expect(pose.eye.y).toBeCloseTo(2.7212, 3);
+    expect(pose.eye.y).toBeCloseTo(2.7612, 3);
     expect(pose.eye.y).toBeGreaterThan(pose.target.y);
     expect(pose.fov).toBe(DEFAULT_CAMERA_TUNING.fov);
     expect(rig.currentYaw).toBe(0);

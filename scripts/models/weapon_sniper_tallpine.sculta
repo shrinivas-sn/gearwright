@@ -1,0 +1,50 @@
+# Tallpine Bolt (heavy bolt-action sniper rifle) — Gearwright v4.0.0
+# Sculpta Z-up -> glTF Y-up: muzzle points -Y (glTF +Z), up is +Z (glTF +Y), rear grip palm at origin (0,0,0).
+# Multi-material PBR assembly exported with --scene.
+
+# --- Heavy bolt receiver, long bull barrel, large tactical brake, oversized scope (gunmetal) ---
+_recv = cyl(r=0.022, h=0.250, segs=12, axis=y) | move(0, -0.056, 0.092)
+_recv_base = box(0.044, 0.244, 0.044) | move(0, -0.056, 0.072)
+_top_rail = box(0.026, 0.236, 0.012) | move(0, -0.060, 0.118)
+_barrel = cyl(r=0.014, h=0.450, segs=12, axis=y) | move(0, -0.635, 0.092)
+_barrel_root = cyl(r=0.019, h=0.110, segs=10, axis=y) | move(0, -0.390, 0.092)
+_brake = box(0.036, 0.072, 0.036) | bevel(all, 0.004, segs=1) | move(0, -0.880, 0.092)
+_trig_guard = box(0.016, 0.072, 0.008) | move(0, -0.050, 0.004)
+_trig_front = box(0.016, 0.010, 0.032) | move(0, -0.082, 0.018)
+_bipod_hub = box(0.040, 0.044, 0.026) | move(0, -0.440, 0.044)
+_bipod_l = cyl(r=0.008, h=0.170, segs=8, axis=y) | move(-0.026, -0.365, 0.034)
+_bipod_r = cyl(r=0.008, h=0.170, segs=8, axis=y) | move(0.026, -0.365, 0.034)
+_scope_ring_f = box(0.034, 0.022, 0.044) | move(0, -0.146, 0.144)
+_scope_ring_r = box(0.034, 0.022, 0.044) | move(0, 0.002, 0.144)
+_scope_tube = cyl(r=0.018, h=0.250, segs=12, axis=y) | move(0, -0.072, 0.168)
+_scope_obj = cyl(r=0.030, h=0.092, segs=14, axis=y) | move(0, -0.220, 0.168)
+_scope_eye = cyl(r=0.023, h=0.062, segs=10, axis=y) | move(0, 0.056, 0.168)
+
+receiver = _recv | add(_recv_base) | add(_top_rail) | add(_barrel) | add(_barrel_root) | add(_brake) | add(_trig_guard) | add(_trig_front) | add(_bipod_hub) | add(_bipod_l) | add(_bipod_r) | add(_scope_ring_f) | add(_scope_ring_r) | add(_scope_tube) | add(_scope_obj) | add(_scope_eye) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("sniper_gunmetal", color=(0.28, 0.30, 0.35), metallic=0.88, roughness=0.34) | pivot("origin")
+
+# --- Deep pine-olive precision chassis, flush 5-rd mag, elevated cheek riser stock ---
+_grip = box(0.036, 0.048, 0.114) | bevel(all, 0.004, segs=1) | rot(10, 0, 0) | move(0, 0.004, -0.008)
+_chassis_mid = box(0.048, 0.250, 0.048) | bevel(all, 0.004, segs=1) | move(0, -0.104, 0.050)
+_chassis_fwd = box(0.046, 0.246, 0.048) | bevel(all, 0.004, segs=1) | move(0, -0.344, 0.070)
+_mag_5 = box(0.034, 0.062, 0.046) | move(0, -0.112, 0.012)
+_stock_beam = box(0.042, 0.240, 0.052) | move(0, 0.146, 0.078)
+_stock_lower = box(0.038, 0.258, 0.048) | rot(-9, 0, 0) | move(0, 0.146, 0.024)
+_cheek_riser = box(0.044, 0.132, 0.034) | move(0, 0.194, 0.116)
+_butt_pad = box(0.046, 0.028, 0.146) | move(0, 0.280, 0.058)
+
+polymer = _grip | add(_chassis_mid) | add(_chassis_fwd) | add(_mag_5) | add(_stock_beam) | add(_stock_lower) | add(_cheek_riser) | add(_butt_pad) | smooth(angle=50, weighted=true) | mat("sniper_pine", color=(0.21, 0.29, 0.22), metallic=0.0, roughness=0.66) | pivot("origin")
+
+# --- Prominent side bolt handle & knob, tall scope turrets, muzzle collar, trigger ---
+_bolt_stem = box(0.054, 0.014, 0.012) | move(0.032, 0.020, 0.086)
+_bolt_knob = cyl(r=0.014, h=0.024, segs=8, axis=x) | move(0.058, 0.020, 0.086)
+_turret_top = cyl(r=0.012, h=0.024, segs=8, axis=z) | move(0, -0.072, 0.192)
+_turret_side = cyl(r=0.011, h=0.022, segs=8, axis=x) | move(0.026, -0.072, 0.168)
+_brake_collar = cyl(r=0.019, h=0.016, segs=10, axis=y) | move(0, -0.840, 0.092)
+_trigger = box(0.008, 0.011, 0.026) | rot(-14, 0, 0) | move(0, -0.050, 0.020)
+
+accent = _bolt_stem | add(_bolt_knob) | add(_turret_top) | add(_turret_side) | add(_brake_collar) | add(_trigger) | smooth(angle=50, weighted=true) | mat("sniper_brass", color=(0.82, 0.64, 0.30), metallic=0.90, roughness=0.28) | pivot("origin")
+
+# --- Emissive emerald-teal scope lenses ---
+_lens_f = cyl(r=0.025, h=0.010, segs=12, axis=y) | move(0, -0.264, 0.168)
+_lens_r = cyl(r=0.018, h=0.010, segs=10, axis=y) | move(0, 0.085, 0.168)
+optic_lens = _lens_f | add(_lens_r) | smooth(angle=50, weighted=true) | mat("sniper_optic_lens", color=(0.06, 0.32, 0.28), metallic=0.10, roughness=0.08, emissive=(0.10, 0.54, 0.44)) | pivot("origin")

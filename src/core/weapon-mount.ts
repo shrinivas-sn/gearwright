@@ -20,12 +20,15 @@
  * here reads a renderer or allocates.
  */
 
+import { STANCE_SPECS, finite } from './stance.ts';
 import type { Vec3 } from './vec3.ts';
 
-/** Height of the weapon's origin above the feet, standing, metres (the character's shoulders). */
-export const WEAPON_SHOULDER_HEIGHT = 1.44;
+/** Height of the weapon's origin above the feet, standing, metres (single source of truth). */
+export const WEAPON_SHOULDER_HEIGHT = STANCE_SPECS.stand.weaponHeight;
 /** The same, crouched. The stance drops the whole upper body, so the mount drops with it. */
-export const WEAPON_SHOULDER_HEIGHT_CROUCHED = 1.08;
+export const WEAPON_SHOULDER_HEIGHT_CROUCHED = STANCE_SPECS.crouch.weaponHeight;
+/** The same, prone (belly-crawl mount height so the rifle never floats at standing eye level). */
+export const WEAPON_SHOULDER_HEIGHT_PRONE = STANCE_SPECS.prone.weaponHeight;
 /**
  * Lateral offset of the gun from the aim line, metres. Slightly right of centre, not at the
  * shoulder: the gun has to be *reachable by both arms*, and the imported body's arms are 0.46 m
@@ -56,6 +59,7 @@ export interface WeaponStance {
   readonly position: Vec3;
   readonly facingYaw: number;
   readonly crouched: boolean;
+  readonly prone?: boolean | undefined;
 }
 
 /** Mutable mount, rewritten every step (no allocation in the fixed loop). */
@@ -69,10 +73,6 @@ export function createWeaponMount(): WeaponMount {
     muzzle: { x: 0, y: 0, z: 0 },
     aimDirection: { x: 0, y: 0, z: -1 }
   };
-}
-
-function finite(value: number): number {
-  return Number.isFinite(value) ? value : 0;
 }
 
 /**
@@ -121,9 +121,11 @@ export function resolveWeaponMount(
 
   // 3. Origin at shoulder height, right of the aim line. The muzzle is the same point advanced
   //    along the aim, so the drawn barrel, the shot origin and the grip targets share one frame.
-  const height = stance.crouched
-    ? WEAPON_SHOULDER_HEIGHT_CROUCHED
-    : WEAPON_SHOULDER_HEIGHT;
+  const height = stance.prone
+    ? WEAPON_SHOULDER_HEIGHT_PRONE
+    : stance.crouched
+      ? WEAPON_SHOULDER_HEIGHT_CROUCHED
+      : WEAPON_SHOULDER_HEIGHT;
   const originX = feetX + rightX * WEAPON_SIDE_OFFSET;
   const originY = feetY + height;
   const originZ = feetZ + rightZ * WEAPON_SIDE_OFFSET;

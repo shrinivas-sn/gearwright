@@ -277,4 +277,20 @@ describe('WeaponEffects — shot presentation is pooled, timed and visual only',
     expect(effects.drawnTracers).toBe(0);
     expect(effects.drawnImpacts).toBe(0);
   });
+
+  it('does not mispair an older bullet impact onto a newly fired shot by array index', () => {
+    const render = new RecordingRenderPort();
+    const effects = makeAimed(render);
+
+    const newShot = makeShot({ origin: { x: 2, y: 1.5, z: 0 }, direction: { x: 0, y: 0, z: -1 } });
+    const olderImpact = makeImpact({ origin: { x: -5, y: 1.5, z: 10 }, point: { x: -5, y: 1.5, z: -8 } });
+    effects.step(1 / 30, makeResult({ shots: [newShot], impacts: [olderImpact] }), makeView());
+    effects.present();
+
+    // New shot draws to missTracerDistance instead of snapping to the older bullet's wall hit.
+    expect(render.shotEffect?.tracers).toHaveLength(1);
+    expect(render.shotEffect?.tracers[0]?.to).toEqual({ x: 2, y: 1.5, z: -TUNING.missTracerDistance });
+    expect(render.shotEffect?.impacts).toHaveLength(1);
+    expect(render.shotEffect?.impacts[0]?.point).toEqual(olderImpact.point);
+  });
 });

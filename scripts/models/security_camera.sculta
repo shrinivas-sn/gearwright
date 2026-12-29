@@ -1,0 +1,41 @@
+# Wall-Mounted Tactical Security Camera (Z-up in Sculta -> Y-up in glTF)
+# Wall mounting backplate sits flush at +Y = 0 (glTF -Z = 0); arm & camera extend toward -Y (glTF +Z).
+# Swivel group `camera_head` pivots at exact gimbal knuckle (0, -0.22, -0.02) -> glTF (0, -0.02, 0.22).
+# Rotate `camera_head` around glTF Y axis for horizontal sweep, X axis for tilt/pitch.
+
+smooth(38)
+
+# 1. Wall mounting flange, angled steel bracket arm, gusset & gimbal swivel knuckle
+_wall_plate = box(0.14, 0.020, 0.18) | bevel(all, 0.005, segs=1) | move(0, -0.010, 0.03)
+_arm = box(0.046, 0.22, 0.042) | move(0, -0.12, 0.03)
+_gusset = box(0.028, 0.116, 0.024) | rot(-35, 0, 0) | move(0, -0.060, -0.014)
+_yoke_post = cyl(r=0.022, h=0.068, segs=8) | move(0, -0.22, -0.01)
+_yoke_collar = cyl(r=0.034, h=0.020, segs=8) | move(0, -0.22, -0.034)
+_bolt_t = cyl(r=0.010, h=0.014, segs=6) | rot(90, 0, 0) | move(0, -0.024, 0.098)
+_bolt_bl = cyl(r=0.010, h=0.014, segs=6) | rot(90, 0, 0) | move(-0.048, -0.024, -0.038)
+_bolt_br = cyl(r=0.010, h=0.014, segs=6) | rot(90, 0, 0) | move(0.048, -0.024, -0.038)
+
+camera_mount = _wall_plate | add(_arm) | add(_gusset) | add(_yoke_post) | add(_yoke_collar) | add(_bolt_t) | add(_bolt_bl) | add(_bolt_br) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("mount_steel", color=(0.28, 0.31, 0.35), metallic=0.68, roughness=0.42)
+
+# 2. Swivel camera head assembly (pivot at gimbal center (0, -0.22, -0.02))
+_cam_shell = box(0.118, 0.26, 0.104) | bevel(all, 0.008, segs=1) | move(0, -0.26, -0.065)
+_cam_hood_top = box(0.132, 0.13, 0.018) | move(0, -0.37, -0.010)
+_cam_hood_l = box(0.014, 0.09, 0.068) | move(-0.059, -0.39, -0.044)
+_cam_hood_r = box(0.014, 0.09, 0.068) | move(0.059, -0.39, -0.044)
+_cam_base = box(0.068, 0.09, 0.036) | move(0, -0.22, -0.018)
+_cam_rear_cap = box(0.098, 0.024, 0.082) | move(0, -0.128, -0.065)
+
+camera_body = _cam_shell | add(_cam_hood_top) | add(_cam_hood_l) | add(_cam_hood_r) | add(_cam_base) | add(_cam_rear_cap) | smooth(angle=38, weighted=true) | mat("camera_enamel", color=(0.68, 0.70, 0.69), metallic=0.20, roughness=0.46)
+
+# Recessed dark lens barrel + convex lens face
+_barrel_outer = cyl(r=0.038, h=0.042, segs=10) | rot(90, 0, 0) | move(0, -0.398, -0.065)
+_barrel_cut = cyl(r=0.028, h=0.026, segs=10) | rot(90, 0, 0) | move(0, -0.412, -0.065)
+_barrel = _barrel_outer | cut(_barrel_cut)
+_glass = cyl(r=0.027, h=0.012, segs=10) | rot(90, 0, 0) | move(0, -0.396, -0.065)
+
+camera_lens = _barrel | add(_glass) | smooth(angle=38, weighted=true) | mat("lens_optic", color=(0.07, 0.09, 0.13), metallic=0.88, roughness=0.14)
+
+# Emissive tally LED indicator below lens
+camera_led = cyl(r=0.008, h=0.012, segs=8) | rot(90, 0, 0) | move(0.038, -0.392, -0.102) | smooth(angle=38, weighted=true) | mat("camera_led", color=(0.95, 0.18, 0.14), metallic=0.05, roughness=0.20, emissive=(0.95, 0.15, 0.10))
+
+camera_head = group("camera_head", ["camera_body", "camera_lens", "camera_led"], pivot=(0, -0.22, -0.02))

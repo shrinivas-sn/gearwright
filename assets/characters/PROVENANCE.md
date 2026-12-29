@@ -6,14 +6,15 @@ is a new file plus a row.
 
 ## `hazmat.glb` + `animations/*.glb` — Mesh2Motion CC0 1.0 human body (updated 28/12/2026)
 
-Replaces the earlier stylized `sophia.glb` (which upstream `RigConfig.ts` marks `CC-SA 4.0`, not CC0).
+Standardized active player body for Gearwright (`vanguard.glb` / Mixamo was retired in v4.0.0 to
+save 2.16 MB and remove Mixamo licensing ambiguity).
 `hazmat.glb` is the Mesh2Motion `psx-28-hm.glb` ("Hazmat Suit Male") — an industrial respirator-suit
 worker that fits Gearwright's steel-and-brass workshop aesthetic with high silhouette contrast, zero
-stylized pigtails, and 4.6× faster download / 19.5× fewer triangles.
+stylized pigtails, and 4.6× faster download / 19.5× fewer triangles than the retired body.
 
 | | |
 |---|---|
-| What | A rigged, photo-textured industrial hazmat worker (1 mesh, 1 material, 1 embedded PNG texture `304 344` B, 976 triangles, 1 002 verts, 66 bones including full 5-finger hands, 382 380 B) |
+| What | A rigged, photo-textured industrial hazmat worker (1 mesh, 1 material `Character_28_HM`, 1 embedded PNG texture `304 344` B, 976 triangles, 1 002 verts, 66 bones including full 5-finger hands, 382 380 B) |
 | Skeleton | UE-style human rig: `root`, `pelvis`, `spine_01..03`, `neck_01`, `head`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, full fingers (`index/middle/ring/pinky/thumb_01..04_l/r`), `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r` |
 | Height | 1.917 m raw (`bounds min [-1.000, -0.041, -0.202] max [0.998, 1.875, 0.172]`), scaled at load to `PLAYER_BODY_HEIGHT` (1.80 m) |
 | Extensions | `hazmat.glb`: `KHR_materials_specular` (standard glTF 2.0 GLB). `animations/*.glb`: `EXT_meshopt_compression` (decoded via Three.js bundled `MeshoptDecoder`) |
@@ -22,7 +23,7 @@ stylized pigtails, and 4.6× faster download / 19.5× fewer triangles.
 | Author | `elbolilloduro` (character model, CC0 1.0); rigged by Mesh2Motion contributors |
 | sha256 | `7f7723e21681462542b3b90d59b1a769b197534cf0ff91765d213f93244121dc` |
 
-### `animations/*.glb` — 100 % in-place CC0 1.0 clips (exact 66/66 bone match with `hazmat.glb`)
+### `animations/*.glb` — 100 % in-place CC0 1.0 clips (exact 66/66 bone match with `hazmat.glb`, 437 656 B total)
 
 Every clip was decoded with `MeshoptDecoder` and verified against `hazmat.glb` (0 missing bones, 0 extra bones; in-place `root` delta `(0, 0, 0)` on all 7 clips):
 
@@ -38,24 +39,13 @@ Every clip was decoded with `MeshoptDecoder` and verified against `hazmat.glb` (
 
 Source base URL: `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/main/static/assets/human/animations/`
 
-## `vanguard.glb` — legacy fallback body (added 15/10/2026)
+### Retired assets
 
-Kept in place as legacy reference; superseded by CC0 `hazmat.glb` + `animations/*.glb`.
-
-| | |
-|---|---|
-| What | A rigged, textured humanoid in gear (helmet, vest, backpack, gloves, boots): 49 bones, 2 meshes, 11 376 triangles, 2 160 468 B uncompressed |
-| Clips | `Idle` (1.97 s), `Walk` (1.03 s), `Run` (0.70 s), `TPose` (unused) — all **in place** |
-| Facing | −Z in the model's own bind pose |
-| Height | 1.83 m at the file's own scale |
-| Source | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb` |
-| Author | Character by **Mixamo** ("Vanguard"); three.js ships it as an example model |
-| sha256 | `dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e24b2aa439736b` |
-| Licence | Mixamo content is royalty-free for use under Adobe's terms; this copy is redistributed here as a three.js example asset. Superseded by CC0 `hazmat.glb` above. |
+- `vanguard.glb` (Mixamo "Vanguard", 2 160 468 B, 11 376 tris, 2 skins / 51 joint entries / 49 unique bones) — **removed in v4.0.0** to reduce bundle payload and eliminate Mixamo licensing ambiguity.
 
 ### Swapping the body
 
-`src/adapters/gltf-character.ts` supports both single-file Mixamo rigs (`vanguard.glb`) and
-Mesh2Motion UE-style rigs with separate `animationUrls` (`hazmat.glb` + `animations/*.glb`,
-decoded lazily with Three.js's built-in `MeshoptDecoder`). `?body=proc` falls back to the
-procedural workshop-worker rig (`src/adapters/character-rig.ts`), and a failed fetch does too.
+`src/adapters/gltf-character.ts` loads Mesh2Motion UE-style rigs with separate `animationUrls`
+(`hazmat.glb` + `animations/*.glb`, decoded lazily with Three.js's built-in `MeshoptDecoder`).
+`?body=proc` falls back to the procedural workshop-worker rig (`src/adapters/character-rig.ts`),
+and a failed fetch does too.

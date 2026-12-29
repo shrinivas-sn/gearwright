@@ -95,6 +95,8 @@ export interface WeaponStepInput {
   readonly slot: number | null;
   /** Stance facts (the player controller's own state, read-only here). */
   readonly crouched: boolean;
+  /** v4.0.0: optional prone stance for tighter spread/recoil stability. */
+  readonly prone?: boolean | undefined;
   /** True while the player is supported; an airborne shot blooms like a moving one. */
   readonly grounded: boolean;
   /** Horizontal speed, m/s. */
@@ -111,6 +113,7 @@ export interface WeaponStepInput {
 
 /** One trigger pull: the round the player asked for, and where it went. */
 export interface WeaponShot {
+  readonly bulletId?: number;
   readonly weaponId: string;
   readonly weaponClass: WeaponClass;
   /** 1-based index within the current spray (resets when the trigger is released). */
@@ -122,6 +125,7 @@ export interface WeaponShot {
 }
 
 export interface WeaponImpact {
+  readonly bulletId?: number;
   readonly weaponId: string;
   readonly weaponClass: WeaponClass;
   /** Where the bullet came from — enough for the L4 tracer to draw its own segment. */
@@ -218,6 +222,7 @@ interface SlotState {
 
 interface Bullet {
   active: boolean;
+  bulletId: number;
   readonly position: Vec3;
   readonly velocity: Vec3;
   /** Origin kept per bullet so an impact can draw its own tracer. */
@@ -272,6 +277,7 @@ export interface OrientedBoxEntry {
 const EMPTY_SHOTS: ReadonlyArray<WeaponShot> = [];
 const EMPTY_IMPACTS: ReadonlyArray<WeaponImpact> = [];
 const ORIGIN_FALLBACK = vec3();
+const PRONE_STABILITY_SCALE = 0.55;
 
 export class WeaponSystem {
   private readonly physics: PhysicsPort;
@@ -319,6 +325,8 @@ export class WeaponSystem {
   private impacts = 0;
   private poolPeak = 0;
   private poolDrops = 0;
+  private activeBulletCount = 0;
+  private nextBulletId = 1;
 
   constructor(
     physics: PhysicsPort,
@@ -356,6 +364,7 @@ export class WeaponSystem {
     for (let index = 0; index < this.tuning.poolSize; index += 1) {
       this.bullets.push({
         active: false,
+        bulletId: 0,
         position: vec3(),
         velocity: vec3(),
         origin: vec3(),
@@ -413,11 +422,9 @@ export class WeaponSystem {
     return this.reloading;
   }
 
-  /** Live bullets in flight (the harness reads this to prove the pool stays bounded). */
+  /** Live bullets in flight (O(1) tracked counter; pool stays bounded). */
   get liveBullets(): number {
-    let count = 0;
-    for (const bullet of this.bullets) if (bullet.active) count += 1;
-    return count;
+    return this.activeBulletCount;
   }
 
   stats(): WeaponStats {
@@ -495,6 +502,7 @@ export class WeaponSystem {
   /** Drop every runtime state that must not survive a respawn or a fresh load. */
   reset(): void {
     for (const bullet of this.bullets) bullet.active = false;
+    this.activeBulletCount = 0;
     this.swapTimer = 0;
     this.fireCooldown = 0;
     this.cancelReload();
@@ -686,6 +694,7 @@ export class WeaponSystem {
     vec3Normalize(this.scratchUp, this.scratchUp);
 
     const pellets = Math.max(1, Math.floor(definition.pellets));
+    const bulletId = this.nextBulletId++;
     let centre: Vec3 = input.aimDirection;
     let rounds = 0;
     for (let pellet = 0; pellet < pellets; pellet += 1) {
@@ -700,26 +709,26 @@ export class WeaponSystem {
       );
       vec3Normalize(direction, direction);
       if (pellet === 0) centre = direction;
-      if (this.spawnBullet(definition, input.muzzle, direction)) rounds += 1;
+      if (this.spawnBullet(definition, input.muzzle, direction, bulletId)) rounds += 1;
     }
     this.roundsSpent += rounds;
 
     // --- recoil: the pattern's next entry, scaled by stance ---------------------------
     const pattern = definition.recoilPattern;
     const step = pattern[this.patternIndex % Math.max(pattern.length, 1)] ?? { pitch: 0, yaw: 0 };
-    const stanceScale =
-      (1 + (definition.adsRecoilScale - 1) * this.adsBlend) *
-      (input.crouched ? definition.crouchRecoilScale : 1);
+    const postureRecoil = input.prone ? PRONE_STABILITY_SCALE : input.crouched ? definition.crouchRecoilScale : 1;
+    const stanceScale = (1 + (definition.adsRecoilScale - 1) * this.adsBlend) * postureRecoil;
     this.kickPitch = step.pitch * stanceScale;
     this.kickYaw = step.yaw * stanceScale;
 
     // --- bloom ------------------------------------------------------------------------
-    const bloomScale = input.crouched ? this.tuning.crouchBloomScale : 1;
+    const bloomScale = input.prone ? PRONE_STABILITY_SCALE : input.crouched ? this.tuning.crouchBloomScale : 1;
     const ceiling = Math.max(0, definition.spread.max - definition.spread.base);
     this.bloom = Math.min(ceiling, this.bloom + definition.spread.perShot * bloomScale);
     this.patternIndex += 1;
 
     out.push({
+      bulletId,
       weaponId: definition.id,
       weaponClass: definition.class,
       index,
@@ -737,8 +746,8 @@ export class WeaponSystem {
     const movement = definition.spread.move * Math.max(movingRatio, airborne * 0.8);
     const raw = definition.spread.base + this.bloom + movement;
     const adsScale = 1 + (definition.adsSpreadScale - 1) * this.adsBlend;
-    const crouchScale = input.crouched ? definition.crouchSpreadScale : 1;
-    return raw * adsScale * crouchScale;
+    const postureScale = input.prone ? PRONE_STABILITY_SCALE : input.crouched ? definition.crouchSpreadScale : 1;
+    return raw * adsScale * postureScale;
   }
 
   // ---------------------------------------------------------------------------------
@@ -778,10 +787,11 @@ export class WeaponSystem {
   // Projectiles
   // ---------------------------------------------------------------------------------
 
-  private spawnBullet(definition: WeaponDefinition, origin: Vec3, direction: Vec3): boolean {
+  private spawnBullet(definition: WeaponDefinition, origin: Vec3, direction: Vec3, bulletId: number): boolean {
     for (const bullet of this.bullets) {
       if (bullet.active) continue;
       bullet.active = true;
+      bullet.bulletId = bulletId;
       vec3Sanitize(bullet.origin, origin, ORIGIN_FALLBACK);
       vec3Copy(bullet.position, bullet.origin);
       bullet.velocity.x = direction.x * definition.bulletSpeed;
@@ -792,8 +802,8 @@ export class WeaponSystem {
       bullet.range = definition.range;
       bullet.weaponId = definition.id;
       bullet.weaponClass = definition.class;
-      const live = this.liveBullets;
-      if (live > this.poolPeak) this.poolPeak = live;
+      this.activeBulletCount += 1;
+      if (this.activeBulletCount > this.poolPeak) this.poolPeak = this.activeBulletCount;
       return true;
     }
     // The pool is a budget, not a hope: a full pool reports the drop instead of growing.
@@ -812,6 +822,7 @@ export class WeaponSystem {
       const remainingRange = bullet.range - bullet.travelled;
       if (!(remainingRange > 0)) {
         bullet.active = false;
+        this.activeBulletCount -= 1;
         continue;
       }
 
@@ -822,6 +833,7 @@ export class WeaponSystem {
       const segmentLength = Math.hypot(segmentX, segmentY, segmentZ);
       if (!Number.isFinite(segmentLength) || segmentLength <= 1e-6) {
         bullet.active = false;
+        this.activeBulletCount -= 1;
         continue;
       }
       const maxCheckDistance = Math.min(segmentLength, remainingRange);
@@ -833,34 +845,48 @@ export class WeaponSystem {
         segmentZ / segmentLength
       );
 
-      // 1. Static world.
-      const worldHit = this.physics.castRay(bullet.position, this.scratchSegment, maxCheckDistance);
+      // 1. World (prefer castRayDynamic so moved/carried crates stop rounds too).
+      const worldHit = this.physics.castRayDynamic
+        ? this.physics.castRayDynamic(bullet.position, this.scratchSegment, maxCheckDistance)
+        : this.physics.castRay(bullet.position, this.scratchSegment, maxCheckDistance);
       let bestDistance = worldHit === null ? maxCheckDistance : worldHit.distance;
       let bestNormal: Vec3 | null = worldHit === null ? null : worldHit.normal;
       let bestVolume: HitVolume | null = null;
 
-      // 2. Volumes: loose parts and range targets, which the static ray cannot name. The box
-      //    test is parametric, so it is handed the *unit* sweep: its answers are then metres,
-      //    the same units as the world hit above and the impact point below.
-      //    Matches KinematicPhysics.castRay's strict `<` ordering: once a hit exists, an
-      //    equal-distance volume never overwrites static world geometry or an earlier volume.
+      // 2. Volumes: loose parts and range targets. When `castRayDynamic` answered step 1,
+      //    a named volume sitting on the exact same carryable ties it in distance — let the
+      //    named volume win within 1 mm so `hitKind: 'part'` and `hitId` are preserved.
+      const tieEpsilon = this.physics.castRayDynamic ? 1e-3 : 0;
       for (const volume of volumes) {
         if (volume.obb !== undefined) {
           const hit = segmentOrientedBoxEntry(
             bullet.position,
             this.scratchUnitSegment,
             volume.obb,
-            bestDistance
+            bestDistance + tieEpsilon
           );
-          if (hit === null || (bestNormal !== null && hit.distance >= bestDistance)) continue;
+          if (
+            hit === null ||
+            (bestNormal !== null &&
+              (bestVolume !== null ? hit.distance >= bestDistance : hit.distance > bestDistance + tieEpsilon))
+          ) continue;
           bestDistance = hit.distance;
           bestVolume = volume;
           vec3Set(this.scratchNormal, hit.normal.x, hit.normal.y, hit.normal.z);
           bestNormal = this.scratchNormal;
           continue;
         }
-        const hit = segmentBoxEntry(bullet.position, this.scratchUnitSegment, volume, bestDistance);
-        if (hit === null || (bestNormal !== null && hit.distance >= bestDistance)) continue;
+        const hit = segmentBoxEntry(
+          bullet.position,
+          this.scratchUnitSegment,
+          volume,
+          bestDistance + tieEpsilon
+        );
+        if (
+          hit === null ||
+          (bestNormal !== null &&
+            (bestVolume !== null ? hit.distance >= bestDistance : hit.distance > bestDistance + tieEpsilon))
+        ) continue;
         bestDistance = hit.distance;
         bestVolume = volume;
         const sign = hit.sign;
@@ -875,6 +901,7 @@ export class WeaponSystem {
 
       if (bestNormal !== null) {
         impacts.push({
+          bulletId: bullet.bulletId,
           weaponId: bullet.weaponId,
           weaponClass: bullet.weaponClass,
           origin: { x: bullet.origin.x, y: bullet.origin.y, z: bullet.origin.z },
@@ -890,12 +917,14 @@ export class WeaponSystem {
         });
         this.impacts += 1;
         bullet.active = false;
+        this.activeBulletCount -= 1;
         continue;
       }
 
       // 3. Still flying.
       if (segmentLength >= remainingRange) {
         bullet.active = false;
+        this.activeBulletCount -= 1;
         continue;
       }
       bullet.position.x += segmentX;

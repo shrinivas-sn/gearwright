@@ -13,6 +13,12 @@
  */
 
 import {
+  STANCE_SPECS,
+  resolveStanceTransition,
+  stanceTransitionDuration,
+  type Stance
+} from '../core/stance.ts';
+import {
   vec3,
   vec3Length,
   vec3Sanitize,
@@ -74,11 +80,11 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   // 95% stop in ~145 ms, clean zero-snap below stop threshold).
   accelerationTime: 0.062,
   decelerationTime: 0.048,
-  capsule: { radius: 0.32, height: 1.7, stepHeight: 0.35 },
-  crouchCapsule: { radius: 0.32, height: 1.15, stepHeight: 0.35 },
-  crouchSpeedScale: 0.5,
-  proneCapsule: { radius: 0.32, height: 0.58, stepHeight: 0.2 },
-  proneSpeedScale: 0.35,
+  capsule: { ...STANCE_SPECS.stand.capsule },
+  crouchCapsule: { ...STANCE_SPECS.crouch.capsule },
+  crouchSpeedScale: STANCE_SPECS.crouch.speedScale,
+  proneCapsule: { ...STANCE_SPECS.prone.capsule },
+  proneSpeedScale: STANCE_SPECS.prone.speedScale,
   strafeSpeedScale: 0.85,
   backSpeedScale: 0.72,
   vaultMinHeight: 0.42,
@@ -98,6 +104,12 @@ export interface PlayerDynamicState {
   readonly grounded: boolean;
   readonly groundY: number;
   readonly speed: number;
+  /** v4.0.0: authoritative stance from `STANCE_SPECS`. */
+  readonly stance: Stance;
+  /** v4.0.0: 0..1 progress through the active stance transition. */
+  readonly stanceBlend: number;
+  /** v4.0.0: smoothly interpolated eye/camera target height above feet (m). */
+  readonly eyeHeight: number;
   /** Stance pass: true while the crouched capsule is the one being simulated. */
   readonly crouched: boolean;
   /** v2.0.0: true while prone (belly-crawl stance). */
@@ -163,9 +175,14 @@ export class PlayerController {
   private grounded = false;
   private groundY: number;
   private spawn: Vec3;
-  /** Stance pass: true while the crouched capsule is the one being simulated. */
+  /** Authoritative stance state (stand / crouch / prone) + smooth visual blend. */
   private crouched = false;
   private prone = false;
+  private stance: Stance = 'stand';
+  private stanceBlend = 1;
+  private stanceDuration = 0;
+  private stanceFromEye = STANCE_SPECS.stand.eyeHeight;
+  private eyeHeight = STANCE_SPECS.stand.eyeHeight;
   private vaultTimer = 0;
   private vaultStart = vec3();
   private vaultEnd = vec3();
@@ -216,7 +233,7 @@ export class PlayerController {
       this.vaultTimer = Math.max(0, this.vaultTimer - clampedDt);
       const t = 1 - this.vaultTimer / this.tuning.vaultDuration;
       const smooth = t * t * (3 - 2 * t);
-      const arc = Math.sin(t * Math.PI) * 0.22;
+      const arc = Math.sin(t * Math.PI) * VAULT_ARC_HEIGHT;
       this.position.x = this.vaultStart.x + (this.vaultEnd.x - this.vaultStart.x) * smooth;
       this.position.z = this.vaultStart.z + (this.vaultEnd.z - this.vaultStart.z) * smooth;
       this.position.y = this.vaultStart.y + (this.vaultEnd.y - this.vaultStart.y) * smooth + arc;
@@ -229,31 +246,27 @@ export class PlayerController {
       return this.snapshot();
     }
 
-    // 0. Stance (stand / crouch / prone): resolve capsule *before* motion.
-    const wantsCrouch = input.crouch === true;
-    const wantsProne = input.prone === true && !input.run && !input.jump;
-    if (wantsCrouch) {
-      this.crouched = true;
-      this.prone = false;
-    } else if (wantsProne) {
-      this.prone = true;
-      this.crouched = false;
-    } else {
-      if (this.prone) {
-        if (this.canStand()) {
-          this.prone = false;
-        } else if (this.physics.isPoseValid(this.position, this.tuning.crouchCapsule)) {
-          this.prone = false;
-          this.crouched = true;
-        }
+    // 0. Stance (stand / crouch / prone): resolve capsule *before* motion with mandatory ceiling check.
+    const desiredStance: Stance = input.crouch === true
+      ? 'crouch'
+      : input.prone === true && !input.run && !input.jump
+        ? 'prone'
+        : 'stand';
+    const nextStance = resolveStanceTransition(
+      this.stance,
+      desiredStance,
+      (candidate) => this.physics.isPoseValid(this.position, this.capsuleFor(candidate))
+    );
+    if (nextStance !== this.stance) {
+      // Entering prone near a wall: allow a larger scoot (<= 0.48 m) so pressing Z flush
+      // against a wall slides the body inside instead of embedding the head/rifle.
+      if (nextStance === 'prone' && this.physics.isProneBoxBlocked?.(this.position, this.facingYaw)) {
+        this.tryPronePushback(this.facingYaw, PRONE_ENTER_MAX_PUSHBACK);
       }
-      if (this.crouched && this.canStand()) this.crouched = false;
+      this.beginStanceTransition(nextStance);
     }
-    const capsule = this.prone
-      ? this.tuning.proneCapsule
-      : this.crouched
-        ? this.tuning.crouchCapsule
-        : this.tuning.capsule;
+    this.advanceStanceBlend(clampedDt);
+    const capsule = this.capsuleFor(this.stance);
 
     // 1. Intent -> camera-relative horizontal direction with PUBG directional ratios.
     const sin = Math.sin(input.cameraYaw);
@@ -265,9 +278,9 @@ export class PlayerController {
     const intentLength = Math.hypot(intentX, intentZ);
     const hasIntent = Number.isFinite(intentLength) && intentLength > 1e-6;
 
-    // Sprinting is a standing stance only; any direction key (including Arrow keys
-    // or double-tap back/strafe) may sprint since the character turns to face travel.
-    const sprinting = input.run && !this.crouched && !this.prone;
+    // Sprinting & jumping follow the single stance table.
+    const stanceSpec = STANCE_SPECS[this.stance];
+    const sprinting = input.run && stanceSpec.allowSprint;
     const stanceScale = this.prone
       ? this.tuning.proneSpeedScale
       : this.crouched
@@ -333,9 +346,20 @@ export class PlayerController {
       while (diff < -Math.PI) diff += Math.PI * 2;
       const maxTurn = PLAYER_TURN_RATE * clampedDt;
       const easedTurn = diff * (1 - Math.exp(-clampedDt / PLAYER_TURN_SMOOTH_TIME));
-      this.facingYaw += Math.min(Math.max(easedTurn, -maxTurn), maxTurn);
-      while (this.facingYaw > Math.PI) this.facingYaw -= Math.PI * 2;
-      while (this.facingYaw < -Math.PI) this.facingYaw += Math.PI * 2;
+      let nextYaw = this.facingYaw + Math.min(Math.max(easedTurn, -maxTurn), maxTurn);
+      while (nextYaw > Math.PI) nextYaw -= Math.PI * 2;
+      while (nextYaw < -Math.PI) nextYaw += Math.PI * 2;
+      if (this.prone && this.physics.isProneBoxBlocked?.(this.position, nextYaw)) {
+        // Wall-safe prone turning: try <= 0.18 m pushback; if still blocked, clamp yaw
+        // unless the current yaw is itself blocked (let the player turn clear of a wall).
+        if (this.tryPronePushback(nextYaw, PRONE_MAX_PUSHBACK)) {
+          this.facingYaw = nextYaw;
+        } else if (this.physics.isProneBoxBlocked(this.position, this.facingYaw)) {
+          this.facingYaw = nextYaw;
+        }
+      } else {
+        this.facingYaw = nextYaw;
+      }
     }
 
     // 4. Vertical: stick down while supported; otherwise fall with a terminal speed.
@@ -387,7 +411,8 @@ export class PlayerController {
 
     // Landing: was airborne, now grounded. A live buffer fires once on this step,
     // before the grounded/airborne branches clear it.
-    if (!wasGrounded && this.grounded && this.jumpBuffer > 0 && this.jumpCooldown <= 0) {
+    const allowJump = stanceSpec.allowJump;
+    if (!wasGrounded && this.grounded && this.jumpBuffer > 0 && this.jumpCooldown <= 0 && allowJump) {
       this.velocity.y = this.tuning.jumpSpeed;
       this.jumpBuffer = 0;
       this.jumpCooldown = 1e-3;
@@ -412,7 +437,7 @@ export class PlayerController {
         this.velocity.y = -GROUNDED_STICK_SPEED;
       }
 
-      if (input.jump && this.jumpCooldown <= 0) {
+      if (input.jump && allowJump && this.jumpCooldown <= 0) {
         if (hasIntent && result.hitWall && this.tryStartVault(intentX / intentLength, intentZ / intentLength)) {
           return this.snapshot();
         }
@@ -424,7 +449,7 @@ export class PlayerController {
       this.timeSinceGrounded += clampedDt;
       const coyoteOpen = this.timeSinceGrounded < this.tuning.coyoteTime;
 
-      if (input.jump && this.jumpCooldown <= 0) {
+      if (input.jump && allowJump && this.jumpCooldown <= 0) {
         if (coyoteOpen) {
           // Coyote: Space pressed shortly after leaving the ledge.
           this.velocity.y = this.tuning.jumpSpeed;
@@ -475,43 +500,105 @@ export class PlayerController {
     // player crouched in a tight spot they never crouched into.
     this.crouched = false;
     this.prone = false;
+    this.stance = 'stand';
+    this.stanceBlend = 1;
+    this.stanceDuration = 0;
+    this.stanceFromEye = STANCE_SPECS.stand.eyeHeight;
+    this.eyeHeight = STANCE_SPECS.stand.eyeHeight;
     this.vaultTimer = 0;
     this.landDip = 0;
   }
 
   /**
-   * Contextual vault/mantle: checks forward at chest-to-waist heights via `isPoseValid`
-   * only (zero secondary collision math). Climbs clean ledges between vaultMinHeight and
-   * vaultMaxHeight when the landing spot on top is valid.
+   * Contextual vault/mantle: checks forward landing spot AND peak parabolic arc headroom
+   * (`+0.22 m`) via `isPoseValid` so the player never vaults through a low ceiling.
    */
   private tryStartVault(dirX: number, dirZ: number): boolean {
     const forwardDist = 0.72;
     const destX = this.position.x + dirX * forwardDist;
     const destZ = this.position.z + dirZ * forwardDist;
     for (let h = this.tuning.vaultMinHeight; h <= this.tuning.vaultMaxHeight + 0.001; h += 0.1) {
-      const candidate = vec3(destX, this.position.y + h, destZ);
-      const below = vec3(destX, this.position.y + h - 0.14, destZ);
+      const candidateY = this.position.y + h;
+      const candidate = vec3(destX, candidateY, destZ);
+      const below = vec3(destX, candidateY - 0.14, destZ);
       if (
         this.physics.isPoseValid(candidate, this.tuning.crouchCapsule) &&
         !this.physics.isPoseValid(below, this.tuning.crouchCapsule)
       ) {
+        const arcPeakY = Math.max(this.position.y, candidateY) + VAULT_ARC_HEIGHT;
+        const midArc = vec3(this.position.x + dirX * (forwardDist * 0.5), arcPeakY, this.position.z + dirZ * (forwardDist * 0.5));
+        const destArc = vec3(destX, candidateY + VAULT_ARC_HEIGHT, destZ);
+        if (
+          !this.physics.isPoseValid(midArc, this.tuning.crouchCapsule) ||
+          !this.physics.isPoseValid(destArc, this.tuning.crouchCapsule)
+        ) {
+          continue;
+        }
         this.vaultStart = vec3(this.position.x, this.position.y, this.position.z);
         this.vaultEnd = candidate;
         this.vaultTimer = this.tuning.vaultDuration;
-        this.crouched = false;
-        this.prone = false;
+        this.beginStanceTransition('stand');
         return true;
       }
     }
     return false;
   }
 
-  /**
-   * Can the player stand up *here*? Asked of the port, never re-implemented: standing is
-   * legal exactly when the tall capsule has a valid pose at the current feet position.
-   */
-  private canStand(): boolean {
-    return this.physics.isPoseValid(this.position, this.tuning.capsule);
+  private capsuleFor(stance: Stance): CapsuleSpec {
+    return stance === 'prone'
+      ? this.tuning.proneCapsule
+      : stance === 'crouch'
+        ? this.tuning.crouchCapsule
+        : this.tuning.capsule;
+  }
+
+  private beginStanceTransition(next: Stance): void {
+    this.stanceDuration = stanceTransitionDuration(this.stance, next);
+    this.stanceFromEye = this.eyeHeight;
+    this.stanceBlend = this.stanceDuration > 0 ? 0 : 1;
+    this.stance = next;
+    this.crouched = next === 'crouch';
+    this.prone = next === 'prone';
+    if (this.stanceDuration === 0) {
+      this.eyeHeight = STANCE_SPECS[next].eyeHeight;
+    }
+  }
+
+  private advanceStanceBlend(dt: number): void {
+    const targetEye = STANCE_SPECS[this.stance].eyeHeight;
+    if (this.stanceBlend < 1 && this.stanceDuration > 0) {
+      this.stanceBlend = Math.min(1, this.stanceBlend + dt / this.stanceDuration);
+      const s = this.stanceBlend * this.stanceBlend * (3 - 2 * this.stanceBlend);
+      this.eyeHeight = this.stanceFromEye + (targetEye - this.stanceFromEye) * s;
+    } else {
+      this.stanceBlend = 1;
+      this.eyeHeight = targetEye;
+    }
+  }
+
+  /** Try bounded radial pushback so going prone / turning near a wall never clips legs/pack. */
+  private tryPronePushback(targetYaw: number, maxPush: number): boolean {
+    const check = this.physics.isProneBoxBlocked;
+    if (!check) return true;
+    const sin = Math.sin(targetYaw);
+    const cos = Math.cos(targetYaw);
+    const probe = vec3();
+    for (let r = 0.06; r <= maxPush + 1e-6; r += 0.06) {
+      for (let i = 0; i < 8; i += 1) {
+        const angle = (i * Math.PI) / 4;
+        const dx = (Math.cos(angle) * cos + Math.sin(angle) * sin) * r;
+        const dz = (Math.cos(angle) * -sin + Math.sin(angle) * cos) * r;
+        probe.x = this.position.x + dx;
+        probe.y = this.position.y;
+        probe.z = this.position.z + dz;
+        if (!check.call(this.physics, probe, targetYaw) && this.physics.isPoseValid(probe, this.tuning.proneCapsule)) {
+          this.position.x = probe.x;
+          this.position.z = probe.z;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   setSpawn(position: Vec3): void {
@@ -527,6 +614,9 @@ export class PlayerController {
       grounded: this.grounded,
       groundY: this.groundY,
       speed: vec3Length(this.velocity),
+      stance: this.stance,
+      stanceBlend: this.stanceBlend,
+      eyeHeight: this.eyeHeight,
       crouched: this.crouched,
       prone: this.prone,
       vaulting: this.vaultTimer > 0,
@@ -558,3 +648,9 @@ const PLAYER_TURN_SMOOTH_TIME = 0.055;
 const STOP_EPSILON_SPEED = 0.04;
 // Downward stick speed applied while grounded so contact is never marginal.
 const GROUNDED_STICK_SPEED = 1;
+// Parabolic arc height added during contextual vault/mantle (checked against overhead ceilings).
+const VAULT_ARC_HEIGHT = 0.22;
+// Maximum pushback radius per step when turning prone next to a wall (m).
+const PRONE_MAX_PUSHBACK = 0.18;
+// Maximum initial scoot when entering prone flush against a wall (front reach 0.705 - r 0.30).
+const PRONE_ENTER_MAX_PUSHBACK = 0.48;

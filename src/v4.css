@@ -1,0 +1,175 @@
+/* GEARWRIGHT v4.0.0 — lean IGI-style tactical HUD overlay.
+   Positioned in guaranteed clear zones at 1280x720 (zero overlap with legacy
+   GOAL/First Mesh/Parts cards, compass, doorway signage, Weapon card, or Hint box). */
+
+.gw-v4-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--gw-interactive, #d8dee6);
+  z-index: 20;
+}
+
+.gw-v4-obj {
+  position: absolute;
+  top: 278px;
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  background: rgba(27, 29, 32, 0.86);
+  border: 1px solid rgba(232, 178, 58, 0.35);
+  border-radius: 3px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.gw-v4-obj[data-done='1'] {
+  border-color: rgba(88, 192, 138, 0.55);
+}
+.gw-v4-obj-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gw-powered, #e8b23a);
+}
+.gw-v4-obj[data-done='1'] .gw-v4-obj-dot {
+  background: var(--gw-compatible, #58c08a);
+}
+.gw-v4-obj-title {
+  font-weight: 600;
+}
+.gw-v4-obj-tag {
+  color: var(--gw-muted, #8b939c);
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+/* Right mid-column: guaranteed clear of compass, A: PRESSURE GALLERY sign,
+   top-right Weapon HUD (y=8..176), and bottom-right Hint/Scanner box (y=580..708). */
+.gw-v4-brief {
+  position: absolute;
+  top: 192px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(300px, 42vw);
+  padding: 8px 12px;
+  background: rgba(20, 22, 25, 0.9);
+  border-left: 3px solid var(--gw-powered, #e8b23a);
+  border-radius: 2px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+.gw-v4-brief-badge {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gw-powered, #e8b23a);
+  white-space: nowrap;
+}
+.gw-v4-brief-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.gw-v4-brief-line {
+  font-size: 11px;
+  color: var(--gw-muted, #8b939c);
+  margin-top: 2px;
+}
+
+/* Left lower-mid stack: sits cleanly above Parts 0/50 (bottom ~205px) and well
+   below .gw-v4-obj (top 278px), never touching bottom-right Hint/Scanner. */
+.gw-v4-stealth,
+.gw-v4-integrity {
+  position: absolute;
+  left: 16px;
+  width: 176px;
+  padding: 6px 10px;
+  background: rgba(27, 29, 32, 0.86);
+  border: 1px solid rgba(139, 147, 156, 0.35);
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+.gw-v4-stealth {
+  bottom: 264px;
+}
+.gw-v4-stealth[data-alert='warn'] {
+  border-color: var(--gw-hazardous, #e07b2f);
+}
+.gw-v4-stealth[data-alert='high'] {
+  border-color: var(--gw-invalid, #e28073);
+}
+.gw-v4-stealth-label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.gw-v4-integrity {
+  bottom: 216px;
+}
+.gw-v4-integrity-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.gw-v4-integrity[data-low='1'] {
+  border-color: var(--gw-invalid, #e28073);
+  animation: gw-v4-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.gw-v4-track {
+  height: 5px;
+  background: rgba(58, 63, 69, 0.85);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.gw-v4-fill {
+  height: 100%;
+  transition: width 80ms linear;
+}
+.gw-v4-fill-stealth {
+  background: var(--gw-powered, #e8b23a);
+}
+.gw-v4-stealth[data-alert='high'] .gw-v4-fill-stealth {
+  background: var(--gw-invalid, #e28073);
+}
+.gw-v4-fill-integrity {
+  background: var(--gw-compatible, #58c08a);
+}
+.gw-v4-integrity[data-low='1'] .gw-v4-fill-integrity {
+  background: var(--gw-invalid, #e28073);
+}
+
+.gw-v4-prompt,
+.gw-v4-ceiling {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  background: rgba(20, 22, 25, 0.88);
+  border: 1px solid rgba(232, 178, 58, 0.5);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.gw-v4-prompt {
+  bottom: 18%;
+}
+.gw-v4-ceiling {
+  bottom: 24%;
+  border-color: rgba(224, 123, 47, 0.7);
+  color: var(--gw-hazardous, #e07b2f);
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+@keyframes gw-v4-pulse {
+  from { box-shadow: 0 0 0 rgba(226, 128, 115, 0.0); }
+  to { box-shadow: 0 0 12px rgba(226, 128, 115, 0.45); }
+}

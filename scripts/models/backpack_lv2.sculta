@@ -1,0 +1,52 @@
+# PUBG-style Tactical Backpack Lv2 — Framed Field Rucksack
+# Coordinate convention: Sculpta Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
+# Mounting plane: flat rear pad sits flush at Sculpta Y = 0 (glTF Z = 0).
+# Pack extends outward into Sculpta +Y (glTF -Z), away from torso back.
+# Vertical center at Z = 0 (glTF Y = 0). Target scale: ~0.36 W x 0.44 H x 0.19 D m.
+
+# --- Material 1: Coyote Sand / Khaki matte canvas ---
+_main_pack = box(0.28, 0.140, 0.39) | move(0, 0.076, -0.005) | bevel(all, 0.016)
+_top_lid = box(0.292, 0.152, 0.122) | move(0, 0.082, 0.152) | bevel(all, 0.014)
+_admin_pouch = box(0.21, 0.048, 0.152) | move(0, 0.152, -0.065) | bevel(all, 0.009)
+_side_pouch_l = box(0.062, 0.110, 0.215) | move(-0.156, 0.078, -0.045) | bevel(all, 0.009)
+_side_pouch_r = box(0.062, 0.110, 0.215) | move(0.156, 0.078, -0.045) | bevel(all, 0.009)
+_side_cap_l = box(0.066, 0.114, 0.036) | move(-0.158, 0.078, 0.068)
+_side_cap_r = box(0.066, 0.114, 0.036) | move(0.158, 0.078, 0.068)
+
+lv2_canvas = _main_pack | add(_top_lid) | add(_admin_pouch) | add(_side_pouch_l) | add(_side_pouch_r) | add(_side_cap_l) | add(_side_cap_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv2_canvas_sand", color=(0.60, 0.49, 0.34), metallic=0.0, roughness=0.82)
+
+# --- Material 2: Dark espresso webbing, rear frame pad & shoulder anchors ---
+_back_pad = box(0.23, 0.016, 0.335) | move(0, 0.008, -0.005)
+_anchor_tl = box(0.044, 0.022, 0.056) | move(-0.102, 0.011, 0.168)
+_anchor_tr = box(0.044, 0.022, 0.056) | move(0.102, 0.011, 0.168)
+_anchor_bl = box(0.042, 0.020, 0.044) | move(-0.108, 0.010, -0.166)
+_anchor_br = box(0.042, 0.020, 0.044) | move(0.108, 0.010, -0.166)
+_lid_strap_l = box(0.030, 0.020, 0.245) | move(-0.082, 0.158, 0.092)
+_lid_strap_r = box(0.030, 0.020, 0.245) | move(0.082, 0.158, 0.092)
+_top_strap_l = box(0.030, 0.128, 0.018) | move(-0.082, 0.096, 0.214)
+_top_strap_r = box(0.030, 0.128, 0.018) | move(0.082, 0.096, 0.214)
+_cinch_l = box(0.018, 0.118, 0.020) | move(-0.184, 0.078, -0.045)
+_cinch_r = box(0.018, 0.118, 0.020) | move(0.184, 0.078, -0.045)
+_bot_pad = box(0.255, 0.132, 0.024) | move(0, 0.076, -0.194)
+_haul_loop = cyl(r=0.010, h=0.104, segs=10, axis=x) | move(0, 0.048, 0.224)
+_haul_pl = box(0.020, 0.020, 0.020) | move(-0.044, 0.048, 0.211)
+_haul_pr = box(0.020, 0.020, 0.020) | move(0.044, 0.048, 0.211)
+_molle_mid = box(0.185, 0.014, 0.020) | move(0, 0.175, -0.055)
+_molle_low = box(0.185, 0.014, 0.020) | move(0, 0.175, -0.098)
+
+lv2_webbing = _back_pad | add(_anchor_tl) | add(_anchor_tr) | add(_anchor_bl) | add(_anchor_br) | add(_lid_strap_l) | add(_lid_strap_r) | add(_top_strap_l) | add(_top_strap_r) | add(_cinch_l) | add(_cinch_r) | add(_bot_pad) | add(_haul_loop) | add(_haul_pl) | add(_haul_pr) | add(_molle_mid) | add(_molle_low) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv2_webbing_dark", color=(0.14, 0.13, 0.12), metallic=0.14, roughness=0.58)
+
+# --- Material 3: Aged brass clasps, external top frame bar & snaps ---
+_frame_bar = cyl(r=0.011, h=0.28, segs=10, axis=x) | move(0, 0.028, 0.212)
+_frame_l = cyl(r=0.010, h=0.072, segs=10, axis=z) | move(-0.132, 0.028, 0.180)
+_frame_r = cyl(r=0.010, h=0.072, segs=10, axis=z) | move(0.132, 0.028, 0.180)
+_clasp_l = box(0.042, 0.026, 0.044) | move(-0.082, 0.168, 0.072)
+_clasp_r = box(0.042, 0.026, 0.044) | move(0.082, 0.168, 0.072)
+_clasp_bar_l = box(0.048, 0.014, 0.012) | move(-0.082, 0.181, 0.072)
+_clasp_bar_r = box(0.048, 0.014, 0.012) | move(0.082, 0.181, 0.072)
+_snap_l = cyl(r=0.010, h=0.014, segs=10, axis=x) | move(-0.193, 0.078, 0.068)
+_snap_r = cyl(r=0.010, h=0.014, segs=10, axis=x) | move(0.193, 0.078, 0.068)
+_bot_buckle_l = box(0.036, 0.020, 0.028) | move(-0.082, 0.156, -0.165)
+_bot_buckle_r = box(0.036, 0.020, 0.028) | move(0.082, 0.156, -0.165)
+
+lv2_hardware = _frame_bar | add(_frame_l) | add(_frame_r) | add(_clasp_l) | add(_clasp_r) | add(_clasp_bar_l) | add(_clasp_bar_r) | add(_snap_l) | add(_snap_r) | add(_bot_buckle_l) | add(_bot_buckle_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("lv2_brass_hardware", color=(0.80, 0.64, 0.30), metallic=0.85, roughness=0.32)

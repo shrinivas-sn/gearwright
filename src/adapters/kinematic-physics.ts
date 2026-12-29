@@ -1,25 +1,22 @@
 /**
- * L4 ADAPTER — custom kinematic physics (ADR-004, ARCH §20).
+ * L4 ADAPTER — custom kinematic physics (ADR-004, ARCH §20) with 2D XZ spatial hash.
  *
- * No solver, no impulses: capsules are moved explicitly and resolved against a
- * list of static AABBs and kinematic carryable boxes with axis-separated sliding,
- * step-up, sub-stepping, and a final de-penetration pass. Resting objects are not
- * simulated at all.
+ * No solver, no impulses: capsules are moved explicitly and resolved against
+ * static AABBs and kinematic carryable boxes with axis-separated sliding,
+ * step-up, sub-stepping, and a final de-penetration pass.
  *
- * Shape facts this adapter is responsible for (17/12/2026 physics pass):
- *  - The player's horizontal cross-section is a **circle** (a capsule footprint), not
- *    the square `x ± r, z ± r` the MVP shipped. The square reached `r·√2` into every
- *    corner and snagged where a round body would slide past.
- *  - Carryables may be **yaw-rotated boxes**. They are tested as oriented boxes (2D SAT
- *    in XZ + Y interval) instead of their inflated AABB — a 0.6 × 0.24 m valve at 45°
- *    used to occupy a 0.594 × 0.594 m square.
- *  - De-penetration uses the correct minimum translation per axis: the old code
- *    computed the distance for one direction and applied it with the opposite sign,
- *    pushing an embedded capsule deeper in.
+ * v4.0.0 upgrades:
+ *  - Uniform 2D XZ spatial hash (`CELL_SIZE = 4 m`) rebuilt on collider mutation,
+ *    replacing O(N) full-world scans inside sub-steps, depenetration, and rays.
+ *  - Module-level scratch vectors/buffers so hot loops stay allocation-free.
+ *  - Horizontal prone body OBB blocking check (`isProneBoxBlocked`) so legs/backpack
+ *    cannot clip walls while lying down or turning prone.
+ *  - `castRayDynamic` supporting static + yaw-rotated carryable boxes (exact local slab).
  */
 
 import { vec3, vec3IsFinite, type Vec3 } from '../core/vec3.ts';
-import { circleOverlapsOrientedBox, obbOverlapsAabb } from '../core/geometry.ts';
+import { circleOverlapsOrientedBox, obbOverlapsAabb, obbOverlapsObb } from '../core/geometry.ts';
+import { proneObbAt, type ProneObb } from '../core/stance.ts';
 import type {
   CapsuleSpec,
   InteractionHit,
@@ -37,14 +34,19 @@ const SUBSTEP_LENGTH = 0.08;
 const WORLD_MIN = -1000;
 const WORLD_MAX = 1000;
 const DEPENETRATE_ITERATIONS = 4;
+const CELL_SIZE = 4;
+const INV_CELL_SIZE = 1 / CELL_SIZE;
+const MAX_CELLS_PER_ITEM = 64;
+const MAX_QUERY_CELLS = 256;
 
 interface InternalCollider {
   readonly min: Vec3;
   readonly max: Vec3;
 }
 
-/** A solid the capsule collides with: static AABBs are yaw-0 boxes. */
 interface InternalSolid {
+  readonly id: string | undefined;
+  readonly isStatic: boolean;
   readonly min: Vec3;
   readonly max: Vec3;
   readonly center: Vec3;
@@ -63,6 +65,123 @@ interface ResolvedSpec {
   readonly height: number;
   readonly stepHeight: number;
 }
+
+interface GridEntry<T extends { readonly min: Vec3; readonly max: Vec3 }> {
+  readonly item: T;
+  stamp: number;
+}
+
+/** Packed integer cell key for XZ coordinates inside [-1000, 1000] (zero string allocs). */
+function cellKey(cx: number, cz: number): number {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+/**
+ * Uniform 2D XZ spatial hash with oversized spillover list and stamp deduplication.
+ * Callers pass a dedicated `out` array to keep nested queries re-entrancy safe.
+ */
+class SpatialGrid<T extends { readonly min: Vec3; readonly max: Vec3 }> {
+  private readonly cells = new Map<number, GridEntry<T>[]>();
+  private readonly all: GridEntry<T>[] = [];
+  private readonly oversized: T[] = [];
+  private stamp = 1;
+
+  rebuild(items: ReadonlyArray<T>): void {
+    this.cells.clear();
+    this.all.length = 0;
+    this.oversized.length = 0;
+    this.stamp = 1;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const minX = Math.floor(item.min.x * INV_CELL_SIZE);
+      const maxX = Math.floor(item.max.x * INV_CELL_SIZE);
+      const minZ = Math.floor(item.min.z * INV_CELL_SIZE);
+      const maxZ = Math.floor(item.max.z * INV_CELL_SIZE);
+      const span = (maxX - minX + 1) * (maxZ - minZ + 1);
+      if (!Number.isFinite(span) || span > MAX_CELLS_PER_ITEM) {
+        this.oversized.push(item);
+        continue;
+      }
+      const entry: GridEntry<T> = { item, stamp: 0 };
+      this.all.push(entry);
+      for (let cx = minX; cx <= maxX; cx += 1) {
+        for (let cz = minZ; cz <= maxZ; cz += 1) {
+          const key = cellKey(cx, cz);
+          let bucket = this.cells.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.cells.set(key, bucket);
+          }
+          bucket.push(entry);
+        }
+      }
+    }
+  }
+
+  /** Collect unique candidates whose XZ cells overlap `[minX..maxX, minZ..maxZ]` into `out`. */
+  queryXZ(minX: number, minZ: number, maxX: number, maxZ: number, out: T[], fallback: ReadonlyArray<T>): T[] {
+    out.length = 0;
+    const cMinX = Math.floor(minX * INV_CELL_SIZE);
+    const cMaxX = Math.floor(maxX * INV_CELL_SIZE);
+    const cMinZ = Math.floor(minZ * INV_CELL_SIZE);
+    const cMaxZ = Math.floor(maxZ * INV_CELL_SIZE);
+    const span = (cMaxX - cMinX + 1) * (cMaxZ - cMinZ + 1);
+    if (!Number.isFinite(span) || span > MAX_QUERY_CELLS) {
+      for (let i = 0; i < fallback.length; i += 1) out.push(fallback[i]!);
+      return out;
+    }
+    this.stamp += 1;
+    if (this.stamp >= 0x3fffffff) {
+      this.stamp = 1;
+      for (let i = 0; i < this.all.length; i += 1) this.all[i]!.stamp = 0;
+    }
+    const stamp = this.stamp;
+    for (let i = 0; i < this.oversized.length; i += 1) out.push(this.oversized[i]!);
+    for (let cx = cMinX; cx <= cMaxX; cx += 1) {
+      for (let cz = cMinZ; cz <= cMaxZ; cz += 1) {
+        const bucket = this.cells.get(cellKey(cx, cz));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const entry = bucket[i]!;
+          if (entry.stamp !== stamp) {
+            entry.stamp = stamp;
+            out.push(entry.item);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  clear(): void {
+    this.cells.clear();
+    this.all.length = 0;
+    this.oversized.length = 0;
+    this.stamp = 1;
+  }
+}
+
+// Module-level scratch state (hot-loop allocation-free).
+const _from = vec3();
+const _total = vec3();
+const _sub = vec3();
+const _pos = vec3();
+const _dir = vec3();
+const _grownMin = vec3();
+const _grownMax = vec3();
+const _hitNormal = vec3();
+const _bestNormal = vec3();
+const _stepOut = { x: 0, y: 0, z: 0, hitWall: false, hitHead: false, supported: false, groundY: 0 };
+const _stepLand = { x: 0, y: 0, z: 0, groundY: 0 };
+const _supportOut = { y: 0, groundY: 0, supported: false };
+const _probeOut = { supported: false, groundY: 0 };
+const _solidCandidates: InternalSolid[] = [];
+const _stepCandidates: InternalSolid[] = [];
+const _colliderCandidates: InternalCollider[] = [];
+const _proneObb: ProneObb = { center: vec3(), halfExtents: vec3(), yaw: 0 };
+const _proneHalfSafe = vec3();
+const _proneCenterSafe = vec3();
+const _rayHitScratch = { distance: 0, nx: 0, ny: 0, nz: 0 };
 
 function clampWorld(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -103,8 +222,10 @@ function sanitiseSpec(spec: CapsuleSpec): ResolvedSpec {
   };
 }
 
-function solidFromAabb(min: Vec3, max: Vec3): InternalSolid {
+function solidFromAabb(min: Vec3, max: Vec3, isStatic: boolean): InternalSolid {
   return {
+    id: undefined,
+    isStatic,
     min,
     max,
     center: vec3((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2),
@@ -125,6 +246,8 @@ function sanitiseOrientedBox(box: OrientedBox): InternalSolid | null {
   const rx = Math.abs(Math.cos(yaw)) * half.x + Math.abs(Math.sin(yaw)) * half.z;
   const rz = Math.abs(Math.sin(yaw)) * half.x + Math.abs(Math.cos(yaw)) * half.z;
   return {
+    id: box.id,
+    isStatic: false,
     min: vec3(center.x - rx, center.y - half.y, center.z - rz),
     max: vec3(center.x + rx, center.y + half.y, center.z + rz),
     center,
@@ -133,15 +256,33 @@ function sanitiseOrientedBox(box: OrientedBox): InternalSolid | null {
   };
 }
 
-/** True when the capsule (feet y, height) overlaps a solid — circle footprint in XZ. */
+function normaliseInto(direction: Vec3, out: Vec3): boolean {
+  const length = Math.hypot(direction.x, direction.y, direction.z);
+  if (!Number.isFinite(length) || !(length > 0)) return false;
+  const inverse = 1 / length;
+  if (!Number.isFinite(inverse)) return false;
+  out.x = direction.x * inverse;
+  out.y = direction.y * inverse;
+  out.z = direction.z * inverse;
+  return true;
+}
+
+/** True when the capsule (feet y, height) overlaps any solid in the queried cells. */
 function capsuleOverlapsAt(
   x: number,
   y: number,
   z: number,
   spec: ResolvedSpec,
+  grid: SpatialGrid<InternalSolid>,
   solids: ReadonlyArray<InternalSolid>
 ): boolean {
-  for (const solid of solids) {
+  const list = grid.queryXZ(
+    x - spec.radius, z - spec.radius,
+    x + spec.radius, z + spec.radius,
+    _solidCandidates, solids
+  );
+  for (let i = 0; i < list.length; i += 1) {
+    const solid = list[i]!;
     if (y >= solid.max.y || y + spec.height <= solid.min.y) continue;
     if (
       circleOverlapsOrientedBox(
@@ -161,28 +302,28 @@ export class KinematicPhysics implements PhysicsPort {
 
   private colliders: InternalCollider[] = [];
   private carryables: InternalCollider[] = [];
-  /** Oriented carryable boxes (yaw-rotated parts); replaces the AABB path when provided. */
   private carryableBoxes: InternalSolid[] = [];
-  /** Static + carryable, rebuilt on either change: what the player capsule collides with. */
   private solids: InternalSolid[] = [];
+  private readonly staticGrid = new SpatialGrid<InternalCollider>();
+  private readonly solidGrid = new SpatialGrid<InternalSolid>();
   private interactables: InternalInteractable[] = [];
   private sockets: InternalInteractable[] = [];
 
   setStaticColliders(colliders: ReadonlyArray<StaticCollider>): void {
-    // Deep copy: external mutation of definition data must never move the world.
     const next: InternalCollider[] = [];
-    for (const collider of colliders) {
-      const clean = sanitiseAabb(collider);
+    for (let i = 0; i < colliders.length; i += 1) {
+      const clean = sanitiseAabb(colliders[i]!);
       if (clean) next.push(clean);
     }
     this.colliders = next;
+    this.staticGrid.rebuild(next);
     this.rebuildSolids();
   }
 
   setCarryableColliders(colliders: ReadonlyArray<StaticCollider>): void {
     const next: InternalCollider[] = [];
-    for (const collider of colliders) {
-      const clean = sanitiseAabb(collider);
+    for (let i = 0; i < colliders.length; i += 1) {
+      const clean = sanitiseAabb(colliders[i]!);
       if (clean) next.push(clean);
     }
     this.carryables = next;
@@ -192,8 +333,8 @@ export class KinematicPhysics implements PhysicsPort {
 
   setCarryableBoxes(boxes: ReadonlyArray<OrientedBox>): void {
     const next: InternalSolid[] = [];
-    for (const box of boxes) {
-      const solid = sanitiseOrientedBox(box);
+    for (let i = 0; i < boxes.length; i += 1) {
+      const solid = sanitiseOrientedBox(boxes[i]!);
       if (solid) next.push(solid);
     }
     this.carryableBoxes = next;
@@ -220,7 +361,8 @@ export class KinematicPhysics implements PhysicsPort {
   overlapSocketVolumes(min: Vec3, max: Vec3): ReadonlyArray<string> {
     if (!vec3IsFinite(min) || !vec3IsFinite(max)) return [];
     const ids: string[] = [];
-    for (const socket of this.sockets) {
+    for (let i = 0; i < this.sockets.length; i += 1) {
+      const socket = this.sockets[i]!;
       if (
         min.x < socket.max.x && max.x > socket.min.x &&
         min.y < socket.max.y && max.y > socket.min.y &&
@@ -239,23 +381,30 @@ export class KinematicPhysics implements PhysicsPort {
   ): ReadonlyArray<InteractionHit> {
     if (!vec3IsFinite(origin) || !vec3IsFinite(direction)) return [];
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
-    const dir = normalisedOrNull(direction);
-    if (!dir) return [];
+    if (!normaliseInto(direction, _dir)) return [];
 
     const hits: InteractionHit[] = [];
-    for (const volume of this.interactables) {
-      const hit = rayVsAabb(origin, dir, volume, max);
-      if (hit) {
-        hits.push({ id: volume.id, distance: hit.distance, point: hit.point, normal: hit.normal });
+    for (let i = 0; i < this.interactables.length; i += 1) {
+      const volume = this.interactables[i]!;
+      if (rayVsAabbNoAlloc(origin, _dir, volume.min, volume.max, max)) {
+        const t = _rayHitScratch.distance;
+        hits.push({
+          id: volume.id,
+          distance: t,
+          point: { x: origin.x + _dir.x * t, y: origin.y + _dir.y * t, z: origin.z + _dir.z * t },
+          normal: { x: _rayHitScratch.nx, y: _rayHitScratch.ny, z: _rayHitScratch.nz }
+        });
       }
     }
     return hits;
   }
 
-  /** Static-only AABB overlap (embedded-target filter; carryables excluded by contract). */
+  /** Static-only AABB overlap via spatial hash. */
   isBoxBlocked(min: Vec3, max: Vec3): boolean {
     if (!vec3IsFinite(min) || !vec3IsFinite(max)) return false;
-    for (const collider of this.colliders) {
+    const list = this.staticGrid.queryXZ(min.x, min.z, max.x, max.z, _colliderCandidates, this.colliders);
+    for (let i = 0; i < list.length; i += 1) {
+      const collider = list[i]!;
       if (
         min.x < collider.max.x && max.x > collider.min.x &&
         min.y < collider.max.y && max.y > collider.min.y &&
@@ -267,14 +416,64 @@ export class KinematicPhysics implements PhysicsPort {
     return false;
   }
 
-  /**
-   * Static-only oriented-box overlap. A yaw-rotated part is tested by its true
-   * footprint (SAT in XZ plus Y interval), not by its inflated AABB.
-   */
+  /** Static-only oriented-box overlap via spatial hash. */
   isOrientedBoxBlocked(center: Vec3, halfExtents: Vec3, yaw: number): boolean {
     if (!vec3IsFinite(center) || !vec3IsFinite(halfExtents) || !Number.isFinite(yaw)) return false;
-    for (const collider of this.colliders) {
+    const rx = Math.abs(Math.cos(yaw)) * Math.abs(halfExtents.x) + Math.abs(Math.sin(yaw)) * Math.abs(halfExtents.z);
+    const rz = Math.abs(Math.sin(yaw)) * Math.abs(halfExtents.x) + Math.abs(Math.cos(yaw)) * Math.abs(halfExtents.z);
+    const list = this.staticGrid.queryXZ(
+      center.x - rx, center.z - rz,
+      center.x + rx, center.z + rz,
+      _colliderCandidates, this.colliders
+    );
+    for (let i = 0; i < list.length; i += 1) {
+      const collider = list[i]!;
       if (obbOverlapsAabb(center, halfExtents, yaw, collider.min, collider.max)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Prone horizontal OBB overlap against static colliders and non-ignored carryables.
+   * Lifts the bottom edge by `SKIN` so resting flush on the floor never triggers a hit.
+   */
+  isProneBoxBlocked(feet: Vec3, facingYaw: number, ignoreId?: string): boolean {
+    if (!vec3IsFinite(feet) || !Number.isFinite(facingYaw)) return false;
+    proneObbAt(feet, facingYaw, _proneObb);
+    const halfY = Math.max(0.02, _proneObb.halfExtents.y - SKIN * 0.5);
+    _proneCenterSafe.x = _proneObb.center.x;
+    _proneCenterSafe.y = _proneObb.center.y + SKIN * 0.5;
+    _proneCenterSafe.z = _proneObb.center.z;
+    _proneHalfSafe.x = _proneObb.halfExtents.x;
+    _proneHalfSafe.y = halfY;
+    _proneHalfSafe.z = _proneObb.halfExtents.z;
+
+    const rx =
+      Math.abs(Math.cos(_proneObb.yaw)) * _proneHalfSafe.x +
+      Math.abs(Math.sin(_proneObb.yaw)) * _proneHalfSafe.z;
+    const rz =
+      Math.abs(Math.sin(_proneObb.yaw)) * _proneHalfSafe.x +
+      Math.abs(Math.cos(_proneObb.yaw)) * _proneHalfSafe.z;
+    const list = this.solidGrid.queryXZ(
+      _proneCenterSafe.x - rx, _proneCenterSafe.z - rz,
+      _proneCenterSafe.x + rx, _proneCenterSafe.z + rz,
+      _solidCandidates, this.solids
+    );
+    for (let i = 0; i < list.length; i += 1) {
+      const solid = list[i]!;
+      if (ignoreId !== undefined && solid.id === ignoreId) continue;
+      if (solid.yaw === 0) {
+        if (obbOverlapsAabb(_proneCenterSafe, _proneHalfSafe, _proneObb.yaw, solid.min, solid.max)) {
+          return true;
+        }
+      } else if (
+        obbOverlapsObb(
+          _proneCenterSafe, _proneHalfSafe, _proneObb.yaw,
+          solid.center, solid.half, solid.yaw
+        )
+      ) {
+        return true;
+      }
     }
     return false;
   }
@@ -284,133 +483,200 @@ export class KinematicPhysics implements PhysicsPort {
     this.carryables = [];
     this.carryableBoxes = [];
     this.solids = [];
+    this.staticGrid.clear();
+    this.solidGrid.clear();
     this.interactables = [];
     this.sockets = [];
   }
 
   moveAndSlide(feet: Vec3, displacement: Vec3, spec: CapsuleSpec, out: Vec3): MoveResult {
     const resolved = sanitiseSpec(spec);
-    const from = vec3(clampWorld(feet.x), clampWorld(feet.y), clampWorld(feet.z));
-    const total = vec3(
-      clampDisplacement(displacement.x),
-      clampDisplacement(displacement.y),
-      clampDisplacement(displacement.z)
-    );
+    _from.x = clampWorld(feet.x);
+    _from.y = clampWorld(feet.y);
+    _from.z = clampWorld(feet.z);
+    _total.x = clampDisplacement(displacement.x);
+    _total.y = clampDisplacement(displacement.y);
+    _total.z = clampDisplacement(displacement.z);
 
-    const length = Math.hypot(total.x, total.y, total.z);
+    const length = Math.hypot(_total.x, _total.y, _total.z);
     const substeps = Math.max(1, Math.ceil(length / SUBSTEP_LENGTH));
-    const sub = vec3(total.x / substeps, total.y / substeps, total.z / substeps);
+    _sub.x = _total.x / substeps;
+    _sub.y = _total.y / substeps;
+    _sub.z = _total.z / substeps;
 
     let hitWall = false;
     let hitHead = false;
 
-    const position = vec3(from.x, from.y, from.z);
+    _pos.x = _from.x;
+    _pos.y = _from.y;
+    _pos.z = _from.z;
     for (let i = 0; i < substeps; i += 1) {
-      const stepResult = slideOne(position, sub, resolved, this.solids);
-      position.x = stepResult.x;
-      position.y = stepResult.y;
-      position.z = stepResult.z;
-      hitWall = hitWall || stepResult.hitWall;
-      hitHead = hitHead || stepResult.hitHead;
+      slideOne(_pos, _sub, resolved, this.solidGrid, this.solids);
+      _pos.x = _stepOut.x;
+      _pos.y = _stepOut.y;
+      _pos.z = _stepOut.z;
+      hitWall = hitWall || _stepOut.hitWall;
+      hitHead = hitHead || _stepOut.hitHead;
     }
 
-    // Final de-penetration pass: guarantee the reported pose is never embedded.
-    depenetrate(position, resolved, this.solids);
+    depenetrate(_pos, resolved, this.solidGrid, this.solids);
+    probeDown(_pos, resolved, this.solidGrid, this.solids);
 
-    // `supported` describes the pose that was actually reached, not "touched ground at
-    // some point during this move". Accumulating it across sub-steps meant a move that
-    // crossed a ledge claimed ground after leaving it (the whole sweep gets resolved in
-    // one call when the frame stalls), so the controller skipped gravity and let the
-    // player jump from mid-air.
-    const probe = probeDown(position, resolved, this.solids);
+    out.x = clampWorld(_pos.x);
+    out.y = clampWorld(_pos.y);
+    out.z = clampWorld(_pos.z);
 
-    out.x = clampWorld(position.x);
-    out.y = clampWorld(position.y);
-    out.z = clampWorld(position.z);
-
-    return { position: out, hitWall, hitHead, supported: probe.supported, groundY: probe.groundY };
+    return { position: out, hitWall, hitHead, supported: _probeOut.supported, groundY: _probeOut.groundY };
   }
 
   isPoseValid(feet: Vec3, spec: CapsuleSpec): boolean {
     if (!vec3IsFinite(feet)) return false;
-    return !capsuleOverlapsAt(feet.x, feet.y, feet.z, sanitiseSpec(spec), this.solids);
+    return !capsuleOverlapsAt(feet.x, feet.y, feet.z, sanitiseSpec(spec), this.solidGrid, this.solids);
   }
 
   private rebuildSolids(): void {
     const solids: InternalSolid[] = [];
-    for (const collider of this.colliders) solids.push(solidFromAabb(collider.min, collider.max));
-    for (const collider of this.carryables) solids.push(solidFromAabb(collider.min, collider.max));
-    for (const box of this.carryableBoxes) solids.push(box);
+    for (let i = 0; i < this.colliders.length; i += 1) {
+      const c = this.colliders[i]!;
+      solids.push(solidFromAabb(c.min, c.max, true));
+    }
+    for (let i = 0; i < this.carryables.length; i += 1) {
+      const c = this.carryables[i]!;
+      solids.push(solidFromAabb(c.min, c.max, false));
+    }
+    for (let i = 0; i < this.carryableBoxes.length; i += 1) {
+      solids.push(this.carryableBoxes[i]!);
+    }
     this.solids = solids;
+    this.solidGrid.rebuild(solids);
   }
 
   castRay(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null {
     if (!vec3IsFinite(origin) || !vec3IsFinite(direction)) return null;
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
-    const dir = normalisedOrNull(direction);
-    if (!dir) return null;
+    if (!normaliseInto(direction, _dir)) return null;
 
-    let best: RayHit | null = null;
-    for (const collider of this.colliders) {
-      const hit = rayVsAabb(origin, dir, collider, max);
-      if (hit && (!best || hit.distance < best.distance)) {
-        best = hit;
+    const endX = origin.x + _dir.x * max;
+    const endZ = origin.z + _dir.z * max;
+    const list = this.staticGrid.queryXZ(
+      Math.min(origin.x, endX), Math.min(origin.z, endZ),
+      Math.max(origin.x, endX), Math.max(origin.z, endZ),
+      _colliderCandidates, this.colliders
+    );
+
+    let bestDist = Infinity;
+    let found = false;
+    for (let i = 0; i < list.length; i += 1) {
+      const c = list[i]!;
+      if (rayVsAabbNoAlloc(origin, _dir, c.min, c.max, Math.min(max, bestDist))) {
+        if (_rayHitScratch.distance < bestDist) {
+          bestDist = _rayHitScratch.distance;
+          _bestNormal.x = _rayHitScratch.nx;
+          _bestNormal.y = _rayHitScratch.ny;
+          _bestNormal.z = _rayHitScratch.nz;
+          found = true;
+        }
       }
     }
-    return best;
+    if (!found) return null;
+    return {
+      distance: bestDist,
+      point: { x: origin.x + _dir.x * bestDist, y: origin.y + _dir.y * bestDist, z: origin.z + _dir.z * bestDist },
+      normal: { x: _bestNormal.x, y: _bestNormal.y, z: _bestNormal.z }
+    };
+  }
+
+  castRayDynamic(origin: Vec3, direction: Vec3, maxDistance: number, ignoreId?: string): RayHit | null {
+    if (!vec3IsFinite(origin) || !vec3IsFinite(direction)) return null;
+    const max = clampFinite(maxDistance, 0, WORLD_MAX);
+    if (!normaliseInto(direction, _dir)) return null;
+
+    const endX = origin.x + _dir.x * max;
+    const endZ = origin.z + _dir.z * max;
+    const list = this.solidGrid.queryXZ(
+      Math.min(origin.x, endX), Math.min(origin.z, endZ),
+      Math.max(origin.x, endX), Math.max(origin.z, endZ),
+      _solidCandidates, this.solids
+    );
+
+    let bestDist = Infinity;
+    let found = false;
+    for (let i = 0; i < list.length; i += 1) {
+      const s = list[i]!;
+      if (ignoreId !== undefined && s.id === ignoreId) continue;
+      const limit = Math.min(max, bestDist);
+      const hit = s.yaw === 0
+        ? rayVsAabbNoAlloc(origin, _dir, s.min, s.max, limit)
+        : rayVsObbNoAlloc(origin, _dir, s.center, s.half, s.yaw, limit);
+      if (hit && _rayHitScratch.distance < bestDist) {
+        bestDist = _rayHitScratch.distance;
+        _bestNormal.x = _rayHitScratch.nx;
+        _bestNormal.y = _rayHitScratch.ny;
+        _bestNormal.z = _rayHitScratch.nz;
+        found = true;
+      }
+    }
+    if (!found) return null;
+    return {
+      distance: bestDist,
+      point: { x: origin.x + _dir.x * bestDist, y: origin.y + _dir.y * bestDist, z: origin.z + _dir.z * bestDist },
+      normal: { x: _bestNormal.x, y: _bestNormal.y, z: _bestNormal.z }
+    };
   }
 
   castSphere(origin: Vec3, radius: number, direction: Vec3, maxDistance: number): RayHit | null {
-    // Minkowski expansion: sweep the sphere centre against radius-grown boxes.
     if (!Number.isFinite(radius) || radius <= 0) {
       return this.castRay(origin, direction, maxDistance);
     }
     if (!vec3IsFinite(origin) || !vec3IsFinite(direction)) return null;
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
-    const dir = normalisedOrNull(direction);
-    if (!dir) return null;
+    if (!normaliseInto(direction, _dir)) return null;
 
-    const grownMin = vec3();
-    const grownMax = vec3();
-    let best: RayHit | null = null;
-    for (const collider of this.colliders) {
-      grownMin.x = collider.min.x - radius;
-      grownMin.y = collider.min.y - radius;
-      grownMin.z = collider.min.z - radius;
-      grownMax.x = collider.max.x + radius;
-      grownMax.y = collider.max.y + radius;
-      grownMax.z = collider.max.z + radius;
-      const hit = rayVsAabb(origin, dir, { min: grownMin, max: grownMax }, max);
-      if (hit && (!best || hit.distance < best.distance)) {
-        best = hit;
+    const endX = origin.x + _dir.x * max;
+    const endZ = origin.z + _dir.z * max;
+    const list = this.staticGrid.queryXZ(
+      Math.min(origin.x, endX) - radius, Math.min(origin.z, endZ) - radius,
+      Math.max(origin.x, endX) + radius, Math.max(origin.z, endZ) + radius,
+      _colliderCandidates, this.colliders
+    );
+
+    let bestDist = Infinity;
+    let found = false;
+    for (let i = 0; i < list.length; i += 1) {
+      const c = list[i]!;
+      _grownMin.x = c.min.x - radius;
+      _grownMin.y = c.min.y - radius;
+      _grownMin.z = c.min.z - radius;
+      _grownMax.x = c.max.x + radius;
+      _grownMax.y = c.max.y + radius;
+      _grownMax.z = c.max.z + radius;
+      if (rayVsAabbNoAlloc(origin, _dir, _grownMin, _grownMax, Math.min(max, bestDist))) {
+        if (_rayHitScratch.distance < bestDist) {
+          bestDist = _rayHitScratch.distance;
+          _bestNormal.x = _rayHitScratch.nx;
+          _bestNormal.y = _rayHitScratch.ny;
+          _bestNormal.z = _rayHitScratch.nz;
+          found = true;
+        }
       }
     }
-    return best;
+    if (!found) return null;
+    return {
+      distance: bestDist,
+      point: { x: origin.x + _dir.x * bestDist, y: origin.y + _dir.y * bestDist, z: origin.z + _dir.z * bestDist },
+      normal: { x: _bestNormal.x, y: _bestNormal.y, z: _bestNormal.z }
+    };
   }
 }
 
-interface SlideStep {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly hitWall: boolean;
-  readonly hitHead: boolean;
-  readonly supported: boolean;
-  readonly groundY: number;
-}
-
-function normalisedOrNull(direction: Vec3): Vec3 | null {
-  const length = Math.hypot(direction.x, direction.y, direction.z);
-  if (!Number.isFinite(length) || !(length > 0)) return null;
-  const inverse = 1 / length;
-  if (!Number.isFinite(inverse)) return null;
-  return vec3(direction.x * inverse, direction.y * inverse, direction.z * inverse);
-}
-
-/** One sub-step: resolve X, then Z (slide), then Y (land or head). */
+/** One sub-step: resolve X, then Z (slide), then Y (land or head) into `_stepOut`. */
 function slideOne(
-  position: Vec3, delta: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
-): SlideStep {
+  position: Vec3,
+  delta: Vec3,
+  spec: ResolvedSpec,
+  grid: SpatialGrid<InternalSolid>,
+  solids: ReadonlyArray<InternalSolid>
+): void {
   let x = position.x;
   let y = position.y;
   let z = position.z;
@@ -419,62 +685,69 @@ function slideOne(
   let supported = false;
   let groundY = y;
 
-  for (const axis of ['x', 'z'] as const) {
-    const moved = axis === 'x' ? x + delta.x : z + delta.z;
-    const candidateX = axis === 'x' ? moved : x;
-    const candidateZ = axis === 'z' ? moved : z;
+  for (let a = 0; a < 2; a += 1) {
+    const isX = a === 0;
+    const moved = isX ? x + delta.x : z + delta.z;
+    const candidateX = isX ? moved : x;
+    const candidateZ = isX ? z : moved;
 
-    if (!capsuleOverlapsAt(candidateX, y, candidateZ, spec, colliders)) {
+    if (!capsuleOverlapsAt(candidateX, y, candidateZ, spec, grid, solids)) {
       x = candidateX;
       z = candidateZ;
       continue;
     }
 
-    // Blocked: try stepping onto the ledge before reporting a wall hit.
-    const landed = tryStepUp(x, y, z, axis, moved, spec, colliders);
-    if (landed !== null) {
-      x = landed.x;
-      y = landed.y;
-      z = landed.z;
+    if (tryStepUp(x, y, z, isX, moved, spec, grid, solids)) {
+      x = _stepLand.x;
+      y = _stepLand.y;
+      z = _stepLand.z;
       supported = true;
-      groundY = landed.groundY;
+      groundY = _stepLand.groundY;
     } else {
       hitWall = true;
     }
   }
 
   const movedY = y + delta.y;
-  if (!capsuleOverlapsAt(x, movedY, z, spec, colliders)) {
+  if (!capsuleOverlapsAt(x, movedY, z, spec, grid, solids)) {
     y = movedY;
   } else if (delta.y <= 0) {
-    const support = landOnSupport(x, y, z, spec, colliders);
-    y = support.y;
-    // The move was blocked below, but that is not the same as touching down: if the
-    // blocker has no top under the footprint, this is a wall/lip, not a floor, and
-    // claiming `supported` here would hand the controller phantom ground.
-    supported = support.supported;
-    groundY = support.groundY;
+    landOnSupport(x, y, z, spec, grid, solids);
+    y = _supportOut.y;
+    supported = _supportOut.supported;
+    groundY = _supportOut.groundY;
   } else {
-    y = clampHead(x, y, z, spec, colliders);
+    y = clampHead(x, y, z, spec, grid, solids);
     hitHead = true;
   }
 
-  return { x, y, z, hitWall, hitHead, supported, groundY };
+  _stepOut.x = x;
+  _stepOut.y = y;
+  _stepOut.z = z;
+  _stepOut.hitWall = hitWall;
+  _stepOut.hitHead = hitHead;
+  _stepOut.supported = supported;
+  _stepOut.groundY = groundY;
 }
 
-/** Step onto an obstacle top no taller than `stepHeight` (stairs/ledges). */
+/** Step onto an obstacle top no taller than `stepHeight` (re-entrancy safe). */
 function tryStepUp(
-  x: number, y: number, z: number, axis: 'x' | 'z', moved: number,
-  spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
-): { x: number; y: number; z: number; groundY: number } | null {
-  if (spec.stepHeight <= 0) return null;
-  const aheadX = axis === 'x' ? moved : x;
-  const aheadZ = axis === 'z' ? moved : z;
-  for (const collider of colliders) {
+  x: number, y: number, z: number, isX: boolean, moved: number,
+  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+): boolean {
+  if (spec.stepHeight <= 0) return false;
+  const aheadX = isX ? moved : x;
+  const aheadZ = isX ? z : moved;
+  // Populate dedicated `_stepCandidates` before nested `capsuleOverlapsAt` uses `_solidCandidates`.
+  const list = grid.queryXZ(
+    aheadX - spec.radius, aheadZ - spec.radius,
+    aheadX + spec.radius, aheadZ + spec.radius,
+    _stepCandidates, solids
+  );
+  for (let i = 0; i < list.length; i += 1) {
+    const collider = list[i]!;
     const top = collider.max.y;
     if (top <= y + SKIN || top - y > spec.stepHeight) continue;
-    // Only something actually under the ahead footprint is a step — a low box elsewhere
-    // in the room must not lift the player.
     if (
       !circleOverlapsOrientedBox(
         aheadX, aheadZ, spec.radius,
@@ -484,25 +757,28 @@ function tryStepUp(
     ) {
       continue;
     }
-    if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, colliders)) continue;
-    return { x: aheadX, y: top + SKIN, z: aheadZ, groundY: top };
+    if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, grid, solids)) continue;
+    _stepLand.x = aheadX;
+    _stepLand.y = top + SKIN;
+    _stepLand.z = aheadZ;
+    _stepLand.groundY = top;
+    return true;
   }
-  return null;
+  return false;
 }
 
-/**
- * Highest surface top at or just below the feet whose footprint the capsule overlaps.
- * `null` means there is genuinely nothing underfoot — open air, or a wall face — and
- * callers must not treat that as ground. Returning the current `y` here (the old
- * behaviour) made the whole world "supportive": the player stuck to whatever altitude
- * they were at while walking off a ledge, never accelerated under gravity, and could
- * jump from mid-air.
- */
 function supportTopUnder(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
+  x: number, y: number, z: number,
+  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
 ): number | null {
+  const list = grid.queryXZ(
+    x - spec.radius, z - spec.radius,
+    x + spec.radius, z + spec.radius,
+    _solidCandidates, solids
+  );
   let best: number | null = null;
-  for (const collider of colliders) {
+  for (let i = 0; i < list.length; i += 1) {
+    const collider = list[i]!;
     if (collider.max.y > y + SKIN * 2) continue;
     if (collider.max.y < y - spec.height * 2) continue;
     if (
@@ -514,26 +790,39 @@ function supportTopUnder(
     ) {
       continue;
     }
-    if (best === null || collider.max.y > best) {
-      best = collider.max.y;
-    }
+    if (best === null || collider.max.y > best) best = collider.max.y;
   }
   return best;
 }
 
 function landOnSupport(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
-): { y: number; groundY: number; supported: boolean } {
-  const top = supportTopUnder(x, y, z, spec, colliders);
-  if (top === null) return { y, groundY: y, supported: false };
-  return { y: top + SKIN, groundY: top, supported: true };
+  x: number, y: number, z: number,
+  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+): void {
+  const top = supportTopUnder(x, y, z, spec, grid, solids);
+  if (top === null) {
+    _supportOut.y = y;
+    _supportOut.groundY = y;
+    _supportOut.supported = false;
+  } else {
+    _supportOut.y = top + SKIN;
+    _supportOut.groundY = top;
+    _supportOut.supported = true;
+  }
 }
 
 function clampHead(
-  x: number, y: number, z: number, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
+  x: number, y: number, z: number,
+  spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
 ): number {
+  const list = grid.queryXZ(
+    x - spec.radius, z - spec.radius,
+    x + spec.radius, z + spec.radius,
+    _solidCandidates, solids
+  );
   let ceiling: number | null = null;
-  for (const collider of colliders) {
+  for (let i = 0; i < list.length; i += 1) {
+    const collider = list[i]!;
     if (
       !circleOverlapsOrientedBox(
         x, z, spec.radius,
@@ -551,17 +840,28 @@ function clampHead(
 }
 
 function probeDown(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
-): { supported: boolean; groundY: number } {
-  const top = supportTopUnder(position.x, position.y, position.z, spec, colliders);
-  if (top === null) return { supported: false, groundY: position.y };
-  return { supported: position.y - top <= SKIN * 4, groundY: top };
+  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
+): void {
+  const top = supportTopUnder(position.x, position.y, position.z, spec, grid, solids);
+  if (top === null) {
+    _probeOut.supported = false;
+    _probeOut.groundY = position.y;
+  } else {
+    _probeOut.supported = position.y - top <= SKIN * 4;
+    _probeOut.groundY = top;
+  }
 }
 
 function firstOverlap(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
+  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
 ): InternalSolid | null {
-  for (const collider of colliders) {
+  const list = grid.queryXZ(
+    position.x - spec.radius, position.z - spec.radius,
+    position.x + spec.radius, position.z + spec.radius,
+    _solidCandidates, solids
+  );
+  for (let i = 0; i < list.length; i += 1) {
+    const collider = list[i]!;
     if (position.y >= collider.max.y || position.y + spec.height <= collider.min.y) continue;
     if (
       circleOverlapsOrientedBox(
@@ -576,20 +876,12 @@ function firstOverlap(
   return null;
 }
 
-/**
- * Push out along the axis of least penetration (minimum translation vector).
- *
- * The old implementation computed each distance for one direction and applied it with
- * the opposite sign, so an embedded capsule was pushed further in; with four iterations
- * it could end up right through a wall. Each candidate here is "the distance to clear
- * this face", paired with the sign that moves away from it. For a yawed solid the push
- * is computed in the solid's local frame and rotated back into world space.
- */
+/** Minimum translation vector push-out (allocation-free). */
 function depenetrate(
-  position: Vec3, spec: ResolvedSpec, colliders: ReadonlyArray<InternalSolid>
+  position: Vec3, spec: ResolvedSpec, grid: SpatialGrid<InternalSolid>, solids: ReadonlyArray<InternalSolid>
 ): void {
   for (let iteration = 0; iteration < DEPENETRATE_ITERATIONS; iteration += 1) {
-    const blocker = firstOverlap(position, spec, colliders);
+    const blocker = firstOverlap(position, spec, grid, solids);
     if (!blocker) return;
 
     const dx = position.x - blocker.center.x;
@@ -599,64 +891,61 @@ function depenetrate(
     let localX = dx;
     let localZ = dz;
     if (blocker.yaw !== 0) {
-      // World → local (inverse of local +X = (cos, −sin), local +Z = (sin, cos)).
       localX = dx * cos - dz * sin;
       localZ = dx * sin + dz * cos;
     }
 
-    const radius = spec.radius;
-    const halfX = blocker.half.x;
-    const halfZ = blocker.half.z;
-    const feet = position.y;
-    const head = position.y + spec.height;
+    const r = spec.radius;
+    const hx = blocker.half.x;
+    const hz = blocker.half.z;
+    const a0 = hx + r - localX;
+    const a1 = localX + hx + r;
+    const a2 = hz + r - localZ;
+    const a3 = localZ + hz + r;
+    const a4 = blocker.max.y - position.y;
+    const a5 = position.y + spec.height - blocker.min.y;
 
-    const candidates: ReadonlyArray<{ amount: number; axis: 0 | 1 | 2; sign: number }> = [
-      { amount: halfX + radius - localX, axis: 0, sign: 1 },   // clear the local +X face
-      { amount: localX + halfX + radius, axis: 0, sign: -1 },  // clear the local −X face
-      { amount: halfZ + radius - localZ, axis: 2, sign: 1 },   // clear the local +Z face
-      { amount: localZ + halfZ + radius, axis: 2, sign: -1 },  // clear the local −Z face
-      { amount: blocker.max.y - feet, axis: 1, sign: 1 },      // stand on top
-      { amount: head - blocker.min.y, axis: 1, sign: -1 }      // clear underneath
-    ];
-    let chosen = candidates[0]!;
-    for (let i = 1; i < candidates.length; i += 1) {
-      const candidate = candidates[i]!;
-      if (candidate.amount < chosen.amount) chosen = candidate;
-    }
+    let bestAmt = a0;
+    let axis = 0;
+    let sign = 1;
+    if (a1 < bestAmt) { bestAmt = a1; axis = 0; sign = -1; }
+    if (a2 < bestAmt) { bestAmt = a2; axis = 2; sign = 1; }
+    if (a3 < bestAmt) { bestAmt = a3; axis = 2; sign = -1; }
+    if (a4 < bestAmt) { bestAmt = a4; axis = 1; sign = 1; }
+    if (a5 < bestAmt) { bestAmt = a5; axis = 1; sign = -1; }
 
-    const push = Math.max(chosen.amount, 0) + SKIN;
-    if (chosen.axis === 0) {
-      // Local push (p, 0) → world (p·cos, −p·sin).
-      const localPush = push * chosen.sign;
+    const push = Math.max(bestAmt, 0) + SKIN;
+    if (axis === 0) {
+      const localPush = push * sign;
       position.x += localPush * cos;
       position.z -= localPush * sin;
-    } else if (chosen.axis === 2) {
-      // Local push (0, p) → world (p·sin, p·cos).
-      const localPush = push * chosen.sign;
+    } else if (axis === 2) {
+      const localPush = push * sign;
       position.x += localPush * sin;
       position.z += localPush * cos;
     } else {
-      position.y += push * chosen.sign;
+      position.y += push * sign;
     }
   }
 }
 
-function axisOf(v: Vec3, axis: number): number { return axis === 0 ? v.x : axis === 1 ? v.y : v.z; }
-
-/** Slab-method ray vs AABB. Returns the entry hit, or null. */
-function rayVsAabb(origin: Vec3, direction: Vec3, box: InternalCollider, maxDistance: number): RayHit | null {
+/** Allocation-free slab-method ray vs AABB. Writes result into `_rayHitScratch`. */
+function rayVsAabbNoAlloc(
+  origin: Vec3, direction: Vec3, min: Vec3, max: Vec3, maxDistance: number
+): boolean {
   let tMin = 0;
   let tMax = maxDistance;
-  let normal = vec3(0, 1, 0);
+  let nx = 0;
+  let ny = 1;
+  let nz = 0;
 
   for (let axis = 0; axis < 3; axis += 1) {
-    const o = axisOf(origin, axis);
-    const d = axisOf(direction, axis);
-    const bMin = axisOf(box.min, axis);
-    const bMax = axisOf(box.max, axis);
+    const o = axis === 0 ? origin.x : axis === 1 ? origin.y : origin.z;
+    const d = axis === 0 ? direction.x : axis === 1 ? direction.y : direction.z;
+    const bMin = axis === 0 ? min.x : axis === 1 ? min.y : min.z;
+    const bMax = axis === 0 ? max.x : axis === 1 ? max.y : max.z;
     if (Math.abs(d) < 1e-12) {
-      // Parallel: inside the slab means the axis never clips the ray.
-      if (o < bMin || o > bMax) return null;
+      if (o < bMin || o > bMax) return false;
       continue;
     }
     let t1 = (bMin - o) / d;
@@ -670,24 +959,53 @@ function rayVsAabb(origin: Vec3, direction: Vec3, box: InternalCollider, maxDist
     }
     if (t1 > tMin) {
       tMin = t1;
-      normal = vec3(
-        axis === 0 ? faceSign : 0,
-        axis === 1 ? faceSign : 0,
-        axis === 2 ? faceSign : 0
-      );
+      nx = axis === 0 ? faceSign : 0;
+      ny = axis === 1 ? faceSign : 0;
+      nz = axis === 2 ? faceSign : 0;
     }
     tMax = Math.min(tMax, t2);
-    if (tMin > tMax) return null;
+    if (tMin > tMax) return false;
   }
 
-  if (tMin < 0 || tMin > maxDistance) return null;
-  return {
-    distance: tMin,
-    point: vec3(
-      origin.x + direction.x * tMin,
-      origin.y + direction.y * tMin,
-      origin.z + direction.z * tMin
-    ),
-    normal
-  };
+  if (tMin < 0 || tMin > maxDistance) return false;
+  _rayHitScratch.distance = tMin;
+  _rayHitScratch.nx = nx;
+  _rayHitScratch.ny = ny;
+  _rayHitScratch.nz = nz;
+  return true;
+}
+
+const _localOrigin = vec3();
+const _localDir = vec3();
+const _localMin = vec3();
+const _localMax = vec3();
+
+/** Allocation-free ray vs yaw-rotated box (inverse XZ transform into local frame). */
+function rayVsObbNoAlloc(
+  origin: Vec3, direction: Vec3, center: Vec3, half: Vec3, yaw: number, maxDistance: number
+): boolean {
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const ox = origin.x - center.x;
+  const oz = origin.z - center.z;
+  _localOrigin.x = ox * cos - oz * sin;
+  _localOrigin.y = origin.y - center.y;
+  _localOrigin.z = ox * sin + oz * cos;
+  _localDir.x = direction.x * cos - direction.z * sin;
+  _localDir.y = direction.y;
+  _localDir.z = direction.x * sin + direction.z * cos;
+  _localMin.x = -half.x;
+  _localMin.y = -half.y;
+  _localMin.z = -half.z;
+  _localMax.x = half.x;
+  _localMax.y = half.y;
+  _localMax.z = half.z;
+  if (!rayVsAabbNoAlloc(_localOrigin, _localDir, _localMin, _localMax, maxDistance)) return false;
+  const lx = _rayHitScratch.nx;
+  const lz = _rayHitScratch.nz;
+  _hitNormal.x = lx * cos + lz * sin;
+  _hitNormal.z = -lx * sin + lz * cos;
+  _rayHitScratch.nx = _hitNormal.x;
+  _rayHitScratch.nz = _hitNormal.z;
+  return true;
 }

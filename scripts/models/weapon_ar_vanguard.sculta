@@ -1,0 +1,47 @@
+# Vanguard AR (7.62 tactical assault rifle) — Gearwright v4.0.0
+# Sculpta Z-up -> glTF Y-up: muzzle points -Y (glTF +Z), up is +Z (glTF +Y), rear grip palm at origin (0,0,0).
+# Multi-material PBR assembly exported with --scene.
+
+# --- Receiver, barrel, rail, muzzle brake, optic housing (gunmetal) ---
+_upper_recv = box(0.050, 0.254, 0.054) | bevel(all, 0.004, segs=1) | move(0, -0.042, 0.092)
+_lower_recv = box(0.046, 0.194, 0.046) | move(0, -0.036, 0.046)
+_magwell = box(0.048, 0.072, 0.056) | move(0, -0.106, 0.026)
+_top_rail = box(0.026, 0.420, 0.011) | move(0, -0.145, 0.123)
+_chg_handle = box(0.056, 0.020, 0.014) | move(0, 0.078, 0.108)
+_barrel = cyl(r=0.011, h=0.250, segs=12, axis=y) | move(0, -0.440, 0.090)
+_muzzle_brake = cyl(r=0.017, h=0.054, segs=12, axis=y) | move(0, -0.558, 0.090)
+_buffer_tube = cyl(r=0.016, h=0.148, segs=8, axis=y) | move(0, 0.138, 0.082)
+_trig_guard = box(0.014, 0.072, 0.008) | move(0, -0.050, 0.004)
+_trig_front = box(0.014, 0.010, 0.032) | move(0, -0.082, 0.016)
+_front_sight = box(0.014, 0.020, 0.050) | move(0, -0.456, 0.114)
+_optic_mount = box(0.032, 0.068, 0.018) | move(0, -0.026, 0.134)
+_optic_body = box(0.040, 0.080, 0.038) | bevel(all, 0.004, segs=1) | move(0, -0.026, 0.160)
+
+receiver = _upper_recv | add(_lower_recv) | add(_magwell) | add(_top_rail) | add(_chg_handle) | add(_barrel) | add(_muzzle_brake) | add(_buffer_tube) | add(_trig_guard) | add(_trig_front) | add(_front_sight) | add(_optic_mount) | add(_optic_body) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("ar_gunmetal", color=(0.30, 0.33, 0.38), metallic=0.88, roughness=0.34) | pivot("origin")
+
+# --- Polymer furniture (grip, handguard, curved 30-rd mag, buttstock) ---
+_grip = box(0.034, 0.046, 0.110) | bevel(all, 0.005, segs=1) | rot(16, 0, 0) | move(0, 0.006, -0.008)
+_grip_base = box(0.038, 0.052, 0.014) | rot(16, 0, 0) | move(0, 0.020, -0.055)
+_hg_main = box(0.050, 0.214, 0.058) | bevel(all, 0.005, segs=1) | move(0, -0.268, 0.086)
+_hg_rail_b = box(0.024, 0.130, 0.012) | move(0, -0.266, 0.053)
+_mag_upper = box(0.032, 0.056, 0.078) | rot(-6, 0, 0) | move(0, -0.109, -0.020)
+_mag_lower = box(0.032, 0.056, 0.078) | rot(-16, 0, 0) | move(0, -0.120, -0.082)
+_stock_body = box(0.042, 0.150, 0.074) | bevel(all, 0.005, segs=1) | move(0, 0.194, 0.072)
+_stock_cheek = box(0.046, 0.106, 0.022) | move(0, 0.188, 0.106)
+_butt_pad = box(0.046, 0.022, 0.128) | move(0, 0.266, 0.058)
+
+polymer = _grip | add(_grip_base) | add(_hg_main) | add(_hg_rail_b) | add(_mag_upper) | add(_mag_lower) | add(_stock_body) | add(_stock_cheek) | add(_butt_pad) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("ar_polymer", color=(0.24, 0.25, 0.22), metallic=0.0, roughness=0.68) | pivot("origin")
+
+# --- Brushed brass/bronze hardware accents ---
+_gas_block = box(0.030, 0.032, 0.036) | move(0, -0.456, 0.092)
+_muzzle_collar = cyl(r=0.015, h=0.014, segs=10, axis=y) | move(0, -0.524, 0.090)
+_ejection_port = box(0.008, 0.064, 0.020) | move(0.024, -0.058, 0.094)
+_selector = cyl(r=0.007, h=0.052, segs=8, axis=x) | move(0, -0.006, 0.050)
+_trigger = box(0.008, 0.011, 0.026) | rot(-14, 0, 0) | move(0, -0.050, 0.020)
+_optic_dial = cyl(r=0.008, h=0.012, segs=8, axis=z) | move(0, -0.026, 0.182)
+_mag_catch = box(0.052, 0.016, 0.012) | move(0, -0.072, 0.036)
+
+accent = _gas_block | add(_muzzle_collar) | add(_ejection_port) | add(_selector) | add(_trigger) | add(_optic_dial) | add(_mag_catch) | smooth(angle=50, weighted=true) | mat("ar_brass", color=(0.82, 0.65, 0.32), metallic=0.90, roughness=0.28) | pivot("origin")
+
+# --- Emissive optic glass ---
+optic_lens = cyl(r=0.013, h=0.086, segs=10, axis=y) | move(0, -0.026, 0.160) | smooth(angle=50, weighted=true) | mat("ar_optic_lens", color=(0.08, 0.34, 0.40), metallic=0.10, roughness=0.08, emissive=(0.12, 0.56, 0.64)) | pivot("origin")

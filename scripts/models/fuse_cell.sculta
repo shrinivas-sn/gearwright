@@ -1,0 +1,20 @@
+# Industrial Power Fuse Cell — Objective Pickup for breaker_power & gear_retrieval
+# Z-up in Sculta -> Y-up in glTF. Base pivot at Z = 0 (glTF Y = 0).
+# Target scale: ~0.14 D x 0.31 H m. Includes separate emissive amber band node.
+
+# --- Part 1: Ribbed dark ceramic insulator core sleeve ---
+_core_cyl = cyl(r=0.044, h=0.196, segs=10, axis=z) | move(0, 0, 0.148)
+_rib_1 = cyl(r=0.056, h=0.020, segs=10, axis=z) | move(0, 0, 0.094)
+_rib_2 = cyl(r=0.056, h=0.020, segs=10, axis=z) | move(0, 0, 0.202)
+_strut_l = box(0.012, 0.016, 0.198) | move(-0.058, 0, 0.148)
+_strut_r = box(0.012, 0.016, 0.198) | move(0.058, 0, 0.148)
+fuse_core = _core_cyl | add(_rib_1) | add(_rib_2) | add(_strut_l) | add(_strut_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("fuse_ceramic_dark", color=(0.18, 0.20, 0.23), metallic=0.08, roughness=0.68)
+
+# --- Part 2: Heavy copper end caps & top terminal stud ---
+_bot_base = cyl(r=0.068, h=0.056, segs=10, axis=z) | move(0, 0, 0.028)
+_top_cap = cyl(r=0.068, h=0.048, segs=10, axis=z) | move(0, 0, 0.264)
+_top_stud = cyl(r=0.026, h=0.028, segs=10, axis=z) | move(0, 0, 0.298)
+fuse_copper = _bot_base | add(_top_cap) | add(_top_stud) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("fuse_copper_cap", color=(0.78, 0.44, 0.24), metallic=0.90, roughness=0.26)
+
+# --- Part 3: Separate emissive amber indicator band node ---
+fuse_amber_glow = cyl(r=0.055, h=0.046, segs=10, axis=z) | move(0, 0, 0.148) | smooth(angle=38, weighted=true) | mat("fuse_amber_emissive", color=(1.0, 0.64, 0.14), metallic=0.05, roughness=0.22, emissive=(1.0, 0.56, 0.06))

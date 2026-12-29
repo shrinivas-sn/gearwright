@@ -1,0 +1,32 @@
+# Automated Industrial Wall Sentry Turret (ADR-020 Option B)
+# Z-up in Sculta -> Y-up in glTF: (x, y, z) -> (x, z, -y)
+# Wall mount plane: flat backplate sits flush at Sculta Y = 0 (glTF Z = 0).
+# Turret projects outward toward Sculta -Y (glTF +Z) so muzzle aims along +Z.
+
+# --- Fixed wall mounting plate, corner bolts & swivel yoke ---
+_plate = box(0.280, 0.024, 0.280) | move(0, -0.012, 0) | bevel(all, 0.008)
+_bolt_tl = cyl(r=0.014, h=0.018, segs=6, axis=y) | move(-0.106, -0.028, 0.106)
+_bolt_tr = cyl(r=0.014, h=0.018, segs=6, axis=y) | move(0.106, -0.028, 0.106)
+_bolt_bl = cyl(r=0.014, h=0.018, segs=6, axis=y) | move(-0.106, -0.028, -0.106)
+_bolt_br = cyl(r=0.014, h=0.018, segs=6, axis=y) | move(0.106, -0.028, -0.106)
+_neck = cyl(r=0.056, h=0.140, segs=10, axis=y) | move(0, -0.090, 0)
+_collar = cyl(r=0.068, h=0.024, segs=10, axis=y) | move(0, -0.160, 0)
+_yoke_l = box(0.026, 0.072, 0.084) | move(-0.086, -0.186, 0)
+_yoke_r = box(0.026, 0.072, 0.084) | move(0.086, -0.186, 0)
+_yoke_bar = box(0.194, 0.028, 0.052) | move(0, -0.158, 0)
+
+turret_base = _plate | add(_bolt_tl) | add(_bolt_tr) | add(_bolt_bl) | add(_bolt_br) | add(_neck) | add(_collar) | add(_yoke_l) | add(_yoke_r) | add(_yoke_bar) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("turret_base_steel", color=(0.28, 0.31, 0.34), metallic=0.65, roughness=0.44)
+
+# --- Swivel head housing, barrel, side ammo drum & amber optic lens ---
+_pod = box(0.142, 0.210, 0.118) | move(0, -0.215, 0.008) | bevel(all, 0.010)
+_shroud = box(0.082, 0.110, 0.074) | move(0, -0.342, 0.012)
+_barrel = cyl(r=0.018, h=0.220, segs=10, axis=y) | move(0, -0.445, 0.012)
+_muzzle = cyl(r=0.024, h=0.036, segs=10, axis=y) | move(0, -0.545, 0.012)
+_drum = cyl(r=0.052, h=0.088, segs=10, axis=x) | move(-0.106, -0.218, -0.022)
+_optic_hood = box(0.068, 0.048, 0.058) | move(0, -0.292, 0.082)
+
+turret_gun = _pod | add(_shroud) | add(_barrel) | add(_muzzle) | add(_drum) | add(_optic_hood) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("turret_head_gunmetal", color=(0.16, 0.18, 0.21), metallic=0.82, roughness=0.34)
+
+turret_optic = cyl(r=0.020, h=0.016, segs=10, axis=y) | move(0, -0.318, 0.082) | smooth(angle=38, weighted=true) | mat("turret_optic_amber", color=(1.0, 0.62, 0.12), metallic=0.05, roughness=0.20, emissive=(1.0, 0.56, 0.06))
+
+group("turret_head", ["turret_gun", "turret_optic"], pivot=(0, -0.19, 0))

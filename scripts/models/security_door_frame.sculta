@@ -1,0 +1,36 @@
+# Industrial Reinforced Security Door Frame (Z-up in Sculta -> Y-up in glTF)
+# Inner clear opening: 2.20 m wide (X: -1.10..+1.10) x 2.60 m tall (Z: 0.00..2.60).
+# Outer frame footprint: 2.60 m wide x 0.48 m deep (Y: -0.24..+0.24) x 2.92 m tall.
+# Base sits flush at Z = 0 (glTF Y = 0). Symmetric across Y so both sides read identically.
+# Separate emissive node `status_light` allows live red (locked) -> green (unlocked) swap.
+
+smooth(38)
+
+# 1. Main reinforced steel jambs and header lintel (1-seg beveled outer shells)
+_jamb_l = box(0.20, 0.44, 2.92) | bevel(all, 0.014, segs=1) | move(-1.20, 0, 1.46)
+_jamb_r = box(0.20, 0.44, 2.92) | bevel(all, 0.014, segs=1) | move(1.20, 0, 1.46)
+_lintel = box(2.60, 0.44, 0.32) | bevel(all, 0.014, segs=1) | move(0, 0, 2.76)
+
+# Base anchor foot plates and mid-height latch striker bosses
+_foot_l = box(0.24, 0.48, 0.14) | move(-1.20, 0, 0.07)
+_foot_r = box(0.24, 0.48, 0.14) | move(1.20, 0, 0.07)
+_striker_l = box(0.06, 0.16, 0.24) | move(-1.10, 0, 1.20)
+_striker_r = box(0.06, 0.16, 0.24) | move(1.10, 0, 1.20)
+
+frame_body = _jamb_l | add(_jamb_r) | add(_lintel) | add(_foot_l) | add(_foot_r) | add(_striker_l) | add(_striker_r) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | pivot("base") | mat("frame_steel", color=(0.30, 0.33, 0.36), metallic=0.62, roughness=0.46)
+
+# 2. Inner slide guide rails, threshold sill strip, corner lintel collars & status light shrouds
+_rail_top = box(2.24, 0.08, 0.06) | move(0, 0, 2.57)
+_sill = box(2.24, 0.28, 0.016) | move(0, 0, 0.008)
+_collar_l = box(0.24, 0.48, 0.14) | move(-1.20, 0, 2.55)
+_collar_r = box(0.24, 0.48, 0.14) | move(1.20, 0, 2.55)
+_hood_f = box(0.48, 0.07, 0.15) | move(0, -0.24, 2.76)
+_hood_b = box(0.48, 0.07, 0.15) | move(0, 0.24, 2.76)
+
+frame_trim = _rail_top | add(_sill) | add(_collar_l) | add(_collar_r) | add(_hood_f) | add(_hood_b) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | pivot((0, 0, 0)) | mat("frame_trim", color=(0.50, 0.52, 0.49), metallic=0.58, roughness=0.38)
+
+# 3. Separate emissive status beacon bar (front glTF +Z and rear glTF -Z)
+_led_f = box(0.36, 0.036, 0.064) | move(0, -0.266, 2.76)
+_led_b = box(0.36, 0.036, 0.064) | move(0, 0.266, 2.76)
+
+status_light = _led_f | add(_led_b) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("status_light", color=(0.95, 0.22, 0.16), metallic=0.05, roughness=0.20, emissive=(0.95, 0.18, 0.12))

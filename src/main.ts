@@ -5,6 +5,9 @@
  */
 
 import './style.css';
+import './v4.css';
+
+import { V4Runtime } from './v4-runtime.ts';
 
 import { createApp, type App } from './app.ts';
 import { clamp01, lerp, lerpAngle } from './core/interp.ts';
@@ -1378,6 +1381,33 @@ function boot(): void {
   // Read-model consumer + intent emitter (§33.2 rule 2): it renders a snapshot and
   // reports intents; the systems below own every decision those intents name.
   const hud = new Hud(hudRoot);
+  const v4Enabled = new URLSearchParams(window.location.search).get('v4') !== '0';
+  let v4Runtime: V4Runtime | null = null;
+  v4Runtime = v4Enabled
+    ? new V4Runtime({
+        container: hudRoot,
+        physics,
+        getGearMountTarget: () => renderPort.getGearMountTarget(),
+        onPauseReleaseLock: () => {
+          inputSource.clearAll();
+          inputSource.releasePointerLock();
+        },
+        onLegacyWeaponVisible: (visible) => {
+          (renderPort as Partial<{ setLegacyWeaponVisible(v: boolean): void }>).setLegacyWeaponVisible?.(visible);
+        },
+        onWeaponSlotSelect: (slot) => {
+          if (weapons === null || v4Runtime === null) return;
+          const entry = v4Runtime.controller.loadout.slots[slot];
+          if (entry === null) return;
+          const idx = LOADOUT.indexOf(entry.defId);
+          if (idx >= 0) weapons.selectSlot(idx);
+        }
+      })
+    : null;
+  if (v4Runtime !== null) {
+    (window as unknown as { __v4?: () => ReturnType<V4Runtime['debugState']> }).__v4 = () =>
+      v4Runtime.debugState();
+  }
   const announcedBranches = new Set<string>(
     BRANCH_DEFINITIONS.filter((branch) => progression.branchState(branch.id) === 'Complete').map((branch) => branch.id)
   );
@@ -1643,7 +1673,8 @@ function boot(): void {
   const presentStance = {
     position: { x: 0, y: 0, z: 0 },
     facingYaw: 0,
-    crouched: false
+    crouched: false,
+    prone: false
   };
   const resolveWeaponMount = (request: WeaponMountRequest): WeaponMount =>
     resolveWeaponMountCore(request.camera, request.player, weaponMountScratch);
@@ -2041,6 +2072,28 @@ function boot(): void {
           });
         }
         const rangeStep = range.step(dt, result.weapon?.impacts ?? []);
+        if (v4Runtime !== null) {
+          const v4Stance = result.player.prone
+            ? 'prone'
+            : result.player.crouched
+              ? 'crouch'
+              : 'stand';
+          const v4CeilingBlocked =
+            (result.player.crouched || result.player.prone) &&
+            !physics.isPoseValid(result.player.position, DEFAULT_PLAYER_TUNING.capsule);
+          const v4Outcome = v4Runtime.step(
+            dt,
+            result.player.position,
+            result.player.facingYaw,
+            v4Stance,
+            result.weapon?.impacts,
+            v4CeilingBlocked
+          );
+          if (v4Outcome.resetTo !== undefined) {
+            player.teleport(v4Outcome.resetTo);
+            hud.toast('Integrity depleted — reset to checkpoint', 'warn');
+          }
+        }
         for (const latchId of latchesHit(
           result.weapon?.impacts ?? [],
           SHIPPED_LATCHES,
@@ -2279,6 +2332,7 @@ function boot(): void {
             presentStance.position.z = markerPosition.z;
             presentStance.facingYaw = markerYaw;
             presentStance.crouched = playerState.crouched;
+            presentStance.prone = playerState.prone;
             const mount = resolveWeaponMountCore(cameraPose, presentStance, presentMountScratch);
             weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);
             weaponEffects.present();
@@ -2484,11 +2538,15 @@ function boot(): void {
     missionTracker.dispose();
     stancePill.dispose();
     hud.dispose();
+    v4Runtime?.dispose();
     titleScreen?.dispose();
     endingScreen.dispose();
     pauseOverlay.dispose();
     app.dispose();
     return;
+  }
+  if (v4Runtime !== null) {
+    renderPort.attachSceneGroup(v4Runtime.worldGroup);
   }
 
   pauseOverlay.onResume(() => {
@@ -2827,15 +2885,21 @@ function boot(): void {
         /* still show the recovery screen */
       }
       app.handleContextLost();
-      showFatalScreen(
+      contextLostPanel?.remove();
+      contextLostPanel = showFatalScreen(
         debugRoot,
         'The graphics stopped',
         'Your progress was saved. Reload to continue.',
         { label: 'Reload', run: () => window.location.reload() }
       );
     },
-    onContextRestored: () => app.handleContextRestored()
+    onContextRestored: () => {
+      contextLostPanel?.remove();
+      contextLostPanel = null;
+      app.handleContextRestored(() => renderPort.restoreContextResources());
+    }
   });
+  let contextLostPanel: HTMLDivElement | null = null;
   let unbindPreload: () => void = () => {};
   try {
     unbindPreload = bindPreloadRecovery(window, window.sessionStorage, () => window.location.reload());
@@ -2868,6 +2932,7 @@ function boot(): void {
       // documented cancel key (ARCH §15), and it must reach a fixed step to be
       // consumed. Swallowing it here is what makes cancel reachable at all, since
       // a paused loop would never step again to read it (EC-BRN-05, never stuck).
+      if (event.code === 'Escape' && v4Runtime?.isDrawerOpen === true) return;
       if (event.code === 'Escape' && manipulation.isHolding) return;
       inputSource.clearAll();
       app.requestPause('user');
@@ -2881,6 +2946,16 @@ function boot(): void {
     }
   };
   window.addEventListener('keydown', handlePauseKey);
+  const handleV4Key = (event: KeyboardEvent): void => {
+    if (v4Runtime === null || event.repeat) return;
+    if (titleScreen?.visible === true || endingScreen.visible) return;
+    if (app.snapshot().lifecycle !== 'running') return;
+    if (v4Runtime.handleKey(event.code)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  window.addEventListener('keydown', handleV4Key, true);
 
   // First click into the canvas does two honest jobs in gesture order: it focuses
   // the surface so key edges land on the game (a click elsewhere leaves H "dead"
@@ -2978,6 +3053,7 @@ function boot(): void {
     window.clearTimeout(watchdogId);
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', handlePauseKey);
+    window.removeEventListener('keydown', handleV4Key, true);
     window.removeEventListener('error', handleWindowError);
     window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
@@ -2998,6 +3074,7 @@ function boot(): void {
     missionTracker.dispose();
     stancePill.dispose();
     hud.dispose();
+    v4Runtime?.dispose();
     disarmPauseNewGame();
     titleScreen?.dispose();
     endingScreen.dispose();
@@ -3060,6 +3137,7 @@ function boot(): void {
         return inventory.materialCounts;
       },
       hazardStates: () => latestHazardStates,
+      v4: () => v4Runtime?.debugState() ?? null,
       rangeState: () => ({
         totalHits: latestRangeTotalHits,
         targets: rangeTargetRenderStates

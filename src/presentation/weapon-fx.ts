@@ -186,10 +186,11 @@ export class WeaponEffects {
 
     if (result !== null && view !== null) {
       const impacts = result.impacts;
-      for (let index = 0; index < result.shots.length; index += 1) {
-        const shot = result.shots[index];
-        if (shot === undefined) continue;
-        const impact = impacts[index] ?? null;
+      const usedImpacts = new Set<number>();
+      for (const shot of result.shots) {
+        const matchedIndex = findMatchingImpact(shot, impacts, usedImpacts);
+        const impact = matchedIndex >= 0 ? impacts[matchedIndex] ?? null : null;
+        if (matchedIndex >= 0) usedImpacts.add(matchedIndex);
         const end =
           impact === null
             ? {
@@ -333,4 +334,46 @@ export class WeaponEffects {
     slot.view.normal.y = normal.y;
     slot.view.normal.z = normal.z;
   }
+}
+
+type MaybeId = { readonly bulletId?: number };
+
+/**
+ * Pair a freshly fired shot with its own impact (never blindly by array index):
+ * prefers matching optional `bulletId`, otherwise requires matching muzzle origin
+ * (<= 0.15 m) and aligned ray direction (dot >= 0.96).
+ */
+function findMatchingImpact(
+  shot: WeaponStepResult['shots'][number],
+  impacts: WeaponStepResult['impacts'],
+  used: ReadonlySet<number>
+): number {
+  const shotId = (shot as MaybeId).bulletId;
+  let bestIndex = -1;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < impacts.length; i += 1) {
+    if (used.has(i)) continue;
+    const impact = impacts[i];
+    if (impact === undefined) continue;
+    const impactId = (impact as MaybeId).bulletId;
+    if (shotId !== undefined && impactId !== undefined) {
+      if (shotId === impactId) return i;
+      continue;
+    }
+    const ox = impact.origin.x - shot.origin.x;
+    const oy = impact.origin.y - shot.origin.y;
+    const oz = impact.origin.z - shot.origin.z;
+    if (ox * ox + oy * oy + oz * oz > 0.15 * 0.15) continue;
+    const dx = impact.point.x - shot.origin.x;
+    const dy = impact.point.y - shot.origin.y;
+    const dz = impact.point.z - shot.origin.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (!(len > 1e-5)) continue;
+    const dot = (dx * shot.direction.x + dy * shot.direction.y + dz * shot.direction.z) / len;
+    if (dot >= 0.96 && impact.distance < bestDist) {
+      bestDist = impact.distance;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
 }

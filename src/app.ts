@@ -75,7 +75,7 @@ export interface App {
   handleVisibilityChange(hidden: boolean): void;
   handleFocusChange(focused: boolean): void;
   handleContextLost(): void;
-  handleContextRestored(): void;
+  handleContextRestored(onRestore?: () => void): void;
   snapshot(): AppSnapshot;
   dispose(): void;
 }
@@ -213,10 +213,10 @@ export function createApp(deps: AppDeps): App {
       lifecycle.fail(new Error('ERR-WebGLContextLost'), 'context-loss');
     },
 
-    handleContextRestored(): void {
-      // Phase 1 holds no gameplay truth in GPU resources, so recovery is simply
-      // resuming the loop. Later milestones rebuild scene resources from canonical
-      // state here (EC-BRN-07) — progression is never at risk either way.
+    handleContextRestored(onRestore?: () => void): void {
+      if (disposed) return;
+      // Rebuild GPU-side textures/buffers from CPU state before resuming the loop (EC-BRN-07).
+      onRestore?.();
       lifecycle.recover('recover');
     },
 

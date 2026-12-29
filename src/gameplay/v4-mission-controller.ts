@@ -1,0 +1,376 @@
+/**
+ * L2 — lean IGI-style mission, pickup, door & tactical threat orchestrator.
+ * Pure headless runtime (zero DOM, zero Three.js) built on L1 loadout + room-objectives.
+ */
+
+import type { Vec3 } from '../core/vec3.ts';
+import { V4_INITIAL_PICKUPS, V4_ROOMS, V4_THREATS } from '../data/v4-sectors.ts';
+import {
+  createDefaultLoadout,
+  dropItemOrWeapon,
+  formatDefLabel,
+  pickupWorldItem,
+  switchSlot,
+  type DropPose,
+  type LoadoutState,
+  type PickupFailure,
+  type WeaponSlot,
+  type WorldPickup
+} from '../game-state/loadout.ts';
+import {
+  createSectorState,
+  stepRoomState,
+  type DoorState,
+  type RoomObjectiveDef,
+  type SectorState,
+  type ThreatState
+} from '../game-state/room-objectives.ts';
+import type { SavedPlayerState, SavedRoomMap, SavedStance } from '../game-state/save-codec.ts';
+
+export const STANCE_STEALTH_FACTOR: Readonly<Record<SavedStance, number>> = {
+  stand: 1.0,
+  crouch: 0.55,
+  prone: 0.25
+};
+
+export interface V4SpatialAnchors {
+  readonly objectives: Readonly<Record<string, Vec3>>;
+  readonly doors: Readonly<Record<string, Vec3>>;
+  readonly threats: Readonly<Record<string, Vec3>>;
+  readonly checkpoints: Readonly<Record<string, Vec3>>;
+}
+
+export const DEFAULT_V4_ANCHORS: V4SpatialAnchors = {
+  objectives: {
+    'room/hub-breaker': { x: -4.2, y: 1.1, z: 8.8 },
+    'room/s1-valve': { x: -6.0, y: 1.0, z: 0.0 },
+    'room/s1-keycard': { x: -1.4, y: 1.1, z: 7.8 },
+    'room/s2-stealth': { x: 0.0, y: 2.2, z: 31.8 },
+    'room/s3-terminal': { x: 12.3, y: 1.0, z: 23.5 },
+    'room/s4-core': { x: 21.5, y: 0.4, z: 30.8 }
+  },
+  doors: {
+    'door/branch-a': { x: -6.0, y: 0, z: 8.2 },
+    'door/s1-vault': { x: -10.0, y: 0, z: -3.0 },
+    'door/branch-b': { x: 0.0, y: 0, z: 19.8 },
+    'door/branch-c': { x: 12.0, y: 0, z: 19.8 },
+    'door/s3-vault': { x: 16.5, y: 0, z: 25.5 },
+    'door/extraction': { x: 21.5, y: 0, z: 32.2 }
+  },
+  threats: {
+    'cam/s1-entry': { x: -6.0, y: 2.8, z: 6.2 },
+    'fuse/s1-gate': { x: -2.0, y: 1.4, z: 7.6 },
+    'cam/s2-north': { x: 0.0, y: 2.8, z: 31.8 },
+    'laser/s2-mid': { x: 0.0, y: 1.0, z: 27.0 },
+    'turret/s3-vault': { x: 15.8, y: 2.0, z: 26.8 },
+    'laser/s4-core': { x: 21.5, y: 1.0, z: 29.0 }
+  },
+  checkpoints: {
+    'room/hub-breaker': { x: -4.5, y: 0.02, z: 12.0 },
+    'room/s1-valve': { x: -6.0, y: 0.02, z: 6.0 },
+    'room/s1-keycard': { x: -6.0, y: 0.02, z: 6.0 },
+    'room/s2-stealth': { x: 0.0, y: 0.02, z: 21.8 },
+    'room/s3-terminal': { x: 12.0, y: 0.02, z: 21.8 },
+    'room/s4-core': { x: 16.0, y: 0.02, z: 26.0 }
+  }
+};
+
+export interface V4StepInput {
+  readonly dt: number;
+  readonly playerPos: Vec3;
+  readonly stance: SavedStance;
+  readonly bulletHits?: ReadonlyArray<{ readonly threatId: string; readonly damage: number }>;
+  readonly doorBlockedIds?: ReadonlyArray<string>;
+}
+
+export interface V4StepOutcome {
+  readonly resetTo?: Vec3;
+  readonly unlockedDoorId?: string;
+  readonly roomCompleted?: string;
+}
+
+export interface V4HudSnapshot {
+  readonly version: number;
+  readonly activeRoomId: string;
+  readonly title: string;
+  readonly briefLine: string;
+  readonly archetype: RoomObjectiveDef['archetype'] | null;
+  readonly objectivePos: Vec3 | null;
+  readonly integrity: number;
+  readonly maxIntegrity: number;
+  readonly maxDetection01: number;
+  readonly stealthFactor: number;
+  readonly nearbyPrompt: string | null;
+  readonly doors: ReadonlyArray<{ readonly id: string; readonly status: DoorState['status']; readonly progress: number }>;
+}
+
+export interface V4MissionSave {
+  readonly loadout: LoadoutState;
+  readonly rooms: SavedRoomMap;
+  readonly player?: SavedPlayerState;
+}
+
+function distSq(a: Vec3, b: Vec3): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function inCameraCone(player: Vec3, threatPos: Vec3, yaw: number, range = 9.0): boolean {
+  const dx = player.x - threatPos.x;
+  const dz = player.z - threatPos.z;
+  const d = Math.hypot(dx, dz);
+  if (!(d > 1e-4) || d > range) return false;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const dot = (dx * fx + dz * fz) / d;
+  return dot >= 0.75;
+}
+
+export class V4MissionController {
+  private readonly defs: ReadonlyArray<RoomObjectiveDef>;
+  private readonly anchors: V4SpatialAnchors;
+  private sector: SectorState;
+  private _loadout: LoadoutState;
+  private _pickups: WorldPickup[];
+  private dropSeq = 0;
+  private _version = 1;
+  private lastStance: SavedStance = 'stand';
+  private lastPlayerPos: Vec3 = { x: -4.5, y: 0.02, z: 12.0 };
+
+  constructor(options?: {
+    defs?: ReadonlyArray<RoomObjectiveDef>;
+    pickups?: ReadonlyArray<WorldPickup>;
+    threats?: ReadonlyArray<ThreatState>;
+    anchors?: V4SpatialAnchors;
+    loadout?: LoadoutState;
+  }) {
+    this.defs = options?.defs ?? V4_ROOMS;
+    this.anchors = options?.anchors ?? DEFAULT_V4_ANCHORS;
+    this.sector = createSectorState(this.defs, options?.threats ?? V4_THREATS, 100);
+    this._loadout = options?.loadout ?? createDefaultLoadout();
+    this._pickups = (options?.pickups ?? V4_INITIAL_PICKUPS).map((p) => ({ ...p }));
+  }
+
+  get version(): number { return this._version; }
+  get loadout(): LoadoutState { return this._loadout; }
+  get pickups(): ReadonlyArray<WorldPickup> { return this._pickups; }
+  get activeRoomId(): string { return this.sector.activeRoomId; }
+  get integrity(): number { return this.sector.integrity; }
+  get doors(): Readonly<Record<string, DoorState>> { return this.sector.doors; }
+  get threats(): ReadonlyArray<ThreatState> { return this.sector.threats; }
+  get rooms(): SectorState['rooms'] { return this.sector.rooms; }
+
+  step(input: V4StepInput): V4StepOutcome {
+    this.lastPlayerPos = { x: input.playerPos.x, y: input.playerPos.y, z: input.playerPos.z };
+    this.lastStance = input.stance;
+
+    for (const hit of input.bulletHits ?? []) {
+      const res = stepRoomState(this.sector, this.defs, { type: 'threat_hit', threatId: hit.threatId, damage: hit.damage });
+      if (res.state !== this.sector) {
+        this.sector = res.state;
+        this._version += 1;
+      }
+    }
+
+    const blockedSet = new Set(input.doorBlockedIds ?? []);
+    for (const door of Object.values(this.sector.doors)) {
+      const doorPos = this.anchors.doors[door.id];
+      const inside = doorPos !== undefined && Math.abs(input.playerPos.x - doorPos.x) < 1.25 && Math.abs(input.playerPos.z - doorPos.z) < 0.75;
+      if (door.status === 'closing' && (inside || blockedSet.has(door.id))) {
+        this.sector = stepRoomState(this.sector, this.defs, { type: 'door_signal', doorId: door.id, signal: 'closeBlocked' }).state;
+        this._version += 1;
+      }
+    }
+
+    const detected: string[] = [];
+    const laserHits: string[] = [];
+    const turretHits: string[] = [];
+    for (const t of this.sector.threats) {
+      if (t.disabled) continue;
+      const pos = this.anchors.threats[t.id];
+      if (pos === undefined) continue;
+      if (t.kind === 'camera' && inCameraCone(input.playerPos, pos, t.angle)) detected.push(t.id);
+      if (t.kind === 'laser' && Math.abs(input.playerPos.x - pos.x) < 2.2 && Math.abs(input.playerPos.z - pos.z) < 0.5 && input.stance !== 'prone') {
+        laserHits.push(t.id);
+      }
+      if (t.kind === 'turret' && distSq(input.playerPos, pos) < 8 * 8) turretHits.push(t.id);
+    }
+
+    const prevDetections = new Map(this.sector.threats.map((t) => [t.id, t.detection]));
+    const ticked = stepRoomState(this.sector, this.defs, {
+      type: 'tick',
+      dt: input.dt,
+      detectedThreatIds: detected,
+      laserHitIds: laserHits,
+      turretHitIds: turretHits
+    });
+    const stealth = STANCE_STEALTH_FACTOR[input.stance];
+    if (stealth < 1 && !ticked.checkpointTriggered) {
+      const threats = ticked.state.threats.map((t) => {
+        if (t.kind !== 'camera') return t;
+        const prev = prevDetections.get(t.id) ?? 0;
+        if (t.detection <= prev) return t;
+        const scaled = Math.min(1, prev + (t.detection - prev) * stealth);
+        return { ...t, detection: scaled, active: scaled >= 1 };
+      });
+      this.sector = { ...ticked.state, threats };
+    } else {
+      this.sector = ticked.state;
+    }
+    this._version += 1;
+
+    if (ticked.checkpointTriggered) {
+      const resetTo = this.anchors.checkpoints[this.sector.activeRoomId] ?? { x: -4.5, y: 0.02, z: 12.0 };
+      return { resetTo: { ...resetTo } };
+    }
+    return {};
+  }
+
+  findNearbyPickups(pos: Vec3, radius = 2.4): ReadonlyArray<WorldPickup> {
+    const r2 = radius * radius;
+    return this._pickups.filter((p) => distSq(pos, p) <= r2);
+  }
+
+  nearestObjective(pos: Vec3, radius = 2.6): RoomObjectiveDef | null {
+    const r2 = radius * radius;
+    let best: RoomObjectiveDef | null = null;
+    let bestD2 = r2;
+    for (const def of this.defs) {
+      if (this.sector.rooms[def.id]?.completed) continue;
+      const anchor = this.anchors.objectives[def.id];
+      if (anchor === undefined) continue;
+      const d2 = distSq(pos, anchor);
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = def;
+      }
+    }
+    return best;
+  }
+
+  pickup(pickupId: string, dropFallbackPos: Vec3): { ok: boolean; reason?: PickupFailure | 'not-found' } {
+    const idx = this._pickups.findIndex((p) => p.id === pickupId);
+    if (idx < 0) return { ok: false, reason: 'not-found' };
+    const target = this._pickups[idx]!;
+    const res = pickupWorldItem(this._loadout, target);
+    if (!res.ok) return { ok: false, ...(res.reason ? { reason: res.reason } : {}) };
+    this._loadout = res.state;
+    this._pickups.splice(idx, 1);
+    if (res.replaced !== null) {
+      this._pickups.push({ ...res.replaced, x: dropFallbackPos.x, y: dropFallbackPos.y, z: dropFallbackPos.z });
+    }
+    this._version += 1;
+    return { ok: true };
+  }
+
+  dropWeapon(slot: WeaponSlot, dropPos: DropPose): boolean {
+    const res = dropItemOrWeapon(this._loadout, { kind: 'weapon', slot }, dropPos, `drop/${++this.dropSeq}`);
+    if (!res.ok || res.dropped === null) return false;
+    this._loadout = res.state;
+    this._pickups.push(res.dropped);
+    this._version += 1;
+    return true;
+  }
+
+  dropItem(defId: string, qty: number, dropPos: DropPose): boolean {
+    const res = dropItemOrWeapon(this._loadout, { kind: 'item', defId, qty }, dropPos, `drop/${++this.dropSeq}`);
+    if (!res.ok || res.dropped === null) return false;
+    this._loadout = res.state;
+    this._pickups.push(res.dropped);
+    this._version += 1;
+    return true;
+  }
+
+  equipSlot(slot: WeaponSlot | null): void {
+    const next = switchSlot(this._loadout, slot);
+    if (next !== this._loadout) {
+      this._loadout = next;
+      this._version += 1;
+    }
+  }
+
+  interactObjective(pos: Vec3, opts?: { keycode?: string; pressure?: number }): V4StepOutcome {
+    const def = this.nearestObjective(pos);
+    if (def === null) return {};
+    const itemIds = this._loadout.items.map((i) => i.defId);
+    const res = stepRoomState(this.sector, this.defs, {
+      type: 'complete_objective',
+      objectiveId: def.id,
+      ...(opts?.keycode !== undefined ? { keycode: opts.keycode } : {}),
+      ...(opts?.pressure !== undefined ? { pressure: opts.pressure } : {}),
+      itemIds
+    });
+    if (res.completedObjectiveId === null) return {};
+    this.sector = res.state;
+    if (def.unlockReward !== undefined) {
+      const rewardPickup: WorldPickup = {
+        id: `reward/${def.id}`,
+        kind: def.unlockReward.startsWith('keycard/') ? 'keycard' : 'utility',
+        defId: def.unlockReward,
+        qty: 1,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        yaw: 0
+      };
+      const granted = pickupWorldItem(this._loadout, rewardPickup);
+      if (granted.ok) this._loadout = granted.state;
+    }
+    this._version += 1;
+    return {
+      roomCompleted: res.completedObjectiveId,
+      ...(res.unlockedDoorId !== null ? { unlockedDoorId: res.unlockedDoorId } : {})
+    };
+  }
+
+  hudSnapshot(pos?: Vec3): V4HudSnapshot {
+    const active = this.defs.find((d) => d.id === this.sector.activeRoomId) ?? null;
+    const refPos = pos ?? this.lastPlayerPos;
+    const nearObj = this.nearestObjective(refPos);
+    const nearPk = this.findNearbyPickups(refPos)[0];
+    const nearbyPrompt = nearObj
+      ? `[E] ${nearObj.title}`
+      : nearPk
+        ? `[E] Pick ${nearPk.kind === 'backpack' ? `Backpack Lv${nearPk.qty}` : formatDefLabel(nearPk.defId)}`
+        : null;
+    let maxDetection01 = 0;
+    for (const t of this.sector.threats) if (t.detection > maxDetection01) maxDetection01 = t.detection;
+    return {
+      version: this._version,
+      activeRoomId: this.sector.activeRoomId,
+      title: active?.title ?? 'Mission Complete',
+      briefLine: active?.briefLine ?? 'All sector objectives cleared.',
+      archetype: active?.archetype ?? null,
+      objectivePos: active ? this.anchors.objectives[active.id] ?? null : null,
+      integrity: this.sector.integrity,
+      maxIntegrity: this.sector.maxIntegrity,
+      maxDetection01,
+      stealthFactor: STANCE_STEALTH_FACTOR[this.lastStance],
+      nearbyPrompt,
+      doors: Object.values(this.sector.doors).map((d) => ({ id: d.id, status: d.status, progress: d.progress }))
+    };
+  }
+
+  exportSave(player?: SavedPlayerState): V4MissionSave {
+    const rooms: Record<string, { readonly completed: boolean }> = {};
+    for (const [id, r] of Object.entries(this.sector.rooms)) rooms[id] = { completed: r.completed };
+    return { loadout: this._loadout, rooms, ...(player ? { player } : {}) };
+  }
+
+  importSave(save: V4MissionSave): void {
+    this._loadout = save.loadout;
+    const rooms: Record<string, { readonly id: string; readonly completed: boolean }> = {};
+    let nextActive = this.defs[0]?.id ?? '';
+    for (const def of this.defs) {
+      const done = save.rooms[def.id]?.completed === true;
+      rooms[def.id] = { id: def.id, completed: done };
+      if (!done && nextActive === (this.defs[0]?.id ?? '') && save.rooms[nextActive]?.completed) {
+        nextActive = def.id;
+      }
+    }
+    this.sector = { ...this.sector, rooms, activeRoomId: nextActive };
+    this._version += 1;
+  }
+}

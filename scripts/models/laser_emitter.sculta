@@ -1,0 +1,23 @@
+# Industrial Security Laser Beam Emitter (ADR-020 Option B)
+# Z-up in Sculta -> Y-up in glTF: (x, y, z) -> (x, z, -y)
+# Wall mount plane: flat bracket plate sits flush at Sculta Y = 0 (glTF Z = 0).
+# Projector hood & emissive lens face outward toward Sculta -Y (glTF +Z).
+
+# --- Part 1: Dark slate steel wall bracket & projector hood ---
+_plate = box(0.148, 0.020, 0.188) | move(0, -0.010, 0) | bevel(all, 0.006)
+_body = box(0.098, 0.094, 0.118) | move(0, -0.062, 0) | bevel(all, 0.008)
+_hood_top = box(0.084, 0.044, 0.014) | move(0, -0.118, 0.042)
+_hood_bot = box(0.084, 0.032, 0.014) | move(0, -0.112, -0.042)
+_collar = cyl(r=0.030, h=0.030, segs=10, axis=y) | move(0, -0.112, 0)
+
+emitter_body = _plate | add(_body) | add(_hood_top) | add(_hood_bot) | add(_collar) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("emitter_steel_dark", color=(0.22, 0.25, 0.28), metallic=0.68, roughness=0.42)
+
+# --- Part 2: High-visibility industrial amber hazard plate ---
+_stripe_l = box(0.012, 0.086, 0.096) | move(-0.052, -0.062, 0)
+_stripe_r = box(0.012, 0.086, 0.096) | move(0.052, -0.062, 0)
+_stripe_top = box(0.114, 0.024, 0.018) | move(0, -0.028, 0.072)
+
+emitter_hazard = _stripe_l | add(_stripe_r) | add(_stripe_top) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | mat("emitter_hazard_amber", color=(0.86, 0.62, 0.12), metallic=0.08, roughness=0.52)
+
+# --- Part 3: Separate emissive red-amber laser lens node ---
+laser_lens = cyl(r=0.022, h=0.016, segs=10, axis=y) | move(0, -0.126, 0) | smooth(angle=38, weighted=true) | mat("emitter_laser_red", color=(1.0, 0.18, 0.10), metallic=0.05, roughness=0.18, emissive=(1.0, 0.12, 0.06))

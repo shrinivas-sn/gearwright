@@ -16,9 +16,19 @@
  */
 
 import type { Pose } from './component-model.ts';
+import { createDefaultLoadout, WEAPON_SLOTS, type BackpackTier, type LoadoutState, type WeaponSlot } from './loadout.ts';
 
 /** The current schema version. Bump + add a migration step when it changes. */
-export const SAVE_SCHEMA_VERSION = 2;
+export const SAVE_SCHEMA_VERSION = 3;
+
+export type SavedStance = 'stand' | 'crouch' | 'prone';
+
+export interface SavedPlayerState {
+  readonly pose: SavedPose;
+  readonly stance: SavedStance;
+}
+
+export type SavedRoomMap = Readonly<Record<string, { readonly completed: boolean }>>;
 
 /**
  * Upper bound on the persisted action log. The owner already bounds it
@@ -90,6 +100,12 @@ export interface SaveFile {
   readonly upgrades?: { readonly levels: Readonly<Record<string, number>> } | undefined;
   /** Act 3 / Finale lever gate states. Omitted when no lever is on. */
   readonly switches?: { readonly on: ReadonlyArray<string> } | undefined;
+  /** v3: PUBG-style backpack tier, weapon slots, reserve ammo & carried items. */
+  readonly loadout: LoadoutState;
+  /** v3: IGI-style room objective completion states. */
+  readonly rooms: SavedRoomMap;
+  /** v3: optional exact player pose + stance for mid-room resume. */
+  readonly player?: SavedPlayerState | undefined;
 }
 
 /** What the codec reads when building a document â€” the L1 owners, nothing else. */
@@ -124,12 +140,19 @@ export interface SaveCaptureInput {
   readonly upgradeLevels?: Readonly<Record<string, number>> | undefined;
   /** Act 3 / Finale lever gate ids that are currently on. Absent = none on. */
   readonly switches?: ReadonlyArray<string> | undefined;
+  /** v3: optional loadout snapshot (defaults to empty Lv0 pouch + sidearm). */
+  readonly loadout?: LoadoutState | undefined;
+  /** v3: optional room completion map (defaults to `{}`). */
+  readonly rooms?: SavedRoomMap | undefined;
+  /** v3: optional player pose + stance. */
+  readonly player?: SavedPlayerState | undefined;
 }
 
 export type SaveFailureReason =
   | 'empty'
   | 'malformed'
   | 'schema'
+  | 'checksum'
   | 'version-unsupported'
   | 'duplicate-id';
 
@@ -184,6 +207,9 @@ export interface SaveTargets {
    */
   readonly upgrades?: { restore(levels: Readonly<Record<string, number>>): void } | undefined;
   readonly switches?: { restore(ids: ReadonlyArray<string>): void } | undefined;
+  readonly loadout?: { restore(state: LoadoutState): void } | undefined;
+  readonly rooms?: { restore(rooms: SavedRoomMap): void } | undefined;
+  readonly player?: { restore(state: SavedPlayerState): void } | undefined;
 }
 
 
@@ -255,14 +281,21 @@ export class SaveCodec {
         : {}),
       ...(input.switches !== undefined && input.switches.length > 0
         ? { switches: { on: [...input.switches].sort() } }
+        : {}),
+      loadout: cloneLoadout(input.loadout ?? createDefaultLoadout()),
+      rooms: cloneRooms(input.rooms ?? {}),
+      ...(input.player !== undefined
+        ? { player: { pose: clonePose(input.player.pose), stance: input.player.stance } }
         : {})
     };
   }
 
-  /** Canonical JSON. Throws only on non-finite numbers â€” a caller bug, not data (Â§11.3). */
+  /** Canonical JSON with FNV-1a integrity checksum. Throws only on non-finite numbers. */
   encode(save: SaveFile): string {
     assertJsonSafe(save);
-    return JSON.stringify(save);
+    const body = JSON.stringify(save);
+    const checksum = fnv1aHex(body);
+    return JSON.stringify({ ...save, checksum });
   }
 
 
@@ -280,6 +313,13 @@ export class SaveCodec {
       return fail('malformed', 'payload is not valid JSON');
     }
     if (!isRecord(parsed)) return fail('schema', 'save root is not an object');
+
+    // Extract optional checksum before schema/migration checks; verify it AFTER schema
+    // validation so structurally corrupt payloads report `schema`, while valid-schema
+    // tampering (e.g. edited ammo/flags) reports `checksum`.
+    const hasChecksum = 'checksum' in parsed && parsed['checksum'] !== undefined;
+    const expectedChecksum = hasChecksum ? parsed['checksum'] : undefined;
+    if (hasChecksum) delete parsed['checksum'];
 
     const version = parsed['version'];
     if (typeof version !== 'number' || !Number.isInteger(version)) {
@@ -438,6 +478,26 @@ export class SaveCodec {
     ]);
     if (duplicate !== null) return fail('duplicate-id', `duplicate id "${duplicate}" in reward/inventory sets`);
 
+    if (!isValidLoadout(save.loadout)) {
+      return fail('schema', 'loadout block is malformed');
+    }
+    if (!isValidRooms(save.rooms)) {
+      return fail('schema', 'rooms block is malformed');
+    }
+    if (save.player !== undefined && !isValidPlayerState(save.player)) {
+      return fail('schema', 'player pose/stance block is malformed');
+    }
+
+    if (hasChecksum) {
+      if (typeof expectedChecksum !== 'string') {
+        return fail('checksum', 'checksum must be a string');
+      }
+      const actual = fnv1aHex(JSON.stringify(parsed));
+      if (actual !== expectedChecksum) {
+        return fail('checksum', `checksum mismatch (expected ${expectedChecksum}, got ${actual})`);
+      }
+    }
+
     return { ok: true, save };
   }
 
@@ -575,6 +635,11 @@ export class SaveCodec {
     // the truth about that session.
     targets.upgrades?.restore(save.upgrades?.levels ?? {});
     targets.switches?.restore(save.switches?.on ?? []);
+    targets.loadout?.restore(cloneLoadout(save.loadout));
+    targets.rooms?.restore(cloneRooms(save.rooms));
+    if (save.player !== undefined) {
+      targets.player?.restore({ pose: clonePose(save.player.pose), stance: save.player.stance });
+    }
 
     return this.log;
   }
@@ -593,6 +658,7 @@ export class SaveCodec {
     }
     let document: Record<string, unknown> = parsed;
     if (version === 1) document = migrateV1ToV2(document);
+    if (document['version'] === 2) document = migrateV2ToV3(document);
     if (document['version'] === SAVE_SCHEMA_VERSION) {
       return { ok: true, save: document as unknown as SaveFile };
     }
@@ -612,6 +678,90 @@ export class SaveCodec {
  */
 function migrateV1ToV2(document: Record<string, unknown>): Record<string, unknown> {
   return { ...document, version: 2, actions: { ids: [] } };
+}
+
+/** v2 → v3 migration: adds default loadout (Lv0 pouch + sidearm) and room map if absent. */
+function migrateV2ToV3(document: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...document,
+    version: 3,
+    loadout: document['loadout'] ?? createDefaultLoadout(),
+    rooms: document['rooms'] ?? {}
+  };
+}
+
+/** 32-bit FNV-1a checksum encoded as 8 lowercase hex chars (zero deps, deterministic). */
+export function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function isValidLoadout(value: unknown): value is LoadoutState {
+  if (!isRecord(value)) return false;
+  const tier = value['backpackTier'];
+  if (typeof tier !== 'number' || !Number.isInteger(tier) || tier < 0 || tier > 3) return false;
+  const active = value['activeSlot'];
+  if (active !== null && !(WEAPON_SLOTS as ReadonlyArray<string>).includes(String(active))) return false;
+  const slots = value['slots'];
+  if (!isRecord(slots)) return false;
+  for (const slot of WEAPON_SLOTS) {
+    const entry = slots[slot];
+    if (entry === null) continue;
+    if (!isRecord(entry) || typeof entry['defId'] !== 'string') return false;
+    if (typeof entry['mag'] !== 'number' || !Number.isSafeInteger(entry['mag']) || entry['mag'] < 0) return false;
+  }
+  const reserve = value['reserveAmmo'];
+  if (!isRecord(reserve)) return false;
+  for (const count of Object.values(reserve)) {
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return false;
+  }
+  const items = value['items'];
+  if (!Array.isArray(items)) return false;
+  for (const item of items) {
+    if (!isRecord(item) || typeof item['defId'] !== 'string') return false;
+    if (item['kind'] !== 'keycard' && item['kind'] !== 'utility') return false;
+    if (typeof item['qty'] !== 'number' || !Number.isSafeInteger(item['qty']) || item['qty'] <= 0) return false;
+  }
+  return true;
+}
+
+function isValidRooms(value: unknown): value is SavedRoomMap {
+  if (!isRecord(value)) return false;
+  for (const entry of Object.values(value)) {
+    if (!isRecord(entry) || typeof entry['completed'] !== 'boolean') return false;
+  }
+  return true;
+}
+
+function isValidPlayerState(value: unknown): value is SavedPlayerState {
+  if (!isRecord(value)) return false;
+  const stance = value['stance'];
+  if (stance !== 'stand' && stance !== 'crouch' && stance !== 'prone') return false;
+  return isFinitePose(value['pose']);
+}
+
+function cloneLoadout(loadout: LoadoutState): LoadoutState {
+  return {
+    backpackTier: loadout.backpackTier as BackpackTier,
+    activeSlot: loadout.activeSlot as WeaponSlot | null,
+    slots: {
+      primary1: loadout.slots.primary1 ? { ...loadout.slots.primary1 } : null,
+      primary2: loadout.slots.primary2 ? { ...loadout.slots.primary2 } : null,
+      sidearm: loadout.slots.sidearm ? { ...loadout.slots.sidearm } : null
+    },
+    reserveAmmo: { ...loadout.reserveAmmo },
+    items: loadout.items.map((item) => ({ ...item }))
+  };
+}
+
+function cloneRooms(rooms: SavedRoomMap): SavedRoomMap {
+  const out: Record<string, { readonly completed: boolean }> = {};
+  for (const [id, entry] of Object.entries(rooms)) out[id] = { completed: entry.completed };
+  return out;
 }
 
 function fail(reason: SaveFailureReason, detail: string): DecodeResult {

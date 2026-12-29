@@ -1,0 +1,30 @@
+# Tactical Beveled Access Keycard Pickup (Z-up in Sculta -> Y-up in glTF)
+# Lies flat on Z = 0 (glTF Y = 0) for clean desk/crate/floor drops; rotate upright for hover pickup.
+# Slightly scaled for in-world readability: 0.11 m x 0.076 m (plus lanyard tab/loop) x 0.008 m thick.
+
+smooth(65)
+
+# 1. Chamfered polymer badge body with integrated lanyard tab (single watertight extrude)
+card_body = extrude2d([
+  (-0.052, -0.036), (0.052, -0.036), (0.055, -0.032), (0.055, 0.032),
+  (0.052, 0.036), (0.018, 0.036), (0.014, 0.048), (-0.014, 0.048),
+  (-0.018, 0.036), (-0.052, 0.036), (-0.055, 0.032), (-0.055, -0.032)
+], 0.0, 0.006) | smooth(angle=95, weighted=true) | pivot("base") | mat("card_polymer", color=(0.14, 0.44, 0.58), metallic=0.08, roughness=0.36)
+
+# 2. Metallic EMV gold contact chip pad + security stripe accent on top face
+_chip = box(0.024, 0.017, 0.002) | move(-0.026, -0.004, 0.0065)
+_stripe = box(0.104, 0.010, 0.0016) | move(0, -0.022, 0.0062)
+
+card_chip = _chip | add(_stripe) | smooth(angle=95, weighted=true) | pivot((0, 0, 0)) | mat("chip_gold", color=(0.88, 0.72, 0.26), metallic=0.92, roughness=0.24)
+
+# 3. Brushed steel lanyard clip & loop ring (smooth welded verts, <8 KB)
+_clip = box(0.014, 0.016, 0.008) | move(0, 0.046, 0.004)
+_ring = extrude2d([
+  (-0.012, 0.054), (0.012, 0.054), (0.015, 0.064), (0.012, 0.074),
+  (-0.012, 0.074), (-0.015, 0.064)
+], 0.002, 0.006, holes=[[
+  (-0.007, 0.059), (0.007, 0.059), (0.009, 0.064), (0.007, 0.069),
+  (-0.007, 0.069), (-0.009, 0.064)
+]])
+
+lanyard_clip = _clip | add(_ring) | smooth(angle=95, weighted=true) | pivot((0, 0, 0)) | mat("clip_steel", color=(0.74, 0.76, 0.80), metallic=0.88, roughness=0.26)

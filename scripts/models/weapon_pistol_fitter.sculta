@@ -1,0 +1,31 @@
+# Fitter P9 (compact 9mm service pistol) — Gearwright v4.0.0
+# Sculpta Z-up -> glTF Y-up: muzzle points -Y (glTF +Z), up is +Z (glTF +Y), rear grip palm at origin (0,0,0).
+# Multi-material PBR assembly exported with --scene.
+
+# --- Heavy beveled gunmetal slide & barrel ---
+_slide = box(0.030, 0.188, 0.034) | bevel(all, 0.004, segs=1) | move(0, -0.052, 0.064)
+_barrel = cyl(r=0.008, h=0.050, segs=10, axis=y) | move(0, -0.146, 0.066)
+_serr_1 = box(0.033, 0.006, 0.024) | move(0, 0.016, 0.064)
+_rear_sight = box(0.022, 0.014, 0.010) | move(0, 0.026, 0.084)
+_front_sight = box(0.008, 0.014, 0.010) | move(0, -0.132, 0.084)
+
+receiver = _slide | add(_barrel) | add(_serr_1) | add(_rear_sight) | add(_front_sight) | smooth(angle=50, weighted=true) | vcolor(ao=0.35) | mat("pistol_gunmetal", color=(0.31, 0.34, 0.39), metallic=0.88, roughness=0.32) | pivot("origin")
+
+# --- Ergonomic polymer lower frame & grip (+rx leans bottom back toward +Y) ---
+_grip = box(0.028, 0.046, 0.114) | rot(16, 0, 0) | move(0, 0.004, -0.006)
+_frame = box(0.028, 0.162, 0.028) | move(0, -0.056, 0.038)
+_beavertail = box(0.024, 0.026, 0.014) | move(0, 0.032, 0.044)
+_dust_rail = box(0.024, 0.064, 0.012) | move(0, -0.106, 0.022)
+_trig_guard_b = box(0.014, 0.060, 0.008) | move(0, -0.048, 0.002)
+_trig_guard_f = box(0.014, 0.010, 0.028) | move(0, -0.074, 0.016)
+_mag_base = box(0.032, 0.052, 0.014) | rot(16, 0, 0) | move(0, 0.020, -0.056)
+
+polymer = _grip | add(_frame) | add(_beavertail) | add(_dust_rail) | add(_trig_guard_b) | add(_trig_guard_f) | add(_mag_base) | smooth(angle=50, weighted=true) | mat("pistol_polymer", color=(0.22, 0.23, 0.25), metallic=0.0, roughness=0.68) | pivot("origin")
+
+# --- Brass/accent hardware (no coplanar muzzle face) ---
+_ej_port = box(0.006, 0.042, 0.014) | move(0.014, -0.048, 0.072)
+_trigger = box(0.008, 0.010, 0.024) | rot(-14, 0, 0) | move(0, -0.048, 0.018)
+_slide_stop = box(0.034, 0.022, 0.008) | move(0, -0.024, 0.048)
+_muzzle_ring = cyl(r=0.010, h=0.008, segs=8, axis=y) | move(0, -0.158, 0.066)
+
+accent = _ej_port | add(_trigger) | add(_slide_stop) | add(_muzzle_ring) | smooth(angle=50, weighted=true) | mat("pistol_brass", color=(0.82, 0.65, 0.32), metallic=0.90, roughness=0.28) | pivot("origin")

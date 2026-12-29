@@ -1,0 +1,34 @@
+# Industrial Sliding Half-Door Blast Leaf (Z-up in Sculta -> Y-up in glTF)
+# Matches security_door_frame inner opening (2.20 m wide x 2.60 m tall).
+# Single leaf spans X: 0.00..1.10 m, Y: -0.07..+0.07 m, Z: 0.02..2.56 m.
+# Pivot sits at exact outer jamb floor edge (0, 0, 0) so translating X opens cleanly
+# (left leaf slides -X; mirror or rotate Y=180 deg for matching right leaf).
+
+smooth(38)
+
+# 1. Beveled armored steel leaf shell with clean non-coplanar recessed waist ribs
+_core = box(1.06, 0.14, 2.54) | bevel(all, 0.008, segs=1) | move(0.53, 0, 1.29)
+_recess_top = box(0.82, 0.032, 0.86) | move(0.53, -0.066, 1.92)
+_recess_top_b = box(0.82, 0.032, 0.86) | move(0.53, 0.066, 1.92)
+_recess_bot = box(0.82, 0.032, 0.68) | move(0.53, -0.066, 0.56)
+_recess_bot_b = box(0.82, 0.032, 0.68) | move(0.53, 0.066, 0.56)
+_recess_mid = box(0.88, 0.026, 0.34) | move(0.53, -0.066, 1.21)
+_recess_mid_b = box(0.88, 0.026, 0.34) | move(0.53, 0.066, 1.21)
+
+door_body = _core | cut(_recess_top) | cut(_recess_top_b) | cut(_recess_bot) | cut(_recess_bot_b) | cut(_recess_mid) | cut(_recess_mid_b) | smooth(angle=38, weighted=true) | vcolor(ao=0.35) | pivot((0, 0, 0)) | mat("blast_steel", color=(0.31, 0.34, 0.38), metallic=0.62, roughness=0.46)
+
+# 2. Recessed waist-height industrial hazard stripe band (front & rear symmetric)
+_haz_f = box(0.84, 0.020, 0.28) | move(0.53, -0.056, 1.21)
+_haz_b = box(0.84, 0.020, 0.28) | move(0.53, 0.056, 1.21)
+
+hazard_band = _haz_f | add(_haz_b) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("hazard_amber", color=(0.84, 0.58, 0.12), metallic=0.08, roughness=0.50)
+
+# 3. Machined interlock edge strip, deadbolt tongues, and vertical grab pull bars
+_edge_strip = box(0.052, 0.095, 2.46) | move(1.074, 0, 1.29)
+_bolt_top = cyl(r=0.024, h=0.055, segs=6) | rot(0, 90, 0) | move(1.092, 0, 1.85)
+_bolt_mid = cyl(r=0.028, h=0.055, segs=6) | rot(0, 90, 0) | move(1.092, 0, 1.21)
+_bolt_bot = cyl(r=0.024, h=0.055, segs=6) | rot(0, 90, 0) | move(1.092, 0, 0.58)
+_handle_f = box(0.036, 0.044, 0.30) | move(0.89, -0.084, 1.21)
+_handle_b = box(0.036, 0.044, 0.30) | move(0.89, 0.084, 1.21)
+
+lock_bolt = _edge_strip | add(_bolt_top) | add(_bolt_mid) | add(_bolt_bot) | add(_handle_f) | add(_handle_b) | smooth(angle=38, weighted=true) | pivot((0, 0, 0)) | mat("lock_steel", color=(0.66, 0.69, 0.72), metallic=0.88, roughness=0.28)
