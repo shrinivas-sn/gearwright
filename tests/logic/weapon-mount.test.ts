@@ -7,7 +7,9 @@ import {
   WEAPON_SHOULDER_HEIGHT_CROUCHED,
   WEAPON_SIDE_OFFSET,
   createWeaponMount,
-  resolveWeaponMount
+  resolveVisualMuzzle,
+  resolveWeaponMount,
+  weaponGripSpecOf
 } from '../../src/core/weapon-mount.ts';
 
 const STANDING = { position: { x: 0, y: 0, z: 0 }, facingYaw: 0, crouched: false };
@@ -160,5 +162,43 @@ describe('resolveWeaponMount — the gun is a function of stance and aim, never 
       hugeConvergence.aimDirection.y,
       hugeConvergence.aimDirection.z
     )).toBeCloseTo(1, 6);
+  });
+
+  it('provides per-weapon ergonomic grip geometry with forward handguard reach and right-shoulder pocket offset', () => {
+    const ar = weaponGripSpecOf('weapon/ar-vanguard')!;
+    const smg = weaponGripSpecOf('weapon/smg-rumble')!;
+    const shotgun = weaponGripSpecOf('weapon/shotgun-yardboss')!;
+    const dmr = weaponGripSpecOf('weapon/dmr-longline')!;
+    const sniper = weaponGripSpecOf('weapon/sniper-tallpine')!;
+    const pistol = weaponGripSpecOf('weapon/pistol-fitter')!;
+
+    expect(weaponGripSpecOf('weapon/unknown')).toBeNull();
+    // Long guns seat in the right shoulder pocket (~0.10–0.12 m) with left hand far forward on handguard/pump.
+    for (const spec of [smg, ar, shotgun, dmr, sniper]) {
+      expect(spec.sideOffset).toBeGreaterThanOrEqual(0.1);
+      expect(spec.frontForward - spec.rearForward).toBeGreaterThanOrEqual(0.18);
+      expect(spec.bladeYawRad).toBeLessThan(0);
+      expect(spec.isPistol).toBe(false);
+    }
+    expect(sniper.frontForward - sniper.rearForward).toBeGreaterThan(ar.frontForward - ar.rearForward);
+    // Pistol uses a compact forward cup-grip with zero torso blade.
+    expect(pistol.isPistol).toBe(true);
+    expect(pistol.bladeYawRad).toBe(0);
+    expect(pistol.frontForward).toBeLessThanOrEqual(pistol.rearForward);
+
+    // Optional stance.sideOffset shifts muzzle cleanly onto the weapon's shoulder pocket.
+    const out = resolveWeaponMount(LEVEL_AIM, { ...STANDING, sideOffset: ar.sideOffset }, createWeaponMount());
+    expect(out.muzzle.x).toBeCloseTo(ar.sideOffset, 6);
+
+    // Optional rearBackOffset shifts resolveVisualMuzzle to the exact grip pivot offset.
+    const vis = { x: 0, y: 0, z: 0 };
+    resolveVisualMuzzle(
+      { x: 0, y: 1.4, z: -0.48 },
+      { x: 0, y: 0, z: -1 },
+      'weapon/ar-vanguard',
+      vis,
+      WEAPON_MUZZLE_LEAD - ar.rearForward
+    );
+    expect(vis.z).toBeCloseTo(-ar.rearForward - 0.585, 4);
   });
 });

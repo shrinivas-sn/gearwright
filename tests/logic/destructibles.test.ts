@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
 import { vec3 } from '../../src/core/vec3.ts';
 import { SHIPPED_DESTRUCTIBLES, type DestructiblePropDef } from '../../src/data/destructibles.ts';
+import { SHIPPED_HAZARDS } from '../../src/data/hazards.ts';
 import { V4_INITIAL_PICKUPS } from '../../src/data/v4-sectors.ts';
 import {
   KNIFE_SPEC,
@@ -84,6 +85,11 @@ describe('v5.3.0 — SHIPPED_DESTRUCTIBLES placement safety', () => {
       // Clear of v4 initial pickups.
       for (const pk of V4_INITIAL_PICKUPS) {
         expect(Math.hypot(p.center.x - pk.x, p.center.z - pk.z), `${p.id} vs ${pk.id}`).toBeGreaterThan(0.8);
+      }
+
+      // Clear of shipped industrial hazards (e.g. moving press / steam vent).
+      for (const hz of SHIPPED_HAZARDS) {
+        expect(boxesOverlap(min, max, hz.min, hz.max, 0.25), `${p.id} vs ${hz.id}`).toBe(false);
       }
     }
   });

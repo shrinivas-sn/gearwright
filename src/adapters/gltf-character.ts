@@ -58,6 +58,8 @@ import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
 import type { CharacterUpdate, PlayerBody } from './character-rig.ts';
 
+export { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } from '../core/weapon-mount.ts';
+
 /**
  * Standing height the model is scaled to, metres — the procedural rig's own head-top height, so the
  * camera framing (a 1.4 m torso anchor), the carry lead and the harness's chest height are all
@@ -205,9 +207,9 @@ export const CHARACTER_SOCKET_SPECS: Readonly<Record<CharacterSocketName, Socket
   },
   sidearm: {
     bones: ['pelvis', 'hips'],
-    // Outer right thigh drop holster: muzzle (-0.99 Y stand, -0.89 Y crouch, flush -Z prone), grip forward.
-    offset: [-0.24, -0.06, 0.02],
-    rotation: [Math.PI / 2 - 0.15, 0, 0]
+    // Outer right thigh drop-leg holster tucked flush to the leg: muzzle (-0.99 Y stand), grip forward.
+    offset: [-0.215, -0.075, 0.015],
+    rotation: [Math.PI / 2 - 0.12, 0, 0]
   },
   hand: {
     bones: ['hand_r', 'righthand'],
@@ -472,10 +474,23 @@ export class GltfCharacterBody implements PlayerBody {
   private carryBlend = 0;
   private carryClipBlend = 0;
   private weaponBlend = 0;
+  private reloadBlend = 0;
   private activeWeaponIsPistol = false;
   private activeWeaponObj: THREE.Object3D | null = null;
   private knifeMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private knifeActive = false;
+  private holsterCradleMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private readonly sidearmSocketBaseQuat = new THREE.Quaternion();
+  private readonly sidearmSocketBasePos = new THREE.Vector3();
+  private readonly qSidearmProne = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(Math.PI / 2 - 0.08, 0.18, -0.22, 'XYZ')
+  );
+  private readonly vHandPalmCur = new THREE.Vector3();
+  private readonly vHandPalmTarget = new THREE.Vector3();
+  private readonly vGripAxis = new THREE.Vector3();
+  private readonly vRollProjCur = new THREE.Vector3();
+  private readonly vRollProjDst = new THREE.Vector3();
+  private readonly vRollCross = new THREE.Vector3();
   private upperBlend = 0;
   private currentUpperAction: THREE.AnimationAction | null = null;
   private prevUpperAction: THREE.AnimationAction | null = null;
@@ -515,7 +530,11 @@ export class GltfCharacterBody implements PlayerBody {
   /** Saved pre-overlay quaternions for bones modified by stance/twist/IK/look-at overlays. */
   private readonly overlayRestQuats: ReadonlyArray<{ bone: THREE.Bone; quat: THREE.Quaternion }>;
   /** Upper-body bone list saved between lower mixer and upper mixer for clean alpha blending. */
-  private readonly upperBones: ReadonlyArray<{ bone: THREE.Bone; lowerQuat: THREE.Quaternion }>;
+  private readonly upperBones: ReadonlyArray<{
+    bone: THREE.Bone;
+    lowerQuat: THREE.Quaternion;
+    isArm: boolean;
+  }>;
   private readonly bodyHeight: number;
   private readonly vRightAxis = new THREE.Vector3(1, 0, 0);
   private readonly vForwardAxis = new THREE.Vector3(0, 0, -1);
@@ -604,6 +623,7 @@ export class GltfCharacterBody implements PlayerBody {
     // 2. The skinned meshes: never culled (bind-pose bounds do not follow the animation) and part of
     //    the scene's shadows, like every other body in the level.
     const skinned: THREE.SkinnedMesh[] = [];
+    const tunedMats = new Set<THREE.Material>();
     let triangles = 0;
     scene.traverse((node) => {
       const mesh = node as THREE.SkinnedMesh;
@@ -616,6 +636,22 @@ export class GltfCharacterBody implements PlayerBody {
       const index = geometry.getIndex();
       triangles +=
         index === null ? geometry.getAttribute('position').count / 3 : index.count / 3;
+      // Tune PBR armor response once at load so gunmetal/cloth separate crisply under RoomEnvironment.
+      const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of matList) {
+        if (!(m instanceof THREE.MeshStandardMaterial) || tunedMats.has(m)) continue;
+        tunedMats.add(m);
+        m.envMapIntensity = 0.95;
+        // `rebuild-operator.py` already bakes 1.25× normal gain into `operator.glb`; keep scale 1.0
+        // so normals are not double-amplified to 1.56×.
+        m.normalScale.set(1.0, 1.0);
+        // Only tune `aoMapIntensity` when glTF explicitly binds `occlusionTexture` (never alias
+        // `roughnessMap` as `aoMap` or mutate its UV channel).
+        if (m.aoMap !== null) {
+          m.aoMapIntensity = Math.max(m.aoMapIntensity, 0.85);
+        }
+        m.needsUpdate = true;
+      }
     });
     this.skinned = skinned;
     this.triangles = Math.round(triangles);
@@ -819,7 +855,23 @@ export class GltfCharacterBody implements PlayerBody {
     }
     this.upperBones = bones
       .filter((b) => isUpperBodyTrack(b.name ?? ''))
-      .map((bone) => ({ bone, lowerQuat: bone.quaternion.clone() }));
+      .map((bone) => {
+        const bn = normalizedName(bone.name ?? '');
+        const isArm =
+          bn.includes('clavicle') ||
+          bn.includes('shoulder') ||
+          bn.includes('upperarm') ||
+          bn.includes('lowerarm') ||
+          bn.includes('arm') ||
+          bn.includes('forearm') ||
+          bn.includes('hand') ||
+          bn.includes('thumb') ||
+          bn.includes('index') ||
+          bn.includes('middle') ||
+          bn.includes('ring') ||
+          bn.includes('pinky');
+        return { bone, lowerQuat: bone.quaternion.clone(), isArm };
+      });
     // Include clavicles & finger bones in overlay restore so upper-body clips never leave them
     // stuck when entering prone, holstering, or switching clips on stationary idle bones.
     for (const entry of this.upperBones) {
@@ -853,6 +905,9 @@ export class GltfCharacterBody implements PlayerBody {
       if (socketName === 'hand') {
         this.handSocketBaseQuat.copy(socket.quaternion);
         this.handSocketBasePos.copy(socket.position);
+      } else if (socketName === 'sidearm') {
+        this.sidearmSocketBaseQuat.copy(socket.quaternion);
+        this.sidearmSocketBasePos.copy(socket.position);
       }
     }
     this.sockets = sockets;
@@ -1252,6 +1307,10 @@ export class GltfCharacterBody implements PlayerBody {
     this.weaponBlend += ((ikGripping ? 1 : 0) - this.weaponBlend) * ikAlpha;
     if (ikGripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
     else if (!ikGripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
+    const isReloadingNow = ikGripping && state.reloading === true;
+    this.reloadBlend += ((isReloadingNow ? 1 : 0) - this.reloadBlend) * ikAlpha;
+    if (isReloadingNow && this.reloadBlend > 0.999) this.reloadBlend = 1;
+    else if (!isReloadingNow && this.reloadBlend < 0.001) this.reloadBlend = 0;
 
     // Visual damped recoil impulse on rising edge of `state.firing` (decays cleanly to exact 0).
     const isFiring = !holding && state.firing === true;
@@ -1289,18 +1348,38 @@ export class GltfCharacterBody implements PlayerBody {
       this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt, true);
     }
     // A drawn weapon aims each hand at its own end of the gun (rear + front) — the same
-    // IK, one target per arm. Carrying wins: a held part keeps both hands.
+    // IK, one target per arm. Carrying wins: a held part keeps both hands. During reload,
+    // smoothly yield IK so the reload upper-body clip visibly strips/inserts the magazine.
     if (this.weaponBlend > 0 && state.weaponGrip !== null && this.arms !== null) {
-      this.saveOverlayBase();
-      this.syncMatricesOnce();
-      this.aimArm(this.arms.left, state.weaponGrip.front, 'left', this.weaponBlend, dt, false);
-      this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', this.weaponBlend, dt, false);
+      const leftIk = this.weaponBlend * (1 - 0.9 * this.reloadBlend);
+      const rightIk = this.weaponBlend * (1 - 0.35 * this.reloadBlend);
+      if (leftIk > 0.001 || rightIk > 0.001) {
+        this.saveOverlayBase();
+        this.syncMatricesOnce();
+        if (leftIk > 0.001) {
+          this.aimArm(this.arms.left, state.weaponGrip.front, 'left', leftIk, dt, false);
+        }
+        if (rightIk > 0.001) {
+          this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', rightIk, dt, false);
+        }
+      }
     }
     this.orientWeaponSocket(
       !holding && !meleeOn ? state.weaponGrip : null,
       !holding && !meleeOn ? this.weaponBlend : 0,
       dt
     );
+    // Keep holstered sidearm seated flush along the right thigh when lying prone.
+    const sidearmSocket = this.sockets.get('sidearm');
+    if (sidearmSocket !== undefined) {
+      if (this.proneBlend > 0.02) {
+        sidearmSocket.quaternion
+          .copy(this.sidearmSocketBaseQuat)
+          .slerp(this.qSidearmProne, Math.min(1, this.proneBlend));
+      } else if (!sidearmSocket.quaternion.equals(this.sidearmSocketBaseQuat)) {
+        sidearmSocket.quaternion.copy(this.sidearmSocketBaseQuat);
+      }
+    }
     this.stepMeleeSlash(meleeP);
     // Facts-only snapshot of the grip (never read back into the pose).
     this.lastHolding = holding;
@@ -1363,6 +1442,25 @@ export class GltfCharacterBody implements PlayerBody {
    * Detaching does **not** dispose the object. Returns `true` when socket exists.
    */
   setHolsteredWeapon(slot: GearSocketSlot, obj: THREE.Object3D | null): boolean {
+    if (slot === 'sidearm') {
+      const socket = this.sockets.get('sidearm');
+      if (socket === undefined) return false;
+      const cradle = this.ensureHolsterCradleMesh();
+      // Remove any previously mounted gun without detaching the drop-leg holster cradle.
+      for (let i = socket.children.length - 1; i >= 0; i -= 1) {
+        const child = socket.children[i]!;
+        if (child !== cradle) socket.remove(child);
+      }
+      if (cradle.parent !== socket) socket.add(cradle);
+      if (obj !== null) {
+        obj.position.set(0, 0, 0);
+        obj.rotation.set(0, 0, 0);
+        obj.scale.set(1, 1, 1);
+        disableSubtreeFrustumCulling(obj);
+        socket.add(obj);
+      }
+      return true;
+    }
     return this.mountSocketObject(slot, obj);
   }
 
@@ -1488,6 +1586,12 @@ export class GltfCharacterBody implements PlayerBody {
       geometries.add(this.knifeMesh.geometry);
       materials.add(this.knifeMesh.material);
       this.knifeMesh = null;
+    }
+    if (this.holsterCradleMesh !== null) {
+      this.holsterCradleMesh.removeFromParent();
+      geometries.add(this.holsterCradleMesh.geometry);
+      materials.add(this.holsterCradleMesh.material);
+      this.holsterCradleMesh = null;
     }
     this.activeWeaponObj = null;
     this.knifeActive = false;
@@ -1650,8 +1754,10 @@ export class GltfCharacterBody implements PlayerBody {
     );
 
     // Elbows hang down and slightly away from the twisted CHEST's own lateral axis (not the feet!),
-    // preventing elbow twist/flip when torso aim-twists left or right.
-    const spread = carrying ? 0.52 : 0.4;
+    // preventing elbow twist/flip when torso aim-twists left or right. While holding a weapon,
+    // tuck the firing (right) elbow close to the flank and cradle the support (left) elbow under
+    // the handguard so neither arm flares wide or crashes across the ribcage.
+    const spread = carrying ? 0.52 : side === 'right' ? 0.30 : 0.22;
     const outward = side === 'left' ? -spread : spread;
     chestRightFromTwist(this.bodyRightX, this.bodyRightZ, this.aimTwist, this.vChestRight);
     this.vPreferred.set(this.vChestRight.x * outward, -1, this.vChestRight.z * outward);
@@ -1734,9 +1840,58 @@ export class GltfCharacterBody implements PlayerBody {
     }
     // `clampTurnDirection` already bounds angular rate — apply full turn when grip is fully engaged
     // so wrist orientation isn't double-damped during fast aim sweeps.
-    this.rotateBoneWorld(chain.wrist, current, this.vWristDir, blend >= 0.99 ? 1 : blend);
+    const wristBlend = blend >= 0.99 ? 1 : blend;
+    this.rotateBoneWorld(chain.wrist, current, this.vWristDir, wristBlend);
     this.updateBoneMatrixWorld(chain.wrist);
     this.updateBoneMatrixWorld(chain.fingers);
+
+    // Subtle palm-normal / grip-roll alignment around the forearm axis when holding a weapon so
+    // the right palm wraps inward around the grip and the left palm cradles up under the handguard.
+    if (!carrying && blend > 0.1) {
+      this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
+      this.vHandTip.setFromMatrixPosition(chain.fingers.matrixWorld);
+      this.vGripAxis.subVectors(this.vHandTip, this.vWrist);
+      const axisLen = Math.hypot(this.vGripAxis.x, this.vGripAxis.y, this.vGripAxis.z);
+      if (axisLen > MIN_AXIS && Number.isFinite(axisLen)) {
+        this.vGripAxis.multiplyScalar(1 / axisLen);
+        // Local +Z approximates palm normal on Mesh2Motion/operator rigs (scaled by side mirror).
+        chain.wrist.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
+        this.vHandPalmCur.set(0, 0, side === 'right' ? -1 : 1).applyQuaternion(this.qWorld);
+        // Right palm faces inward (-right); left palm faces upward/inward to cradle the rail.
+        if (side === 'right') {
+          this.vHandPalmTarget.set(-this.vChestRight.x, -0.15, -this.vChestRight.z);
+        } else {
+          this.vHandPalmTarget.set(this.vChestRight.x * 0.45, 0.9, this.vChestRight.z * 0.45);
+        }
+        const dotCur = this.vHandPalmCur.dot(this.vGripAxis);
+        this.vRollProjCur.copy(this.vHandPalmCur).addScaledVector(this.vGripAxis, -dotCur);
+        const dotDst = this.vHandPalmTarget.dot(this.vGripAxis);
+        this.vRollProjDst.copy(this.vHandPalmTarget).addScaledVector(this.vGripAxis, -dotDst);
+        const lc = this.vRollProjCur.length();
+        const ld = this.vRollProjDst.length();
+        if (lc > MIN_AXIS && ld > MIN_AXIS) {
+          this.vRollProjCur.multiplyScalar(1 / lc);
+          this.vRollProjDst.multiplyScalar(1 / ld);
+          const cosA = Math.min(Math.max(this.vRollProjCur.dot(this.vRollProjDst), -1), 1);
+          const sinSign = this.vRollCross.crossVectors(this.vRollProjCur, this.vRollProjDst).dot(this.vGripAxis);
+          let rollAngle = Math.acos(cosA) * (sinSign >= 0 ? 1 : -1);
+          // Clamp gentle corrective roll to ±0.65 rad so wrists never flip over.
+          rollAngle = Math.max(-0.65, Math.min(0.65, rollAngle)) * 0.45 * wristBlend;
+          if (Math.abs(rollAngle) > 1e-3) {
+            this.qDelta.setFromAxisAngle(this.vGripAxis, rollAngle);
+            this.qWorld.premultiply(this.qDelta);
+            if (chain.wrist.parent !== null) {
+              chain.wrist.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
+              chain.wrist.quaternion.copy(this.qParent.invert()).multiply(this.qWorld);
+            } else {
+              chain.wrist.quaternion.copy(this.qWorld);
+            }
+            this.updateBoneMatrixWorld(chain.wrist);
+            this.updateBoneMatrixWorld(chain.fingers);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1745,7 +1900,36 @@ export class GltfCharacterBody implements PlayerBody {
    * prone stances — instead of inheriting forearm tilt (which stood rifles vertically in prone
    * and tilted them ~45° across the chest while standing). Zero allocations; no full-tree sync.
    */
-  /** Build once: single merged vertex-colored procedural combat knife (`72` tris, `+Z` blade axis). */
+  /** Build once: compact dark tactical kydex drop-leg holster cradle (`48` tris, `castShadow = false`). */
+  private ensureHolsterCradleMesh(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+    if (this.holsterCradleMesh !== null) return this.holsterCradleMesh;
+    const parts: THREE.BufferGeometry[] = [];
+    const shell = new THREE.BoxGeometry(0.056, 0.14, 0.165);
+    shell.translate(0, -0.005, 0.045);
+    parts.push(shell);
+    const strap = new THREE.BoxGeometry(0.064, 0.036, 0.185);
+    strap.translate(-0.008, 0.045, 0.02);
+    parts.push(strap);
+    const lip = new THREE.BoxGeometry(0.062, 0.028, 0.03);
+    lip.translate(0, 0.05, 0.125);
+    parts.push(lip);
+    const merged = mergeGeometries(parts, false) ?? shell.clone();
+    for (const part of parts) part.dispose();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x20242a,
+      roughness: 0.78,
+      metalness: 0.16
+    });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.name = 'tactical_sidearm_holster';
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    this.holsterCradleMesh = mesh;
+    return mesh;
+  }
+
+  /** Build once: single merged vertex-colored tactical combat knife (`96` tris, `+Z` blade axis). */
   private ensureKnifeMesh(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
     if (this.knifeMesh !== null) return this.knifeMesh;
     const parts: THREE.BufferGeometry[] = [];
@@ -1761,37 +1945,48 @@ export class GltfCharacterBody implements PlayerBody {
       geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
       return geo;
     };
-    // Matte charcoal grip handle along -Z..0
-    const grip = paint(new THREE.BoxGeometry(0.026, 0.036, 0.12), 0x262b30);
-    grip.translate(0, 0, -0.04);
+    // Ribbed matte charcoal polymer grip handle (-Z..0)
+    const grip = paint(new THREE.BoxGeometry(0.024, 0.034, 0.118), 0x1a1e24);
+    grip.translate(0, -0.002, -0.042);
     parts.push(grip);
-    // Gunmetal pommel cap
-    const pommel = paint(new THREE.BoxGeometry(0.032, 0.042, 0.024), 0x59626c);
-    pommel.translate(0, 0, -0.108);
+    // Darker textured grip wrap band
+    const gripBand = paint(new THREE.BoxGeometry(0.028, 0.038, 0.056), 0x2c323b);
+    gripBand.translate(0, -0.002, -0.042);
+    parts.push(gripBand);
+    // Anodized gunmetal skull-crusher pommel cap
+    const pommel = paint(new THREE.BoxGeometry(0.028, 0.038, 0.024), 0x454d57);
+    pommel.translate(0, -0.002, -0.108);
     parts.push(pommel);
-    // Warm anodized steel crossguard separating grip and blade
-    const guard = paint(new THREE.BoxGeometry(0.042, 0.088, 0.018), 0x9c8658);
-    guard.translate(0, 0.004, 0.024);
+    // Matte dark titanium crossguard
+    const guard = paint(new THREE.BoxGeometry(0.036, 0.072, 0.015), 0x3b424c);
+    guard.translate(0, 0.002, 0.022);
     parts.push(guard);
-    // Satin brushed steel blade flat extending along +Z (0.033 .. 0.278)
-    const blade = paint(new THREE.BoxGeometry(0.011, 0.036, 0.245), 0xc2d0de);
-    blade.translate(0, 0.012, 0.155);
+    // Dark parkerized gunmetal drop-point blade core (+0.03..+0.255)
+    const blade = paint(new THREE.BoxGeometry(0.009, 0.034, 0.225), 0x3e4650);
+    blade.translate(0, 0.010, 0.142);
     parts.push(blade);
-    // Bright high-contrast cutting edge strip along lower blade edge
-    const edge = paint(new THREE.BoxGeometry(0.005, 0.014, 0.248), 0xf0f6fc);
-    edge.translate(0, -0.010, 0.157);
+    // Recessed fuller / spine shadow line for crisp tactical contrast
+    const fuller = paint(new THREE.BoxGeometry(0.012, 0.010, 0.145), 0x222830);
+    fuller.translate(0, 0.020, 0.125);
+    parts.push(fuller);
+    // Brushed metallic bevel edge strip (restrained steel, never flat white plastic)
+    const edge = paint(new THREE.BoxGeometry(0.004, 0.011, 0.228), 0x8d99a6);
+    edge.translate(0, -0.010, 0.144);
     parts.push(edge);
-    // Clip-point false edge / swedge highlight toward tip
-    const swedge = paint(new THREE.BoxGeometry(0.006, 0.010, 0.095), 0xe2ecf7);
-    swedge.translate(0, 0.031, 0.232);
-    parts.push(swedge);
+    // Tapered drop-point tip wedge
+    const tip = paint(new THREE.ConeGeometry(0.017, 0.075, 4), 0x525d69);
+    tip.rotateX(Math.PI / 2);
+    tip.scale(0.32, 1.0, 1.0);
+    tip.translate(0, 0.008, 0.285);
+    parts.push(tip);
     const merged = mergeGeometries(parts, false) ?? grip.clone();
     for (const part of parts) part.dispose();
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.30,
-      metalness: 0.56
+      roughness: 0.36,
+      metalness: 0.72,
+      envMapIntensity: 1.35
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.name = 'tactical_combat_knife';
@@ -1871,6 +2066,11 @@ export class GltfCharacterBody implements PlayerBody {
     this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, -armRaise);
     this.rotateBoneAboutAxis(b.rightArm, this.vUp, armSweep);
     this.rotateBoneAboutAxis(b.rightForeArm, this.vRightAxis, elbowBend);
+    // Relax left arm downward into a balanced low guard instead of hunching in empty rifle stance.
+    const guardAmp = Math.min(1, Math.sin(progress * Math.PI) * 1.35);
+    this.rotateBoneAboutAxis(b.leftArm, this.vRightAxis, -0.22 * guardAmp);
+    this.rotateBoneAboutAxis(b.leftArm, this.vForwardAxis, 0.28 * guardAmp);
+    this.rotateBoneAboutAxis(b.leftForeArm, this.vRightAxis, -0.35 * guardAmp);
     if (b.rightHand !== null) this.updateBoneMatrixWorld(b.rightHand);
     const fingersR = this.arms?.right.fingers ?? null;
     if (fingersR !== null) this.updateBoneMatrixWorld(fingersR);
@@ -1880,7 +2080,11 @@ export class GltfCharacterBody implements PlayerBody {
   }
 
   private orientWeaponSocket(
-    grip: { readonly rear: Vec3; readonly front: Vec3 } | null,
+    grip: {
+      readonly rear: Vec3;
+      readonly front: Vec3;
+      readonly aimDir?: Vec3;
+    } | null,
     blend: number,
     dt: number
   ): void {
@@ -1896,9 +2100,10 @@ export class GltfCharacterBody implements PlayerBody {
       this.handSocketEngaged = false;
       return;
     }
-    const fx = grip.front.x - grip.rear.x;
-    const fy = grip.front.y - grip.rear.y;
-    const fz = grip.front.z - grip.rear.z;
+    const dirSrc = grip.aimDir;
+    const fx = dirSrc !== undefined ? dirSrc.x : grip.front.x - grip.rear.x;
+    const fy = dirSrc !== undefined ? dirSrc.y : grip.front.y - grip.rear.y;
+    const fz = dirSrc !== undefined ? dirSrc.z : grip.front.z - grip.rear.z;
     const flen = Math.hypot(fx, fy, fz);
     if (!Number.isFinite(flen) || flen < MIN_AXIS) {
       socket.quaternion.copy(this.handSocketBaseQuat);
@@ -1976,8 +2181,10 @@ export class GltfCharacterBody implements PlayerBody {
     const fire = state.firing === true;
     const fireRising = fire && !this.wasUpperFiring;
     this.wasUpperFiring = fire;
-    const active = proneMask < 0.5 && (gripping || hasHandWeapon || reload || fire);
+    const active = proneMask < 0.5 && (gripping || reload || fire);
     const targetWeight = active ? (reload || fire ? 0.95 : 0.85) : 0;
+    const _hasHandWeapon = hasHandWeapon;
+    void _hasHandWeapon;
     const blendRate = active ? UPPER_BLEND_RATE : UPPER_BLEND_RATE * 1.4;
     const blendAlpha = dt > 0 ? 1 - Math.exp(-blendRate * dt) : 1;
     this.upperBlend += (targetWeight - this.upperBlend) * blendAlpha;
@@ -2072,9 +2279,14 @@ export class GltfCharacterBody implements PlayerBody {
     chosen.setEffectiveWeight(this.upperSwapBlend);
     um.update(dt);
     const w = this.upperBlend;
+    // When aiming (not reloading/firing), keep upper-body clip poise on spine/head only so
+    // clavicles, forearms, and hands never fight `aimArm`'s two-bone IK solve.
+    const armScale = gripping && !reload && !fire ? 0.0 : 1.0;
+    const torsoScale = gripping && !reload && !fire ? 0.35 : 1.0;
     for (const entry of this.upperBones) {
       this.qBlend.copy(entry.bone.quaternion);
-      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, w);
+      const boneW = w * (entry.isArm ? armScale : torsoScale);
+      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, boneW);
     }
   }
 
@@ -2145,10 +2357,18 @@ export class GltfCharacterBody implements PlayerBody {
     const uprightFactor = Math.max(0.22, 1 - this.proneBlend);
     let forwardX = 0;
     let forwardZ = 0;
+    let bladeOffset = 0;
     if (uprightFactor > 0.01) {
       if (state.weaponGrip !== null) {
-        forwardX = state.weaponGrip.front.x - state.weaponGrip.rear.x;
-        forwardZ = state.weaponGrip.front.z - state.weaponGrip.rear.z;
+        const dir = state.weaponGrip.aimDir;
+        forwardX = dir !== undefined ? dir.x : state.weaponGrip.front.x - state.weaponGrip.rear.x;
+        forwardZ = dir !== undefined ? dir.z : state.weaponGrip.front.z - state.weaponGrip.rear.z;
+        bladeOffset =
+          state.weaponGrip.bladeYaw !== undefined && Number.isFinite(state.weaponGrip.bladeYaw)
+            ? state.weaponGrip.bladeYaw
+            : state.weaponGrip.isPistol || this.activeWeaponIsPistol
+              ? 0
+              : -0.32;
       } else if (state.carrying && state.holdTarget !== null) {
         forwardX = state.holdTarget.x - this.object.position.x;
         forwardZ = state.holdTarget.z - this.object.position.z;
@@ -2161,7 +2381,7 @@ export class GltfCharacterBody implements PlayerBody {
       // `facingYaw` rotation, which `bodyRight*` already encodes.
       const localX = forwardX * this.bodyRightX + forwardZ * this.bodyRightZ;
       const localZ = -forwardX * this.bodyRightZ + forwardZ * this.bodyRightX;
-      desired = clampTwist(aimYawOf(localX, localZ), MAX_AIM_TWIST) * uprightFactor;
+      desired = clampTwist(aimYawOf(localX, localZ) + bladeOffset, MAX_AIM_TWIST) * uprightFactor;
     }
     const rate = Math.abs(desired) > Math.abs(this.aimTwist) ? AIM_TWIST_RATE : AIM_TWIST_RELEASE_RATE;
     const twistAlpha = dt > 0 ? 1 - Math.exp(-rate * dt) : 1;

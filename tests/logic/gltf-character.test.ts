@@ -579,4 +579,58 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       body.dispose();
     }
   });
+
+  it('never engages idle upper-body clip on an un-IK’d hand_r weapon, mounts dark holster cradle, and aligns sidearm in prone', () => {
+    const { body, pelvis } = createHazmatLikeRig();
+    const pistol = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.2), new THREE.MeshBasicMaterial());
+    pistol.name = 'weapon_pistol_fitter';
+    const internal = body as unknown as {
+      upperBlend: number;
+      sidearmSocketBaseQuat: THREE.Quaternion;
+    };
+    try {
+      // Un-IK'd pistol mounted on hand_r (weaponGrip === null) must NOT blend pistol-idle into the arms.
+      body.setActiveWeaponObject(pistol);
+      for (let i = 0; i < 10; i += 1) {
+        body.update(makeUpdate({ weaponGrip: null, reloading: false, firing: false, dt: 0.05 }));
+      }
+      expect(internal.upperBlend).toBe(0);
+
+      // Moving pistol to hip holster mounts the dark tactical kydex cradle and tracks prone pose.
+      body.setActiveWeaponObject(null);
+      body.setHolsteredWeapon('sidearm', pistol);
+      const sidearmSocket = pelvis.getObjectByName('socket_sidearm')!;
+      expect(sidearmSocket.getObjectByName('tactical_sidearm_holster')).toBeDefined();
+      expect(sidearmSocket.quaternion.angleTo(internal.sidearmSocketBaseQuat)).toBeLessThan(1e-4);
+
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ stance: 'prone', prone: true, dt: 0.05 }));
+      }
+      expect(sidearmSocket.quaternion.angleTo(internal.sidearmSocketBaseQuat)).toBeGreaterThan(0.05);
+
+      // Clearing sidearm removes the gun while keeping the drop-leg holster cradle mounted.
+      body.setHolsteredWeapon('sidearm', null);
+      expect(pistol.parent).toBeNull();
+      expect(sidearmSocket.getObjectByName('tactical_sidearm_holster')).toBeDefined();
+
+      // Reloading smoothly relaxes arm IK so the reload clip can animate the hands.
+      const internalReload = body as unknown as { reloadBlend: number };
+      const grip = {
+        rear: { x: 0.11, y: 1.4, z: -0.29 },
+        front: { x: 0.095, y: 1.38, z: -0.52 }
+      };
+      for (let i = 0; i < 15; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, reloading: true, reloadProgress: 0.5, dt: 0.05 }));
+      }
+      expect(internalReload.reloadBlend).toBeGreaterThan(0.95);
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, reloading: false, reloadProgress: 0, dt: 0.05 }));
+      }
+      expect(internalReload.reloadBlend).toBe(0);
+    } finally {
+      body.dispose();
+      pistol.geometry.dispose();
+      (pistol.material as THREE.Material).dispose();
+    }
+  });
 });

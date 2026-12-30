@@ -477,4 +477,17 @@ describe('v4-assets cache, gear sync & world visual helpers', () => {
     const emptyActive: LoadoutState = { ...defaultLoadout, activeSlot: null };
     expect(shouldSuppressHandWeapon(false, true, false, emptyActive, LOADOUT)).toBe(true);
   });
+
+  it('tunes weapon GLB materials once at load so optic lenses become dark anti-reflective glass', async () => {
+    const lensMat = new THREE.MeshStandardMaterial({ color: 0x00ffff, roughness: 0.5, metalness: 0.1 });
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.01), lensMat);
+    lens.name = 'optic_lens';
+    const cache = new V4AssetCache(async () => makeProp('weapon_ar_vanguard', lens));
+    await cache.load('weapon_ar_vanguard');
+    expect(lensMat.color.getHex()).toBe(0x0d1b24);
+    expect(lensMat.metalness).toBeGreaterThanOrEqual(0.9);
+    expect(lensMat.roughness).toBeLessThanOrEqual(0.1);
+    expect(lensMat.envMapIntensity).toBeGreaterThan(1.2);
+    cache.dispose();
+  });
 });

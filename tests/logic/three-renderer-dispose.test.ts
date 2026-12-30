@@ -8,9 +8,14 @@ vi.mock('../../src/adapters/gltf-props.ts', () => ({
   loadNormalizedPropGeometry: (...args: unknown[]) => loadNormalizedPropGeometryMock(...args)
 }));
 
-vi.mock('../../src/adapters/gltf-character.ts', () => ({
-  loadGltfCharacter: (...args: unknown[]) => loadGltfCharacterMock(...args)
-}));
+vi.mock('../../src/adapters/gltf-character.ts', async () => {
+  const { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } = await import('../../src/core/weapon-mount.ts');
+  return {
+    loadGltfCharacter: (...args: unknown[]) => loadGltfCharacterMock(...args),
+    WEAPON_MUZZLE_LEAD,
+    weaponGripSpecOf
+  };
+});
 
 import {
   CEILING_TRUSS_SPECS,
@@ -6710,6 +6715,72 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(await renderer.upgradePlayerBody('/operator.glb')).toBe(true);
     await Promise.resolve();
     expect(compileAsync).toHaveBeenCalledTimes(2);
+    renderer.dispose();
+  });
+
+  it('computes per-weapon handguard/pump grips for shipped IDs and merges v4 open doors + carryable visibility on sector change', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      weaponGripRear: { x: number; y: number; z: number };
+      weaponGripFront: { x: number; y: number; z: number };
+      weaponGripPair: { bladeYaw?: number; isPistol?: boolean; aimDir: { x: number; y: number; z: number } };
+      v3OpenDoorsMask: number;
+      v4OpenDoorsMask: number;
+      worldOpenDoorsMask: number;
+      carryableVisuals: Map<string, { mesh: THREE.Mesh; active: boolean; sector: number; held: boolean; x: number; z: number }>;
+      sectorStaticMeshes: Array<{ mesh: THREE.Mesh; sector: number }>;
+      lastWorldSectorMask: number;
+      updateWorldSectorVisibility: (cam: THREE.Camera) => void;
+    };
+
+    renderer.setWeaponView({
+      weaponId: 'weapon/sniper-tallpine',
+      weaponClass: 'sniper',
+      muzzle: { x: 0.12, y: 1.42, z: -0.48 },
+      aimDirection: { x: 0, y: 0, z: -1 },
+      adsBlend: 0,
+      holstered: false
+    });
+    expect(internal.weaponGripRear.z - internal.weaponGripFront.z).toBeCloseTo(0.27, 4);
+    expect(internal.weaponGripPair.bladeYaw).toBeLessThan(0);
+    expect(internal.weaponGripPair.isPistol).toBe(false);
+    expect(internal.weaponGripPair.aimDir.z).toBeCloseTo(-1, 6);
+
+    renderer.setWeaponView({
+      weaponId: 'weapon/pistol-fitter',
+      weaponClass: 'pistol',
+      muzzle: { x: 0.075, y: 1.42, z: -0.48 },
+      aimDirection: { x: 0, y: 0, z: -1 },
+      adsBlend: 0,
+      holstered: false
+    });
+    expect(internal.weaponGripPair.isPistol).toBe(true);
+    expect(internal.weaponGripPair.bladeYaw).toBe(0);
+
+    // v4 door mask ORs with v3 mask without clearing v3 doors.
+    internal.v3OpenDoorsMask = 1;
+    internal.worldOpenDoorsMask = 1;
+    renderer.setWorldOpenDoors(['door/branch-b']);
+    expect(internal.v4OpenDoorsMask).toBe(4);
+    expect(internal.worldOpenDoorsMask).toBe(5);
+
+    // Carryable override visibility refreshes immediately when active sector mask changes.
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshBasicMaterial());
+    mesh.visible = true;
+    internal.sectorStaticMeshes.push({ mesh: new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshBasicMaterial()), sector: 1 });
+    internal.carryableVisuals.set('test-part', { mesh, active: true, sector: 4, held: false, x: 0, z: 25 });
+    internal.lastWorldSectorMask = -1;
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(0, 2, 12); // Hub sector (2)
+    internal.updateWorldSectorVisibility(cam);
+    expect(mesh.visible).toBe(true); // branch-b open unmasks sector 4 from hub!
+
+    renderer.setWorldOpenDoors([]);
+    expect(internal.worldOpenDoorsMask).toBe(1); // v3 bit preserved
+    internal.lastWorldSectorMask = -1;
+    internal.updateWorldSectorVisibility(cam);
+    expect(mesh.visible).toBe(false); // sector 4 hidden again once branch-b closed
+
     renderer.dispose();
   });
 });

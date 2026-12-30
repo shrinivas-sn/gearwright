@@ -658,10 +658,9 @@ function optimizeProp(target, apply) {
 }
 
 function resizeJpegWithPil(jpegBytes, name) {
-  // Quality 85 4:2:0 for diffuse; quality 90 4:4:4 for packed ORM & tangent-space normal
-  // to avoid chroma bleed across AO/Roughness/Metallic and normal X/Y/Z channels.
-  const quality = name === 'diffuse' ? 85 : 90;
-  const subsampling = name === 'diffuse' ? 2 : 0;
+  // Quality 90 4:4:4 for diffuse to avoid chroma bleed on anodized orange trim & cyan visor.
+  const quality = 90;
+  const subsampling = 0;
   const py = [
     'import sys, io',
     'from PIL import Image',
@@ -687,9 +686,43 @@ function resizeJpegWithPil(jpegBytes, name) {
     throw new Error(`PIL resize failed for ${name}: ${res.stderr.toString('utf8')}`);
   }
   if (res.stdout.subarray(0, 5).toString('utf8') === 'SKIP:') {
-    return { skipped: true, dims: res.stdout.subarray(5).toString('utf8').trim(), bytes: jpegBytes };
+    return { skipped: true, dims: res.stdout.subarray(5).toString('utf8').trim(), bytes: jpegBytes, mimeType: 'image/jpeg' };
   }
-  return { skipped: false, bytes: Buffer.from(res.stdout), quality, subsampling };
+  return { skipped: false, bytes: Buffer.from(res.stdout), quality, subsampling, mimeType: 'image/jpeg' };
+}
+
+function resizePngLosslessWithPil(imgBytes, name) {
+  // Keep packed ORM & tangent-space normal maps strictly LOSSLESS (PNG) — never lossy JPEG!
+  const py = [
+    'import sys, io',
+    'from PIL import Image',
+    'data = sys.stdin.buffer.read()',
+    'im = Image.open(io.BytesIO(data))',
+    'w, h = im.size',
+    'fmt = (im.format or "").upper()',
+    `if fmt == "PNG" and w <= ${OPERATOR_TARGET_SIZE} and h <= ${OPERATOR_TARGET_SIZE}:`,
+    '    sys.stdout.buffer.write(b"SKIP:" + f"{w}x{h}".encode() + b"\\n")',
+    '    sys.exit(0)',
+    'if im.mode != "RGB": im = im.convert("RGB")',
+    `if w > ${OPERATOR_TARGET_SIZE} or h > ${OPERATOR_TARGET_SIZE}:`,
+    `    im = im.resize((${OPERATOR_TARGET_SIZE}, ${OPERATOR_TARGET_SIZE}), Image.Resampling.LANCZOS)`,
+    'out = io.BytesIO()',
+    'im.save(out, format="PNG", optimize=True, compress_level=9)',
+    'sys.stdout.buffer.write(out.getvalue())',
+  ].join('\n');
+
+  const res = spawnSync('python', ['-c', py], {
+    input: imgBytes,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (res.error) throw new Error(`PIL spawn failed: ${res.error.message}`);
+  if (res.status !== 0) {
+    throw new Error(`PIL lossless PNG failed for ${name}: ${res.stderr.toString('utf8')}`);
+  }
+  if (res.stdout.subarray(0, 5).toString('utf8') === 'SKIP:') {
+    return { skipped: true, dims: res.stdout.subarray(5).toString('utf8').trim(), bytes: imgBytes, mimeType: 'image/png' };
+  }
+  return { skipped: false, bytes: Buffer.from(res.stdout), lossless: true, mimeType: 'image/png' };
 }
 
 function optimizeOperator(apply) {
@@ -713,16 +746,25 @@ function optimizeOperator(apply) {
     const rawSlice = bin.subarray(start, start + bv.byteLength);
 
     if (imgBvIndices.has(i)) {
-      const img = images.find((im) => im.bufferView === i);
-      const resized = resizeJpegWithPil(rawSlice, img.name || `img_${i}`);
+      const imgIdx = images.findIndex((im) => im.bufferView === i);
+      const img = images[imgIdx];
+      const name = img.name || `img_${i}`;
+      const keepLossless = img.mimeType === 'image/png' || name === 'normal' || name === 'orm';
+      const resized = keepLossless
+        ? resizePngLosslessWithPil(rawSlice, name)
+        : resizeJpegWithPil(rawSlice, name);
       if (!resized.skipped) allSkipped = false;
+      if (resized.mimeType && outJson.images[imgIdx]) {
+        outJson.images[imgIdx].mimeType = resized.mimeType;
+      }
       imgReports.push({
-        name: img.name || `img_${i}`,
+        name,
         oldBytes: rawSlice.length,
         newBytes: resized.bytes.length,
         skipped: resized.skipped,
         quality: resized.quality,
         subsampling: resized.subsampling,
+        lossless: resized.lossless,
       });
       outJson.bufferViews[i] = { ...bv, byteOffset: cursor, byteLength: resized.bytes.length };
       newBvData.push(resized.bytes);
@@ -850,14 +892,14 @@ async function main() {
 
   if (!onlySet || onlySet.has('operator')) {
     const op = optimizeOperator(apply);
-    console.log('\nCharacter GLB (operator.glb — JPEG 2048x2048 -> 1024x1024, geometry untouched):');
+    console.log('\nCharacter GLB (operator.glb — diffuse JPEG 4:4:4 + lossless PNG normal/orm, geometry untouched):');
     console.log(
       `  ${op.file}: ${fmtKb(op.oldBytes)} KB -> ${fmtKb(op.newBytes)} KB (${fmtPct(op.oldBytes, op.newBytes)} saved) [${op.status}]`
     );
     console.log(`  VRAM (3 RGBA8 textures): 48.0 MB -> 12.0 MB (4x reduction)`);
     console.log(`  sha256: ${op.sha256}`);
     for (const im of op.images) {
-      const meta = im.skipped ? 'skipped' : `q=${im.quality} ${im.subsampling === 0 ? '4:4:4' : '4:2:0'}`;
+      const meta = im.skipped ? 'skipped' : im.lossless ? 'PNG lossless' : `q=${im.quality} ${im.subsampling === 0 ? '4:4:4' : '4:2:0'}`;
       console.log(
         `    - ${im.name.padEnd(8)} ${fmtKb(im.oldBytes)} KB -> ${fmtKb(im.newBytes)} KB (${fmtPct(im.oldBytes, im.newBytes)}) ${meta}`
       );

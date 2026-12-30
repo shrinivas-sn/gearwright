@@ -292,7 +292,13 @@ export class SaveCodec {
 
   /** Canonical JSON with FNV-1a integrity checksum. Throws only on non-finite numbers. */
   encode(save: SaveFile): string {
-    const body = JSON.stringify(save, rejectNonFinite);
+    const payload =
+      'checksum' in save
+        ? (({ checksum: _checksum, ...withoutChecksum }) => withoutChecksum)(
+            save as SaveFile & { checksum?: unknown }
+          )
+        : save;
+    const body = JSON.stringify(payload, rejectNonFinite);
     const checksum = fnv1aHex(body);
     if (body === '{}') return `{"checksum":"${checksum}"}`;
     return `${body.slice(0, -1)},"checksum":"${checksum}"}`;

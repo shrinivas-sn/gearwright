@@ -350,6 +350,7 @@ export class PhaseWorld {
       this.systems.manipulation?.step(dt, {
         focus: focusTarget,
         actions,
+        stance: player.stance,
         player: {
           position: player.position,
           facingYaw: player.facingYaw,

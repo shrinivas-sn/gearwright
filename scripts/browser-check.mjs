@@ -3986,15 +3986,33 @@ async function main() {
       let worst = 0;
       for (const s of samples) {
         const dir = s.aim;
+        // Matches ThreeRenderer.setWeaponView() for weapon/ar-vanguard (WEAPON_GRIP_SPECS):
+        // rearBack = WEAPON_MUZZLE_LEAD (0.48) - rearForward (0.29) = 0.19
+        // frontSpan = frontForward (0.52) - rearForward (0.29) = 0.23
+        const rearBack = 0.19;
+        const frontSpan = 0.23;
+        const heightOffset = -0.02;
+        const frontSideOffset = -0.015;
+        const frontYOffset = -0.02;
+        let rx = -dir.z;
+        let rz = dir.x;
+        const rlen = Math.hypot(rx, rz);
+        if (rlen > 1e-4) {
+          rx /= rlen;
+          rz /= rlen;
+        } else {
+          rx = 1;
+          rz = 0;
+        }
         const rear = {
-          x: s.muzzle.x - dir.x * 0.3,
-          y: s.muzzle.y - dir.y * 0.3,
-          z: s.muzzle.z - dir.z * 0.3
+          x: s.muzzle.x - dir.x * rearBack,
+          y: s.muzzle.y - dir.y * rearBack + heightOffset,
+          z: s.muzzle.z - dir.z * rearBack
         };
         const front = {
-          x: s.muzzle.x - dir.x * 0.12,
-          y: s.muzzle.y - dir.y * 0.12,
-          z: s.muzzle.z - dir.z * 0.12
+          x: rear.x + dir.x * frontSpan + rx * frontSideOffset,
+          y: rear.y + dir.y * frontSpan + frontYOffset,
+          z: rear.z + dir.z * frontSpan + rz * frontSideOffset
         };
         const left = { x: s.left.x + s.root.x, y: s.left.y + s.root.y, z: s.left.z + s.root.z };
         const right = { x: s.right.x + s.root.x, y: s.right.y + s.root.y, z: s.right.z + s.root.z };

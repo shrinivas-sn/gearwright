@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
+import { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } from './gltf-character.ts';
 import { DestructibleFx } from './destructible-fx.ts';
 import { PowerFlowLayer } from './fx/power-flow.ts';
 import { loadNormalizedPropGeometry } from './gltf-props.ts';
@@ -390,6 +391,11 @@ interface PendingWorldModelBatch {
 interface CarryableVisual {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   readonly material: THREE.MeshStandardMaterial;
+  active: boolean;
+  sector: number;
+  held: boolean;
+  x: number;
+  z: number;
 }
 
 /** One pooled socket-marker visual (wireframe box, tinted per occupancy state). */
@@ -437,6 +443,8 @@ export class ThreeRenderer implements RenderPort {
   private sectorInstanced: SectorInstancedRecord[] = [];
   private sectorStaticMeshes: SectorStaticRecord[] = [];
   private lastWorldSectorMask = -1;
+  private v3OpenDoorsMask = 0;
+  private v4OpenDoorsMask = 0;
   private worldOpenDoorsMask = 0;
   private pendingWorldModelBatches: Map<string, PendingWorldModelBatch> = new Map();
   private powerFlow: PowerFlowLayer | null = null;
@@ -509,7 +517,14 @@ export class ThreeRenderer implements RenderPort {
    */
   private readonly weaponGripRear = { x: 0, y: 0, z: 0 };
   private readonly weaponGripFront = { x: 0, y: 0, z: 0 };
-  private readonly weaponGripPair = { rear: this.weaponGripRear, front: this.weaponGripFront };
+  private readonly weaponAimDir = { x: 0, y: 0, z: -1 };
+  private readonly weaponGripPair: {
+    rear: { x: number; y: number; z: number };
+    front: { x: number; y: number; z: number };
+    aimDir: { x: number; y: number; z: number };
+    bladeYaw?: number;
+    isPistol?: boolean;
+  } = { rear: this.weaponGripRear, front: this.weaponGripFront, aimDir: this.weaponAimDir };
   private weaponDrawn = false;
   private legacyWeaponVisible = true;
   private bodyHiddenByCamera = false;
@@ -784,7 +799,12 @@ export class ThreeRenderer implements RenderPort {
     this.weaponGroup.visible = false;
     this.weaponMesh = new THREE.Mesh(
       buildWeaponGeometry(),
-      new THREE.MeshStandardMaterial({ color: 0x2f3338, roughness: 0.55, metalness: 0.45 })
+      new THREE.MeshStandardMaterial({
+        color: 0x262b32,
+        roughness: 0.42,
+        metalness: 0.62,
+        envMapIntensity: 1.2
+      })
     );
     this.weaponMesh.castShadow = false;
     this.weaponGroup.add(this.weaponMesh);
@@ -1185,10 +1205,11 @@ export class ThreeRenderer implements RenderPort {
     this.mountWallValveStations(meshes, fullWalls);
     this.updateDoorBeacons(meshes);
     const doorStates = resolveDoorBeaconStates(meshes);
-    this.worldOpenDoorsMask =
+    this.v3OpenDoorsMask =
       (doorStates.get('door/branch-a') === true ? WORLD_SECTOR_GALLERY : 0) |
       (doorStates.get('door/branch-b') === true ? WORLD_SECTOR_WORKS : 0) |
       (doorStates.get('door/branch-c') === true ? WORLD_SECTOR_CRUCIBLE : 0);
+    this.worldOpenDoorsMask = this.v3OpenDoorsMask | this.v4OpenDoorsMask;
     this.updateRegulatorCore(meshes);
     this.markShadowDirty(true);
     this.shaderPrewarmed = false;
@@ -1733,9 +1754,12 @@ export class ThreeRenderer implements RenderPort {
 
       if (!isOverride) {
         const existingOverride = this.carryableVisuals.get(state.id);
-        if (existingOverride !== undefined && existingOverride.mesh.visible) {
-          existingOverride.mesh.visible = false;
-          shadowChanged = true;
+        if (existingOverride !== undefined) {
+          existingOverride.active = false;
+          if (existingOverride.mesh.visible) {
+            existingOverride.mesh.visible = false;
+            shadowChanged = true;
+          }
         }
         const sector = classifyWorldSector(center.x, center.z);
         const r = Math.hypot(sx, sy, sz) * 0.55;
@@ -1846,6 +1870,11 @@ export class ThreeRenderer implements RenderPort {
         (Math.abs(center.x - this.keyShadowCenterX) <= shadowHalf &&
           Math.abs(center.z - this.keyShadowCenterZ) <= shadowHalf);
       const inActiveSector = activeMask < 0 || (activeMask & sector) !== 0;
+      visual.active = true;
+      visual.sector = sector;
+      visual.held = state.held;
+      visual.x = center.x;
+      visual.z = center.z;
       visual.mesh.castShadow = this.shadowsEnabled && (state.held || (inShadow && inActiveSector));
       visual.mesh.visible = state.held || inActiveSector;
 
@@ -1867,9 +1896,12 @@ export class ThreeRenderer implements RenderPort {
     }
     this.holding = anyHeld;
     for (const [id, visual] of this.carryableVisuals) {
-      if (!seen.has(id) && visual.mesh.visible) {
-        visual.mesh.visible = false;
-        shadowChanged = true;
+      if (!seen.has(id)) {
+        visual.active = false;
+        if (visual.mesh.visible) {
+          visual.mesh.visible = false;
+          shadowChanged = true;
+        }
       }
     }
     for (const id of idleMap.keys()) {
@@ -2514,7 +2546,15 @@ export class ThreeRenderer implements RenderPort {
     mesh.visible = false;
     this.scene?.add(mesh);
     this.disposables.push(material);
-    const visual: CarryableVisual = { mesh, material };
+    const visual: CarryableVisual = {
+      mesh,
+      material,
+      active: false,
+      sector: WORLD_SECTOR_HUB,
+      held: false,
+      x: 0,
+      z: 0
+    };
     this.carryableVisuals.set(id, visual);
     return visual;
   }
@@ -2805,16 +2845,52 @@ export class ThreeRenderer implements RenderPort {
       muzzle.z + this.aimScratch.z
     );
     // Aiming brings the weapon up to the sights: a small, readable shift rather than a rig.
-    this.weaponGroup.position.y += 0.05 * clamp01Finite(state.adsBlend);
+    const ads = clamp01Finite(state.adsBlend);
+    const gripSpec = weaponGripSpecOf(state.weaponId);
+    this.weaponGroup.position.y += (gripSpec !== null ? gripSpec.adsHeightOffset : 0.05) * ads;
     this.weaponGroup.visible = this.legacyWeaponVisible && !this.bodyHiddenByCamera && !this.cameraScoped;
-    // The body's two-handed grip, read off the same mount the mesh draws: the rear hand on the
-    // stock, the front hand on the barrel, measured back from the muzzle along the shot line.
-    this.weaponGripRear.x = muzzle.x - this.aimScratch.x * WEAPON_REAR_GRIP_OFFSET;
-    this.weaponGripRear.y = muzzle.y - this.aimScratch.y * WEAPON_REAR_GRIP_OFFSET;
-    this.weaponGripRear.z = muzzle.z - this.aimScratch.z * WEAPON_REAR_GRIP_OFFSET;
-    this.weaponGripFront.x = muzzle.x - this.aimScratch.x * WEAPON_FRONT_GRIP_OFFSET;
-    this.weaponGripFront.y = muzzle.y - this.aimScratch.y * WEAPON_FRONT_GRIP_OFFSET;
-    this.weaponGripFront.z = muzzle.z - this.aimScratch.z * WEAPON_FRONT_GRIP_OFFSET;
+    // The body's two-handed grip, read off the same mount the mesh draws: shipped weapon IDs
+    // use measured per-weapon grip geometry (buttstock seated in right shoulder pocket, left
+    // hand forward on the handguard/pump, compact cup-grip on pistol). Unknown IDs fall back
+    // to the legacy offsets so existing harness/unit assertions stay invariant.
+    this.weaponAimDir.x = this.aimScratch.x;
+    this.weaponAimDir.y = this.aimScratch.y;
+    this.weaponAimDir.z = this.aimScratch.z;
+    if (gripSpec !== null) {
+      const rearBack = WEAPON_MUZZLE_LEAD - gripSpec.rearForward;
+      const frontSpan = gripSpec.frontForward - gripSpec.rearForward;
+      let rx = -this.aimScratch.z;
+      let rz = this.aimScratch.x;
+      const rlen = Math.hypot(rx, rz);
+      if (rlen > 1e-4) {
+        rx /= rlen;
+        rz /= rlen;
+      } else {
+        rx = 1;
+        rz = 0;
+      }
+      const rearYOffset = gripSpec.heightOffset + gripSpec.adsHeightOffset * ads;
+      this.weaponGripRear.x = muzzle.x - this.aimScratch.x * rearBack;
+      this.weaponGripRear.y = muzzle.y - this.aimScratch.y * rearBack + rearYOffset;
+      this.weaponGripRear.z = muzzle.z - this.aimScratch.z * rearBack;
+      this.weaponGripFront.x =
+        this.weaponGripRear.x + this.aimScratch.x * frontSpan + rx * gripSpec.frontSideOffset;
+      this.weaponGripFront.y =
+        this.weaponGripRear.y + this.aimScratch.y * frontSpan + gripSpec.frontYOffset;
+      this.weaponGripFront.z =
+        this.weaponGripRear.z + this.aimScratch.z * frontSpan + rz * gripSpec.frontSideOffset;
+      this.weaponGripPair.bladeYaw = gripSpec.bladeYawRad;
+      this.weaponGripPair.isPistol = gripSpec.isPistol;
+    } else {
+      this.weaponGripRear.x = muzzle.x - this.aimScratch.x * WEAPON_REAR_GRIP_OFFSET;
+      this.weaponGripRear.y = muzzle.y - this.aimScratch.y * WEAPON_REAR_GRIP_OFFSET;
+      this.weaponGripRear.z = muzzle.z - this.aimScratch.z * WEAPON_REAR_GRIP_OFFSET;
+      this.weaponGripFront.x = muzzle.x - this.aimScratch.x * WEAPON_FRONT_GRIP_OFFSET;
+      this.weaponGripFront.y = muzzle.y - this.aimScratch.y * WEAPON_FRONT_GRIP_OFFSET;
+      this.weaponGripFront.z = muzzle.z - this.aimScratch.z * WEAPON_FRONT_GRIP_OFFSET;
+      delete this.weaponGripPair.bladeYaw;
+      delete this.weaponGripPair.isPistol;
+    }
     this.weaponDrawn = true;
   }
 
@@ -2953,6 +3029,22 @@ export class ThreeRenderer implements RenderPort {
     this.keyShadowForceImmediate = true;
   }
 
+  /** Merge doors opened externally (e.g. v4 mission controller) into sector visibility masking. */
+  setWorldOpenDoors(doorIds: ReadonlyArray<string>): void {
+    let nextV4 = 0;
+    for (let i = 0; i < doorIds.length; i += 1) {
+      const id = doorIds[i]!;
+      if (id === 'door/branch-a') nextV4 |= WORLD_SECTOR_GALLERY;
+      else if (id === 'door/branch-b') nextV4 |= WORLD_SECTOR_WORKS;
+      else if (id === 'door/branch-c') nextV4 |= WORLD_SECTOR_CRUCIBLE;
+    }
+    if (nextV4 === this.v4OpenDoorsMask) return;
+    this.v4OpenDoorsMask = nextV4;
+    this.worldOpenDoorsMask = this.v3OpenDoorsMask | this.v4OpenDoorsMask;
+    this.lastWorldSectorMask = -1;
+    if (this.camera !== null) this.updateWorldSectorVisibility(this.camera);
+  }
+
   /** Toggle legacy 4-box held weapon visibility (hidden while v4 GLB weapon sits in `hand_r`). */
   setLegacyWeaponVisible(visible: boolean): void {
     this.legacyWeaponVisible = visible;
@@ -3078,6 +3170,8 @@ export class ThreeRenderer implements RenderPort {
     this.lastDynamicCamZ = Number.NaN;
     this.idleCarryablesDirty = false;
     this.availableMarkersDirty = false;
+    this.v3OpenDoorsMask = 0;
+    this.v4OpenDoorsMask = 0;
     this.worldOpenDoorsMask = 0;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
@@ -3183,7 +3277,11 @@ export class ThreeRenderer implements RenderPort {
     }
     const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
     const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
-    const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+    const rawSizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
+    // Keep sealed v3 `door-slab` visually thinner than v4's `security_door_leaf` (±0.07 m Z,
+    // recessed panels ~±0.05 m) so hub boundary doors render as clean yellow-striped blast
+    // doors without red z-fighting while preserving slot/beacon/collider semantics.
+    const sizeZ = modelId === 'door-slab' ? Math.min(rawSizeZ, 0.02) : rawSizeZ;
     this.addPendingWorldEntry(
       modelId,
       castShadow,
@@ -3191,7 +3289,7 @@ export class ThreeRenderer implements RenderPort {
       glow,
       mesh.min.x + sizeX / 2,
       mesh.min.y + sizeY / 2,
-      mesh.min.z + sizeZ / 2,
+      mesh.min.z + rawSizeZ / 2,
       0,
       sizeX,
       sizeY,
@@ -3478,7 +3576,7 @@ export class ThreeRenderer implements RenderPort {
     const room = new RoomEnvironment();
     this.environment = pmrem.fromScene(room, 0.04).texture;
     scene.environment = this.environment;
-    scene.environmentIntensity = 0.35;
+    scene.environmentIntensity = 0.65;
     room.dispose();
     pmrem.dispose();
   }
@@ -3514,6 +3612,22 @@ export class ThreeRenderer implements RenderPort {
     for (let s = 0; s < statics.length; s += 1) {
       const entry = statics[s]!;
       entry.mesh.visible = (mask & entry.sector) !== 0;
+    }
+    // Keep override carryables (`held`/`attached`/`blocked`/`overpressured`) synced on sector transitions.
+    if (this.carryableVisuals.size > 0) {
+      const hasShadowCenter =
+        Number.isFinite(this.keyShadowCenterX) && Number.isFinite(this.keyShadowCenterZ);
+      const shadowHalf = KEY_SHADOW_HALF_EXTENT;
+      for (const visual of this.carryableVisuals.values()) {
+        if (!visual.active) continue;
+        const inActiveSector = (mask & visual.sector) !== 0;
+        const inShadow =
+          !hasShadowCenter ||
+          (Math.abs(visual.x - this.keyShadowCenterX) <= shadowHalf &&
+            Math.abs(visual.z - this.keyShadowCenterZ) <= shadowHalf);
+        visual.mesh.visible = visual.held || inActiveSector;
+        visual.mesh.castShadow = this.shadowsEnabled && (visual.held || (inShadow && inActiveSector));
+      }
     }
     for (let r = 0; r < records.length; r += 1) {
       const rec = records[r]!;

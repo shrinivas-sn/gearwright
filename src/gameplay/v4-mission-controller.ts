@@ -117,6 +117,106 @@ function distSq(a: Vec3, b: Vec3): number {
   return dx * dx + dy * dy + dz * dz;
 }
 
+type MissionSectorId = 'gallery' | 'hub' | 'works' | 'crucible';
+
+const PARTITION_Z = 8.25;
+const HUB_NORTH_Z = 20.0;
+const WORKS_CRUCIBLE_DIVIDER_X = 8.5;
+const DOOR_LEAF_HALF_WIDTH = 1.3;
+const BOUNDARY_DOOR_HALF_WIDTH = 1.25;
+
+function sectorOf(pos: Vec3): MissionSectorId {
+  if (pos.z < PARTITION_Z) return 'gallery';
+  if (pos.z <= HUB_NORTH_Z) return 'hub';
+  return pos.x < WORKS_CRUCIBLE_DIVIDER_X ? 'works' : 'crucible';
+}
+
+function isFiniteVec3(v: Vec3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+/** Returns the X coordinate where segment a->b crosses horizontal plane z = planeZ, or null. */
+function segmentCrossXAtZ(a: Vec3, b: Vec3, planeZ: number): number | null {
+  if (!Number.isFinite(planeZ) || !isFiniteVec3(a) || !isFiniteVec3(b)) return null;
+  const da = a.z - planeZ;
+  const db = b.z - planeZ;
+  if ((da < 0 && db < 0) || (da > 0 && db > 0)) return null;
+  const dz = b.z - a.z;
+  if (Math.abs(dz) < 1e-6) return Math.abs(da) < 1e-6 ? (a.x + b.x) * 0.5 : null;
+  const t = (planeZ - a.z) / dz;
+  if (t < 0 || t > 1) return null;
+  return a.x + (b.x - a.x) * t;
+}
+
+function segmentCrossesDoorLeaf(a: Vec3, b: Vec3, doorPos: Vec3, halfWidth = DOOR_LEAF_HALF_WIDTH): boolean {
+  const x = segmentCrossXAtZ(a, b, doorPos.z);
+  if (x === null) return false;
+  return Math.abs(x - doorPos.x) <= halfWidth;
+}
+
+function isDoorOpen(doors: Readonly<Record<string, DoorState>>, doorId: string): boolean {
+  const state = doors[doorId];
+  return state !== undefined && state.status !== 'locked';
+}
+
+function isBlockedByWallOrClosedDoor(
+  a: Vec3,
+  b: Vec3,
+  doors: Readonly<Record<string, DoorState>>,
+  doorAnchors: Readonly<Record<string, Vec3>>,
+  ignoreDoorId?: string
+): boolean {
+  // Fail closed on non-finite coordinates so NaN/Infinity never bypasses walls or doors.
+  if (!isFiniteVec3(a) || !isFiniteVec3(b)) return true;
+
+  // Any locked door leaf blocks sight, fire, and reach directly across its opening.
+  for (const id in doors) {
+    if (id === ignoreDoorId) continue;
+    const door = doors[id]!;
+    if (door.status !== 'locked') continue;
+    const anchor = doorAnchors[id];
+    if (anchor !== undefined && segmentCrossesDoorLeaf(a, b, anchor)) return true;
+  }
+
+  const secA = sectorOf(a);
+  const secB = sectorOf(b);
+  if (secA === secB) return false;
+
+  // Solid north divider wall between Steam Works and Great Crucible.
+  const crossesWorksCrucible =
+    (secA === 'works' && secB === 'crucible') || (secA === 'crucible' && secB === 'works');
+  if (crossesWorksCrucible) return true;
+
+  // Partition wall between Pressure Gallery and Crucible Hall.
+  const crossPartX = segmentCrossXAtZ(a, b, PARTITION_Z);
+  if (crossPartX !== null) {
+    const doorA = doorAnchors['door/branch-a'];
+    const passesOpenA =
+      doorA !== undefined &&
+      Math.abs(crossPartX - doorA.x) <= BOUNDARY_DOOR_HALF_WIDTH &&
+      isDoorOpen(doors, 'door/branch-a');
+    if (!passesOpenA) return true;
+  }
+
+  // North hub wall separating Crucible Hall from Steam Works / Great Crucible.
+  const crossNorthX = segmentCrossXAtZ(a, b, HUB_NORTH_Z);
+  if (crossNorthX !== null) {
+    const doorB = doorAnchors['door/branch-b'];
+    const doorC = doorAnchors['door/branch-c'];
+    const passesOpenB =
+      doorB !== undefined &&
+      Math.abs(crossNorthX - doorB.x) <= BOUNDARY_DOOR_HALF_WIDTH &&
+      isDoorOpen(doors, 'door/branch-b');
+    const passesOpenC =
+      doorC !== undefined &&
+      Math.abs(crossNorthX - doorC.x) <= BOUNDARY_DOOR_HALF_WIDTH &&
+      isDoorOpen(doors, 'door/branch-c');
+    if (!passesOpenB && !passesOpenC) return true;
+  }
+
+  return false;
+}
+
 function inCameraCone(player: Vec3, threatPos: Vec3, yaw: number, range = 9.0): boolean {
   const dx = player.x - threatPos.x;
   const dz = player.z - threatPos.z;
@@ -219,6 +319,9 @@ export class V4MissionController {
       if (t.disabled) continue;
       const pos = this.anchors.threats[t.id];
       if (pos === undefined) continue;
+      if (isBlockedByWallOrClosedDoor(input.playerPos, pos, this.sector.doors, this.anchors.doors)) {
+        continue;
+      }
       if (t.kind === 'camera' && inCameraCone(input.playerPos, pos, t.angle)) detected.push(t.id);
       if (t.kind === 'laser' && Math.abs(input.playerPos.x - pos.x) < 2.2 && Math.abs(input.playerPos.z - pos.z) < 0.5 && input.stance !== 'prone') {
         laserHits.push(t.id);
@@ -250,7 +353,25 @@ export class V4MissionController {
 
   findNearbyPickups(pos: Vec3, radius = 2.4): ReadonlyArray<WorldPickup> {
     const r2 = radius * radius;
-    return this._pickups.filter((p) => distSq(pos, p) <= r2);
+    return this._pickups.filter((p) => {
+      if (distSq(pos, p) > r2) return false;
+      const isCore = p.id === 'pk/s4-core';
+      // Sealed vault core cannot be picked up while the vault door remains locked.
+      if (
+        isCore &&
+        this.sector.activeRoomId !== 'room/s4-core' &&
+        !isDoorOpen(this.sector.doors, 'door/s3-vault')
+      ) {
+        return false;
+      }
+      // door/extraction is the exit door unlocked BY extracting pk/s4-core, so it must
+      // never block reaching the core from the south once room/s4-core is unlocked.
+      const ignoreDoorId = isCore ? 'door/extraction' : undefined;
+      if (isBlockedByWallOrClosedDoor(pos, p, this.sector.doors, this.anchors.doors, ignoreDoorId)) {
+        return false;
+      }
+      return true;
+    });
   }
 
   nearestObjective(pos: Vec3, radius = 2.6): RoomObjectiveDef | null {
@@ -258,9 +379,12 @@ export class V4MissionController {
     let best: RoomObjectiveDef | null = null;
     let bestD2 = r2;
     for (const def of this.defs) {
+      if (def.id !== this.sector.activeRoomId) continue;
       if (this.sector.rooms[def.id]?.completed) continue;
       const anchor = this.anchors.objectives[def.id];
       if (anchor === undefined) continue;
+      // An objective's own reward/exit door must not block interacting with that objective.
+      if (isBlockedByWallOrClosedDoor(pos, anchor, this.sector.doors, this.anchors.doors, def.doorId)) continue;
       const d2 = distSq(pos, anchor);
       if (d2 <= bestD2) {
         bestD2 = d2;

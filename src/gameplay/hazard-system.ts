@@ -7,6 +7,8 @@
  * ever corrupting progression or softlocking a puzzle.
  */
 
+import { obbOverlapsAabb } from '../core/geometry.ts';
+import { proneObbAt, type ProneObb } from '../core/stance.ts';
 import { vec3, vec3IsFinite, vec3Normalize, type Vec3 } from '../core/vec3.ts';
 import type { CapsuleSpec } from '../ports/physics-port.ts';
 import { DEFAULT_PLAYER_TUNING } from './player-controller.ts';
@@ -56,6 +58,7 @@ export interface HazardStepResult {
 const HIT_COOLDOWN_SECONDS = 0.65;
 /** Brief cross-hazard immunity so a second overlapping hazard cannot interrupt an active knockback (0.18s push). */
 const GLOBAL_HIT_COOLDOWN_SECONDS = 0.25;
+const PRONE_OBB_SCRATCH: ProneObb = { center: vec3(), halfExtents: vec3(), yaw: 0 };
 
 function distanceToCenterXZ(pos: Vec3, min: Vec3, max: Vec3): number {
   const cx = min.x * 0.5 + max.x * 0.5;
@@ -67,7 +70,8 @@ function overlapsCapsule(
   pos: Vec3,
   min: Vec3,
   max: Vec3,
-  capsule: Pick<CapsuleSpec, 'radius' | 'height'>
+  capsule: Pick<CapsuleSpec, 'radius' | 'height'>,
+  facingYaw?: number
 ): boolean {
   if (
     !vec3IsFinite(pos) ||
@@ -83,7 +87,22 @@ function overlapsCapsule(
   if (pos.y + capsule.height < min.y || pos.y > max.y) return false;
   const closestX = Math.min(Math.max(pos.x, min.x), max.x);
   const closestZ = Math.min(Math.max(pos.z, min.z), max.z);
-  return Math.hypot(pos.x - closestX, pos.z - closestZ) <= capsule.radius;
+  if (Math.hypot(pos.x - closestX, pos.z - closestZ) <= capsule.radius) return true;
+  if (
+    facingYaw !== undefined &&
+    Number.isFinite(facingYaw) &&
+    capsule.height <= DEFAULT_PLAYER_TUNING.proneCapsule.height + 1e-4
+  ) {
+    proneObbAt(pos, facingYaw, PRONE_OBB_SCRATCH);
+    return obbOverlapsAabb(
+      PRONE_OBB_SCRATCH.center,
+      PRONE_OBB_SCRATCH.halfExtents,
+      PRONE_OBB_SCRATCH.yaw,
+      min,
+      max
+    );
+  }
+  return false;
 }
 
 export class HazardSystem {
@@ -99,7 +118,8 @@ export class HazardSystem {
   step(
     dt: number,
     playerPosition: Vec3,
-    capsule: Pick<CapsuleSpec, 'radius' | 'height'> = DEFAULT_PLAYER_TUNING.capsule
+    capsule: Pick<CapsuleSpec, 'radius' | 'height'> = DEFAULT_PLAYER_TUNING.capsule,
+    facingYaw?: number
   ): HazardStepResult {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.elapsed += safeDt;
@@ -165,7 +185,7 @@ export class HazardSystem {
         this.globalCooldown <= 0 &&
         phase === 'active' &&
         !this.cooldowns.has(def.id) &&
-        overlapsCapsule(playerPosition, def.min, def.max, capsule)
+        overlapsCapsule(playerPosition, def.min, def.max, capsule, facingYaw)
       ) {
         const dist = distanceToCenterXZ(playerPosition, def.min, def.max);
         if (dist < winningDist || (winningDef === null && !Number.isNaN(dist))) {

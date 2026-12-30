@@ -114,4 +114,30 @@ describe('WeaponSystem — holster support', () => {
     expect(after.meleeActive).toBe(false);
     expect(weapons.isMeleeActive).toBe(false);
   });
+
+  it('clears swapping and reports canFire=false while holstered, and retains residual bloom on quick-switch', () => {
+    const physics = new KinematicPhysics();
+    const weapons = new WeaponSystem(physics, WEAPON_DEFINITIONS, LOADOUT, {}, { canHolster: true });
+    expect(weapons.snapshot().canFire).toBe(false);
+
+    // Draw slot 0 -> immediately swapping (cannot fire yet).
+    expect(weapons.selectSlot(0)).toBe(true);
+    expect(weapons.snapshot().swapping).toBe(true);
+    // Holster mid-swap -> swapping clears and canFire stays false.
+    expect(weapons.selectSlot(0)).toBe(true);
+    expect(weapons.snapshot().swapping).toBe(false);
+    expect(weapons.snapshot().canFire).toBe(false);
+
+    // Draw again, settle, fire a burst to build bloom, then switch to slot 1.
+    weapons.selectSlot(0);
+    for (let i = 0; i < 30; i += 1) weapons.step(1 / 30, baseInput());
+    for (let i = 0; i < 5; i += 1) {
+      weapons.step(1 / 30, baseInput({ firePressed: i === 0, fireHeld: true }));
+      for (let j = 0; j < 3; j += 1) weapons.step(1 / 30, baseInput({ fireHeld: true }));
+    }
+    const baseDmr = WEAPON_DEFINITIONS.find((w) => w.id === 'weapon/dmr-longline')!.spread.base;
+    const switched = weapons.step(1 / 30, baseInput({ slot: 1 }));
+    expect(switched.switchedTo).toBe(1);
+    expect(switched.view.spread).toBeGreaterThan(baseDmr);
+  });
 });

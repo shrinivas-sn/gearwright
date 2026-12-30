@@ -493,6 +493,20 @@ describe('CameraRig — weapons pass (ADS)', () => {
     expect(rig.currentFov()).toBeCloseTo(DEFAULT_CAMERA_TUNING.fov * 0.5, 6);
   });
 
+  it('adds lateral shoulder clearance during ADS when shoulderOffset is non-zero and keeps zero centered', () => {
+    const ots = new CameraRig(new FakePhysics(), { shoulderOffset: 0.45 });
+    const hip = step(ots);
+    let ads = hip;
+    for (let i = 0; i < 20; i += 1) ads = step(ots, { ads: ADS });
+    expect(ads.target.x).toBeGreaterThan(hip.target.x + 0.08);
+    expect(Math.abs(ads.target.y - (DEFAULT_CAMERA_TUNING.targetHeight + DEFAULT_CAMERA_TUNING.adsTargetLift))).toBeLessThan(0.02);
+
+    const centered = new CameraRig(new FakePhysics(), { shoulderOffset: 0 });
+    let centeredAds = step(centered);
+    for (let i = 0; i < 20; i += 1) centeredAds = step(centered, { ads: ADS });
+    expect(centeredAds.target.x).toBeCloseTo(0, 6);
+  });
+
   it('never shortens past the minimum arm or the lens past the scale it is given', () => {
     const rig = new CameraRig(new FakePhysics(), { adsArmShorten: 20 });
     step(rig);

@@ -167,6 +167,7 @@ function focusOn(
 interface StepOverrides {
   readonly focus?: ManipulationFocus | null;
   readonly actions?: Partial<ManipulationActions>;
+  readonly stance?: ManipulationStepInput['stance'];
   readonly player?: Partial<ManipulationStepInput['player']>;
 }
 
@@ -174,6 +175,7 @@ function step(sm: ManipulationSystem, overrides: StepOverrides = {}): Manipulati
   return sm.step(DT, {
     focus: overrides.focus ?? null,
     actions: { ...NEUTRAL_ACTIONS, ...overrides.actions },
+    stance: overrides.stance,
     player: { ...AT_REST, ...overrides.player }
   });
 }
@@ -1517,5 +1519,33 @@ describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
     const pose = sm.poseOf('gear');
     expect(pose).toEqual({ center: { x: 1.25, y: 0.75, z: -2.5 }, yaw: 0.4 });
     expect(sm.poseOf('missing-id')).toBeNull();
+  });
+
+  it('lowers carried hold height when crouched or prone (with floor clearance guard)', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([{ min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } }]);
+    const gear: CarryableBinding = {
+      instanceId: 'gear-stance',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 0, y: GEAR_DEF.halfExtents.y, z: -1.0 }, yaw: 0 }
+    };
+    const player = { position: { x: 0, y: 0, z: -0.2 }, facingYaw: 0, cameraYaw: 0 };
+    const sm = new ManipulationSystem(physics, gear, null);
+    grab(sm, gear);
+
+    for (let i = 0; i < 20; i += 1) step(sm, { player, stance: 'stand' });
+    const standY = sm.currentPose.center.y;
+
+    for (let i = 0; i < 20; i += 1) step(sm, { player, stance: 'crouch' });
+    const crouchY = sm.currentPose.center.y;
+
+    for (let i = 0; i < 20; i += 1) step(sm, { player, stance: 'prone' });
+    const proneY = sm.currentPose.center.y;
+
+    expect(standY).toBeCloseTo(DEFAULT_MANIPULATION_TUNING.holdHeight, 2);
+    expect(crouchY).toBeCloseTo(0.85, 2);
+    expect(proneY).toBeGreaterThanOrEqual(GEAR_DEF.halfExtents.y + 0.039);
+    expect(proneY).toBeLessThan(crouchY);
+    expect(crouchY).toBeLessThan(standY);
   });
 });

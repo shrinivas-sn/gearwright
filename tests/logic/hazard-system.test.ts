@@ -293,4 +293,38 @@ describe('HazardSystem — steam jet & moving press cycles', () => {
     badBoundsSys.step(3.2, { x: 0, y: 0, z: 0 });
     expect(badBoundsSys.step(0.05, { x: 5, y: 0, z: 5 }).hit).toBeNull();
   });
+
+  it('misses overhead hazards when prone and checks prone OBB footprint when facingYaw is supplied', () => {
+    const waistJet: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/waist',
+      min: { x: 4, y: 0.6, z: 4 },
+      max: { x: 6, y: 1.8, z: 6 }
+    };
+    const overheadSys = new HazardSystem([waistJet]);
+    overheadSys.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(
+      overheadSys.step(0.05, { x: 5, y: 0, z: 5 }, DEFAULT_PLAYER_TUNING.proneCapsule, 0).hit
+    ).toBeNull();
+
+    // Floor-level steam jet at z in [-1.2, -0.5]: capsule center at z = 0 (r = 0.3) misses,
+    // but facing north (yaw = 0) extends the prone head/torso to z = -0.705, overlapping the jet.
+    const lowJet: HazardDefinition = {
+      ...STEAM_JET,
+      id: 'hazard/low-jet',
+      min: { x: -0.5, y: 0, z: -1.2 },
+      max: { x: 0.5, y: 0.8, z: -0.5 }
+    };
+    const proneSys = new HazardSystem([lowJet]);
+    proneSys.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(
+      proneSys.step(0.05, { x: 0, y: 0, z: 0 }, DEFAULT_PLAYER_TUNING.proneCapsule, 0).hit?.hazardId
+    ).toBe('hazard/low-jet');
+    // Turning sideways (yaw = PI/2) swings head/legs clear of the jet.
+    proneSys.reset();
+    proneSys.step(3.2, { x: 0, y: 0, z: 0 });
+    expect(
+      proneSys.step(0.05, { x: 0, y: 0, z: 0 }, DEFAULT_PLAYER_TUNING.proneCapsule, Math.PI / 2).hit
+    ).toBeNull();
+  });
 });

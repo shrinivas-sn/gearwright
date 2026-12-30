@@ -119,8 +119,10 @@ import { LATCH_W3, SHIPPED_LATCHES, latchInteractables } from './data/latches.ts
 import { latchesHit } from './gameplay/latch.ts';
 import { lostPartIds, recallIds } from './gameplay/recovery.ts';
 import {
+  WEAPON_SIDE_OFFSET,
   createWeaponMount,
-  resolveWeaponMount as resolveWeaponMountCore
+  resolveWeaponMount as resolveWeaponMountCore,
+  weaponGripSpecOf
 } from './core/weapon-mount.ts';
 import {
   P1_INTERACTABLES,
@@ -1443,7 +1445,11 @@ function boot(): void {
   const hud = new Hud(hudRoot);
   hudReduceMotionSink = (enabled) => hud.setReducedMotion(enabled);
   hud.setReducedMotion(settings.reduceMotion);
-  let explicitLegacyHolster = false;
+  // Start explicitly holstered so v4's default `pistol-fitter` sits cleanly on the thigh drop
+  // holster until the player draws a weapon (`KeyX` / `Digit1–5` / v4 drawer), matching
+  // `WeaponSystem`'s initial `holstered = true` state with zero un-IK'd pistol pose on boot.
+  let explicitLegacyHolster = GUNS_ENABLED;
+  let lastV4OpenDoorsSig = '';
   const v4Enabled = new URLSearchParams(window.location.search).get('v4') !== '0';
   let v4Runtime: V4Runtime | null = null;
   v4Runtime = v4Enabled
@@ -1459,9 +1465,15 @@ function boot(): void {
           (renderPort as Partial<{ setLegacyWeaponVisible(v: boolean): void }>).setLegacyWeaponVisible?.(visible);
         },
         onWeaponSlotSelect: (slot) => {
-          explicitLegacyHolster = false;
           if (weapons === null || v4Runtime === null) return;
           syncLegacyWeaponToV4Slot(weapons, slot, v4Runtime.controller.loadout, LOADOUT);
+          // If the selected v4 slot is empty or non-LOADOUT (e.g. `pistol-fitter`), keep
+          // `explicitLegacyHolster = true` so it stays cleanly seated in the drop-leg holster
+          // instead of entering a dead un-fireable state in `hand_r`.
+          explicitLegacyHolster = weapons.holstered;
+          if (weapons.holstered && slot === 'sidearm') {
+            hud.toast('Sidearm holstered — press X or 1–5 to draw a primary weapon.', 'info');
+          }
         }
       })
     : null;
@@ -1776,10 +1788,33 @@ function boot(): void {
     facingYaw: 0,
     crouched: false,
     prone: false,
-    weaponHeight: DEFAULT_PLAYER_TUNING.capsule.height - 0.28
+    weaponHeight: DEFAULT_PLAYER_TUNING.capsule.height - 0.28,
+    sideOffset: WEAPON_SIDE_OFFSET
   };
-  const resolveWeaponMount = (request: WeaponMountRequest): WeaponMount =>
-    resolveWeaponMountCore(request.camera, request.player, weaponMountScratch);
+  const weaponSimStanceScratch = {
+    position: { x: 0, y: 0, z: 0 },
+    facingYaw: 0,
+    crouched: false,
+    prone: false,
+    weaponHeight: DEFAULT_PLAYER_TUNING.capsule.height - 0.28,
+    sideOffset: WEAPON_SIDE_OFFSET
+  };
+  const resolveWeaponMount = (request: WeaponMountRequest): WeaponMount => {
+    const activeId = weapons !== null && !weapons.holstered ? weapons.snapshot().weaponId : null;
+    const spec = weaponGripSpecOf(activeId);
+    const stance = weaponSimStanceScratch;
+    stance.position.x = request.player.position.x;
+    stance.position.y = request.player.position.y;
+    stance.position.z = request.player.position.z;
+    stance.facingYaw = request.player.facingYaw;
+    stance.crouched = request.player.crouched;
+    stance.prone = request.player.prone === true;
+    stance.weaponHeight =
+      request.player.weaponHeight ?? DEFAULT_PLAYER_TUNING.capsule.height - 0.28;
+    stance.sideOffset =
+      spec !== null ? spec.sideOffset + spec.adsSideOffset * lastWeaponAdsBlend : WEAPON_SIDE_OFFSET;
+    return resolveWeaponMountCore(request.camera, stance, weaponMountScratch);
+  };
 
   /**
    * The weapon block's read model (§33.2 rule 2: the HUD is handed values, never systems).
@@ -2304,7 +2339,8 @@ function boot(): void {
             ? DEFAULT_PLAYER_TUNING.proneCapsule
             : result.player.crouched
               ? DEFAULT_PLAYER_TUNING.crouchCapsule
-              : DEFAULT_PLAYER_TUNING.capsule
+              : DEFAULT_PLAYER_TUNING.capsule,
+          result.player.facingYaw
         );
         latestHazardStates = hazardStep.states;
         if (hazardStep.hit !== null) {
@@ -2415,6 +2451,16 @@ function boot(): void {
           if (v4Outcome.resetTo !== undefined) {
             player.teleport(v4Outcome.resetTo);
             hud.toast('Integrity depleted — reset to checkpoint', 'warn');
+          }
+          const v4Doors = v4Runtime.controller.doors;
+          const openList: string[] = [];
+          for (const doorId of ['door/branch-a', 'door/branch-b', 'door/branch-c']) {
+            if ((v4Doors[doorId]?.progress ?? 0) > 0.01) openList.push(doorId);
+          }
+          const openSig = openList.join(',');
+          if (openSig !== lastV4OpenDoorsSig) {
+            lastV4OpenDoorsSig = openSig;
+            (renderPort as Partial<{ setWorldOpenDoors(doorIds: ReadonlyArray<string>): void }>).setWorldOpenDoors?.(openList);
           }
         }
         for (const latchId of latchesHit(
@@ -2693,6 +2739,8 @@ function boot(): void {
           if (weapons?.holstered) {
             renderPort.setWeaponView?.(null);
           } else {
+            const activeWeaponId = weapons !== null ? weapons.snapshot().weaponId : null;
+            const spec = weaponGripSpecOf(activeWeaponId);
             presentStance.position.x = markerPosition.x;
             presentStance.position.y = markerPosition.y;
             presentStance.position.z = markerPosition.z;
@@ -2700,6 +2748,10 @@ function boot(): void {
             presentStance.crouched = playerState.crouched;
             presentStance.prone = playerState.prone;
             presentStance.weaponHeight = smoothWeaponHeight;
+            presentStance.sideOffset =
+              spec !== null
+                ? spec.sideOffset + spec.adsSideOffset * lastWeaponAdsBlend
+                : WEAPON_SIDE_OFFSET;
             const aimLine = camera.aimPoseInto(presentAimScratch);
             const mount = resolveWeaponMountCore(aimLine, presentStance, presentMountScratch);
             weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);

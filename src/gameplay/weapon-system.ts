@@ -536,7 +536,8 @@ export class WeaponSystem {
       this.swapTimer = this.definition.swapTime;
       this.cancelReload();
       this.burstRemaining = 0;
-      this.bloom = 0;
+      const newCeiling = Math.max(0, this.definition.spread.max - this.definition.spread.base);
+      this.bloom = Math.min(this.bloom * 0.5, newCeiling);
       this.patternIndex = 0;
       this.fireCooldown = 0;
       this.switches += 1;
@@ -545,6 +546,7 @@ export class WeaponSystem {
     if (index === this.activeSlot) {
       if (!this.canHolster) return false;
       this.isHolstered = true;
+      this.swapTimer = 0;
       this.cancelReload();
       this.burstRemaining = 0;
       this.adsBlend = 0;
@@ -561,7 +563,8 @@ export class WeaponSystem {
     this.swapTimer = this.definition.swapTime;
     this.cancelReload();
     this.burstRemaining = 0;
-    this.bloom = 0;
+    const newCeiling = Math.max(0, this.definition.spread.max - this.definition.spread.base);
+    this.bloom = Math.min(this.bloom * 0.5, newCeiling);
     this.patternIndex = 0;
     this.fireCooldown = 0;
     this.switches += 1;
@@ -621,6 +624,9 @@ export class WeaponSystem {
       this.triggerHeldLastStep = false;
       this.kickPitch = 0;
       this.kickYaw = 0;
+      if (this.bloom > 0) {
+        this.bloom = Math.max(0, this.bloom - this.definition.spread.recovery * clampedDt);
+      }
       const impacts = this.stepBullets(clampedDt, input.hitVolumes);
       this.refreshView(input);
       return {
@@ -1137,7 +1143,12 @@ export class WeaponSystem {
     // Between steps the last *stepped* cone is the honest one; the base cone is only the
     // pre-first-step answer, and even that is a real cone the first shot would use.
     this.view.spread = input === undefined ? this.view.spread : this.currentSpread(input);
-    this.view.canFire = this.swapTimer <= 0 && !this.reloading && this.meleeTimer <= 0 && slot.magazine > 0;
+    this.view.canFire =
+      !this.isHolstered &&
+      this.swapTimer <= 0 &&
+      !this.reloading &&
+      this.meleeTimer <= 0 &&
+      slot.magazine > 0;
     this.view.moveScale = 1 + (definition.adsMoveScale - 1) * this.adsBlend;
     this.view.liveBullets = this.liveBullets;
   }

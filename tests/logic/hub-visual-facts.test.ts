@@ -4,7 +4,7 @@ import { BRANCH_A_ID, BRANCH_B_ID, BRANCH_C_ID, BRANCH_DEFINITIONS } from '../..
 import { CLUE_DEFINITIONS, CLUE_REGULATOR_PLATE } from '../../src/data/clues.ts';
 import { HUB_STAGE_DEFINITIONS } from '../../src/data/hub-stages.ts';
 import { ProgressionSystem } from '../../src/game-state/progression-system.ts';
-import { HUB_DOORS, hubMeshes, hubVisualKey } from '../../src/levels/hub.ts';
+import { HUB_DOORS, POWER_TRUNK_Y_MAX, POWER_TRUNK_Y_MIN, hubMeshes, hubVisualKey } from '../../src/levels/hub.ts';
 import type { LabWorldMesh } from '../../src/ports/render-port.ts';
 
 /**
@@ -80,13 +80,13 @@ function doorPosts(meshes: ReadonlyArray<LabWorldMesh>, doorX: number): LabWorld
   );
 }
 
-/** A branch's trunk line: the 0.3 m-wide box at y 2.6–2.9 reaching its door. */
+/** A branch's trunk line: the 0.3 m-wide overhead box reaching its door above the 3.2 m lintel. */
 function trunk(meshes: ReadonlyArray<LabWorldMesh>, doorX: number): LabWorldMesh | undefined {
   return meshes.find(
     (mesh) =>
       Math.abs(mesh.max.x - mesh.min.x - 0.3) < 1e-9 &&
-      mesh.min.y === 2.6 &&
-      mesh.max.y === 2.9 &&
+      mesh.min.y === POWER_TRUNK_Y_MIN &&
+      mesh.max.y === POWER_TRUNK_Y_MAX &&
       Math.abs((mesh.min.x + mesh.max.x) / 2 - doorX) < 1e-9 &&
       mesh.min.z >= 8
   );
@@ -94,7 +94,12 @@ function trunk(meshes: ReadonlyArray<LabWorldMesh>, doorX: number): LabWorldMesh
 
 /** The shared bus: the only trunk-height box spanning the hall. */
 function bus(meshes: ReadonlyArray<LabWorldMesh>): LabWorldMesh | undefined {
-  return meshes.find((mesh) => mesh.min.y === 2.6 && mesh.max.y === 2.9 && mesh.max.x - mesh.min.x > 12);
+  return meshes.find(
+    (mesh) =>
+      mesh.min.y === POWER_TRUNK_Y_MIN &&
+      mesh.max.y === POWER_TRUNK_Y_MAX &&
+      mesh.max.x - mesh.min.x > 12
+  );
 }
 
 /** The Regulator column: the only box from y = 1 to y = 5. */
@@ -337,6 +342,17 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(column(warmed)?.color).toBe(REGULATOR_WARMED);
     expect(warmed.filter((mesh) => mesh.model === 'regulator-plinth')).toHaveLength(1);
     expect(warmed.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
+  });
+
+  it('routes all power trunks and the shared bus cleanly above the 3.2 m doorway lintel and below the 3.74 m overhead cable bridges', () => {
+    const system = progression();
+    const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
+    const trunks = meshes.filter((mesh) => mesh.model === 'power-trunk');
+    expect(trunks.length).toBeGreaterThanOrEqual(4);
+    for (const mesh of trunks) {
+      expect(mesh.min.y).toBeGreaterThanOrEqual(3.25);
+      expect(mesh.max.y).toBeLessThan(3.74);
+    }
   });
 
   it('tags locked branch door slabs with model door-slab, all door posts with model door-post, and all trunks plus shared bus with power-trunk', () => {

@@ -198,4 +198,67 @@ describe('V4MissionController — lean mission, pickup, stealth & save orchestra
     mc.step({ dt: 1 / 30, playerPos: { x: 0, y: 0, z: 0 }, stance: 'stand' });
     expect(mc.version).toBe(vBefore);
   });
+
+  it('blocks turret/laser/camera threats across closed vault doors and sector walls', () => {
+    const mc = new V4MissionController();
+    // Crucible vault spot (22, 0.01, 30) is within 8 m of turret/s3-vault (15.8, 2.0, 26.8),
+    // but door/s3-vault is locked in between — player must take zero damage.
+    mc.step({ dt: 2.0, playerPos: { x: 22, y: 0.01, z: 30 }, stance: 'stand' });
+    expect(mc.integrity).toBe(100);
+
+    // Hub spot near north wall must never be hit by Branch B/C threats through the wall.
+    mc.step({ dt: 2.0, playerPos: { x: 12, y: 0.01, z: 19.0 }, stance: 'stand' });
+    expect(mc.integrity).toBe(100);
+    mc.step({ dt: 2.0, playerPos: { x: 0, y: 0.01, z: 19.0 }, stance: 'stand' });
+    expect(mc.integrity).toBe(100);
+
+    // Same-side unlocked proximity in front of door/s3-vault still fires.
+    mc.step({ dt: 0.5, playerPos: { x: 16.2, y: 0.01, z: 26.4 }, stance: 'stand' });
+    expect(mc.integrity).toBeLessThan(100);
+  });
+
+  it('does not leak inactive or vault-gated objectives/pickups through closed doors', () => {
+    const mc = new V4MissionController();
+    // Fresh save: activeRoomId is room/hub-breaker; standing at crucible (22, 0.01, 30)
+    // must NOT prompt or interact with room/s4-core or pick up pk/s4-core.
+    const cruciblePos = { x: 22, y: 0.01, z: 30 };
+    expect(mc.nearestObjective(cruciblePos)).toBeNull();
+    expect(mc.hudSnapshot(cruciblePos).nearbyPrompt).toBeNull();
+    expect(mc.interactObjective(cruciblePos)).toEqual({});
+    expect(mc.findNearbyPickups(cruciblePos).some((p) => p.id === 'pk/s4-core')).toBe(false);
+
+    // Standing right outside door/extraction (z < 28.6) must also block core pickup and prompt while locked.
+    const outsideVault = { x: 21.5, y: 0.01, z: 28.5 };
+    expect(mc.nearestObjective(outsideVault)).toBeNull();
+    expect(mc.findNearbyPickups(outsideVault).some((p) => p.id === 'pk/s4-core')).toBe(false);
+
+    // Once activeRoomId reaches room/s4-core (post room/s3-terminal), approaching from the south
+    // (past locked door/extraction, whose unlock depends on extracting the core) must SUCCEED.
+    const save = mc.exportSave();
+    mc.importSave({
+      ...save,
+      rooms: {
+        ...save.rooms,
+        'room/hub-breaker': { completed: true },
+        'room/s1-valve': { completed: true },
+        'room/s1-keycard': { completed: true },
+        'room/s2-stealth': { completed: true },
+        'room/s3-terminal': { completed: true }
+      }
+    });
+    expect(mc.activeRoomId).toBe('room/s4-core');
+    expect(mc.doors['door/extraction']?.status).toBe('locked');
+    expect(mc.findNearbyPickups(outsideVault).some((p) => p.id === 'pk/s4-core')).toBe(true);
+    expect(mc.nearestObjective(outsideVault)?.id).toBe('room/s4-core');
+
+    // Non-finite coordinates must fail closed (never match objectives, pickups, or trigger threats).
+    const nanPos = { x: Number.NaN, y: 0, z: 30 };
+    const infPos = { x: Number.POSITIVE_INFINITY, y: 0, z: 30 };
+    expect(mc.nearestObjective(nanPos)).toBeNull();
+    expect(mc.nearestObjective(infPos)).toBeNull();
+    expect(mc.findNearbyPickups(nanPos)).toHaveLength(0);
+    expect(mc.findNearbyPickups(infPos)).toHaveLength(0);
+    mc.step({ dt: 1.0, playerPos: nanPos, stance: 'stand' });
+    expect(mc.integrity).toBe(100);
+  });
 });

@@ -102,10 +102,10 @@ export const DEFAULT_CAMERA_TUNING: CameraTuning = {
   manipulationLift: 0.2,
   modeBlendRate: 12,
   fov: 60,
-  // ADS shortens the arm by about a quarter of the full pull and lifts the framing a little;
-  // the FOV itself comes from the weapon (`adsFovScale`), because that is a weapon fact.
+  // ADS shortens the arm by about a quarter of the full pull and lifts the framing above the
+  // shoulder pauldron/collar line; the FOV itself comes from the weapon (`adsFovScale`).
   adsArmShorten: 1.1,
-  adsTargetLift: 0.12,
+  adsTargetLift: 0.16,
   // ~95% of a kick is gone in 0.4 s: a spray walks the view, holding still brings it back.
   recoilRecovery: 7.5,
   // 0.14 rad ≈ 8° per axis — a rifle's pattern can never spin the camera away from the player.
@@ -179,6 +179,8 @@ const PRONE_MIN_DISTANCE = 1.1;
 const PRONE_FLOOR_CLEARANCE = 0.32;
 const PRONE_CLOSE_BIAS_RANGE = 2.2;
 const PRONE_CLOSE_BIAS_LIFT = 0.22;
+/** Extra lateral over-the-shoulder clearance during ADS so helmet/shoulder stay off the reticle. */
+const ADS_SHOULDER_SCALE_BONUS = 0.25;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -552,8 +554,7 @@ export class CameraRig {
     anchor.z = input.anchor.z;
 
     // Re-orient the shoulder + lean offset when pending look rotates the view (eliminates swim).
-    const baseShoulder = this.tuning.shoulderOffset ?? 0;
-    const rawOffset = baseShoulder * this.shoulderBlend + this.leanBlend * 0.42;
+    const rawOffset = this.effectiveShoulderOffset();
     if (Math.abs(rawOffset) >= 1e-4 && lookX !== 0) {
       const oldYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw + this.swayYaw + this.shakeYaw);
       const oldRx = Math.cos(oldYaw);
@@ -701,10 +702,16 @@ export class CameraRig {
     this.yaw = wrapAngle(this.yaw + Math.min(Math.max(diff, -maxStep), maxStep));
   }
 
+  private effectiveShoulderOffset(): number {
+    const baseShoulder = this.tuning.shoulderOffset ?? 0;
+    if (Math.abs(baseShoulder) < 1e-4) return this.leanBlend * 0.42;
+    const adsClearance = baseShoulder * (1 + ADS_SHOULDER_SCALE_BONUS * this.adsBlend);
+    return adsClearance * this.shoulderBlend + this.leanBlend * 0.42;
+  }
+
   /** Over-the-shoulder + tactical lean offset, pulled in if a wall sits to the side. */
   private applyShoulderOffset(): void {
-    const baseShoulder = this.tuning.shoulderOffset ?? 0;
-    const rawOffset = baseShoulder * this.shoulderBlend + this.leanBlend * 0.42;
+    const rawOffset = this.effectiveShoulderOffset();
     if (Math.abs(rawOffset) < 1e-4) return;
     const sign = rawOffset >= 0 ? 1 : -1;
     const mag = Math.abs(rawOffset);

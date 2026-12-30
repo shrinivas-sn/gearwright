@@ -24,6 +24,7 @@
  */
 
 import { vec3, vec3Set, type Vec3 } from '../core/vec3.ts';
+import type { Stance } from '../core/stance.ts';
 import { carryHoldDistance } from '../core/arm-ik.ts';
 import { obbOverlapsObb, obbOverlapsXZ, rotatedHalfExtents, writeObbFootprintPoints } from '../core/geometry.ts';
 import {
@@ -117,6 +118,10 @@ export interface ManipulationTuning {
   readonly holdDistanceMax: number;
   /** Height above the player's feet of the hold anchor (a two-handed carry sits at the chest). */
   readonly holdHeight: number;
+  /** Height above the player's feet of the hold anchor when crouched. */
+  readonly crouchHoldHeight?: number | undefined;
+  /** Height above the player's feet of the hold anchor when prone. */
+  readonly proneHoldHeight?: number | undefined;
   /** Exponential convergence rate (1/s) of the object toward the hold pose. */
   readonly holdBlend: number;
   /**
@@ -168,12 +173,11 @@ export const DEFAULT_MANIPULATION_TUNING: ManipulationTuning = {
   // hands, not at the waist. The shipped sockets sit at 0.8–1.2 m and their volumes are ±0.4 m,
   // so this height still engages every one of them (the vertical offset is at most 0.40 m).
   holdHeight: 1.2,
-  // Carry-feel pass (17/10/2026). The blend is the *lag* of the carried part: for a
-  // target moving at `v`, the steady-state gap is `v / (1 - e^(-holdBlend·dt))`, so at
-  // 14 the part trailed a running player by ~0.56 m — it read as dragging a boat
-  // anchor rather than holding a part. 30 puts the same lag at ~0.33 m, which is what
-  // "in the player's hands" looks like at a run.
-  holdBlend: 30,
+  crouchHoldHeight: 0.85,
+  proneHoldHeight: 0.42,
+  // Tighter carry responsiveness: reduces sprint lag (~0.33 m -> ~0.28 m at carry-run speed)
+  // while staying smoothly exponential with zero snap.
+  holdBlend: 42,
   grabRange: 3.2,
   maxHoldRange: 2.6,
   releaseSearchRadius: 0.5,
@@ -192,6 +196,8 @@ export const DEFAULT_MANIPULATION_TUNING: ManipulationTuning = {
 export interface ManipulationStepInput {
   readonly focus: ManipulationFocus | null;
   readonly actions: ManipulationActions;
+  /** Optional player stance so carried parts lower cleanly when crouched or prone. */
+  readonly stance?: Stance | undefined;
   readonly player: {
     readonly position: Vec3;
     readonly facingYaw: number;
@@ -255,6 +261,8 @@ export interface CarryableSnapshot extends Pose {
 
 /** Canonical pose precision (metres): makes cancel/restore exact and replayable. */
 const CANONICAL_PRECISION = 1e-4;
+const DEFAULT_CROUCH_HOLD_HEIGHT = 0.85;
+const DEFAULT_PRONE_HOLD_HEIGHT = 0.42;
 /** Skin kept between the swept object and geometry. */
 const SKIN = 0.004;
 /**
@@ -739,7 +747,10 @@ export class ManipulationSystem {
     this.followHold(record, dt, input);
 
     // `Manipulation | hold range exceeded | config: softDetach` (EC-MAN-07).
-    if (this.tuning.softDetach && this.holdRangeExceeded(record, input.player.position)) {
+    if (
+      this.tuning.softDetach &&
+      this.holdRangeExceeded(record, input.player.position, input.stance)
+    ) {
       // Drop it where it is (a carried pose never embeds in walls), nudged clear of other
       // parts if needed — never teleported back to where it was picked up.
       let dropPose: Pose | null = this.quantisePose(record.pose);
@@ -972,9 +983,26 @@ export class ManipulationSystem {
     return null;
   }
 
-  private holdRangeExceeded(record: CarryableRecord, playerPosition: Vec3): boolean {
+  private holdHeightFor(stance: Stance | undefined, halfHeight?: number): number {
+    const crouchH = this.tuning.crouchHoldHeight ?? DEFAULT_CROUCH_HOLD_HEIGHT;
+    const proneH = this.tuning.proneHoldHeight ?? DEFAULT_PRONE_HOLD_HEIGHT;
+    let height = this.tuning.holdHeight;
+    if (stance === 'prone') height = Math.min(height, proneH);
+    else if (stance === 'crouch') height = Math.min(height, crouchH);
+    if ((stance === 'crouch' || stance === 'prone') && halfHeight !== undefined) {
+      height = Math.max(height, halfHeight + 0.04);
+    }
+    return height;
+  }
+
+  private holdRangeExceeded(
+    record: CarryableRecord,
+    playerPosition: Vec3,
+    stance?: Stance
+  ): boolean {
+    const holdY = this.holdHeightFor(stance, record.binding.definition.halfExtents.y);
     const dx = record.pose.center.x - playerPosition.x;
-    const dy = record.pose.center.y - (playerPosition.y + this.tuning.holdHeight);
+    const dy = record.pose.center.y - (playerPosition.y + holdY);
     const dz = record.pose.center.z - playerPosition.z;
     return Math.hypot(dx, dy, dz) > this.tuning.maxHoldRange;
   }
@@ -1171,7 +1199,7 @@ export class ManipulationSystem {
   private followHold(record: CarryableRecord, dt: number, input: ManipulationStepInput): void {
     const { position, cameraYaw } = input.player;
     const anchorX = position.x;
-    const anchorY = position.y + this.tuning.holdHeight;
+    const anchorY = position.y + this.holdHeightFor(input.stance, record.binding.definition.halfExtents.y);
     const anchorZ = position.z;
     // Hold target from player + camera (ARCH §20.1): the object sits in front of
     // the view, anchored to the player so it never flies off when the player spins.

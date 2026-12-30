@@ -322,8 +322,8 @@ export class PlayerController {
       (candidate) => this.physics.isPoseValid(this.position, this.capsuleFor(candidate))
     );
     if (nextStance !== this.stance) {
-      // Entering prone near a wall: allow a larger scoot (<= 0.48 m) so pressing Z flush
-      // against a wall slides the body inside instead of embedding the head/rifle.
+      // Entering prone near a wall: allow a bounded scoot (<= 0.66 m) so pressing Z flush
+      // against a wall (head-first OR feet-first) slides the body inside instead of embedding.
       if (nextStance === 'prone' && this.physics.isProneBoxBlocked?.(this.position, this.facingYaw)) {
         this.tryPronePushback(this.facingYaw, PRONE_ENTER_MAX_PUSHBACK);
       }
@@ -497,6 +497,9 @@ export class PlayerController {
     );
 
     vec3Sanitize(this.resolved, this.resolved, this.spawn);
+    if (this.prone && this.physics.isProneBoxBlocked) {
+      this.constrainProneMove(this.position.x, this.position.y, this.position.z, this.resolved, this.facingYaw, true);
+    }
     this.position.x = this.resolved.x;
     this.position.y = this.resolved.y;
     this.position.z = this.resolved.z;
@@ -598,6 +601,9 @@ export class PlayerController {
         : this.tuning.capsule;
     this.physics.moveAndSlide(this.position, delta, capsule, this.resolved);
     vec3Sanitize(this.resolved, this.resolved, this.spawn);
+    if (this.prone && this.physics.isProneBoxBlocked) {
+      this.constrainProneMove(this.position.x, this.position.y, this.position.z, this.resolved, this.facingYaw, false);
+    }
     this.position.x = this.resolved.x;
     this.position.y = this.resolved.y;
     this.position.z = this.resolved.z;
@@ -704,7 +710,11 @@ export class PlayerController {
         this.vaultDirZ = dirZ;
         this.vaultExitSpeed = Math.min(Math.hypot(this.velocity.x, this.velocity.z), this.tuning.walkSpeed * 0.85);
         this.vaultTimer = this.tuning.vaultDuration;
-        this.beginStanceTransition('stand');
+        // Only stand after vaulting if the full standing capsule fits under any ceiling above the ledge.
+        const landingStance: Stance = this.physics.isPoseValid(candidate, this.tuning.capsule)
+          ? 'stand'
+          : 'crouch';
+        this.beginStanceTransition(landingStance);
         return true;
       }
     }
@@ -758,6 +768,106 @@ export class PlayerController {
       this.eyeHeight = targetEye;
       this.weaponHeight = targetWeapon;
       this.currentSpeedScale = targetSpeed;
+    }
+  }
+
+  /**
+   * Constrain prone sliding motion against the oriented `proneObb` footprint so the
+   * head, torso, and feet stop cleanly before clipping walls while preserving smooth
+   * parallel wall-sliding. If already blocked at `prev`, allows crawling free.
+   */
+  private constrainProneMove(
+    prevX: number,
+    prevY: number,
+    prevZ: number,
+    target: Vec3,
+    yaw: number,
+    zeroBlockedVelocity: boolean
+  ): void {
+    const check = this.physics.isProneBoxBlocked;
+    if (!check) return;
+    const probe = this.probeA;
+    probe.x = prevX;
+    probe.y = prevY;
+    probe.z = prevZ;
+    // Never trap a player who is already embedded; let them crawl clear.
+    if (check.call(this.physics, probe, yaw)) return;
+    if (!check.call(this.physics, target, yaw)) return;
+
+    // If only vertical step-up changed into an obstruction, keep original move rather than freezing.
+    const y = target.y;
+    probe.x = prevX;
+    probe.y = y;
+    probe.z = prevZ;
+    if (check.call(this.physics, probe, yaw)) return;
+
+    let curX = prevX;
+    let curZ = prevZ;
+    const targetX = target.x;
+    const targetZ = target.z;
+    const dx = targetX - prevX;
+    const dz = targetZ - prevZ;
+
+    // Axis-separated slide (X then Z) with binary search clamp on blocked axes.
+    if (Math.abs(dx) > 1e-6) {
+      probe.x = targetX;
+      probe.y = y;
+      probe.z = curZ;
+      if (!check.call(this.physics, probe, yaw)) {
+        curX = targetX;
+      } else {
+        let lo = 0;
+        let hi = 1;
+        for (let i = 0; i < 6; i += 1) {
+          const mid = (lo + hi) * 0.5;
+          probe.x = prevX + dx * mid;
+          probe.y = y;
+          probe.z = curZ;
+          if (!check.call(this.physics, probe, yaw)) lo = mid;
+          else hi = mid;
+        }
+        curX = prevX + dx * lo;
+        if (zeroBlockedVelocity) this.velocity.x = 0;
+      }
+    }
+
+    if (Math.abs(dz) > 1e-6) {
+      probe.x = curX;
+      probe.y = y;
+      probe.z = targetZ;
+      if (!check.call(this.physics, probe, yaw)) {
+        curZ = targetZ;
+      } else {
+        let lo = 0;
+        let hi = 1;
+        for (let i = 0; i < 6; i += 1) {
+          const mid = (lo + hi) * 0.5;
+          probe.x = curX;
+          probe.y = y;
+          probe.z = prevZ + dz * mid;
+          if (!check.call(this.physics, probe, yaw)) lo = mid;
+          else hi = mid;
+        }
+        curZ = prevZ + dz * lo;
+        if (zeroBlockedVelocity) this.velocity.z = 0;
+      }
+    }
+
+    target.x = curX;
+    target.z = curZ;
+    // Revert any vertical ledge step-up when horizontal motion was clamped back and there is
+    // no surface supporting the elevated pose at (curX, curZ) (no 1-frame hover on a ledge lip).
+    if (target.y > prevY && (Math.abs(curX - targetX) > 1e-6 || Math.abs(curZ - targetZ) > 1e-6)) {
+      probe.x = curX;
+      probe.y = target.y + 0.02;
+      probe.z = curZ;
+      this.probeB.x = 0;
+      this.probeB.y = -1;
+      this.probeB.z = 0;
+      const support = this.physics.castRay(probe, this.probeB, 0.05);
+      if (support === null || support.point.y < target.y - 0.02) {
+        target.y = prevY;
+      }
     }
   }
 
@@ -922,6 +1032,6 @@ const GROUNDED_STICK_SPEED = 1;
 const VAULT_ARC_HEIGHT = 0.22;
 // Maximum pushback radius per step when turning prone next to a wall (m).
 const PRONE_MAX_PUSHBACK = 0.18;
-// Maximum initial scoot when entering prone flush against a wall (front reach 0.705 - r 0.30).
-const PRONE_ENTER_MAX_PUSHBACK = 0.48;
+// Maximum initial scoot when entering prone flush against a wall (rear reach 0.945 - r 0.30).
+const PRONE_ENTER_MAX_PUSHBACK = 0.66;
 const ZERO_VEC: Readonly<Vec3> = Object.freeze(vec3());

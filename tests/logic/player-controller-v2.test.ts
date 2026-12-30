@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { KinematicPhysics } from '../../src/adapters/kinematic-physics.ts';
 import { vec3, type Vec3 } from '../../src/core/vec3.ts';
 import {
   DEFAULT_PLAYER_TUNING,
@@ -114,5 +115,103 @@ describe('PlayerController v2.0.0 — PUBG PC movement', () => {
       s = pc.step(DT, { ...NEUTRAL, cameraYaw: targetYaw, moveX: 1, faceYaw: targetYaw });
     }
     expect(s.facingYaw).toBeCloseTo(targetYaw, 2);
+  });
+
+  it('stops prone movement before the proneObb clips walls and preserves parallel sliding', () => {
+    const phys = new KinematicPhysics();
+    // Floor + wall along z = -1.0 (player faces north yaw = 0, prone head extends 0.705 m forward).
+    phys.setStaticColliders([
+      { min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } },
+      { min: { x: -10, y: 0, z: -2 }, max: { x: 10, y: 3, z: -1 } }
+    ]);
+    const pc = new PlayerController(phys, vec3(0, 0, 0.5));
+    // Settle standing, enter prone facing north (-Z), crawl straight into wall + diagonally.
+    pc.step(DT, { ...NEUTRAL });
+    let s = pc.step(DT, { ...NEUTRAL, prone: true });
+    expect(s.prone).toBe(true);
+    for (let i = 0; i < 60; i += 1) {
+      s = pc.step(DT, { ...NEUTRAL, prone: true, moveZ: 1, faceYaw: 0 });
+    }
+    // Prone head front reaches 0.705 m ahead of feet, so feet must stay well behind z = -0.295 (wall at -1.0).
+    expect(s.position.z).toBeGreaterThan(-0.32);
+    expect(phys.isProneBoxBlocked(s.position, s.facingYaw)).toBe(false);
+
+    // Crawling diagonally (+X forward-right while facing north) slides cleanly along +X without penetrating -Z wall.
+    const startX = s.position.x;
+    for (let i = 0; i < 30; i += 1) {
+      s = pc.step(DT, { ...NEUTRAL, prone: true, moveX: 1, moveZ: 1, faceYaw: 0 });
+    }
+    expect(s.position.x).toBeGreaterThan(startX + 0.5);
+    expect(phys.isProneBoxBlocked(s.position, s.facingYaw)).toBe(false);
+  });
+
+  it('allows an already-embedded prone player to crawl clear instead of trapping them', () => {
+    const phys = new KinematicPhysics();
+    phys.setStaticColliders([
+      { min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } },
+      { min: { x: -10, y: 0, z: -2 }, max: { x: 10, y: 3, z: -1 } }
+    ]);
+    const pc = new PlayerController(phys, vec3(0, 0, -0.5));
+    pc.step(DT, { ...NEUTRAL });
+    pc.teleport(vec3(0, 0, -0.5));
+    let s = pc.step(DT, { ...NEUTRAL, prone: true, faceYaw: 0, moveZ: -1 });
+    // Even if initially near/blocked, crawling backward (+Z) keeps moving away from the wall.
+    const startZ = s.position.z;
+    for (let i = 0; i < 20; i += 1) {
+      s = pc.step(DT, { ...NEUTRAL, prone: true, faceYaw: 0, moveZ: -1 });
+    }
+    expect(s.position.z).toBeGreaterThan(startZ + 0.2);
+  });
+
+  it('transitions to crouch instead of stand when vaulting onto a ledge with a low ceiling', () => {
+    const phys = new VaultPhysics();
+    phys.hitWall = true;
+    phys.ledgeHeight = 0.72;
+    // Allow crouchCapsule (1.15 m) + vault arc, block standing capsule (1.70 m).
+    phys.blockingHeight = 1.45;
+    const pc = new PlayerController(phys, vec3(0, 0, 0));
+    pc.step(DT, { ...NEUTRAL });
+    const start = pc.step(DT, { ...NEUTRAL, moveZ: 1, jump: true });
+    expect(start.vaulting).toBe(true);
+    expect(start.stance).toBe('crouch');
+    expect(start.crouched).toBe(true);
+    let end = start;
+    for (let i = 0; i < 20; i += 1) end = pc.step(DT, { ...NEUTRAL });
+    expect(end.vaulting).toBe(false);
+    expect(end.stance).toBe('crouch');
+    expect(end.crouched).toBe(true);
+  });
+
+  it('reverts vertical step-up when constrainProneMove clamps horizontal motion off a ledge lip', () => {
+    const phys = new KinematicPhysics();
+    // Lower floor y=0, plus a wall/ledge at z in [-1.5, -0.5] (y in [0, 1.0]) so the elevated
+    // pose still triggers proneObb blocking at the target while feet sit over empty air at y=0.
+    phys.setStaticColliders([
+      { min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } },
+      { min: { x: -10, y: 0, z: -1.5 }, max: { x: 10, y: 1.0, z: -0.5 } }
+    ]);
+    // Override moveAndSlide to simulate a 0.12 m step-up at a forward move clamped by proneObb.
+    const origMove = phys.moveAndSlide.bind(phys);
+    let injectStep = false;
+    phys.moveAndSlide = (feet, disp, spec, out) => {
+      if (injectStep) {
+        out.x = feet.x + disp.x;
+        out.y = feet.y + 0.12;
+        out.z = feet.z + disp.z - 0.1;
+        return { position: out, hitWall: false, hitHead: false, supported: true, groundY: out.y };
+      }
+      return origMove(feet, disp, spec, out);
+    };
+
+    const pc = new PlayerController(phys, vec3(0, 0, 0.25));
+    pc.step(DT, { ...NEUTRAL });
+    let s = pc.step(DT, { ...NEUTRAL, prone: true, faceYaw: 0 });
+    expect(s.prone).toBe(true);
+    const prevY = s.position.y;
+    // Feet sit at z = 0.25 (over lower floor); moving forward into z = -0.5 clamps Z back and y must stay at prevY.
+    injectStep = true;
+    s = pc.step(DT, { ...NEUTRAL, prone: true, faceYaw: 0, moveZ: 1 });
+    expect(s.position.y).toBeCloseTo(prevY, 5);
+    expect(phys.isProneBoxBlocked(s.position, s.facingYaw)).toBe(false);
   });
 });

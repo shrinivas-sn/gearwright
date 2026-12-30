@@ -485,7 +485,8 @@ for (let pass = 0; pass < 3; pass++) {
 }
 
 // ── 6. Initial Anatomical Weights (66-bone indices) ──────────────────────────────────────────────
-// Only bind to the primary deforming skeleton bones so armor stays crisp & smooth!
+// Bind primary deforming bones AND all 30 finger phalange bones (`thumb/index/middle/ring/pinky_01..03_l/r`)
+// so armor plates stay crisp while hands articulate naturally.
 const B_PELVIS = bn('pelvis');
 const B_SP1 = bn('spine_01');
 const B_SP2 = bn('spine_02');
@@ -501,12 +502,21 @@ const B_CA_L = bn('calf_l'), B_CA_R = bn('calf_r');
 const B_FO_L = bn('foot_l'), B_FO_R = bn('foot_r');
 const B_BA_L = bn('ball_l'), B_BA_R = bn('ball_r');
 
+const FINGER_NAMES = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+const FINGER_BONES = [];
+for (const side of ['l', 'r']) {
+  for (const fg of FINGER_NAMES) {
+    for (const seg of ['01', '02', '03']) FINGER_BONES.push(bn(`${fg}_${seg}_${side}`));
+  }
+}
+
 const ACTIVE_BONES = [
   B_PELVIS, B_SP1, B_SP2, B_SP3, B_NECK, B_HEAD,
   B_CLAV_L, B_UA_L, B_LA_L, B_H_L,
   B_CLAV_R, B_UA_R, B_LA_R, B_H_R,
   B_TH_L, B_CA_L, B_FO_L, B_BA_L,
-  B_TH_R, B_CA_R, B_FO_R, B_BA_R
+  B_TH_R, B_CA_R, B_FO_R, B_BA_R,
+  ...FINGER_BONES
 ];
 const AB = ACTIVE_BONES.length;
 const abSlot = new Map(ACTIVE_BONES.map((bi, si) => [bi, si]));
@@ -542,19 +552,19 @@ for (let w = 0; w < W; w++) {
     const dH = distToSeg(p, W_pt, H_pt);
 
     if (y > 1.38 * S && Math.abs(x) < 0.235 * S) {
-      // Inner shoulder cap / pauldron blends smoothly with clavicle + spine_03
+      // Inner shoulder cap / pauldron blends smoothly with clavicle + spine_03 (zero neck_01 bleed)
       const tClav = 1 - smoothstep(0.18 * S, 0.24 * S, Math.abs(x));
-      setW(w, bCL, tClav * 0.45);
-      setW(w, B_SP3, tClav * 0.25);
+      setW(w, bCL, tClav * 0.52);
+      setW(w, B_SP3, tClav * 0.18);
       setW(w, bUA, 1 - tClav * 0.70);
     } else if (y < 1.035 * S && dH.d < dF.d + 0.03) {
-      // Hand / armored glove — blend gently across the wrist joint
-      const tW = smoothstep(1.03 * S, 0.96 * S, y);
+      // Hand / armored glove — crisp wrist cuff blend (0.985..1.025)
+      const tW = smoothstep(1.025 * S, 0.985 * S, y);
       setW(w, bHA, tW);
       setW(w, bLA, 1 - tW);
-    } else if (y < 1.28 * S && dF.d <= dU.d + 0.025) {
-      // Forearm — smooth blend across elbow pad (1.12..1.28 * S)
-      const tE = smoothstep(1.28 * S, 1.12 * S, y);
+    } else if (y < 1.25 * S && dF.d <= dU.d + 0.025) {
+      // Forearm — tight crisp blend across elbow pad (1.16..1.25 * S)
+      const tE = smoothstep(1.25 * S, 1.16 * S, y);
       setW(w, bLA, tE);
       setW(w, bUA, 1 - tE);
     } else {
@@ -645,7 +655,7 @@ function canDiffuse(regA, regB) {
   if ((regA === 0 && (regB === 1 || regB === 2)) || ((regA === 1 || regA === 2) && regB === 0)) return true;
   return false;
 }
-for (let iter = 0; iter < 14; iter++) {
+for (let iter = 0; iter < 4; iter++) {
   for (let w = 0; w < W; w++) {
     const base = w * AB;
     if (rigidHead[w]) {
@@ -665,9 +675,9 @@ for (let iter = 0; iter < 14; iter++) {
       if (((r === 0 && (rn === 1 || rn === 2)) || (rn === 0 && (r === 1 || r === 2))) && y < 1.34 * S) continue;
       // Block thigh-to-thigh diffusion across the crotch!
       if ((r === 3 && rn === 4) || (r === 4 && rn === 3)) continue;
-      weightSum += 0.55;
+      weightSum += 0.42;
       const nbase = nb * AB;
-      for (let k = 0; k < AB; k++) nextW[base + k] += smoothW[nbase + k] * 0.55;
+      for (let k = 0; k < AB; k++) nextW[base + k] += smoothW[nbase + k] * 0.42;
     }
     const inv = 1 / weightSum;
     for (let k = 0; k < AB; k++) nextW[base + k] *= inv;
@@ -675,17 +685,23 @@ for (let iter = 0; iter < 14; iter++) {
   smoothW.set(nextW);
 }
 
-// Re-assert strict isolation & normalize top-4 influences per welded vertex
+// Re-assert strict cross-arm isolation & normalize top-4 influences per welded vertex
+const LEFT_ARM_SET = new Set([B_CLAV_L, B_UA_L, B_LA_L, B_H_L, ...FINGER_BONES.slice(0, 15)]);
+const RIGHT_ARM_SET = new Set([B_CLAV_R, B_UA_R, B_LA_R, B_H_R, ...FINGER_BONES.slice(15)]);
 const jointsOut = new Uint8Array(V * 4);
 const weightsOut = new Float32Array(V * 4);
 const top4W = new Array(W);
 
 for (let w = 0; w < W; w++) {
   const base = w * AB;
+  const wx = wPos[w * 3];
   const pairs = [];
   for (let k = 0; k < AB; k++) {
+    const bi = ACTIVE_BONES[k];
+    if (wx > 0.01 && RIGHT_ARM_SET.has(bi)) continue;
+    if (wx < -0.01 && LEFT_ARM_SET.has(bi)) continue;
     const val = smoothW[base + k];
-    if (val > 1e-4) pairs.push([ACTIVE_BONES[k], val]);
+    if (val > 1e-4) pairs.push([bi, val]);
   }
   pairs.sort((a, b) => b[1] - a[1]);
   const keep = pairs.slice(0, 4);
@@ -912,9 +928,12 @@ outNodes.push({ name: 'OperatorMesh', mesh: 0, skin: 0 });
 const outScenes = JSON.parse(JSON.stringify(skel.json.scenes));
 outScenes[0].nodes.push(meshNodeIdx);
 
-// Fix material slightly for crisp steel/ceramic tactical finish (preserve full PBR maps)
+// Fix material slightly for crisp steel/ceramic tactical finish & bind packed ORM occlusionTexture
 const outMat = JSON.parse(JSON.stringify(src.json.materials[0]));
 outMat.name = 'Operator_Armor_PBR';
+if (outMat.pbrMetallicRoughness?.metallicRoughnessTexture) {
+  outMat.occlusionTexture = { index: outMat.pbrMetallicRoughness.metallicRoughnessTexture.index, strength: 1.0 };
+}
 
 const outJson = {
   asset: {

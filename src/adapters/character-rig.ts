@@ -90,7 +90,7 @@ const AIM_TWIST_RELEASE_RATE = 6;
 const TWIST_SPINE_SHARE = 0.4;
 const TWIST_CHEST_SHARE = 0.6;
 /** Wrist curl while gripping, radians — a hand wrapped around a grip, not a hand aimed at it. */
-const GRIP_WRIST_CURL = -0.35;
+const GRIP_WRIST_CURL = -0.22;
 
 /** Shared up axis (never mutated): used for the world → character-space rotation. */
 const UP = new THREE.Vector3(0, 1, 0);
@@ -117,7 +117,13 @@ export interface CharacterUpdate {
    * a held part is a two-handed job, so the grip is only solved when `carrying` is false.
    * Presentation only — never read back into logic.
    */
-  weaponGrip: { readonly rear: Vec3; readonly front: Vec3 } | null;
+  weaponGrip: {
+    readonly rear: Vec3;
+    readonly front: Vec3;
+    readonly aimDir?: Vec3;
+    readonly bladeYaw?: number;
+    readonly isPistol?: boolean;
+  } | null;
   /**
    * Ground height under each foot (from `gameplay/foot-grounding.ts`), or null for a foot with
    * nothing under it. Null disables planting; a missing value behaves the same way.

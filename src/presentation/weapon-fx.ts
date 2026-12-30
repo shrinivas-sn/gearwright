@@ -29,7 +29,12 @@
 
 import type { RenderPort } from '../ports/render-port.ts';
 import type { Vec3 } from '../core/vec3.ts';
-import { resolveVisualMuzzle } from '../core/weapon-mount.ts';
+import {
+  WEAPON_GRIP_BACK_OFFSET,
+  WEAPON_MUZZLE_LEAD,
+  resolveVisualMuzzle,
+  weaponGripSpecOf
+} from '../core/weapon-mount.ts';
 import type { WeaponStepResult, WeaponView } from '../gameplay/weapon-system.ts';
 
 /** Presentation tuning. Feel, not content: recorded with the other tuning numbers. */
@@ -206,11 +211,16 @@ export class WeaponEffects {
         } else {
           end = impact.point;
         }
+        const shotWeaponId = shot.weaponId || view.weaponId;
+        const shotGrip = weaponGripSpecOf(shotWeaponId);
+        const shotRearBack =
+          shotGrip !== null ? WEAPON_MUZZLE_LEAD - shotGrip.rearForward : WEAPON_GRIP_BACK_OFFSET;
         const visualOrigin = resolveVisualMuzzle(
           shot.origin,
           shot.direction,
-          shot.weaponId || view.weaponId,
-          this.visualMuzzleScratch
+          shotWeaponId,
+          this.visualMuzzleScratch,
+          shotRearBack
         );
         this.addTracer(visualOrigin, end);
       }
@@ -219,12 +229,17 @@ export class WeaponEffects {
       }
       if (hasShots) {
         const firstShot = result.shots[0]!;
+        const flashWeaponId = firstShot.weaponId || view.weaponId;
+        const flashGrip = weaponGripSpecOf(flashWeaponId);
+        const flashRearBack =
+          flashGrip !== null ? WEAPON_MUZZLE_LEAD - flashGrip.rearForward : WEAPON_GRIP_BACK_OFFSET;
         this.flashRemaining = this.tuning.flashSeconds;
         resolveVisualMuzzle(
           firstShot.origin,
           firstShot.direction,
-          firstShot.weaponId || view.weaponId,
-          this.shotEffects.flashPoint
+          flashWeaponId,
+          this.shotEffects.flashPoint,
+          flashRearBack
         );
       }
     }

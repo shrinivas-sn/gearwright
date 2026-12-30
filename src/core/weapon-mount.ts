@@ -51,6 +51,129 @@ export const WEAPON_MUZZLE_LEAD = 0.48;
  * straight from each weapon's measured GLB barrel tip without changing IK reach.
  */
 export const WEAPON_GRIP_BACK_OFFSET = 0.30;
+
+/**
+ * Per-weapon ergonomic grip geometry measured from each shipped weapon GLB (`assets/models/weapon_*.glb`,
+ * rear-grip pivot `(0,0,0)`, muzzle `+Z`, buttstock `-Z`) against `operator.glb`'s measured arm reach
+ * (`upperarm 0.2966 m + lowerarm 0.2798 m = 0.5764 m`, shoulders `±0.20 m`).
+ *
+ * - `sideOffset` seats the buttstock in the right shoulder pocket instead of centre chest.
+ * - `rearForward` puts the firing hand forward enough that the buttstock meets the pocket front
+ *   rather than clipping back through the neck/shoulder.
+ * - `frontForward` places the left support hand out on the **handguard / foregrip / pump**
+ *   (not huddled back on the magazine/receiver), with `bladeYawRad` angling the shooter's torso
+ *   so the left shoulder reaches forward naturally with a bent elbow.
+ */
+export interface WeaponGripSpec {
+  /** Lateral offset right of the aim line (m). */
+  readonly sideOffset: number;
+  /** Vertical offset relative to stance `weaponHeight` (m). */
+  readonly heightOffset: number;
+  /** Firing (rear) hand distance ahead of the shoulder plane (m). */
+  readonly rearForward: number;
+  /** Support (front) hand distance ahead of the shoulder plane (m). */
+  readonly frontForward: number;
+  /** Lateral offset for the support hand relative to the barrel axis (m; negative = left). */
+  readonly frontSideOffset: number;
+  /** Vertical offset for the support hand relative to the barrel axis (m; negative = underside). */
+  readonly frontYOffset: number;
+  /** Tactical torso-blading yaw (rad; negative pulls right shoulder back & left shoulder forward). */
+  readonly bladeYawRad: number;
+  /** Inward lateral tuck while ADS (m; negative moves toward centre sightline). */
+  readonly adsSideOffset: number;
+  /** Lift toward cheek/optic line while ADS (m). */
+  readonly adsHeightOffset: number;
+  /** Compact one-hand / cup-grip sidearm flag. */
+  readonly isPistol: boolean;
+}
+
+export const WEAPON_GRIP_SPECS: Readonly<Record<string, WeaponGripSpec>> = {
+  'weapon/pistol-fitter': {
+    // Sidearm (z: -0.047..+0.171): compact forward isosceles cup-grip.
+    sideOffset: 0.075,
+    heightOffset: -0.02,
+    rearForward: 0.34,
+    frontForward: 0.325,
+    frontSideOffset: -0.026,
+    frontYOffset: -0.024,
+    bladeYawRad: 0,
+    adsSideOffset: -0.025,
+    adsHeightOffset: 0.05,
+    isPistol: true
+  },
+  'weapon/smg-rumble': {
+    // SMG (z: -0.214..+0.349): compact shoulder pocket + forward vertical grip.
+    sideOffset: 0.105,
+    heightOffset: -0.02,
+    rearForward: 0.27,
+    frontForward: 0.45,
+    frontSideOffset: -0.012,
+    frontYOffset: -0.024,
+    bladeYawRad: -0.24,
+    adsSideOffset: -0.02,
+    adsHeightOffset: 0.045,
+    isPistol: false
+  },
+  'weapon/ar-vanguard': {
+    // Assault rifle (z: -0.277..+0.585): stock seated in pocket, left hand on handguard (+0.23 m).
+    sideOffset: 0.11,
+    heightOffset: -0.02,
+    rearForward: 0.29,
+    frontForward: 0.52,
+    frontSideOffset: -0.015,
+    frontYOffset: -0.02,
+    bladeYawRad: -0.34,
+    adsSideOffset: -0.02,
+    adsHeightOffset: 0.045,
+    isPistol: false
+  },
+  'weapon/shotgun-yardboss': {
+    // Pump shotgun (z: -0.304..+0.640): stock in pocket, left hand forward on pump (+0.25 m).
+    sideOffset: 0.115,
+    heightOffset: -0.025,
+    rearForward: 0.30,
+    frontForward: 0.55,
+    frontSideOffset: -0.015,
+    frontYOffset: -0.022,
+    bladeYawRad: -0.38,
+    adsSideOffset: -0.02,
+    adsHeightOffset: 0.04,
+    isPistol: false
+  },
+  'weapon/dmr-longline': {
+    // DMR (z: -0.307..+0.766): stock in pocket, left hand on forward rail (+0.26 m).
+    sideOffset: 0.115,
+    heightOffset: -0.015,
+    rearForward: 0.30,
+    frontForward: 0.56,
+    frontSideOffset: -0.015,
+    frontYOffset: -0.02,
+    bladeYawRad: -0.42,
+    adsSideOffset: -0.022,
+    adsHeightOffset: 0.05,
+    isPistol: false
+  },
+  'weapon/sniper-tallpine': {
+    // Bolt sniper (z: -0.294..+0.916): stock in pocket, left hand on fore-end (+0.27 m).
+    sideOffset: 0.12,
+    heightOffset: -0.015,
+    rearForward: 0.30,
+    frontForward: 0.57,
+    frontSideOffset: -0.015,
+    frontYOffset: -0.022,
+    bladeYawRad: -0.44,
+    adsSideOffset: -0.025,
+    adsHeightOffset: 0.05,
+    isPistol: false
+  }
+};
+
+/** Lookup per-weapon grip geometry, or `null` for unknown weapon IDs. */
+export function weaponGripSpecOf(weaponId: string | null | undefined): WeaponGripSpec | null {
+  if (typeof weaponId !== 'string' || weaponId.length === 0) return null;
+  return WEAPON_GRIP_SPECS[weaponId] ?? null;
+}
+
 /**
  * Measured forward barrel tip (`max.z`, metres, rear-grip origin) for each shipped weapon GLB
  * (`assets/models/weapon_*.glb`). Keeps flash/tracer origins pinned to the rendered barrel tip
@@ -81,7 +204,8 @@ export function resolveVisualMuzzle(
   shotOrigin: Vec3,
   shotDirection: Vec3,
   weaponId: string | null | undefined,
-  out: { x: number; y: number; z: number }
+  out: { x: number; y: number; z: number },
+  rearBackOffset: number = WEAPON_GRIP_BACK_OFFSET
 ): { x: number; y: number; z: number } {
   const ox = finite(shotOrigin.x);
   const oy = finite(shotOrigin.y);
@@ -103,7 +227,7 @@ export function resolveVisualMuzzle(
     out.z = oz;
     return out;
   }
-  const shift = localZ - WEAPON_GRIP_BACK_OFFSET;
+  const shift = localZ - finite(rearBackOffset);
   out.x = ox + (dx / len) * shift;
   out.y = oy + (dy / len) * shift;
   out.z = oz + (dz / len) * shift;
@@ -126,6 +250,8 @@ export interface WeaponStance {
   readonly prone?: boolean | undefined;
   /** v5.0.0: smoothly interpolated weapon shoulder height (m) — eliminates stance transition pops. */
   readonly weaponHeight?: number | undefined;
+  /** Optional per-weapon shoulder-pocket lateral offset (m); defaults to `WEAPON_SIDE_OFFSET`. */
+  readonly sideOffset?: number | undefined;
 }
 
 /** Mutable mount, rewritten every step (no allocation in the fixed loop). */
@@ -195,9 +321,13 @@ export function resolveWeaponMount(
         : stance.crouched
           ? WEAPON_SHOULDER_HEIGHT_CROUCHED
           : WEAPON_SHOULDER_HEIGHT;
-  const originX = feetX + rightX * WEAPON_SIDE_OFFSET;
+  const sideOffset =
+    stance.sideOffset !== undefined && Number.isFinite(stance.sideOffset)
+      ? stance.sideOffset
+      : WEAPON_SIDE_OFFSET;
+  const originX = feetX + rightX * sideOffset;
   const originY = feetY + height;
-  const originZ = feetZ + rightZ * WEAPON_SIDE_OFFSET;
+  const originZ = feetZ + rightZ * sideOffset;
   out.muzzle.x = originX + dx * WEAPON_MUZZLE_LEAD;
   out.muzzle.y = originY + dy * WEAPON_MUZZLE_LEAD;
   out.muzzle.z = originZ + dz * WEAPON_MUZZLE_LEAD;

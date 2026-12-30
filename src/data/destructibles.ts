@@ -91,8 +91,8 @@ export const SHIPPED_DESTRUCTIBLES: ReadonlyArray<DestructiblePropDef> = [
   prop('prop/destr-hub-crate-1', 'crate', -9.5, 14.0, 0.15),
   prop('prop/destr-hub-drum-1', 'explosive-drum', -10.5, 14.6, 0),
   prop('prop/destr-hub-barrel-1', 'barrel', -11.4, 13.8, 0),
-  // Hub — glass panel near corridor
-  prop('prop/destr-hub-glass-1', 'glass-panel', -2.5, 10.2, 0.1),
+  // Hub — glass panel placed flush along the south partition wall (clear of door, breaker, pilasters)
+  prop('prop/destr-hub-glass-1', 'glass-panel', -1.8, 8.68, 0),
   // Hub — east chain cluster
   prop('prop/destr-hub-crate-2', 'crate', 6.5, 13.5, -0.25),
   prop('prop/destr-hub-drum-2', 'explosive-drum', 7.5, 13.2, 0),
@@ -107,7 +107,7 @@ export const SHIPPED_DESTRUCTIBLES: ReadonlyArray<DestructiblePropDef> = [
   prop('prop/destr-s2-crate-1', 'crate', -5.2, 26.2, 0.12),
   prop('prop/destr-s2-drum-1', 'explosive-drum', -4.4, 26.5, 0),
 
-  // Sector 3 — Great Crucible (branch-c)
-  prop('prop/destr-s3-barrel-1', 'barrel', 22.2, 22.8, 0),
+  // Sector 3 — Great Crucible (branch-c), clear of hazard/moving-press-c (x: 21.3..22.7, z: 21.8..23.2)
+  prop('prop/destr-s3-barrel-1', 'barrel', 20.3, 22.8, 0),
   prop('prop/destr-s3-drum-1', 'explosive-drum', 11.8, 29.2, 0)
 ];

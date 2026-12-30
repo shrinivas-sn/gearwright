@@ -74,6 +74,9 @@ const HUB_OPEN = 0x5fb8a6;
 const HUB_TRUNK_OFF = 0x3a3f45;
 const HUB_TRUNK_ON = 0xd2b04f;
 const TRUNK_HALF_WIDTH = 0.15;
+/** Routed cleanly above the 3.2 m doorway lintel and below the flanking door beacons (3.49 m). */
+export const POWER_TRUNK_Y_MIN = 3.25;
+export const POWER_TRUNK_Y_MAX = 3.47;
 const BUS_Z_MIN = 16.5;
 const BUS_Z_MAX = 16.7;
 /** A clue plate: dark until its branch lands, then lit, then read (§6 beats 5/8). */
@@ -393,8 +396,8 @@ export function hubMeshes(
     const southOfRegulator = door.z < 14;
     meshes.push(
       boxMesh({
-        min: [door.x - TRUNK_HALF_WIDTH, 2.6, southOfRegulator ? door.z + 0.5 : BUS_Z_MIN],
-        max: [door.x + TRUNK_HALF_WIDTH, 2.9, southOfRegulator ? BUS_Z_MAX : door.z],
+        min: [door.x - TRUNK_HALF_WIDTH, POWER_TRUNK_Y_MIN, southOfRegulator ? door.z + 0.5 : BUS_Z_MIN],
+        max: [door.x + TRUNK_HALF_WIDTH, POWER_TRUNK_Y_MAX, southOfRegulator ? BUS_Z_MAX : door.z],
         color: branchState(door.branchId) === 'Complete' ? HUB_TRUNK_ON : HUB_TRUNK_OFF,
         model: 'power-trunk'
       })
@@ -408,8 +411,8 @@ export function hubMeshes(
     const busMaxX = Math.max(...HUB_DOORS.map((door) => door.x)) + TRUNK_HALF_WIDTH;
     meshes.push(
       boxMesh({
-        min: [busMinX, 2.6, BUS_Z_MIN],
-        max: [busMaxX, 2.9, BUS_Z_MAX],
+        min: [busMinX, POWER_TRUNK_Y_MIN, BUS_Z_MIN],
+        max: [busMaxX, POWER_TRUNK_Y_MAX, BUS_Z_MAX],
         color: safeStage >= 1 ? HUB_TRUNK_ON : HUB_TRUNK_OFF,
         model: 'power-trunk'
       })

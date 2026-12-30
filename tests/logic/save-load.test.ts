@@ -536,6 +536,24 @@ describe('save/load — the write protocol (EC-SAVE-01/04/12, §31.3)', () => {
     expect(save.playtimeSec).toBe(0);
   });
 
+  it('re-encodes a save object carrying an existing checksum without emitting duplicate checksum keys', () => {
+    const codecInstance = codec();
+    const captured = codecInstance.capture(captureInput({ savedAt: 1234, playtimeSec: 42 }));
+    const first = codecInstance.encode(captured);
+    const parsedWithChecksum = JSON.parse(first) as typeof captured & { checksum: string };
+    expect(typeof parsedWithChecksum.checksum).toBe('string');
+
+    const reencoded = codecInstance.encode(parsedWithChecksum);
+    const checksumMatches = reencoded.match(/"checksum"\s*:/g) ?? [];
+    expect(checksumMatches).toHaveLength(1);
+    const decoded = codecInstance.decode(reencoded);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.save.meta.savedAt).toBe(1234);
+      expect(decoded.save.meta.playtimeSec).toBe(42);
+    }
+  });
+
   it('storage-unavailable writes fail typed and leave nothing behind', () => {
     const storage = new FakeStorage();
     storage.failNextWrite = 'Unavailable';

@@ -958,7 +958,10 @@ export class V4Runtime {
           ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
           : this.isSectorVisible(vis.sector);
       if (!vis.group.visible) continue;
-      if (vis.left !== null && (vis.lastRenderedProgress < 0 || Math.abs(effectiveProgress - vis.lastRenderedProgress) > 1e-4 && isExternallyOpen)) {
+      if (
+        vis.left !== null &&
+        (vis.lastRenderedProgress < 0 || (Math.abs(effectiveProgress - vis.lastRenderedProgress) > 1e-4 && isExternallyOpen))
+      ) {
         vis.lastRenderedProgress = effectiveProgress;
         applyDoorProgress(vis.left, vis.right, effectiveProgress);
       }

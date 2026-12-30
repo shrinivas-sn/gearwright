@@ -227,6 +227,51 @@ export type V4PropLoader = (
   options?: MultiPartPropOptions
 ) => Promise<MultiPartProp | null>;
 
+function tuneWeaponVisualMaterials(root: THREE.Object3D): void {
+  const seen = new Set<THREE.Material>();
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const name = node.name.toLowerCase();
+    const apply = (mat: THREE.Material): void => {
+      if (!(mat instanceof THREE.MeshStandardMaterial) || seen.has(mat)) return;
+      seen.add(mat);
+      if (name.includes('optic_lens') || name.includes('lens')) {
+        // Dark anti-reflective tactical optic glass instead of flat bright cyan disc.
+        mat.color.setHex(0x0d1b24);
+        mat.roughness = 0.08;
+        mat.metalness = 0.9;
+        mat.envMapIntensity = 1.6;
+        mat.emissive.setHex(0x0c3a4a);
+        mat.emissiveIntensity = 0.35;
+      } else if (name.includes('accent')) {
+        // Muted tactical bronze/titanium instead of chunky bright gold blocks.
+        mat.color.multiplyScalar(0.68);
+        mat.roughness = Math.min(Math.max(mat.roughness, 0.36), 0.52);
+        mat.metalness = Math.max(mat.metalness, 0.65);
+        mat.envMapIntensity = 1.15;
+      } else if (name.includes('polymer')) {
+        // Deep matte tactical polymer grip/handguard contrast.
+        mat.color.multiplyScalar(0.72);
+        mat.roughness = Math.max(mat.roughness, 0.72);
+        mat.metalness = Math.min(mat.metalness, 0.14);
+        mat.envMapIntensity = 0.85;
+      } else {
+        // Crisp brushed gunmetal receiver & barrel steel.
+        mat.color.multiplyScalar(0.78);
+        mat.roughness = Math.min(Math.max(mat.roughness, 0.32), 0.5);
+        mat.metalness = Math.max(mat.metalness, 0.68);
+        mat.envMapIntensity = 1.3;
+      }
+      mat.needsUpdate = true;
+    };
+    if (Array.isArray(node.material)) {
+      for (const m of node.material) apply(m);
+    } else if (node.material instanceof THREE.Material) {
+      apply(node.material);
+    }
+  });
+}
+
 /**
  * Lazy-loading prototype cache for v4.0.0 GLBs.
  * Each asset fetches once (failures are cached as `null` so retries never spam the network).
@@ -268,6 +313,9 @@ export class V4AssetCache {
         if (this.disposed) {
           if (prop !== null) disposePropObject(prop.root);
           return null;
+        }
+        if (prop !== null && key.startsWith('weapon_')) {
+          tuneWeaponVisualMaterials(prop.root);
         }
         this.loaded.set(key, prop);
         return prop;
