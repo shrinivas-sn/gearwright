@@ -67,6 +67,7 @@ interface PartVolume {
 /** Chest height of the fallback muzzle above the player's feet (crouched, then standing). */
 const FALLBACK_MUZZLE_HEIGHT = 1.35;
 const FALLBACK_MUZZLE_HEIGHT_CROUCHED = 0.95;
+const EMPTY_HIT_VOLUMES: ReadonlyArray<HitVolume> = [];
 
 export interface WorldSystems {
   readonly input: InputSystem;
@@ -428,16 +429,20 @@ export class PhaseWorld {
     if (!weapons) return null;
 
     const mount = this.systems.weaponMount?.({ camera, player }) ?? this.fallbackWeaponMount(camera, player);
-    const parts = this.loosePartVolumes();
-    const hitVolumes: HitVolume[] = this.hitVolumeList;
-    hitVolumes.length = 0;
-    for (const part of parts) hitVolumes.push(part);
-    if (this.systems.rangeTargets && this.systems.rangeTargets.length > 0) {
-      for (const target of this.systems.rangeTargets) hitVolumes.push(target);
-    }
-    if (this.systems.destructibleTargets) {
-      const destr = this.systems.destructibleTargets();
-      for (let i = 0; i < destr.length; i += 1) hitVolumes.push(destr[i]!);
+    let hitVolumes: ReadonlyArray<HitVolume> = EMPTY_HIT_VOLUMES;
+    if (!weapons.holstered || weapons.liveBullets > 0) {
+      const parts = this.loosePartVolumes();
+      const list = this.hitVolumeList;
+      list.length = 0;
+      for (const part of parts) list.push(part);
+      if (this.systems.rangeTargets && this.systems.rangeTargets.length > 0) {
+        for (const target of this.systems.rangeTargets) list.push(target);
+      }
+      if (this.systems.destructibleTargets) {
+        const destr = this.systems.destructibleTargets();
+        for (let i = 0; i < destr.length; i += 1) list.push(destr[i]!);
+      }
+      hitVolumes = list;
     }
     const result = weapons.step(dt, {
       firePressed: actions.fire,
@@ -453,6 +458,7 @@ export class PhaseWorld {
       switchNext: actions.weaponNext,
       slot: actions.weaponSlot,
       crouched: player.crouched,
+      prone: player.prone,
       grounded: player.grounded,
       speed: player.speed,
       walkSpeed: player.walkSpeed,

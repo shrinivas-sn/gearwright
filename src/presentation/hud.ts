@@ -341,7 +341,12 @@ const TOAST_KIND_LABEL: Readonly<Record<HudToastKind, string>> = {
  * `textContent` (see the file header).
  */
 const HUD_MARKUP = `
-<div class="gw-hud-reticle" aria-hidden="true"></div>
+<div class="gw-hud-reticle" aria-hidden="true">
+  <span class="gw-hud-reticle-tick gw-hud-reticle-tick--n"></span>
+  <span class="gw-hud-reticle-tick gw-hud-reticle-tick--s"></span>
+  <span class="gw-hud-reticle-tick gw-hud-reticle-tick--e"></span>
+  <span class="gw-hud-reticle-tick gw-hud-reticle-tick--w"></span>
+</div>
 <div class="gw-hud-hitmarker gw-hud-hidden" aria-hidden="true">
   <svg viewBox="0 0 32 32" width="32" height="32" focusable="false">
     <line x1="6" y1="6" x2="12" y2="12" stroke="#0c0e10" stroke-width="3.6" stroke-linecap="round"/>
@@ -576,6 +581,7 @@ export class Hud {
   private readonly host: HTMLDivElement;
 
   // Focus line
+  private readonly focusSurface: HTMLElement;
   private readonly focusLine: HTMLElement;
   private readonly focusName: HTMLElement;
   private readonly focusVerb: HTMLElement;
@@ -630,7 +636,12 @@ export class Hud {
   private readonly scopeSvg4x: HTMLElement;
   private readonly scopeZoomLabel: HTMLElement;
   private readonly scopeBreath: HTMLElement;
-  private readonly reducedMotion: boolean;
+  private reducedMotion: boolean;
+  private lastSocketState: HudSocketState | null = null;
+  private lastScannerState: HudScannerState | null = null;
+  private lastScope: HudScopeZoom | null = null;
+  private lastMagMod: HudMagMod | null = null;
+  private lastScopeSvg: HudScopeZoom | '' | null = null;
 
   // Manipulation strip
   private readonly manipulationSurface: HTMLElement;
@@ -687,6 +698,7 @@ export class Hud {
     this.host.innerHTML = HUD_MARKUP;
     root.appendChild(this.host);
 
+    this.focusSurface = requireChild(this.host, '.gw-hud-focus');
     this.focusLine = requireChild(this.host, '.gw-hud-focus-line');
     this.focusName = requireChild(this.host, '.gw-hud-focus-name');
     this.focusVerb = requireChild(this.host, '.gw-hud-focus-verb');
@@ -726,6 +738,7 @@ export class Hud {
       typeof doc.defaultView?.matchMedia === 'function' &&
       doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
     setClass(this.host, 'gw-hud-reduced-motion', this.reducedMotion);
+    setClass(this.root, 'gw-reduced-motion', this.reducedMotion);
 
     this.manipulationSurface = requireChild(this.host, '.gw-hud-manipulation');
     this.held = requireChild(this.host, '.gw-hud-held');
@@ -763,6 +776,7 @@ export class Hud {
 
     // Nothing is known yet: conditional lines start hidden so an empty box can
     // never read as "no requirement outstanding".
+    setHidden(this.focusSurface, true);
     setHidden(this.focusLine, true);
     setHidden(this.objectiveFailureRow, true);
     setHidden(this.objectiveMeter, true);
@@ -801,11 +815,33 @@ export class Hud {
     return this.lastRendered;
   }
 
+  /**
+   * Updates reduced-motion state live (for Settings changes after construction).
+   * Mirrors `gw-reduced-motion` onto the root element so sibling overlays (e.g.
+   * v4 HUD meters) also pause transitions/animations immediately.
+   */
+  setReducedMotion(on: boolean): void {
+    if (this.disposed) return;
+    const next = on === true;
+    if (this.reducedMotion === next) return;
+    this.reducedMotion = next;
+    setClass(this.host, 'gw-hud-reduced-motion', next);
+    setClass(this.root, 'gw-reduced-motion', next);
+    const activeWeapon = this.lastRendered?.weapon;
+    if (activeWeapon !== null && activeWeapon !== undefined) {
+      this.setHitMarker(activeWeapon.hitMarker ?? 0);
+    }
+  }
+
   private renderFocus(view: HudFocusView): void {
     const hasTarget = view.targetName !== null;
+    const hasContent =
+      (view.targetName !== null && view.targetName.length > 0) ||
+      (view.verb !== null && view.verb.length > 0);
 
-    // The reticle always stays (it is the aim point, not a prompt); only the
-    // prompt line hides, so an empty `<span>` never reads as "focusing nothing".
+    // The reticle always stays (it is the aim point, not a prompt); hide both
+    // the parent pill surface and inner prompt line directly (no CSS :has(:empty)).
+    setHidden(this.focusSurface, !hasContent);
     setHidden(this.focusLine, !hasTarget);
     setText(this.focusName, view.targetName ?? '');
 
@@ -838,10 +874,13 @@ export class Hud {
     setHidden(this.dropBinding, view.dropKey === undefined);
 
     // Icon + text + colour: any one of the five states reads without colour (§33.2 rule 4).
-    setText(this.socketIcon, SOCKET_STATE_ICON[view.socketState]);
-    setText(this.socketText, SOCKET_STATE_TEXT[view.socketState]);
-    for (const state of SOCKET_STATES) {
-      setClass(this.socket, `gw-hud-socket--${state}`, state === view.socketState);
+    if (view.socketState !== this.lastSocketState) {
+      this.lastSocketState = view.socketState;
+      setText(this.socketIcon, SOCKET_STATE_ICON[view.socketState]);
+      setText(this.socketText, SOCKET_STATE_TEXT[view.socketState]);
+      for (const state of SOCKET_STATES) {
+        setClass(this.socket, `gw-hud-socket--${state}`, state === view.socketState);
+      }
     }
 
     // An empty hand is a real state, but rotate/confirm/cancel and "socket in range"
@@ -1112,14 +1151,17 @@ export class Hud {
     // blueprint is known it reads as locked — dashed border, written reason and a truly
     // disabled button (a click could only be refused anyway). Afterwards the state is the
     // reveal's own, and all four readings come from one table (§33.2 rule 1).
-    const scannerLabel = SCANNER_STATE_TEXT[view.scannerState];
-    setText(this.scannerLabel, scannerLabel);
-    setAttr(this.scannerButton, 'aria-label', scannerLabel);
-    for (const state of SCANNER_STATES) {
-      setClass(this.scannerButton, `gw-hud-scanner--${state}`, state === view.scannerState);
+    if (view.scannerState !== this.lastScannerState) {
+      this.lastScannerState = view.scannerState;
+      const scannerLabel = SCANNER_STATE_TEXT[view.scannerState];
+      setText(this.scannerLabel, scannerLabel);
+      setAttr(this.scannerButton, 'aria-label', scannerLabel);
+      for (const state of SCANNER_STATES) {
+        setClass(this.scannerButton, `gw-hud-scanner--${state}`, state === view.scannerState);
+      }
+      const locked = view.scannerState === 'locked';
+      if (this.scannerButton.disabled !== locked) this.scannerButton.disabled = locked;
     }
-    const locked = view.scannerState === 'locked';
-    if (this.scannerButton.disabled !== locked) this.scannerButton.disabled = locked;
 
     // The reveal's own line: what the scanner is highlighting, in the objective line's
     // words (§33.1 row 3's "plain language"), never a second vocabulary.
@@ -1157,10 +1199,16 @@ export class Hud {
 
     const scope: HudScopeZoom = view.scope ?? '1x';
     const magMod: HudMagMod = view.magMod ?? 'stock';
-    setText(this.weaponScopeChip, `OPTIC ${scope}`);
-    setClass(this.weaponScopeChip, 'gw-hud-weapon-chip--active', scope !== '1x');
-    setText(this.weaponMagChip, MAG_MOD_LABEL[magMod]);
-    setClass(this.weaponMagChip, 'gw-hud-weapon-chip--active', magMod !== 'stock');
+    if (scope !== this.lastScope) {
+      this.lastScope = scope;
+      setText(this.weaponScopeChip, `OPTIC ${scope}`);
+      setClass(this.weaponScopeChip, 'gw-hud-weapon-chip--active', scope !== '1x');
+    }
+    if (magMod !== this.lastMagMod) {
+      this.lastMagMod = magMod;
+      setText(this.weaponMagChip, MAG_MOD_LABEL[magMod]);
+      setClass(this.weaponMagChip, 'gw-hud-weapon-chip--active', magMod !== 'stock');
+    }
 
     // One written state line: RELOADING (with the bar's own number), KNIFE SLASH, the refusal
     // that just happened, or the ready state. The player never has to guess which one is true.
@@ -1200,17 +1248,18 @@ export class Hud {
     const showScope = !carrying && view.scopeActive === true && scope !== '1x';
     setHidden(this.scopeOverlay, !showScope);
     setHidden(this.reticle, showScope);
-    if (showScope) {
-      setAttr(this.scopeOverlay, 'data-scope', scope);
-      setHidden(this.scopeSvg2x, scope !== '2x');
-      setHidden(this.scopeSvg3x, scope !== '3x');
-      setHidden(this.scopeSvg4x, scope !== '4x');
-      setText(this.scopeZoomLabel, scope);
-      setHidden(this.scopeBreath, view.holdingBreath !== true);
-    } else {
-      setAttr(this.scopeOverlay, 'data-scope', '');
-      setHidden(this.scopeBreath, true);
+    const nextScopeSvg: HudScopeZoom | '' = showScope ? scope : '';
+    if (nextScopeSvg !== this.lastScopeSvg) {
+      this.lastScopeSvg = nextScopeSvg;
+      setAttr(this.scopeOverlay, 'data-scope', nextScopeSvg);
+      if (showScope) {
+        setHidden(this.scopeSvg2x, scope !== '2x');
+        setHidden(this.scopeSvg3x, scope !== '3x');
+        setHidden(this.scopeSvg4x, scope !== '4x');
+        setText(this.scopeZoomLabel, scope);
+      }
     }
+    setHidden(this.scopeBreath, !showScope || view.holdingBreath !== true);
 
     this.setHitMarker(view.hitMarker ?? 0);
     this.setReticleSpread(view.spread);

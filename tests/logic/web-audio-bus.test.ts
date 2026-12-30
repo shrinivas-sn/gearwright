@@ -121,6 +121,7 @@ class FakeFilter extends FakeNode {
 class FakeBufferSource extends FakeNode {
   buffer: { getChannelData(channel: number): Float32Array } | null = null;
   loop = false;
+  onended: (() => void) | null = null;
   startCalls = 0;
   stopCalls = 0;
 
@@ -133,6 +134,14 @@ class FakeBufferSource extends FakeNode {
   }
 }
 
+class FakeCompressor extends FakeNode {
+  readonly threshold = new FakeParam();
+  readonly knee = new FakeParam();
+  readonly ratio = new FakeParam();
+  readonly attack = new FakeParam();
+  readonly release = new FakeParam();
+}
+
 interface ContextOptions {
   readonly state?: string;
   readonly resume?: 'resolve' | 'reject';
@@ -142,6 +151,7 @@ interface ContextOptions {
   readonly pannerFailCount?: number;
   readonly oscStartFailCount?: number;
   readonly oscDisconnectThrows?: boolean;
+  readonly withCompressor?: boolean;
 }
 
 class FakeAudioContext {
@@ -163,17 +173,26 @@ class FakeAudioContext {
   readonly panners: FakePanner[] = [];
   readonly filters: FakeFilter[] = [];
   readonly bufferSources: FakeBufferSource[] = [];
+  readonly compressors: FakeCompressor[] = [];
   resumeCalls = 0;
   closeCalls = 0;
   private remainingPannerFails: number;
   private remainingOscStartFails: number;
   private readonly options: ContextOptions;
+  createDynamicsCompressor?: () => FakeCompressor;
 
   constructor(options: ContextOptions = {}) {
     this.options = options;
     this.remainingPannerFails = options.pannerFailCount ?? 0;
     this.remainingOscStartFails = options.oscStartFailCount ?? 0;
     this.state = options.state ?? 'suspended';
+    if (options.withCompressor === true) {
+      this.createDynamicsCompressor = () => {
+        const compressor = new FakeCompressor();
+        this.compressors.push(compressor);
+        return compressor;
+      };
+    }
     const positionX = new FakeParam();
     const positionY = new FakeParam();
     const positionZ = new FakeParam();
@@ -816,6 +835,143 @@ describe('WebAudioBus — v5.3.0 realism & new cue recipes', () => {
     ] as const) {
       expect(() => bus.play({ cue, emitter: { x: 0, y: 1, z: 0 } }), cue).not.toThrow();
       expect(bus.lastCue).toBe(cue);
+    }
+  });
+});
+
+describe('WebAudioBus — leak, click, limiter & voice-steal fixes', () => {
+  it('disconnects playNoiseBurst nodes once src.onended fires', () => {
+    const context = new FakeAudioContext({ state: 'running' });
+    const bus = busOver(context);
+    expect(bus.init()).toBe(true);
+
+    bus.play({ cue: 'knife-slash', emitter: null });
+    expect(context.bufferSources.length).toBe(1);
+    const src = context.bufferSources[0]!;
+    const filter = context.filters[0]!;
+    const panner = context.panners.at(-1)!;
+    // 5 bus gains + 1 tone gain + 1 noise gain
+    const noiseGain = context.gains.at(-1)!;
+
+    expect(src.disconnectCalls).toBe(0);
+    expect(filter.disconnectCalls).toBe(0);
+    expect(noiseGain.disconnectCalls).toBe(0);
+    expect(panner.disconnectCalls).toBe(0);
+
+    expect(typeof src.onended).toBe('function');
+    src.onended!();
+    src.onended!(); // idempotent
+
+    expect(src.disconnectCalls).toBe(1);
+    expect(filter.disconnectCalls).toBe(1);
+    expect(noiseGain.disconnectCalls).toBe(1);
+    expect(panner.disconnectCalls).toBe(1);
+    bus.dispose();
+  });
+
+  it('defers stopLoop disconnect until onended when immediate=false and cancels timers on dispose', () => {
+    vi.useFakeTimers();
+    try {
+      const context = new FakeAudioContext({ state: 'running' });
+      const bus = busOver(context);
+      expect(bus.init()).toBe(true);
+
+      bus.setLoops([{ id: 'L1', kind: 'hiss', emitter: { x: 1, y: 1, z: 1 } }]);
+      const src = context.bufferSources[0]!;
+      const filter = context.filters[0]!;
+      const loopGain = context.gains.at(-1)!;
+      const panner = context.panners[0]!;
+
+      // Non-immediate stop must NOT cut the panner off synchronously.
+      bus.setLoops([]);
+      expect(panner.disconnectCalls).toBe(0);
+      expect(filter.disconnectCalls).toBe(0);
+      expect(loopGain.disconnectCalls).toBe(0);
+      expect(src.disconnectCalls).toBe(0);
+      expect(typeof src.onended).toBe('function');
+
+      src.onended!();
+      expect(panner.disconnectCalls).toBe(1);
+      expect(filter.disconnectCalls).toBe(1);
+      expect(loopGain.disconnectCalls).toBe(1);
+      expect(src.disconnectCalls).toBe(1);
+
+      // Start another fading loop, then dispose before onended fires: timer cancelled & nodes cleaned.
+      bus.setLoops([{ id: 'L2', kind: 'hiss', emitter: { x: 2, y: 1, z: 2 } }]);
+      const src2 = context.bufferSources[1]!;
+      const panner2 = context.panners[1]!;
+      bus.setLoops([]);
+      expect(panner2.disconnectCalls).toBe(0);
+      bus.dispose();
+      expect(panner2.disconnectCalls).toBe(1);
+      expect(src2.disconnectCalls).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(panner2.disconnectCalls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('inserts a DynamicsCompressorNode limiter between master and destination and trims blast peaks', () => {
+    const context = new FakeAudioContext({ state: 'running', withCompressor: true });
+    const bus = busOver(context);
+    expect(bus.init()).toBe(true);
+
+    expect(context.compressors.length).toBe(1);
+    const limiter = context.compressors[0]!;
+    expect(gainAt(context, 0).connects).toEqual([limiter]);
+    expect(limiter.connects).toEqual([context.destination]);
+    expect(limiter.threshold.value).toBe(-3);
+    expect(limiter.knee.value).toBe(6);
+    expect(limiter.ratio.value).toBe(12);
+    expect(limiter.attack.value).toBe(0.002);
+    expect(limiter.release.value).toBe(0.12);
+
+    const explosionPeak =
+      AUDIO_CUE_RECIPES.explosion.tones.reduce((s, t) => s + t.gain, 0) +
+      (AUDIO_CUE_RECIPES.explosion.noise ?? []).reduce((s, n) => s + n.gain, 0);
+    const arPeak =
+      AUDIO_CUE_RECIPES['gunshot-ar'].tones.reduce((s, t) => s + t.gain, 0) +
+      (AUDIO_CUE_RECIPES['gunshot-ar'].noise ?? []).reduce((s, n) => s + n.gain, 0);
+    expect(explosionPeak).toBeLessThan(1.15);
+    expect(arPeak).toBeLessThan(0.9);
+
+    bus.dispose();
+    expect(limiter.disconnectCalls).toBe(1);
+  });
+
+  it('avoids mid-fade waveform mutation and dead busy time on stolen voices, and cleans pools on dispose', () => {
+    vi.useFakeTimers();
+    try {
+      const context = new FakeAudioContext({ state: 'running' });
+      const bus = busOver(context);
+      expect(bus.init()).toBe(true);
+
+      // Fill all 3 sfx voices with a long sine/sawtooth/triangle explosion (up to 1.25 s).
+      bus.play({ cue: 'explosion', emitter: null });
+      expect(context.oscillators.length).toBe(MAX_VOICES_PER_BUS);
+      const stolenCandidate = context.oscillators[1]!; // sawtooth, ends at ~0.50 s (shortest)
+      const originalType = stolenCandidate.type;
+      expect(originalType).toBe('sawtooth');
+
+      // Steal with dry-fire (square, 0.076 s): type must NOT mutate synchronously during fade.
+      context.currentTime = 0.05;
+      bus.play({ cue: 'dry-fire', emitter: null });
+      expect(stolenCandidate.type).toBe(originalType);
+
+      vi.advanceTimersByTime(STEAL_FADE_SECONDS * 1000 + 2);
+      expect(stolenCandidate.type).toBe('square');
+
+      // dispose() stops & disconnects pooled oscillators, gains, panners, and all 5 bus gains.
+      const pooledOscs = [...context.oscillators];
+      const pooledPanners = context.panners.slice(0, MAX_VOICES_PER_BUS);
+      const allGains = [...context.gains];
+      bus.dispose();
+      expect(pooledOscs.every((osc) => osc.stopCalls >= 1 && osc.disconnectCalls >= 1)).toBe(true);
+      expect(pooledPanners.every((p) => p.disconnectCalls >= 1)).toBe(true);
+      expect(allGains.slice(0, 5).every((g) => g.disconnectCalls === 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -182,4 +182,97 @@ describe('turbine converter', () => {
       spin: 'cw'
     });
   });
+
+  it('converts incoming rotation to pressure regardless of alphabetical carrier order', () => {
+    const pumpDef: ComponentDefinition = {
+      id: 'def/test-pump',
+      kind: 'fixed',
+      tags: [],
+      massClass: 'heavy',
+      allowedAxes: [],
+      halfExtents: { x: 0.45, y: 0.6, z: 0.45 },
+      grabbable: false,
+      ports: [
+        { id: 'rot-in', carrier: 'rotation', direction: 'in', role: 'sink' },
+        { id: 'press-out', carrier: 'pressure', direction: 'out', role: 'through' }
+      ],
+      converter: { from: 'rotation', to: 'pressure', factor: 2, spin: 'cw' }
+    };
+    const crankDef: ComponentDefinition = {
+      id: 'def/test-crank',
+      kind: 'fixed',
+      tags: [],
+      massClass: 'heavy',
+      allowedAxes: [],
+      halfExtents: { x: 0.4, y: 0.4, z: 0.4 },
+      grabbable: false,
+      ports: [{ id: 'rot-out', carrier: 'rotation', direction: 'out', role: 'source', value: 1.5, spin: 'cw' }]
+    };
+    const gaugeDef: ComponentDefinition = {
+      id: 'def/test-gauge',
+      kind: 'fixed',
+      tags: [],
+      massClass: 'standard',
+      allowedAxes: [],
+      halfExtents: { x: 0.3, y: 0.3, z: 0.3 },
+      grabbable: false,
+      ports: [{ id: 'press-in', carrier: 'pressure', direction: 'in', role: 'sink' }]
+    };
+
+    const registry = new ComponentRegistry([...COMPONENT_DEFINITIONS, pumpDef, crankDef, gaugeDef], [
+      { id: 'crank', defId: crankDef.id, kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'gear', defId: 'def/gear', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+      { id: 'pump', defId: pumpDef.id, kind: 'fixed', spawnAnchorId: 'a', flags: {} },
+      { id: 'pipe', defId: 'def/valve', kind: 'carryable', spawnAnchorId: 'a', flags: {} },
+      { id: 'gauge', defId: gaugeDef.id, kind: 'fixed', spawnAnchorId: 'a', flags: {} }
+    ]);
+    const socketDefinitions = [
+      { id: 'ds-rot', machineId: 'M-pump', ownerComponentId: 'pump', socketKind: 'gear-mount' as const, accepts: ['gear' as const], portDirection: 'in' as const, carrier: 'rotation' as const, snapYaw: 0 },
+      { id: 'ds-press', machineId: 'M-pump', ownerComponentId: 'gauge', socketKind: 'pipe-port' as const, accepts: ['pipe' as const], portDirection: 'in' as const, carrier: 'pressure' as const, snapYaw: 0 }
+    ];
+    const sockets = [
+      { id: 's-rot', defId: 'ds-rot', pose: { center: { x: 1, y: 1, z: 0 }, yaw: 0 }, halfExtents: { x: 0.4, y: 0.4, z: 0.4 } },
+      { id: 's-press', defId: 'ds-press', pose: { center: { x: 3, y: 1, z: 0 }, yaw: 0 }, halfExtents: { x: 0.4, y: 0.4, z: 0.4 } }
+    ];
+    const machines = [
+      {
+        id: 'M-pump',
+        title: 'Pump converter test',
+        rootNodes: [
+          { kind: 'component' as const, id: 'crank' },
+          { kind: 'component' as const, id: 'pump' },
+          { kind: 'component' as const, id: 'gauge' }
+        ],
+        links: [
+          { id: 'l-rot', viaSocketId: 's-rot', viaTags: ['gear' as const], carrier: 'rotation' as const, from: { kind: 'component' as const, id: 'crank' }, to: { kind: 'component' as const, id: 'pump' } },
+          { id: 'l-press', viaSocketId: 's-press', viaTags: ['pipe' as const], carrier: 'pressure' as const, from: { kind: 'component' as const, id: 'pump' }, to: { kind: 'component' as const, id: 'gauge' } }
+        ],
+        outputs: [
+          { node: { kind: 'component' as const, id: 'pump' }, kind: 'rotation' as const },
+          { node: { kind: 'component' as const, id: 'gauge' }, kind: 'pressure' as const }
+        ]
+      }
+    ];
+    const graph = new MachineGraph();
+    graph.configure({ registry, sockets, socketDefinitions, machines });
+    graph.reset([
+      { componentId: 'gear', socketId: 's-rot' },
+      { componentId: 'pipe', socketId: 's-press' }
+    ]);
+    graph.recomputeIfDirty();
+
+    const outputs = graph.machineState('M-pump')?.outputs ?? [];
+    expect(outputs).toContainEqual({
+      nodeId: 'component:pump',
+      kind: 'rotation',
+      value: 1.5,
+      spin: 'cw'
+    });
+    expect(outputs).toContainEqual({
+      nodeId: 'component:gauge',
+      kind: 'pressure',
+      value: 3,
+      spin: 'cw'
+    });
+  });
 });

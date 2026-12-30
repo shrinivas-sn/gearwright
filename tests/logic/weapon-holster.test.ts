@@ -86,4 +86,32 @@ describe('WeaponSystem — holster support', () => {
     expect(weapons.holstered).toBe(false);
     expect(weapons.selectSlot(0)).toBe(false);
   });
+
+  it('clears meleeTimer, meleeHitSet, and holdingBreath when holstering mid-swing', () => {
+    const physics = new KinematicPhysics();
+    const weapons = new WeaponSystem(physics, WEAPON_DEFINITIONS, LOADOUT, {}, { canHolster: true });
+    weapons.selectSlot(0);
+    // Clear swap timer and aim with breath held.
+    for (let i = 0; i < 30; i += 1) weapons.step(1 / 30, baseInput({ ads: true, holdBreath: true }));
+    expect(weapons.snapshot().holdingBreath).toBe(true);
+
+    // Start knife swing and advance into active window.
+    weapons.step(1 / 30, baseInput({ melee: true }));
+    weapons.meleeHitSet.add('prop-1');
+    for (let i = 0; i < 3; i += 1) weapons.step(1 / 30, baseInput());
+    expect(weapons.isMeleeActive).toBe(true);
+
+    // Holster mid-swing -> must clear melee timer, hit set, and holdingBreath.
+    expect(weapons.selectSlot(0)).toBe(true);
+    expect(weapons.holstered).toBe(true);
+    expect(weapons.isMeleeActive).toBe(false);
+    expect(weapons.meleeHitSet.size).toBe(0);
+    expect(weapons.snapshot().holdingBreath).toBe(false);
+
+    // Unholster -> swing must NOT resume mid-slash.
+    expect(weapons.selectSlot(0)).toBe(true);
+    const after = weapons.step(1 / 30, baseInput());
+    expect(after.meleeActive).toBe(false);
+    expect(weapons.isMeleeActive).toBe(false);
+  });
 });

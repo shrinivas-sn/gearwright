@@ -45,22 +45,22 @@ export const DEFAULT_V4_ANCHORS: V4SpatialAnchors = {
     'room/hub-breaker': { x: -4.2, y: 1.1, z: 8.8 },
     'room/s1-valve': { x: -6.0, y: 1.0, z: 0.0 },
     'room/s1-keycard': { x: -1.4, y: 1.1, z: 7.8 },
-    'room/s2-stealth': { x: 0.0, y: 2.2, z: 31.8 },
-    'room/s3-terminal': { x: 12.3, y: 1.0, z: 23.5 },
+    'room/s2-stealth': { x: -2.2, y: 2.2, z: 32.8 },
+    'room/s3-terminal': { x: 13.6, y: 0.0, z: 21.8 },
     'room/s4-core': { x: 21.5, y: 0.4, z: 30.8 }
   },
   doors: {
     'door/branch-a': { x: -6.0, y: 0, z: 8.25 },
     'door/s1-vault': { x: -10.0, y: 0, z: -3.0 },
-    'door/branch-b': { x: 0.0, y: 0, z: 19.55 },
-    'door/branch-c': { x: 12.0, y: 0, z: 19.55 },
+    'door/branch-b': { x: 0.0, y: 0, z: 19.75 },
+    'door/branch-c': { x: 12.0, y: 0, z: 19.75 },
     'door/s3-vault': { x: 18.2, y: 0, z: 27.6 },
     'door/extraction': { x: 22.0, y: 0, z: 28.6 }
   },
   threats: {
     'cam/s1-entry': { x: -6.0, y: 2.8, z: 6.2 },
     'fuse/s1-gate': { x: -2.0, y: 1.4, z: 7.6 },
-    'cam/s2-north': { x: 0.0, y: 2.8, z: 31.8 },
+    'cam/s2-north': { x: -2.2, y: 2.8, z: 32.8 },
     'laser/s2-mid': { x: 0.0, y: 1.0, z: 27.0 },
     'turret/s3-vault': { x: 15.8, y: 2.0, z: 26.8 },
     'laser/s4-core': { x: 21.5, y: 1.0, z: 29.0 }
@@ -136,8 +136,13 @@ export class V4MissionController {
   private _pickups: WorldPickup[];
   private dropSeq = 0;
   private _version = 1;
+  private _inventoryVersion = 1;
   private lastStance: SavedStance = 'stand';
-  private lastPlayerPos: Vec3 = { x: -4.5, y: 0.02, z: 12.0 };
+  private readonly lastPlayerPos: { x: number; y: number; z: number } = { x: -4.5, y: 0.02, z: 12.0 };
+  private readonly detectedScratch: string[] = [];
+  private readonly laserHitsScratch: string[] = [];
+  private readonly turretHitsScratch: string[] = [];
+  private readonly blockedSetScratch = new Set<string>();
 
   constructor(options?: {
     defs?: ReadonlyArray<RoomObjectiveDef>;
@@ -154,6 +159,7 @@ export class V4MissionController {
   }
 
   get version(): number { return this._version; }
+  get inventoryVersion(): number { return this._inventoryVersion; }
   get loadout(): LoadoutState { return this._loadout; }
   get pickups(): ReadonlyArray<WorldPickup> { return this._pickups; }
   get activeRoomId(): string { return this.sector.activeRoomId; }
@@ -163,31 +169,53 @@ export class V4MissionController {
   get rooms(): SectorState['rooms'] { return this.sector.rooms; }
 
   step(input: V4StepInput): V4StepOutcome {
-    this.lastPlayerPos = { x: input.playerPos.x, y: input.playerPos.y, z: input.playerPos.z };
+    this.lastPlayerPos.x = input.playerPos.x;
+    this.lastPlayerPos.y = input.playerPos.y;
+    this.lastPlayerPos.z = input.playerPos.z;
     this.lastStance = input.stance;
 
-    for (const hit of input.bulletHits ?? []) {
-      const res = stepRoomState(this.sector, this.defs, { type: 'threat_hit', threatId: hit.threatId, damage: hit.damage });
-      if (res.state !== this.sector) {
-        this.sector = res.state;
-        this._version += 1;
+    let sectorChanged = false;
+    const bulletHits = input.bulletHits;
+    if (bulletHits !== undefined && bulletHits.length > 0) {
+      for (let i = 0; i < bulletHits.length; i += 1) {
+        const hit = bulletHits[i]!;
+        const res = stepRoomState(this.sector, this.defs, { type: 'threat_hit', threatId: hit.threatId, damage: hit.damage });
+        if (res.state !== this.sector) {
+          this.sector = res.state;
+          sectorChanged = true;
+        }
       }
     }
 
-    const blockedSet = new Set(input.doorBlockedIds ?? []);
-    for (const door of Object.values(this.sector.doors)) {
+    const blockedSet = this.blockedSetScratch;
+    blockedSet.clear();
+    const blockedIds = input.doorBlockedIds;
+    if (blockedIds !== undefined) {
+      for (let i = 0; i < blockedIds.length; i += 1) blockedSet.add(blockedIds[i]!);
+    }
+    for (const id in this.sector.doors) {
+      const door = this.sector.doors[id]!;
+      if (door.status !== 'closing') continue;
       const doorPos = this.anchors.doors[door.id];
       const inside = doorPos !== undefined && Math.abs(input.playerPos.x - doorPos.x) < 1.25 && Math.abs(input.playerPos.z - doorPos.z) < 0.75;
-      if (door.status === 'closing' && (inside || blockedSet.has(door.id))) {
-        this.sector = stepRoomState(this.sector, this.defs, { type: 'door_signal', doorId: door.id, signal: 'closeBlocked' }).state;
-        this._version += 1;
+      if (inside || blockedSet.has(door.id)) {
+        const next = stepRoomState(this.sector, this.defs, { type: 'door_signal', doorId: door.id, signal: 'closeBlocked' }).state;
+        if (next !== this.sector) {
+          this.sector = next;
+          sectorChanged = true;
+        }
       }
     }
 
-    const detected: string[] = [];
-    const laserHits: string[] = [];
-    const turretHits: string[] = [];
-    for (const t of this.sector.threats) {
+    const detected = this.detectedScratch;
+    const laserHits = this.laserHitsScratch;
+    const turretHits = this.turretHitsScratch;
+    detected.length = 0;
+    laserHits.length = 0;
+    turretHits.length = 0;
+    const threats = this.sector.threats;
+    for (let i = 0; i < threats.length; i += 1) {
+      const t = threats[i]!;
       if (t.disabled) continue;
       const pos = this.anchors.threats[t.id];
       if (pos === undefined) continue;
@@ -198,28 +226,20 @@ export class V4MissionController {
       if (t.kind === 'turret' && distSq(input.playerPos, pos) < 8 * 8) turretHits.push(t.id);
     }
 
-    const prevDetections = new Map(this.sector.threats.map((t) => [t.id, t.detection]));
+    const prevSector = this.sector;
     const ticked = stepRoomState(this.sector, this.defs, {
       type: 'tick',
       dt: input.dt,
       detectedThreatIds: detected,
       laserHitIds: laserHits,
-      turretHitIds: turretHits
+      turretHitIds: turretHits,
+      stealthFactor: STANCE_STEALTH_FACTOR[input.stance]
     });
-    const stealth = STANCE_STEALTH_FACTOR[input.stance];
-    if (stealth < 1 && !ticked.checkpointTriggered) {
-      const threats = ticked.state.threats.map((t) => {
-        if (t.kind !== 'camera') return t;
-        const prev = prevDetections.get(t.id) ?? 0;
-        if (t.detection <= prev) return t;
-        const scaled = Math.min(1, prev + (t.detection - prev) * stealth);
-        return { ...t, detection: scaled, active: scaled >= 1 };
-      });
-      this.sector = { ...ticked.state, threats };
-    } else {
+    if (ticked.state !== prevSector) {
       this.sector = ticked.state;
+      sectorChanged = true;
     }
-    this._version += 1;
+    if (sectorChanged) this._version += 1;
 
     if (ticked.checkpointTriggered) {
       const resetTo = this.anchors.checkpoints[this.sector.activeRoomId] ?? { x: -4.5, y: 0.02, z: 12.0 };
@@ -262,6 +282,7 @@ export class V4MissionController {
       this._pickups.push({ ...res.replaced, x: dropFallbackPos.x, y: dropFallbackPos.y, z: dropFallbackPos.z });
     }
     this._version += 1;
+    this._inventoryVersion += 1;
     return { ok: true };
   }
 
@@ -271,6 +292,7 @@ export class V4MissionController {
     this._loadout = res.state;
     this._pickups.push(res.dropped);
     this._version += 1;
+    this._inventoryVersion += 1;
     return true;
   }
 
@@ -280,6 +302,7 @@ export class V4MissionController {
     this._loadout = res.state;
     this._pickups.push(res.dropped);
     this._version += 1;
+    this._inventoryVersion += 1;
     return true;
   }
 
@@ -288,6 +311,7 @@ export class V4MissionController {
     if (next !== this._loadout) {
       this._loadout = next;
       this._version += 1;
+      this._inventoryVersion += 1;
     }
   }
 
@@ -316,7 +340,10 @@ export class V4MissionController {
         yaw: 0
       };
       const granted = pickupWorldItem(this._loadout, rewardPickup);
-      if (granted.ok) this._loadout = granted.state;
+      if (granted.ok) {
+        this._loadout = granted.state;
+        this._inventoryVersion += 1;
+      }
     }
     this._version += 1;
     return {
@@ -362,15 +389,16 @@ export class V4MissionController {
   importSave(save: V4MissionSave): void {
     this._loadout = save.loadout;
     const rooms: Record<string, { readonly id: string; readonly completed: boolean }> = {};
-    let nextActive = this.defs[0]?.id ?? '';
+    let nextActive = '';
     for (const def of this.defs) {
       const done = save.rooms[def.id]?.completed === true;
       rooms[def.id] = { id: def.id, completed: done };
-      if (!done && nextActive === (this.defs[0]?.id ?? '') && save.rooms[nextActive]?.completed) {
+      if (!done && nextActive === '') {
         nextActive = def.id;
       }
     }
     this.sector = { ...this.sector, rooms, activeRoomId: nextActive };
     this._version += 1;
+    this._inventoryVersion += 1;
   }
 }

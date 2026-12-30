@@ -293,4 +293,20 @@ describe('WeaponEffects — shot presentation is pooled, timed and visual only',
     expect(render.shotEffect?.impacts).toHaveLength(1);
     expect(render.shotEffect?.impacts[0]?.point).toEqual(olderImpact.point);
   });
+
+  it('overwrites the oldest active slot when full and preserves independent miss tracer coordinates', () => {
+    const render = new RecordingRenderPort();
+    const effects = makeAimed(render);
+
+    // Fill 3 tracer slots across staggered steps so slot 0 is oldest, slot 2 newest.
+    effects.step(0.02, makeResult({ shots: [makeShot({ origin: { x: 0, y: 1.5, z: 0 } })] }), makeView());
+    effects.step(0.02, makeResult({ shots: [makeShot({ origin: { x: 1, y: 1.5, z: 0 } })] }), makeView());
+    effects.step(0.02, makeResult({ shots: [makeShot({ origin: { x: 2, y: 1.5, z: 0 } })] }), makeView());
+    // Fourth shot must overwrite the oldest (x=0), leaving x=1, x=2, and x=3 intact.
+    effects.step(0.01, makeResult({ shots: [makeShot({ origin: { x: 3, y: 1.5, z: 0 } })] }), makeView());
+    effects.present();
+
+    const xs = (render.shotEffect?.tracers ?? []).map((t) => t.to.x).sort((a, b) => a - b);
+    expect(xs).toEqual([1, 2, 3]);
+  });
 });

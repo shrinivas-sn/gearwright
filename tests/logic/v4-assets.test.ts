@@ -105,12 +105,22 @@ describe('v4-assets cache, gear sync & world visual helpers', () => {
     expect(b).toBe(a);
     expect(loader).toHaveBeenCalledTimes(1);
 
-    // Emissive material clone isolates per-instance tinting.
-    const inst1 = cache.spawnInstance('keycard_panel', { cloneEmissiveNodes: ['status_led'] })!;
-    const inst2 = cache.spawnInstance('keycard_panel', { cloneEmissiveNodes: ['status_led'] })!;
+    // Emissive material clone isolates per-instance tinting and reports cloned materials for disposal.
+    const clonedOut: THREE.Material[] = [];
+    const inst1 = cache.spawnInstance('keycard_panel', {
+      cloneEmissiveNodes: ['status_led'],
+      clonedMaterialsOut: clonedOut
+    })!;
+    const inst2 = cache.spawnInstance('keycard_panel', {
+      cloneEmissiveNodes: ['status_led'],
+      clonedMaterialsOut: clonedOut
+    })!;
+    expect(clonedOut).toHaveLength(2);
     applyObjectiveStatus(inst1, 'done');
     const led1Mat = (inst1.getObjectByName('status_led') as THREE.Mesh).material as THREE.MeshStandardMaterial;
     const led2Mat = (inst2.getObjectByName('status_led') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(clonedOut[0]).toBe(led1Mat);
+    expect(clonedOut[1]).toBe(led2Mat);
     expect(led1Mat.emissive.getHex()).toBe(0x22ee77);
     expect(led2Mat.emissive.getHex()).toBe(0xff0000);
 

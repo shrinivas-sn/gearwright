@@ -4,6 +4,7 @@
  */
 
 export type SettingsUiScale = 1 | 1.25 | 1.5 | 2;
+export type SettingsGraphicsQuality = 'auto' | 'low' | 'high';
 
 export interface SettingsViewData {
   readonly sensitivity: number;
@@ -12,6 +13,7 @@ export interface SettingsViewData {
   readonly fov: number;
   readonly reduceMotion: boolean;
   readonly uiScale: SettingsUiScale;
+  readonly graphicsQuality?: SettingsGraphicsQuality | undefined;
   readonly effectsVolume: number;
   readonly ambienceVolume: number;
   readonly crouchToggle: boolean;
@@ -29,6 +31,14 @@ const FOV_MIN = 50;
 const FOV_MAX = 90;
 const DEFAULT_FOV = 60;
 const SCALE_OPTIONS: ReadonlyArray<SettingsUiScale> = [1, 1.25, 1.5, 2];
+const GRAPHICS_QUALITY_OPTIONS: ReadonlyArray<{
+  readonly value: SettingsGraphicsQuality;
+  readonly label: string;
+}> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'low', label: 'Low (faster)' },
+  { value: 'high', label: 'High' }
+];
 
 function clampRange(value: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
@@ -42,6 +52,10 @@ function parseRangeInput(raw: string, min: number, max: number): number | null {
 
 function parseUiScale(value: unknown): SettingsUiScale {
   return value === 1 || value === 1.25 || value === 1.5 || value === 2 ? value : 1;
+}
+
+function parseGraphicsQuality(value: unknown): SettingsGraphicsQuality {
+  return value === 'low' || value === 'high' ? value : 'auto';
 }
 
 function makeRangeRow(
@@ -104,6 +118,7 @@ export function buildSettingsPanel(
     fov: number;
     reduceMotion: boolean;
     uiScale: SettingsUiScale;
+    graphicsQuality: SettingsGraphicsQuality;
     effectsVolume: number;
     ambienceVolume: number;
     crouchToggle: boolean;
@@ -116,6 +131,7 @@ export function buildSettingsPanel(
     fov: clampRange(initial.fov, FOV_MIN, FOV_MAX, DEFAULT_FOV),
     reduceMotion: initial.reduceMotion === true,
     uiScale: parseUiScale(initial.uiScale),
+    graphicsQuality: parseGraphicsQuality(initial.graphicsQuality),
     effectsVolume: clampRange(initial.effectsVolume, VOLUME_MIN, VOLUME_MAX, 1),
     ambienceVolume: clampRange(initial.ambienceVolume, VOLUME_MIN, VOLUME_MAX, 1),
     crouchToggle: initial.crouchToggle === true,
@@ -131,6 +147,7 @@ export function buildSettingsPanel(
       fov: current.fov,
       reduceMotion: current.reduceMotion,
       uiScale: current.uiScale,
+      graphicsQuality: current.graphicsQuality,
       effectsVolume: current.effectsVolume,
       ambienceVolume: current.ambienceVolume,
       crouchToggle: current.crouchToggle,
@@ -199,6 +216,37 @@ export function buildSettingsPanel(
   });
   scaleRow.append(scaleLabel, scaleSelect);
 
-  panel.append(sensRow, invertRow, volRow, fovRow, sfxRow, ambRow, motionRow, crouchToggleRow, runToggleRow, latchHandRow, scaleRow);
+  const qualityRow = doc.createElement('label');
+  qualityRow.className = 'gw-settings-row';
+  const qualityLabel = doc.createElement('span');
+  qualityLabel.textContent = 'Graphics quality';
+  const qualitySelect = doc.createElement('select');
+  for (const option of GRAPHICS_QUALITY_OPTIONS) {
+    const el = doc.createElement('option');
+    el.value = option.value;
+    el.textContent = option.label;
+    if (option.value === current.graphicsQuality) el.selected = true;
+    qualitySelect.appendChild(el);
+  }
+  qualitySelect.addEventListener('change', () => {
+    current.graphicsQuality = parseGraphicsQuality(qualitySelect.value);
+    emit();
+  });
+  qualityRow.append(qualityLabel, qualitySelect);
+
+  panel.append(
+    sensRow,
+    invertRow,
+    volRow,
+    fovRow,
+    sfxRow,
+    ambRow,
+    motionRow,
+    crouchToggleRow,
+    runToggleRow,
+    latchHandRow,
+    scaleRow,
+    qualityRow
+  );
   return panel;
 }

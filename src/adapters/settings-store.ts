@@ -3,6 +3,7 @@
  */
 
 export type UiScaleOption = 1 | 1.25 | 1.5 | 2;
+export type GraphicsQualityOption = 'auto' | 'low' | 'high';
 
 export const UI_SCALE_OPTIONS: ReadonlyArray<UiScaleOption> = [1, 1.25, 1.5, 2];
 
@@ -14,6 +15,7 @@ export interface PlayerSettings {
   readonly fov: number;
   readonly reduceMotion: boolean;
   readonly uiScale: UiScaleOption;
+  readonly graphicsQuality: GraphicsQualityOption;
   readonly effectsVolume: number;
   readonly ambienceVolume: number;
   readonly crouchToggle: boolean;
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   fov: 60,
   reduceMotion: false,
   uiScale: 1,
+  graphicsQuality: 'auto',
   effectsVolume: 1,
   ambienceVolume: 1,
   crouchToggle: false,
@@ -71,6 +74,10 @@ function parseUiScale(value: unknown, fallback: UiScaleOption): UiScaleOption {
   return value === 1 || value === 1.25 || value === 1.5 || value === 2 ? value : fallback;
 }
 
+function parseGraphicsQuality(value: unknown, fallback: GraphicsQualityOption): GraphicsQualityOption {
+  return value === 'low' || value === 'high' || value === 'auto' ? value : fallback;
+}
+
 function parseBindings(value: unknown): Readonly<Record<string, string>> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const out: Record<string, string> = {};
@@ -102,6 +109,7 @@ export function loadSettings(): PlayerSettings {
       fov: clampNumber(record.fov, 50, 90, DEFAULT_SETTINGS.fov),
       reduceMotion: record.reduceMotion === true,
       uiScale: parseUiScale(record.uiScale, DEFAULT_SETTINGS.uiScale),
+      graphicsQuality: parseGraphicsQuality(record.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality),
       effectsVolume: clampNumber(record.effectsVolume, 0, 1, DEFAULT_SETTINGS.effectsVolume),
       ambienceVolume: clampNumber(record.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
       crouchToggle: record.crouchToggle === true,

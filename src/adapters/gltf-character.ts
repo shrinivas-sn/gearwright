@@ -481,6 +481,7 @@ export class GltfCharacterBody implements PlayerBody {
   private prevUpperAction: THREE.AnimationAction | null = null;
   private upperSwapBlend = 1;
   private wasFiring = false;
+  private wasUpperFiring = false;
   private recoilSign = 1;
   private recoilPitch = 0;
   private recoilYaw = 0;
@@ -976,6 +977,33 @@ export class GltfCharacterBody implements PlayerBody {
     // Reset cached matrix flag: `this.object.updateMatrixWorld(true)` runs AT MOST ONCE per frame.
     this.matricesUpdatedThisFrame = false;
 
+    const holding = state.carrying && state.holdTarget !== null;
+    const hidden =
+      state.scoped === true ||
+      (Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
+    this.object.visible = !hidden;
+    if (hidden) {
+      // Keep position, horizontal gait, edge trackers, and facts snapshot in sync while skipping
+      // expensive AnimationMixer, stance, twist, look-at, world-matrix, and IK solves.
+      this.object.position.set(px, py, pz);
+      this.object.rotation.set(0, facingYaw + this.yawOffset, 0);
+      this.object.scale.set(1, 1, 1);
+      this.gait.advanceHorizontal(state.grounded ? movedHoriz : 0, dt, speedFactor, directionSign);
+      this.elbowPoleLeft.reset();
+      this.elbowPoleRight.reset();
+      this.wasGrounded = state.grounded;
+      this.wasFiring = !holding && state.firing === true;
+      this.wasUpperFiring = false;
+      this.lastHolding = holding;
+      if (state.holdTarget !== null) {
+        this.lastHold.set(state.holdTarget.x, state.holdTarget.y, state.holdTarget.z);
+        this.hasLastHold = true;
+      } else {
+        this.hasLastHold = false;
+      }
+      return;
+    }
+
     // Keep feet planted & belly grounded: authored crouch/crawl clips bake pelvis height on the floor.
     const heightScale = this.bodyHeight / 1.8;
     const crouchWeight = this.hasCrouchClips ? 0 : Math.min(1, this.crouchBlend) * (1 - this.proneBlend);
@@ -1158,7 +1186,6 @@ export class GltfCharacterBody implements PlayerBody {
 
     // Prone stance: stationary prone smoothly settles into `pistol-prone` (both elbows braced
     // forward, head up, clear silhouette) and blends into `crawl` only while actively moving.
-    const holding = state.carrying && state.holdTarget !== null;
     const gripping = !holding && state.weaponGrip !== null;
     const wantProneIdle = this.pistolProneAction !== null && speed < 0.08;
     const proneIdleRate = dt > 0 ? 1 - Math.exp(-10 * dt) : 1;
@@ -1284,10 +1311,8 @@ export class GltfCharacterBody implements PlayerBody {
       this.hasLastHold = false;
     }
 
-    // A spring arm pulled inside the body or an active optical scope hides the mesh cleanly.
-    this.object.visible =
-      state.scoped !== true &&
-      !(Number.isFinite(state.cameraDistance) && state.cameraDistance < HIDE_BELOW_CAMERA_DISTANCE);
+    // A spring arm pulled inside the body or an active optical scope hides the mesh cleanly
+    // (handled early above before mixer/IK work).
   }
 
   /** Names of all resolved bone attachment sockets available on this body. */
@@ -1846,6 +1871,9 @@ export class GltfCharacterBody implements PlayerBody {
     this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, -armRaise);
     this.rotateBoneAboutAxis(b.rightArm, this.vUp, armSweep);
     this.rotateBoneAboutAxis(b.rightForeArm, this.vRightAxis, elbowBend);
+    if (b.rightHand !== null) this.updateBoneMatrixWorld(b.rightHand);
+    const fingersR = this.arms?.right.fingers ?? null;
+    if (fingersR !== null) this.updateBoneMatrixWorld(fingersR);
     this.eRecoil.set(-0.25 * Math.abs(bladeArc), bladeArc, -0.45 * armRaise, 'XYZ');
     this.qRecoil.setFromEuler(this.eRecoil);
     socket.quaternion.copy(this.handSocketBaseQuat).multiply(this.qRecoil);
@@ -1946,6 +1974,8 @@ export class GltfCharacterBody implements PlayerBody {
     if (um === null) return;
     const reload = state.reloading === true;
     const fire = state.firing === true;
+    const fireRising = fire && !this.wasUpperFiring;
+    this.wasUpperFiring = fire;
     const active = proneMask < 0.5 && (gripping || hasHandWeapon || reload || fire);
     const targetWeight = active ? (reload || fire ? 0.95 : 0.85) : 0;
     const blendRate = active ? UPPER_BLEND_RATE : UPPER_BLEND_RATE * 1.4;
@@ -1956,6 +1986,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.prevUpperAction = null;
       this.currentUpperAction = null;
       this.upperSwapBlend = 1;
+      this.wasUpperFiring = false;
       return;
     }
 
@@ -1977,6 +2008,9 @@ export class GltfCharacterBody implements PlayerBody {
         chosen = usePistol
           ? (this.pistolShootUpper ?? this.rifleFireUpper)
           : (this.rifleFireUpper ?? this.pistolShootUpper);
+        if (fireRising && chosen !== null) {
+          chosen.time = 0;
+        }
       } else if (usePistol) {
         chosen =
           (state.adsBlend ?? 0) > 0.25
@@ -1995,9 +2029,18 @@ export class GltfCharacterBody implements PlayerBody {
     if (chosen === null) return;
 
     if (chosen !== this.currentUpperAction) {
-      this.prevUpperAction = this.currentUpperAction;
-      this.currentUpperAction = chosen;
-      this.upperSwapBlend = this.prevUpperAction === null ? 1 : 0;
+      if (chosen === this.prevUpperAction && this.upperSwapBlend < 1) {
+        this.prevUpperAction = this.currentUpperAction;
+        this.currentUpperAction = chosen;
+        this.upperSwapBlend = 1 - this.upperSwapBlend;
+      } else if (this.prevUpperAction !== null && this.upperSwapBlend < 0.35) {
+        // Keep the dominant outgoing action so rapid (<50 ms) transient swaps never pop.
+        this.currentUpperAction = chosen;
+      } else {
+        this.prevUpperAction = this.currentUpperAction;
+        this.currentUpperAction = chosen;
+        this.upperSwapBlend = this.prevUpperAction === null ? 1 : 0;
+      }
     }
     if (this.upperSwapBlend < 1) {
       const swapAlpha = dt > 0 ? 1 - Math.exp(-UPPER_SWAP_RATE * dt) : 1;
@@ -2097,8 +2140,9 @@ export class GltfCharacterBody implements PlayerBody {
    * it, so nothing accumulates.
    */
   private stepAimTwist(state: CharacterUpdate, dt: number): void {
-    // Suppress torso yaw twist while lying flat on belly so spine stays aligned with floor.
-    const uprightFactor = Math.max(0, 1 - this.proneBlend);
+    // Suppress most torso yaw twist while lying flat on belly, keeping a modest allowance so
+    // prone side-aim turns the shoulders instead of forcing arm IK straight across the chest.
+    const uprightFactor = Math.max(0.22, 1 - this.proneBlend);
     let forwardX = 0;
     let forwardZ = 0;
     if (uprightFactor > 0.01) {

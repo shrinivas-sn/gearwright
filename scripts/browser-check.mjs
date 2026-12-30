@@ -5,18 +5,22 @@
  * composition actually does: boot logs, HUD read-outs, focus acquisition from real
  * vantages, a played BM-1 sequence, console errors, and §36 budget numbers.
  *
- * Usage: node scripts/browser-check.mjs [boot|title|perf|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|bm1|branch|b2audit] [--production]
+ * Usage: node scripts/browser-check.mjs [boot|title|perf|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|guns|bm1|branch|b2audit] [--production] [--url=<url>] [--screenshots=<dir>]
  */
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const ROOT = process.cwd();
-const SCENARIO = process.argv[2] ?? 'boot';
-const PRODUCTION = process.argv.includes('--production');
-const URL_ARG = process.argv.find((arg) => arg.startsWith('--url='))?.slice('--url='.length) ?? null;
+const ARGS = process.argv.slice(2);
+const POSITIONALS = ARGS.filter((arg) => !arg.startsWith('--'));
+const SCENARIO = POSITIONALS[0] ?? 'boot';
+const PRODUCTION = ARGS.includes('--production');
+const URL_ARG = ARGS.find((arg) => arg.startsWith('--url='))?.slice('--url='.length) ?? null;
+const SCREENSHOTS_ARG = ARGS.find((arg) => arg.startsWith('--screenshots='))?.slice('--screenshots='.length) ?? '';
+const SCREENSHOTS_DIR = SCREENSHOTS_ARG.length > 0 ? resolve(ROOT, SCREENSHOTS_ARG) : null;
 // Ports and profile are overridable so two scenarios can run at once: a long scenario (the
 // full branch curve) and a short one (a single dock check) on separate dev/Chrome ports,
 // instead of queueing behind each other.
@@ -39,6 +43,16 @@ const children = [];
 
 function log(message) {
   console.log(message);
+}
+
+async function captureScreenshot(cdp, name) {
+  if (SCREENSHOTS_DIR === null) return null;
+  mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  const filePath = join(SCREENSHOTS_DIR, `${name}.png`);
+  writeFileSync(filePath, Buffer.from(data, 'base64'));
+  log(`screenshot saved: ${filePath}`);
+  return filePath;
 }
 
 async function waitForHttp(url, timeoutMs) {
@@ -1184,6 +1198,7 @@ async function scenarioTitle(cdp) {
     }
     await sleep(250);
   }
+  await captureScreenshot(cdp, 'title');
   let afterHidden = null;
   let lifecycle = null;
   if (rect !== null) {
@@ -1298,16 +1313,43 @@ async function scenarioPerf(cdp) {
         requestAnimationFrame(sample);
       })`
     );
-    const stats = await evaluate(cdp, 'window.__gearwrightDev.renderStats()');
+    const stats = await evaluate(
+      cdp,
+      `(() => {
+        const s = window.__gearwrightDev.renderStats() ?? {};
+        const c = document.getElementById('game-canvas');
+        const r = c?.getBoundingClientRect();
+        const computedDpr = r && r.width > 0 ? Number((c.width / r.width).toFixed(2)) : null;
+        return { ...s, effectiveDpr: s.effectiveDpr ?? computedDpr };
+      })()`
+    );
     const drawCalls = stats?.drawCalls ?? 0;
     const triangles = stats?.triangles ?? 0;
+    const lights = stats?.lights ?? 0;
+    const programs = stats?.programs ?? 0;
+    const geometries = stats?.geometries ?? 0;
+    const textures = stats?.textures ?? 0;
+    const effectiveDpr = stats?.effectiveDpr ?? null;
     const avgMs = frameTiming?.avgMs ?? 0;
     const p95Ms = frameTiming?.p95Ms ?? 0;
     const fps = frameTiming?.fps ?? 0;
-    perf.push({ view, drawCalls, triangles, avgMs, p95Ms, fps });
+    perf.push({
+      view,
+      drawCalls,
+      triangles,
+      avgMs,
+      p95Ms,
+      fps,
+      lights,
+      programs,
+      geometries,
+      textures,
+      effectiveDpr
+    });
     log(
-      `perf ${view}: drawCalls=${drawCalls} triangles=${triangles} avgMs=${avgMs} p95Ms=${p95Ms} fps=${fps}`
+      `perf ${view}: drawCalls=${drawCalls} triangles=${triangles} avgMs=${avgMs} p95Ms=${p95Ms} fps=${fps} lights=${lights} programs=${programs} geometries=${geometries} textures=${textures} effectiveDpr=${effectiveDpr}`
     );
+    await captureScreenshot(cdp, view);
     if (drawCalls === 0 || triangles === 0) {
       report.problems.push(`perf: ${view} reported drawCalls=${drawCalls}, triangles=${triangles}`);
     }
@@ -3881,7 +3923,10 @@ async function main() {
   await boot(cdp);
   log('page booted');
 
-  if (SCENARIO === 'boot') await scenarioBoot(cdp);
+  if (SCENARIO === 'boot') {
+    await scenarioBoot(cdp);
+    await captureScreenshot(cdp, 'boot');
+  }
   if (SCENARIO === 'perf') await scenarioPerf(cdp);
   if (SCENARIO === 'title') await scenarioTitle(cdp);
   if (SCENARIO === 'focus') await scenarioFocus(cdp);
@@ -4087,6 +4132,7 @@ async function main() {
       }
     }
     drainConsole(cdp);
+    await captureScreenshot(cdp, 'arms');
   }
   if (SCENARIO === 'hold') {
     // PLAN T1.1 regression: a human-length E press (~160 ms ≈ 5 fixed steps) must grab
@@ -4193,7 +4239,10 @@ async function main() {
   if (SCENARIO === 'decoy') await scenarioDecoy(cdp);
   if (SCENARIO === 'forge') await scenarioForge(cdp);
   if (SCENARIO === 'sandbox') await scenarioSandbox(cdp);
-  if (SCENARIO === 'guns') await scenarioGuns(cdp);
+  if (SCENARIO === 'guns') {
+    await scenarioGuns(cdp);
+    await captureScreenshot(cdp, 'guns');
+  }
   if (SCENARIO === 'bm1') await scenarioBm1(cdp);
   if (SCENARIO === 'branch') await scenarioBranch(cdp);
   if (SCENARIO === 'press') {

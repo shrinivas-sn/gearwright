@@ -402,6 +402,12 @@ export class DestructibleFx {
     Record<DestructibleVisualKind, THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>>
   >;
   private readonly propSpheres: Record<DestructibleVisualKind, CachedSphere[]>;
+  private readonly propSphereCounts: Record<DestructibleVisualKind, number> = {
+    crate: 0,
+    barrel: 0,
+    'explosive-drum': 0,
+    'glass-panel': 0
+  };
   private readonly propHasData: Record<DestructibleVisualKind, boolean> = {
     crate: false,
     barrel: false,
@@ -422,7 +428,11 @@ export class DestructibleFx {
   private readonly scorchOrder: string[] = [];
   private readonly scorchSpheres: CachedSphere[] = [];
   private scorchDirty = false;
-  private lastPropSignature = '';
+  private prevPropCount = -1;
+  private readonly prevPropIds: string[] = [];
+  private readonly prevPropKinds: DestructibleVisualKind[] = [];
+  private readonly prevPropDmgQ: number[] = [];
+  private readonly prevPropBurn: boolean[] = [];
   private lastAnyBurning = false;
   private disposed = false;
 
@@ -634,53 +644,110 @@ export class DestructibleFx {
     if (scorchTex !== null) this.disposables.push(scorchTex);
     this.disposables.push(scorchGeo, scorchMat, this.scorchMesh);
 
-    // 7. Single pre-allocated transient flash light (hidden when idle -> 0 steady lights).
+    // 7. Single pre-allocated transient flash light (kept visible at intensity 0 when idle
+    // to prevent synchronous WebGL shader recompilation on the first explosion).
     this.flashLight = new THREE.PointLight(0xff8833, 0, 14, 2);
     this.flashLight.name = 'blast_flash_light';
     this.flashLight.castShadow = false;
-    this.flashLight.visible = false;
+    this.flashLight.visible = true;
     this.group.add(this.flashLight);
     this.disposables.push(this.flashLight);
   }
 
+  private writeSphereSlot(
+    kind: DestructibleVisualKind,
+    index: number,
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    hr: number
+  ): void {
+    const pool = this.propSpheres[kind];
+    let slot = pool[index];
+    if (slot === undefined) {
+      slot = { x, y, z, r, hr };
+      pool[index] = slot;
+    } else {
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.r = r;
+      slot.hr = hr;
+    }
+  }
+
   /**
-   * Update intact destructible prop batches. Skips GPU buffer uploads completely when no prop
-   * count/position/damage/burning state changed since the previous call.
+   * Update intact destructible prop batches. Uses zero-alloc numeric/id dirty checks and
+   * skips GPU buffer uploads completely when no prop state changed. When only burning drums
+   * animate, re-uploads solely the `explosive-drum` batch.
    */
   setDestructibles(states: ReadonlyArray<DestructibleRenderState>): void {
     if (this.disposed) return;
 
     let anyBurning = false;
-    let sig = `${states.length}`;
+    let structDirty = states.length !== this.prevPropCount;
     for (let i = 0; i < states.length; i += 1) {
       const st = states[i]!;
       const burn = st.burning === true && st.kind === 'explosive-drum';
       if (burn) anyBurning = true;
-      sig += `|${st.id}:${st.kind}:${Math.round(clamp01(st.damaged01) * 100)}:${burn ? 1 : 0}`;
+      const dmgQ = Math.round(clamp01(st.damaged01) * 100);
+      if (
+        !structDirty &&
+        (this.prevPropIds[i] !== st.id ||
+          this.prevPropKinds[i] !== st.kind ||
+          this.prevPropDmgQ[i] !== dmgQ ||
+          this.prevPropBurn[i] !== burn)
+      ) {
+        structDirty = true;
+      }
     }
 
     // Fast path: static undamaged/non-burning frame => zero matrix uploads!
-    if (!anyBurning && !this.lastAnyBurning && sig === this.lastPropSignature) return;
-    this.lastPropSignature = sig;
+    if (!structDirty && !anyBurning && !this.lastAnyBurning) return;
+
+    const drumOnlyUpdate = !structDirty && anyBurning && this.lastAnyBurning;
+    if (structDirty) {
+      this.prevPropCount = states.length;
+      this.prevPropIds.length = states.length;
+      this.prevPropKinds.length = states.length;
+      this.prevPropDmgQ.length = states.length;
+      this.prevPropBurn.length = states.length;
+      for (let i = 0; i < states.length; i += 1) {
+        const st = states[i]!;
+        const burn = st.burning === true && st.kind === 'explosive-drum';
+        this.prevPropIds[i] = st.id;
+        this.prevPropKinds[i] = st.kind;
+        this.prevPropDmgQ[i] = Math.round(clamp01(st.damaged01) * 100);
+        this.prevPropBurn[i] = burn;
+      }
+    }
     this.lastAnyBurning = anyBurning;
 
     const counts = this.kindCounts;
-    for (const kind of PROP_KINDS) {
-      counts[kind] = 0;
-      this.propSpheres[kind].length = 0;
+    if (drumOnlyUpdate) {
+      counts['explosive-drum'] = 0;
+      this.propSphereCounts['explosive-drum'] = 0;
+    } else {
+      for (const kind of PROP_KINDS) {
+        counts[kind] = 0;
+        this.propSphereCounts[kind] = 0;
+      }
     }
 
+    const now = performance.now();
+    const pulse = anyBurning ? 0.5 + 0.5 * Math.sin(now * 0.025) : 0;
     let drumBurnMax = 0;
-    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.025);
 
     for (let i = 0; i < states.length; i += 1) {
       const st = states[i]!;
+      if (drumOnlyUpdate && st.kind !== 'explosive-drum') continue;
       const mesh = this.propMeshes[st.kind];
       if (mesh === undefined) continue;
       const idx = counts[st.kind];
       if (idx >= MAX_DESTRUCTIBLE_PER_KIND) continue;
       const dmg = clamp01(st.damaged01);
-      const jitter = dmg > 0.25 && st.burning === true ? Math.sin(i * 17.3 + performance.now() * 0.05) * 0.01 * dmg : 0;
+      const jitter = dmg > 0.25 && st.burning === true ? Math.sin(i * 17.3 + now * 0.05) * 0.01 * dmg : 0;
       const sx = Math.max(0.02, finite(st.sx, 1));
       const sy = Math.max(0.02, finite(st.sy, 1));
       const sz = Math.max(0.02, finite(st.sz, 1));
@@ -706,14 +773,17 @@ export class DestructibleFx {
       }
       mesh.setColorAt(idx, this.c);
 
-      this.propSpheres[st.kind].push({
-        x: px,
-        y: py,
-        z: pz,
-        r: Math.hypot(sx, sy, sz) * 0.55,
-        hr: Math.hypot(sx, sz) * 0.52
-      });
+      this.writeSphereSlot(
+        st.kind,
+        idx,
+        px,
+        py,
+        pz,
+        Math.hypot(sx, sy, sz) * 0.55,
+        Math.hypot(sx, sz) * 0.52
+      );
       counts[st.kind] = idx + 1;
+      this.propSphereCounts[st.kind] = idx + 1;
     }
 
     const drumMat = this.propMeshes['explosive-drum'].material;
@@ -725,15 +795,22 @@ export class DestructibleFx {
       drumMat.emissiveIntensity = 0;
     }
 
-    for (const kind of PROP_KINDS) {
+    const kindsToFlush = drumOnlyUpdate ? (['explosive-drum'] as const) : PROP_KINDS;
+    for (const kind of kindsToFlush) {
       const im = this.propMeshes[kind];
       const count = counts[kind];
       im.count = count;
       this.propHasData[kind] = count > 0;
       im.visible = count > 0;
       if (count > 0) {
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, count * 16);
         im.instanceMatrix.needsUpdate = true;
-        if (im.instanceColor !== null) im.instanceColor.needsUpdate = true;
+        if (im.instanceColor !== null) {
+          im.instanceColor.clearUpdateRanges();
+          im.instanceColor.addUpdateRange(0, count * 3);
+          im.instanceColor.needsUpdate = true;
+        }
         im.computeBoundingSphere();
       }
     }
@@ -761,8 +838,9 @@ export class DestructibleFx {
         continue;
       }
       const spheres = this.propSpheres[kind];
+      const sphereCount = this.propSphereCounts[kind];
       let anyInView = false;
-      for (let i = 0; i < spheres.length; i += 1) {
+      for (let i = 0; i < sphereCount; i += 1) {
         const sp = spheres[i]!;
         this.testSphere.center.set(sp.x, sp.y, sp.z);
         this.testSphere.radius = sp.r;
@@ -834,15 +912,27 @@ export class DestructibleFx {
     this.woodDebrisMesh.count = woodCount;
     this.woodDebrisMesh.visible = woodCount > 0;
     if (woodCount > 0) {
+      this.woodDebrisMesh.instanceMatrix.clearUpdateRanges();
+      this.woodDebrisMesh.instanceMatrix.addUpdateRange(0, woodCount * 16);
       this.woodDebrisMesh.instanceMatrix.needsUpdate = true;
-      if (this.woodDebrisMesh.instanceColor !== null) this.woodDebrisMesh.instanceColor.needsUpdate = true;
+      if (this.woodDebrisMesh.instanceColor !== null) {
+        this.woodDebrisMesh.instanceColor.clearUpdateRanges();
+        this.woodDebrisMesh.instanceColor.addUpdateRange(0, woodCount * 3);
+        this.woodDebrisMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     this.wedgeDebrisMesh.count = wedgeCount;
     this.wedgeDebrisMesh.visible = wedgeCount > 0;
     if (wedgeCount > 0) {
+      this.wedgeDebrisMesh.instanceMatrix.clearUpdateRanges();
+      this.wedgeDebrisMesh.instanceMatrix.addUpdateRange(0, wedgeCount * 16);
       this.wedgeDebrisMesh.instanceMatrix.needsUpdate = true;
-      if (this.wedgeDebrisMesh.instanceColor !== null) this.wedgeDebrisMesh.instanceColor.needsUpdate = true;
+      if (this.wedgeDebrisMesh.instanceColor !== null) {
+        this.wedgeDebrisMesh.instanceColor.clearUpdateRanges();
+        this.wedgeDebrisMesh.instanceColor.addUpdateRange(0, wedgeCount * 3);
+        this.wedgeDebrisMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
@@ -969,8 +1059,14 @@ export class DestructibleFx {
     this.puffMesh.visible = puffCount > 0;
     if (puffCount > 0) {
       this.puffMesh.material.opacity = Math.max(0.05, maxPuffAlpha);
+      this.puffMesh.instanceMatrix.clearUpdateRanges();
+      this.puffMesh.instanceMatrix.addUpdateRange(0, puffCount * 16);
       this.puffMesh.instanceMatrix.needsUpdate = true;
-      if (this.puffMesh.instanceColor !== null) this.puffMesh.instanceColor.needsUpdate = true;
+      if (this.puffMesh.instanceColor !== null) {
+        this.puffMesh.instanceColor.clearUpdateRanges();
+        this.puffMesh.instanceColor.addUpdateRange(0, puffCount * 3);
+        this.puffMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     const posAttr = this.sparkPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -978,7 +1074,11 @@ export class DestructibleFx {
     this.sparkPoints.geometry.setDrawRange(0, sparkCount);
     this.sparkPoints.visible = sparkCount > 0;
     if (sparkCount > 0) {
+      posAttr.clearUpdateRanges();
+      posAttr.addUpdateRange(0, sparkCount * 3);
       posAttr.needsUpdate = true;
+      colAttr.clearUpdateRanges();
+      colAttr.addUpdateRange(0, sparkCount * 3);
       colAttr.needsUpdate = true;
     }
 
@@ -986,6 +1086,8 @@ export class DestructibleFx {
     this.shockwaveMesh.visible = waveCount > 0;
     if (waveCount > 0) {
       this.shockwaveMesh.material.opacity = Math.max(0.05, maxWaveAlpha);
+      this.shockwaveMesh.instanceMatrix.clearUpdateRanges();
+      this.shockwaveMesh.instanceMatrix.addUpdateRange(0, waveCount * 16);
       this.shockwaveMesh.instanceMatrix.needsUpdate = true;
     }
 
@@ -994,11 +1096,10 @@ export class DestructibleFx {
     if (bestFlash > 0.01) {
       this.flashLight.position.set(flashX, flashY, flashZ);
       this.flashLight.intensity = 28 * bestFlash;
-      this.flashLight.visible = true;
-    } else if (this.flashLight.visible) {
+    } else if (this.flashLight.intensity !== 0) {
       this.flashLight.intensity = 0;
-      this.flashLight.visible = false;
     }
+    this.flashLight.visible = true;
   }
 
   /** Clear all persistent scorch decals and transient FX (level reset / New Game). */
@@ -1020,8 +1121,12 @@ export class DestructibleFx {
     this.wedgeDebrisMesh.count = 0;
     this.wedgeDebrisMesh.visible = false;
     this.flashLight.intensity = 0;
-    this.flashLight.visible = false;
-    this.lastPropSignature = '';
+    this.flashLight.visible = true;
+    this.prevPropCount = -1;
+    this.prevPropIds.length = 0;
+    this.prevPropKinds.length = 0;
+    this.prevPropDmgQ.length = 0;
+    this.prevPropBurn.length = 0;
     this.lastAnyBurning = false;
   }
 
@@ -1047,6 +1152,8 @@ export class DestructibleFx {
     this.scorchMesh.count = count;
     this.scorchMesh.visible = count > 0;
     if (count > 0) {
+      this.scorchMesh.instanceMatrix.clearUpdateRanges();
+      this.scorchMesh.instanceMatrix.addUpdateRange(0, count * 16);
       this.scorchMesh.instanceMatrix.needsUpdate = true;
       this.scorchMesh.computeBoundingSphere();
     }
@@ -1059,9 +1166,11 @@ export class DestructibleFx {
     this.reset();
     for (const kind of PROP_KINDS) {
       this.propHasData[kind] = false;
+      this.propSphereCounts[kind] = 0;
       this.propSpheres[kind].length = 0;
       this.propMeshes[kind].visible = false;
     }
+    this.flashLight.visible = false;
     this.group.removeFromParent();
     this.group.clear();
     for (const item of this.disposables) item.dispose();

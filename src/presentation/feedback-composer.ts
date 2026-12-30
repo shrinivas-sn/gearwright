@@ -194,6 +194,8 @@ export class FeedbackComposer {
   private lastCueValue: AudioCueId | null = null;
   /** Visual spin phase per machine (radians): all its parts turn together. */
   private readonly spinAngles = new Map<string, number>();
+  /** Per-step cache of machine overpressure checks to avoid scanning warnings per carryable. */
+  private readonly overpressureByMachine = new Map<string, boolean>();
   private pulse: {
     readonly point: Vec3;
     readonly kind: FeedbackPulseKind;
@@ -419,10 +421,12 @@ export class FeedbackComposer {
         this.playCue('detach', pose?.center ?? null);
         return;
       }
-      case 'puzzle-completed':
-        this.pulseAtVec(view.puzzleAnchorOf(intent.puzzleId), 'complete');
-        this.playCue('completion', view.puzzleAnchorOf(intent.puzzleId));
+      case 'puzzle-completed': {
+        const anchor = view.puzzleAnchorOf(intent.puzzleId);
+        this.pulseAtVec(anchor, 'complete');
+        this.playCue('completion', anchor);
         return;
+      }
       case 'machine-running':
       case 'machine-idle': {
         // The visible motion *is* this feedback (§32.3 layer 4), and it comes from
@@ -449,6 +453,7 @@ export class FeedbackComposer {
   private rebuildStates(dt: number, view: FeedbackView): void {
     const snapshots = view.carryables();
     this.states.length = 0;
+    this.overpressureByMachine.clear();
 
     for (const snapshot of snapshots) {
       const attachedPose = view.attachedPoseOf(snapshot.id);
@@ -495,7 +500,17 @@ export class FeedbackComposer {
       // A running machine can still be an unsafe one: C1/C2/C3 teach that a feed can be too
       // much, and `overpressure` is the derived warning that says so. It is drawn, not
       // remembered here — the flag only carries the derived state to the renderer.
-      state.overpressured = machine !== null && machine.warnings.includes('overpressure');
+      let overpressured = false;
+      if (machineId !== null && machine !== null) {
+        const cached = this.overpressureByMachine.get(machineId);
+        if (cached !== undefined) {
+          overpressured = cached;
+        } else {
+          overpressured = machine.warnings.includes('overpressure');
+          this.overpressureByMachine.set(machineId, overpressured);
+        }
+      }
+      state.overpressured = overpressured;
       this.states.push(state);
     }
   }

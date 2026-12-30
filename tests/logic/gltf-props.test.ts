@@ -171,14 +171,25 @@ describe('gltf-props multi-part PBR loader & disposal', () => {
     origMat.dispose();
   });
 
-  it('loadMultiPartProp lazily attaches MeshoptDecoder and resolves null on loader error', async () => {
+  it('loadMultiPartProp skips MeshoptDecoder for plain GLBs, attaches lazily on meshopt error, and resolves null otherwise', async () => {
+    setMeshoptDecoderMock.mockClear();
     loadAsyncMock.mockResolvedValueOnce({ scene: makeMultiPartSample() });
     const loaded = await loadMultiPartProp('/fake/weapon.glb', { targetSize: 0.75 });
     expect(loaded).not.toBeNull();
-    expect(setMeshoptDecoderMock).toHaveBeenCalledTimes(1);
+    expect(setMeshoptDecoderMock).toHaveBeenCalledTimes(0);
     expect(loadAsyncMock).toHaveBeenCalledWith('/fake/weapon.glb');
     expect(loaded!.size.x).toBeCloseTo(0.75, 5);
     disposePropObject(loaded!.root);
+
+    // A GLB requiring EXT_meshopt_compression lazily attaches MeshoptDecoder and retries once.
+    loadAsyncMock
+      .mockRejectedValueOnce(new Error('THREE.GLTFLoader: setMeshoptDecoder must be called before loading compressed files (EXT_meshopt_compression)'))
+      .mockResolvedValueOnce({ scene: makeMultiPartSample() });
+    const compressed = await loadMultiPartProp('/fake/compressed.glb', { targetSize: 0.5 });
+    expect(compressed).not.toBeNull();
+    expect(setMeshoptDecoderMock).toHaveBeenCalledTimes(1);
+    expect(compressed!.size.x).toBeCloseTo(0.5, 5);
+    disposePropObject(compressed!.root);
 
     loadAsyncMock.mockRejectedValueOnce(new Error('network down'));
     const failed = await loadMultiPartProp('/fake/missing.glb');

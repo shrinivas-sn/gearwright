@@ -601,4 +601,52 @@ describe('FeedbackComposer — boundary hardening', () => {
     composer.present();
     expect(stateOf(render, 'gear-a').grip).toEqual({ x: -6.2, y: 0.07, z: 1.5 });
   });
+
+  it('looks up puzzleAnchorOf once on completion and caches overpressure checks per machine per step', () => {
+    const render = new RecordingRenderPort();
+    const audio = new RecordingAudioPort();
+    const composer = new FeedbackComposer(render, {}, audio);
+
+    let anchorCalls = 0;
+    let includesCalls = 0;
+    const warnings = ['overpressure'] as MachineDerivedState['warnings'];
+    const origIncludes = warnings.includes.bind(warnings);
+    Object.defineProperty(warnings, 'includes', {
+      configurable: true,
+      value: (item: MachineDerivedState['warnings'][number]) => {
+        includesCalls += 1;
+        return origIncludes(item);
+      }
+    });
+
+    const view: FeedbackView = {
+      carryables: () => [
+        { id: 'gear-a', center: { x: 0, y: 1, z: 0 }, yaw: 0, halfExtents: { x: 0.3, y: 0.1, z: 0.3 }, held: false, blocked: false },
+        { id: 'gear-b', center: { x: 1, y: 1, z: 0 }, yaw: 0, halfExtents: { x: 0.3, y: 0.1, z: 0.3 }, held: false, blocked: false }
+      ],
+      poseOf: () => ({ center: { x: 0, y: 1, z: 0 }, yaw: 0 }),
+      attachedPoseOf: (id) => ({ center: { x: id === 'gear-a' ? 0 : 1, y: 1, z: 0 }, yaw: 0 }),
+      machineOf: () => 'M1',
+      machineStateOf: (machineId) => ({
+        machineId,
+        state: 'running',
+        outputs: [{ nodeId: 'out', kind: 'pressure', value: 2, spin: 'cw' }],
+        nodeStates: [],
+        warnings
+      }),
+      puzzleAnchorOf: () => {
+        anchorCalls += 1;
+        return { x: 2, y: 1, z: 0 };
+      },
+      machineAnchorOf: () => ({ x: 0, y: 1, z: 0 })
+    };
+
+    composer.update(DT, [{ kind: 'puzzle-completed', puzzleId: 'P1', milestoneId: 'm1' }], view);
+    composer.present();
+
+    expect(anchorCalls).toBe(1);
+    expect(includesCalls).toBe(1);
+    expect(stateOf(render, 'gear-a').overpressured).toBe(true);
+    expect(stateOf(render, 'gear-b').overpressured).toBe(true);
+  });
 });

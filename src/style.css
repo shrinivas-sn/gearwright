@@ -155,25 +155,41 @@ body {
   border-radius: 50%;
 }
 
-.gw-hud-reticle::before,
-.gw-hud-reticle::after {
-  content: '';
+/* Dynamic spread ticks driven by --gw-reticle-gap via GPU-composited transform. */
+.gw-hud-reticle-tick {
   position: absolute;
-  background: rgb(216 222 230 / 55%);
-}
-
-.gw-hud-reticle::before {
   left: 50%;
-  top: -4px;
-  width: 1px;
-  height: 22px;
+  top: 50%;
+  background: rgb(216 222 230 / 72%);
+  will-change: transform;
 }
 
-.gw-hud-reticle::after {
-  left: -4px;
-  top: 50%;
-  width: 22px;
+.gw-hud-reticle-tick--n,
+.gw-hud-reticle-tick--s {
+  width: 1px;
+  height: 7px;
+}
+
+.gw-hud-reticle-tick--e,
+.gw-hud-reticle-tick--w {
+  width: 7px;
   height: 1px;
+}
+
+.gw-hud-reticle-tick--n {
+  transform: translate3d(-50%, calc(-100% - 4px - min(var(--gw-reticle-gap, 0px), 96px)), 0);
+}
+
+.gw-hud-reticle-tick--s {
+  transform: translate3d(-50%, calc(4px + min(var(--gw-reticle-gap, 0px), 96px)), 0);
+}
+
+.gw-hud-reticle-tick--e {
+  transform: translate3d(calc(4px + min(var(--gw-reticle-gap, 0px), 96px)), -50%, 0);
+}
+
+.gw-hud-reticle-tick--w {
+  transform: translate3d(calc(-100% - 4px - min(var(--gw-reticle-gap, 0px), 96px)), -50%, 0);
 }
 
 .gw-hud-focus {
@@ -185,10 +201,6 @@ body {
   border-radius: 4px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 38%);
   white-space: nowrap;
-}
-
-.gw-hud-focus:has(.gw-hud-focus-name:empty):has(.gw-hud-focus-verb:empty) {
-  display: none;
 }
 
 .gw-hud-focus-line {
@@ -234,7 +246,10 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  max-width: min(42ch, 32vw);
+  max-width: min(42ch, 30vw);
+  max-height: max(96px, calc(100vh - 496px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 /* Inside the column the surfaces flow: `position: static` overrides the shared
@@ -438,8 +453,8 @@ body {
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 8px;
   row-gap: 0;
-  min-width: 248px;
-  max-width: min(352px, 34vw);
+  min-width: min(196px, 26vw);
+  max-width: min(352px, 28vw);
   font-variant-numeric: tabular-nums;
 }
 
@@ -534,14 +549,20 @@ body {
   margin: -5px 0 0 -5px;
 }
 
-.gw-hud-reticle--ads::before {
-  top: -3px;
-  height: 16px;
+.gw-hud-reticle--ads .gw-hud-reticle-tick--n {
+  transform: translate3d(-50%, calc(-100% - 2px - min(var(--gw-reticle-gap, 0px), 96px)), 0);
 }
 
-.gw-hud-reticle--ads::after {
-  left: -3px;
-  width: 16px;
+.gw-hud-reticle--ads .gw-hud-reticle-tick--s {
+  transform: translate3d(-50%, calc(2px + min(var(--gw-reticle-gap, 0px), 96px)), 0);
+}
+
+.gw-hud-reticle--ads .gw-hud-reticle-tick--e {
+  transform: translate3d(calc(2px + min(var(--gw-reticle-gap, 0px), 96px)), -50%, 0);
+}
+
+.gw-hud-reticle--ads .gw-hud-reticle-tick--w {
+  transform: translate3d(calc(-100% - 2px - min(var(--gw-reticle-gap, 0px), 96px)), -50%, 0);
 }
 
 /* --- resource panel (§33.1 row 4, §27.3 compact form) -------------------- */
@@ -1277,7 +1298,7 @@ body[data-screen='ending'] .gw-banner {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(460px, 68vw);
+  width: min(460px, calc(100vw - 2 * clamp(180px, 31vw, 384px)));
   height: 48px;
   pointer-events: none;
   z-index: 12;
@@ -1308,7 +1329,6 @@ body[data-screen='ending'] .gw-banner {
 }
 
 .gw-compass-intercardinal {
-  font-size: 14px;
   color: rgb(168 178 188 / 72%);
   font-weight: 400;
 }
@@ -1751,8 +1771,7 @@ body[data-screen='ending'] .gw-banner {
   gap: 6px;
 }
 
-.gw-inv-row,
-.gw-inv-slot {
+.gw-inv-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1765,9 +1784,15 @@ body[data-screen='ending'] .gw-banner {
 }
 
 .gw-inv-slot {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
+  padding: 7px 8px;
+  background: var(--gw-graphite);
+  border: 1px solid var(--gw-concrete);
+  border-radius: 4px;
+  font-size: 13px;
 }
 
 .gw-inv-slot--active {
@@ -1871,11 +1896,6 @@ body[data-screen='ending'] .gw-banner {
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 14;
-  transition: opacity 40ms linear;
-}
-
-.gw-hud-reduced-motion .gw-hud-hitmarker {
-  transition: none;
 }
 
 .gw-hud-scope {

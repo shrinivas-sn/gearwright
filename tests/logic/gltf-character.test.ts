@@ -457,4 +457,126 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
       (rifle.material as THREE.Material).dispose();
     }
   });
+
+  it('early-exits mixer, pose, matrix, and IK work while scoped or inside HIDE_BELOW_CAMERA_DISTANCE', () => {
+    const { body } = createHazmatLikeRig();
+    const internal = body as unknown as {
+      mixer: THREE.AnimationMixer | null;
+      elbowPoleLeft: { ready: boolean };
+    };
+    try {
+      const grip = {
+        rear: { x: 0.04, y: 1.42, z: -0.18 },
+        front: { x: 0.04, y: 1.42, z: -0.36 }
+      };
+      body.update(makeUpdate({ scoped: false, cameraDistance: 4.2, weaponGrip: grip }));
+      const mixerSpy = vi.spyOn(internal.mixer!, 'update');
+      const matSpy = vi.spyOn(body.object, 'updateMatrixWorld');
+
+      body.update(makeUpdate({ scoped: true, cameraDistance: 4.2, position: { x: 1, y: 0, z: -2 }, weaponGrip: grip }));
+      expect(body.visible).toBe(false);
+      expect(mixerSpy).not.toHaveBeenCalled();
+      expect(matSpy).not.toHaveBeenCalled();
+      expect(body.object.position.x).toBe(1);
+      expect(body.object.position.z).toBe(-2);
+
+      body.update(makeUpdate({ scoped: false, cameraDistance: 0.5, position: { x: 2, y: 0, z: -3 }, weaponGrip: grip }));
+      expect(body.visible).toBe(false);
+      expect(mixerSpy).not.toHaveBeenCalled();
+      expect(matSpy).not.toHaveBeenCalled();
+
+      // Returning to visible resumes normal updates.
+      body.update(makeUpdate({ scoped: false, cameraDistance: 4.2, position: { x: 2, y: 0, z: -3 }, weaponGrip: grip }));
+      expect(body.visible).toBe(true);
+      expect(mixerSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('keeps facts().handR fresh immediately after stepMeleeSlash updates rightArm/rightForeArm', () => {
+    const { body, handR } = createHazmatLikeRig();
+    try {
+      const grip = {
+        rear: { x: 0.04, y: 1.42, z: -0.18 },
+        front: { x: 0.04, y: 1.42, z: -0.36 }
+      };
+      body.update(makeUpdate({ weaponGrip: grip, meleeProgress: 0.4, dt: 1 / 60 }));
+      const f = body.facts();
+      body.object.updateMatrixWorld(true);
+      const actual = handR.getWorldPosition(new THREE.Vector3());
+      expect(f.handR).toBeDefined();
+      expect(f.handR!.x).toBeCloseTo(actual.x, 4);
+      expect(f.handR!.y).toBeCloseTo(actual.y, 4);
+      expect(f.handR!.z).toBeCloseTo(actual.z, 4);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('resets rifleFireUpper.time on rising edge of fire and prevents rapid swap pop', () => {
+    const scene = new THREE.Group();
+    const root = new THREE.Bone();
+    root.name = 'root';
+    const pelvis = new THREE.Bone();
+    pelvis.name = 'pelvis';
+    const spine1 = new THREE.Bone();
+    spine1.name = 'spine_01';
+    root.add(pelvis);
+    pelvis.add(spine1);
+    const skel = new THREE.Skeleton([root, pelvis, spine1]);
+    const geo = new THREE.BoxGeometry(0.4, 1.8, 0.3);
+    geo.translate(0, 0.9, 0);
+    const c = geo.getAttribute('position').count;
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(c * 4), 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(c * 4).fill(0.25), 4));
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+    mesh.add(root);
+    mesh.bind(skel);
+    scene.add(mesh);
+
+    const lowerIdle = new THREE.AnimationClip('Idle_Subtle', 1, [
+      new THREE.VectorKeyframeTrack('pelvis.position', [0, 1], [0, 0.9, 0, 0, 0.9, 0])
+    ]);
+    const rifleIdle = new THREE.AnimationClip('Rifle_Idle', 1, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1])
+    ]);
+    const rifleWalk = new THREE.AnimationClip('Rifle_Walk', 1, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 1], [0, 0, 0, 1, 0, 0.1, 0, 0.995])
+    ]);
+    const rifleFire = new THREE.AnimationClip('Rifle_Fire', 1, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 1], [0, 0, 0, 1, 0.1, 0, 0, 0.995])
+    ]);
+    const body = new GltfCharacterBody(scene, [lowerIdle, rifleIdle, rifleWalk, rifleFire], 1.8);
+    const internal = body as unknown as {
+      rifleFireUpper: THREE.AnimationAction;
+      prevUpperAction: THREE.AnimationAction | null;
+      currentUpperAction: THREE.AnimationAction | null;
+      upperSwapBlend: number;
+    };
+    const grip = {
+      rear: { x: 0.04, y: 1.42, z: -0.18 },
+      front: { x: 0.04, y: 1.42, z: -0.36 }
+    };
+    try {
+      // Prime rifle idle
+      body.update(makeUpdate({ weaponGrip: grip, firing: false, dt: 1 / 60 }));
+      // Advance rifleFire clip mid-way, then trigger rising edge of fire -> must reset to time ~ dt (from 0)
+      internal.rifleFireUpper.time = 0.7;
+      body.update(makeUpdate({ weaponGrip: grip, firing: true, dt: 1 / 60 }));
+      expect(internal.rifleFireUpper.time).toBeLessThan(0.05);
+
+      // Rapid bounce-back A -> B -> A preserves smooth inverted blend instead of snapping to 0.
+      const prevBefore = internal.prevUpperAction;
+      const midBlend = internal.upperSwapBlend;
+      expect(prevBefore).not.toBeNull();
+      expect(midBlend).toBeGreaterThan(0);
+      expect(midBlend).toBeLessThan(0.35);
+      // Bounce back to rifleIdle (which is prevUpperAction).
+      body.update(makeUpdate({ weaponGrip: grip, firing: false, speed: 0, dt: 0.01 }));
+      expect(internal.upperSwapBlend).toBeGreaterThan(0.65);
+    } finally {
+      body.dispose();
+    }
+  });
 });

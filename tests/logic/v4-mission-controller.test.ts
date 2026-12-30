@@ -101,8 +101,8 @@ describe('V4MissionController — lean mission, pickup, stealth & save orchestra
 
   it('aligns boundary door anchors with hub walls and clears branch-c plinths/headers', () => {
     expect(DEFAULT_V4_ANCHORS.doors['door/branch-a']!.z).toBeCloseTo(8.25, 4);
-    expect(DEFAULT_V4_ANCHORS.doors['door/branch-b']!.z).toBeCloseTo(19.55, 4);
-    expect(DEFAULT_V4_ANCHORS.doors['door/branch-c']!.z).toBeCloseTo(19.55, 4);
+    expect(DEFAULT_V4_ANCHORS.doors['door/branch-b']!.z).toBeCloseTo(19.75, 4);
+    expect(DEFAULT_V4_ANCHORS.doors['door/branch-c']!.z).toBeCloseTo(19.75, 4);
 
     // Frame footprint: 2.60 m wide (±1.30) x 0.48 m deep (±0.24)
     const solids: ReadonlyArray<readonly [number, number, number, number, string]> = [
@@ -128,5 +128,74 @@ describe('V4MissionController — lean mission, pickup, stealth & save orchestra
         expect(overlaps, `${id} overlaps ${label}`).toBe(false);
       }
     }
+
+    // room/s3-terminal sits flush on the clear floor (y = 0) beside C1, not floating above c1-header.
+    const term = DEFAULT_V4_ANCHORS.objectives['room/s3-terminal']!;
+    expect(term.y).toBe(0);
+    const termMinX = term.x - 0.4;
+    const termMaxX = term.x + 0.4;
+    const termMinZ = term.z - 0.43;
+    const termMaxZ = term.z + 0.35;
+    const c1Header: readonly [number, number, number, number, string] = [10.7, 23.1, 13.9, 23.9, 'c1-header'];
+    for (const [sMinX, sMinZ, sMaxX, sMaxZ, label] of [...solids, c1Header]) {
+      const overlaps = termMinX < sMaxX && termMaxX > sMinX && termMinZ < sMaxZ && termMaxZ > sMinZ;
+      expect(overlaps, `room/s3-terminal overlaps ${label}`).toBe(false);
+    }
+
+    // cam/s2-north and room/s2-stealth clear bm2-flywheel (x = -1..1, z = 31.3..32.5) and mount on the north wall.
+    for (const [label, pos] of [
+      ['room/s2-stealth', DEFAULT_V4_ANCHORS.objectives['room/s2-stealth']!],
+      ['cam/s2-north', DEFAULT_V4_ANCHORS.threats['cam/s2-north']!]
+    ] as const) {
+      const overFlywheel = pos.x > -1.0 && pos.x < 1.0 && pos.z > 31.3 && pos.z < 32.5;
+      expect(overFlywheel, `${label} sits over bm2-flywheel`).toBe(false);
+      expect(pos.z, `${label} mounts near north wall z = 33`).toBeGreaterThanOrEqual(32.7);
+    }
+  });
+
+  it('does not apply camera damage to crouched player while scaled detection stays below 1', () => {
+    const camPos = DEFAULT_V4_ANCHORS.threats['cam/s2-north']!;
+    const inFront = { x: camPos.x, y: 0, z: camPos.z - 4.0 };
+    const mc = new V4MissionController({
+      threats: [
+        {
+          id: 'cam/s2-north',
+          kind: 'camera',
+          roomId: 'room/s2-stealth',
+          disabled: false,
+          hp: 30,
+          angle: 0,
+          sweepMin: 0,
+          sweepMax: 0,
+          sweepSpeed: 0,
+          sweepDir: 1,
+          periodSec: 0,
+          phaseSec: 0,
+          active: false,
+          detection: 0.95,
+          dps: 100
+        }
+      ]
+    });
+    // dt = 0.06: raw delta = 0.054 (0.95 + 0.054 = 1.004 >= 1), crouched delta = 0.0297 (0.9797 < 1).
+    mc.step({ dt: 0.06, playerPos: inFront, stance: 'crouch' });
+    const cam = mc.threats.find((t) => t.id === 'cam/s2-north')!;
+    expect(cam.detection).toBeLessThan(1);
+    expect(cam.active).toBe(false);
+    expect(mc.integrity).toBe(100);
+  });
+
+  it('clears activeRoomId on importSave when all rooms are completed and avoids bumping version when idle', () => {
+    const mc = new V4MissionController({ threats: [] });
+    const allDoneRooms: Record<string, { readonly completed: boolean }> = {};
+    for (const key of Object.keys(mc.rooms)) allDoneRooms[key] = { completed: true };
+    const save = mc.exportSave();
+    mc.importSave({ ...save, rooms: allDoneRooms });
+    expect(mc.activeRoomId).toBe('');
+    expect(mc.hudSnapshot().title).toBe('Mission Complete');
+
+    const vBefore = mc.version;
+    mc.step({ dt: 1 / 30, playerPos: { x: 0, y: 0, z: 0 }, stance: 'stand' });
+    expect(mc.version).toBe(vBefore);
   });
 });

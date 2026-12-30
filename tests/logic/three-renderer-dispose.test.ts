@@ -24,6 +24,7 @@ import {
   DOOR_BEACON_BEZEL_SIZE,
   DOOR_BEACON_COLORS,
   DOOR_BEACON_OFFSET_X,
+  extractFullWalls,
   FLOOR_CONDUIT_SPECS,
   FLOOR_GRATE_SPECS,
   OVERHEAD_CABLE_BRIDGE_SPECS,
@@ -482,7 +483,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.lastMarkerAt).toBe(0);
   });
 
-  it('disposes both shadow.map and shadow.mapPass and schedules update when render() degrades', () => {
+  it('degrades pixel ratio to 1.0 without redundant shadow reallocation when render() stays slow', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       renderer: {
@@ -511,7 +512,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
     const key = new THREE.DirectionalLight(0xffffff, 1);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(1024, 1024);
 
     const mapDispose = vi.fn();
     const mapPassDispose = vi.fn();
@@ -536,11 +537,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.pixelRatio).toBe(1);
     expect(key.shadow.mapSize.x).toBe(1024);
     expect(key.shadow.mapSize.y).toBe(1024);
-    expect(mapDispose).toHaveBeenCalledTimes(1);
-    expect(mapPassDispose).toHaveBeenCalledTimes(1);
-    expect(key.shadow.map).toBeNull();
-    expect(key.shadow.mapPass).toBeNull();
-    expect(key.shadow.needsUpdate).toBe(true);
+    expect(mapDispose).not.toHaveBeenCalled();
+    expect(mapPassDispose).not.toHaveBeenCalled();
     expect(webglStub.render).toHaveBeenCalledTimes(1);
   });
 
@@ -731,7 +729,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(internal.carryableVisuals.get('part/a')?.mesh.visible).toBe(false);
     expect(internal.carryableVisuals.get('part/b')?.mesh.visible).toBe(true);
     expect(internal.markerVisuals.get('sock/a')?.mesh.visible).toBe(false);
-    expect(internal.markerVisuals.get('sock/b')?.mesh.visible).toBe(false);
+    expect(internal.markerVisuals.has('sock/b')).toBe(false);
     expect(internal.scannerVisuals.get('scan/candidate')?.mesh.visible).toBe(false);
     expect(internal.scannerVisuals.get('scan/named')?.mesh.visible).toBe(true);
     expect(internal.scannerRoute.visible).toBe(false);
@@ -754,7 +752,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
       ...Array.from(internal.markerVisuals.values(), (v) => vi.spyOn(v.material, 'dispose')),
       ...Array.from(internal.scannerVisuals.values(), (v) => vi.spyOn(v.material, 'dispose'))
     ];
-    expect(matSpies.length).toBe(6);
+    expect(matSpies.length).toBe(5);
 
     renderer.dispose();
     renderer.dispose();
@@ -1836,19 +1834,27 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x3a3f45
       }
     ]);
-    expect(internal.worldModelSlots['door-post']!.meshes).toHaveLength(2);
-    const firstLeft = internal.worldModelSlots['door-post']!.meshes[0]!;
-    const fallbackDisposeSpy = vi.spyOn(firstLeft.geometry, 'dispose');
-    const firstMatDisposeSpy = vi.spyOn(firstLeft.material, 'dispose');
-    expect(firstLeft.material.color.getHex()).toBe(0x4a5057);
-    expect(firstLeft.position.x).toBeCloseTo(-1.1, 5);
-    expect(firstLeft.position.y).toBeCloseTo(1.6, 5);
-    expect(firstLeft.position.z).toBeCloseTo(19.55, 5);
-    expect(firstLeft.scale.x).toBeCloseTo(0.2, 5);
-    expect(firstLeft.scale.y).toBeCloseTo(3.2, 5);
-    expect(firstLeft.scale.z).toBeCloseTo(0.5, 5);
+    expect(internal.worldModelSlots['door-post']!.meshes).toHaveLength(1);
+    const firstPostBatch = internal.worldModelSlots['door-post']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(firstPostBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(firstPostBatch.count).toBe(2);
+    const fallbackDisposeSpy = vi.spyOn(firstPostBatch.geometry, 'dispose');
+    const firstMatDisposeSpy = vi.spyOn(firstPostBatch.material, 'dispose');
+    expect(firstPostBatch.material.color.getHex()).toBe(0x4a5057);
+    const postM = new THREE.Matrix4();
+    const postPos = new THREE.Vector3();
+    const postQuat = new THREE.Quaternion();
+    const postScale = new THREE.Vector3();
+    firstPostBatch.getMatrixAt(0, postM);
+    postM.decompose(postPos, postQuat, postScale);
+    expect(postPos.x).toBeCloseTo(-1.1, 5);
+    expect(postPos.y).toBeCloseTo(1.6, 5);
+    expect(postPos.z).toBeCloseTo(19.55, 5);
+    expect(postScale.x).toBeCloseTo(0.2, 5);
+    expect(postScale.y).toBeCloseTo(3.2, 5);
+    expect(postScale.z).toBeCloseTo(0.5, 5);
 
-    // 2. Lazy upgrade swaps both existing posts in place.
+    // 2. Lazy upgrade swaps the instanced posts batch in place.
     const postGeom = new THREE.BoxGeometry(1, 1, 1);
     const postDisposeSpy = vi.spyOn(postGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(postGeom);
@@ -1856,8 +1862,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/door_post.glb', { unitFit: true });
     expect(internal.worldModelSlots['door-post']!.geometry).toBe(postGeom);
-    expect(firstLeft.geometry).toBe(postGeom);
-    expect(internal.worldModelSlots['door-post']!.meshes[1]!.geometry).toBe(postGeom);
+    expect(firstPostBatch.geometry).toBe(postGeom);
 
     // 3. Rebuild world with open teal posts -> frees old fallback & material once, keeps GLB alive.
     renderer.setLabWorld([
@@ -1986,11 +1991,19 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(busMatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(trunkDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(4);
-    const goldSeg = internal.worldModelSlots['power-trunk']!.meshes[0]!;
+    expect(internal.worldModelSlots['power-trunk']!.meshes).toHaveLength(1);
+    const goldSeg = internal.worldModelSlots['power-trunk']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(goldSeg).toBeInstanceOf(THREE.InstancedMesh);
+    expect(goldSeg.count).toBe(4);
     expect(goldSeg.geometry).toBe(trunkGeom);
     expect(goldSeg.material.color.getHex()).toBe(0xd2b04f);
-    expect(goldSeg.scale.z).toBeCloseTo(2.05, 5);
+    const goldMat = new THREE.Matrix4();
+    const goldPos = new THREE.Vector3();
+    const goldQuat = new THREE.Quaternion();
+    const goldScale = new THREE.Vector3();
+    goldSeg.getMatrixAt(0, goldMat);
+    goldMat.decompose(goldPos, goldQuat, goldScale);
+    expect(goldScale.z).toBeCloseTo(2.05, 5);
     const secondMatDisposeSpy = vi.spyOn(goldSeg.material, 'dispose');
 
     // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
@@ -2381,23 +2394,29 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0xa8b0b8
       }
     ]);
-    expect(internal.worldModelSlots['crucible-vessel']!.meshes).toHaveLength(2);
-    const vesselC2 = internal.worldModelSlots['crucible-vessel']!.meshes[0]!;
-    const vesselCm3 = internal.worldModelSlots['crucible-vessel']!.meshes[1]!;
-    const fallbackDisposeSpy = vi.spyOn(vesselC2.geometry, 'dispose');
-    const matC2DisposeSpy = vi.spyOn(vesselC2.material, 'dispose');
-    const matCm3DisposeSpy = vi.spyOn(vesselCm3.material, 'dispose');
+    expect(internal.worldModelSlots['crucible-vessel']!.meshes).toHaveLength(1);
+    const vesselBatch = internal.worldModelSlots['crucible-vessel']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(vesselBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(vesselBatch.count).toBe(2);
+    const fallbackDisposeSpy = vi.spyOn(vesselBatch.geometry, 'dispose');
+    const matC2DisposeSpy = vi.spyOn(vesselBatch.material, 'dispose');
+    const matCm3DisposeSpy = matC2DisposeSpy;
 
-    expect(vesselC2.position.x).toBeCloseTo(13.0, 5);
-    expect(vesselC2.position.y).toBeCloseTo(1.0, 5);
-    expect(vesselC2.position.z).toBeCloseTo(27.6, 5);
-    expect(vesselC2.scale.x).toBeCloseTo(1.1, 5);
-    expect(vesselC2.scale.y).toBeCloseTo(1.4, 5);
-    expect(vesselC2.scale.z).toBeCloseTo(1.1, 5);
-    expect(vesselC2.material.color.getHex()).toBe(0xa8b0b8);
-    expect(vesselCm3.material.color.getHex()).toBe(0xa8b0b8);
+    const vM = new THREE.Matrix4();
+    const vPos = new THREE.Vector3();
+    const vQuat = new THREE.Quaternion();
+    const vScale = new THREE.Vector3();
+    vesselBatch.getMatrixAt(0, vM);
+    vM.decompose(vPos, vQuat, vScale);
+    expect(vPos.x).toBeCloseTo(13.0, 5);
+    expect(vPos.y).toBeCloseTo(1.0, 5);
+    expect(vPos.z).toBeCloseTo(27.6, 5);
+    expect(vScale.x).toBeCloseTo(1.1, 5);
+    expect(vScale.y).toBeCloseTo(1.4, 5);
+    expect(vScale.z).toBeCloseTo(1.1, 5);
+    expect(vesselBatch.material.color.getHex()).toBe(0xa8b0b8);
 
-    // 2. Lazy upgrade swaps both existing vessel meshes in place.
+    // 2. Lazy upgrade swaps the instanced vessel batch in place.
     const vesselGeom = new THREE.BoxGeometry(1, 1, 1);
     const vesselDisposeSpy = vi.spyOn(vesselGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(vesselGeom);
@@ -2405,8 +2424,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/crucible_vessel.glb', { unitFit: true });
     expect(internal.worldModelSlots['crucible-vessel']!.geometry).toBe(vesselGeom);
-    expect(vesselC2.geometry).toBe(vesselGeom);
-    expect(vesselCm3.geometry).toBe(vesselGeom);
+    expect(vesselBatch.geometry).toBe(vesselGeom);
 
     // 3. Rebuild world applies upgraded geometry directly and frees prior fallback + materials.
     renderer.setLabWorld([
@@ -2703,30 +2721,48 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x4b423c
       }
     ]);
-    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(7);
-    const bm1Seg0 = internal.worldModelSlots['control-panel']!.meshes[0]!;
-    const bm1Seg2 = internal.worldModelSlots['control-panel']!.meshes[2]!;
-    const cm3Seg0 = internal.worldModelSlots['control-panel']!.meshes[3]!;
-    const cm3Seg3 = internal.worldModelSlots['control-panel']!.meshes[6]!;
-    const fallbackDisposeSpy = vi.spyOn(bm1Seg0.geometry, 'dispose');
-    const bm1MatDisposeSpy = vi.spyOn(bm1Seg0.material, 'dispose');
-    const cm3MatDisposeSpy = vi.spyOn(cm3Seg0.material, 'dispose');
+    // 2 per-sector InstancedMeshes: gallery (bm1, 3 bays) and crucible (cm3, 4 bays).
+    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(2);
+    const bm1Batch = internal.worldModelSlots['control-panel']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const cm3Batch = internal.worldModelSlots['control-panel']!.meshes[1] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(bm1Batch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(cm3Batch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(bm1Batch.count).toBe(3);
+    expect(cm3Batch.count).toBe(4);
+    const fallbackDisposeSpy = vi.spyOn(bm1Batch.geometry, 'dispose');
+    const bm1MatDisposeSpy = vi.spyOn(bm1Batch.material, 'dispose');
+    const cm3MatDisposeSpy = vi.spyOn(cm3Batch.material, 'dispose');
 
-    expect(bm1Seg0.rotation.y).toBeCloseTo(0, 5);
+    const decInst = (im: THREE.InstancedMesh, idx: number) => {
+      const m = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      im.getMatrixAt(idx, m);
+      m.decompose(position, quaternion, scale);
+      const rotationY = new THREE.Euler().setFromQuaternion(quaternion, 'YXZ').y;
+      return { position, rotationY, scale };
+    };
+    const bm1Seg0 = decInst(bm1Batch, 0);
+    const bm1Seg2 = decInst(bm1Batch, 2);
+    const cm3Seg0 = decInst(cm3Batch, 0);
+    const cm3Seg3 = decInst(cm3Batch, 3);
+
+    expect(bm1Seg0.rotationY).toBeCloseTo(0, 5);
     expect(bm1Seg0.scale.x).toBeCloseTo(5.2 / 3, 5);
     expect(bm1Seg0.scale.y).toBeCloseTo(0.95, 5);
     expect(bm1Seg0.scale.z).toBeCloseTo(0.4, 5);
     expect(bm1Seg0.position.x).toBeCloseTo(-2.6 + (5.2 / 3) * 0.5, 5);
     expect(bm1Seg2.position.x).toBeCloseTo(-2.6 + (5.2 / 3) * 2.5, 5);
     expect(bm1Seg0.position.y).toBeCloseTo(0.475, 5);
-    expect(bm1Seg0.material.color.getHex()).toBe(0x3b444c);
+    expect(bm1Batch.material.color.getHex()).toBe(0x3b444c);
 
     expect(cm3Seg0.scale.x).toBeCloseTo(6.8 / 4, 5);
     expect(cm3Seg0.position.x).toBeCloseTo(12.4 + 1.7 * 0.5, 5);
     expect(cm3Seg3.position.x).toBeCloseTo(12.4 + 1.7 * 3.5, 5);
-    expect(cm3Seg0.material.color.getHex()).toBe(0x4b423c);
+    expect(cm3Batch.material.color.getHex()).toBe(0x4b423c);
 
-    // 2. Lazy upgrade swaps all 7 bay segments in place.
+    // 2. Lazy upgrade swaps both per-sector batches in place.
     const panelGeom = new THREE.BoxGeometry(1, 1, 1);
     const panelDisposeSpy = vi.spyOn(panelGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(panelGeom);
@@ -2752,22 +2788,25 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(bm1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(cm3MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(panelDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(2);
-    const zSeg0 = internal.worldModelSlots['control-panel']!.meshes[0]!;
-    expect(zSeg0.geometry).toBe(panelGeom);
-    expect(zSeg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(internal.worldModelSlots['control-panel']!.meshes).toHaveLength(1);
+    const zBatch = internal.worldModelSlots['control-panel']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(zBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(zBatch.count).toBe(2);
+    const zSeg0 = decInst(zBatch, 0);
+    expect(zBatch.geometry).toBe(panelGeom);
+    expect(zSeg0.rotationY).toBeCloseTo(Math.PI / 2, 5);
     expect(zSeg0.scale.x).toBeCloseTo(1.7, 5);
     expect(zSeg0.scale.y).toBeCloseTo(0.95, 5);
     expect(zSeg0.scale.z).toBeCloseTo(0.4, 5);
     expect(zSeg0.position.z).toBeCloseTo(0.85, 5);
-    const zMatDisposeSpy = vi.spyOn(zSeg0.material, 'dispose');
+    const zMatDisposeSpy = vi.spyOn(zBatch.material, 'dispose');
 
     // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
     const panelGeom2 = new THREE.BoxGeometry(1, 1, 1);
     const panel2DisposeSpy = vi.spyOn(panelGeom2, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(panelGeom2);
     expect(await renderer.upgradePropModels({ controlPanel: '/control_panel_v2.glb' })).toBe(1);
-    expect(zSeg0.geometry).toBe(panelGeom2);
+    expect(zBatch.geometry).toBe(panelGeom2);
 
     renderer.dispose();
     expect(internal.worldModelSlots['control-panel']!.geometry).toBeNull();
@@ -2802,20 +2841,32 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.worldModelSlots['bearing-block']!.meshes).toHaveLength(2);
-    const p1Block = internal.worldModelSlots['bearing-block']!.meshes[0]!;
-    const p2Block = internal.worldModelSlots['bearing-block']!.meshes[1]!;
-    const fallbackDisposeSpy = vi.spyOn(p1Block.geometry, 'dispose');
-    const p1MatDisposeSpy = vi.spyOn(p1Block.material, 'dispose');
-    const p2MatDisposeSpy = vi.spyOn(p2Block.material, 'dispose');
-    expect(p1Block.scale.x).toBeCloseTo(0.6, 5);
-    expect(p1Block.scale.y).toBeCloseTo(0.36, 5);
-    expect(p1Block.scale.z).toBeCloseTo(0.3, 5);
-    expect(p1Block.position.y).toBeCloseTo(1.2, 5);
-    expect(p1Block.material.color.getHex()).toBe(0x8b939c);
-    expect(p2Block.material.color.getHex()).toBe(0x9a8f7c);
+    // Both colours batch into 1 per-sector InstancedMesh using instanceColor.
+    expect(internal.worldModelSlots['bearing-block']!.meshes).toHaveLength(1);
+    const blockBatch = internal.worldModelSlots['bearing-block']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(blockBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(blockBatch.count).toBe(2);
+    const fallbackDisposeSpy = vi.spyOn(blockBatch.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(blockBatch.material, 'dispose');
+    const p2MatDisposeSpy = p1MatDisposeSpy;
+    const bM = new THREE.Matrix4();
+    const bPos = new THREE.Vector3();
+    const bQuat = new THREE.Quaternion();
+    const bScale = new THREE.Vector3();
+    const bCol = new THREE.Color();
+    blockBatch.getMatrixAt(0, bM);
+    bM.decompose(bPos, bQuat, bScale);
+    expect(bScale.x).toBeCloseTo(0.6, 5);
+    expect(bScale.y).toBeCloseTo(0.36, 5);
+    expect(bScale.z).toBeCloseTo(0.3, 5);
+    expect(bPos.y).toBeCloseTo(1.2, 5);
+    expect(blockBatch.material.color.getHex()).toBe(0xffffff);
+    blockBatch.getColorAt(0, bCol);
+    expect(bCol.getHex()).toBe(0x8b939c);
+    blockBatch.getColorAt(1, bCol);
+    expect(bCol.getHex()).toBe(0x9a8f7c);
 
-    // 2. Lazy upgrade swaps both blocks in place.
+    // 2. Lazy upgrade swaps the instanced batch in place.
     const blockGeom = new THREE.BoxGeometry(1, 1, 1);
     const blockDisposeSpy = vi.spyOn(blockGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(blockGeom);
@@ -2823,8 +2874,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/bearing_block.glb', { unitFit: true });
     expect(internal.worldModelSlots['bearing-block']!.geometry).toBe(blockGeom);
-    expect(p1Block.geometry).toBe(blockGeom);
-    expect(p2Block.geometry).toBe(blockGeom);
+    expect(blockBatch.geometry).toBe(blockGeom);
 
     // 3. Rebuild frees fallback + previous materials while preserving upgraded GLB geometry.
     renderer.setLabWorld([
@@ -2969,31 +3019,47 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(5);
-    const p1Seg0 = internal.worldModelSlots['frame-rail']!.meshes[0]!;
-    const p1Seg1 = internal.worldModelSlots['frame-rail']!.meshes[1]!;
-    const p2Seg0 = internal.worldModelSlots['frame-rail']!.meshes[2]!;
-    const p2Seg2 = internal.worldModelSlots['frame-rail']!.meshes[4]!;
-    const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
-    const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
-    const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
+    // All 5 tiled bays in gallery sector batch into 1 InstancedMesh using instanceColor.
+    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(1);
+    const railBatch = internal.worldModelSlots['frame-rail']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(railBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(railBatch.count).toBe(5);
+    const fallbackDisposeSpy = vi.spyOn(railBatch.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(railBatch.material, 'dispose');
+    const p2MatDisposeSpy = p1MatDisposeSpy;
+
+    const decRail = (idx: number) => {
+      const m = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      const color = new THREE.Color();
+      railBatch.getMatrixAt(idx, m);
+      m.decompose(position, quaternion, scale);
+      railBatch.getColorAt(idx, color);
+      return { position, rotationY: new THREE.Euler().setFromQuaternion(quaternion, 'YXZ').y, scale, color: color.getHex() };
+    };
+    const p1Seg0 = decRail(0);
+    const p1Seg1 = decRail(1);
+    const p2Seg0 = decRail(2);
+    const p2Seg2 = decRail(4);
 
     expect(p1Seg0.position.x).toBeCloseTo(0, 5);
     expect(p1Seg0.position.y).toBeCloseTo(0.35, 5);
     expect(p1Seg0.position.z).toBeCloseTo(-0.5, 5);
     expect(p1Seg1.position.z).toBeCloseTo(0.5, 5);
-    expect(p1Seg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(p1Seg0.rotationY).toBeCloseTo(Math.PI / 2, 5);
     expect(p1Seg0.scale.x).toBeCloseTo(1.0, 5);
     expect(p1Seg0.scale.y).toBeCloseTo(0.7, 5);
     expect(p1Seg0.scale.z).toBeCloseTo(1.2, 5);
-    expect(p1Seg0.material.color.getHex()).toBe(0x8b939c);
+    expect(p1Seg0.color).toBe(0x8b939c);
 
     expect(p2Seg0.scale.x).toBeCloseTo(3.2 / 3, 5);
     expect(p2Seg0.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 0.5, 5);
     expect(p2Seg2.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 2.5, 5);
-    expect(p2Seg0.material.color.getHex()).toBe(0x9a8f7c);
+    expect(p2Seg0.color).toBe(0x9a8f7c);
 
-    // 2. Lazy upgrade swaps all tiled rail segments in place.
+    // 2. Lazy upgrade swaps the instanced rail batch in place.
     const railGeom = new THREE.BoxGeometry(1, 1, 1);
     const railDisposeSpy = vi.spyOn(railGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(railGeom);
@@ -3001,9 +3067,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/machine_frame_rail.glb', { unitFit: true });
     expect(internal.worldModelSlots['frame-rail']!.geometry).toBe(railGeom);
-    for (const seg of internal.worldModelSlots['frame-rail']!.meshes) {
-      expect(seg.geometry).toBe(railGeom);
-    }
+    expect(railBatch.geometry).toBe(railGeom);
 
     // 3. Rebuild with an X-aligned rail verifies unrotated X tiling + old resource cleanup.
     renderer.setLabWorld([
@@ -3019,21 +3083,29 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(railDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(2);
-    const xSeg0 = internal.worldModelSlots['frame-rail']!.meshes[0]!;
-    expect(xSeg0.geometry).toBe(railGeom);
-    expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
-    expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
-    expect(xSeg0.scale.x).toBeCloseTo(1.0, 5);
-    expect(xSeg0.scale.z).toBeCloseTo(1.2, 5);
-    const xMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+    expect(internal.worldModelSlots['frame-rail']!.meshes).toHaveLength(1);
+    const xBatch = internal.worldModelSlots['frame-rail']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(xBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(xBatch.count).toBe(2);
+    const xm = new THREE.Matrix4();
+    const xp = new THREE.Vector3();
+    const xq = new THREE.Quaternion();
+    const xs = new THREE.Vector3();
+    xBatch.getMatrixAt(0, xm);
+    xm.decompose(xp, xq, xs);
+    expect(xBatch.geometry).toBe(railGeom);
+    expect(new THREE.Euler().setFromQuaternion(xq, 'YXZ').y).toBeCloseTo(0, 5);
+    expect(xp.x).toBeCloseTo(-0.5, 5);
+    expect(xs.x).toBeCloseTo(1.0, 5);
+    expect(xs.z).toBeCloseTo(1.2, 5);
+    const xMatDisposeSpy = vi.spyOn(xBatch.material, 'dispose');
 
     // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
     const railGeom2 = new THREE.BoxGeometry(1, 1, 1);
     const rail2DisposeSpy = vi.spyOn(railGeom2, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(railGeom2);
     expect(await renderer.upgradePropModels({ frameRail: '/machine_frame_rail_v2.glb' })).toBe(1);
-    expect(xSeg0.geometry).toBe(railGeom2);
+    expect(xBatch.geometry).toBe(railGeom2);
 
     renderer.dispose();
     expect(internal.worldModelSlots['frame-rail']!.geometry).toBeNull();
@@ -3068,31 +3140,47 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(5);
-    const p1Seg0 = internal.worldModelSlots['frame-back-plate']!.meshes[0]!;
-    const p1Seg1 = internal.worldModelSlots['frame-back-plate']!.meshes[1]!;
-    const p2Seg0 = internal.worldModelSlots['frame-back-plate']!.meshes[2]!;
-    const p2Seg2 = internal.worldModelSlots['frame-back-plate']!.meshes[4]!;
-    const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
-    const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
-    const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
+    // All 5 tiled bays in gallery sector batch into 1 InstancedMesh using instanceColor.
+    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(1);
+    const plateBatch = internal.worldModelSlots['frame-back-plate']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(plateBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(plateBatch.count).toBe(5);
+    const fallbackDisposeSpy = vi.spyOn(plateBatch.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(plateBatch.material, 'dispose');
+    const p2MatDisposeSpy = p1MatDisposeSpy;
+
+    const decPlate = (idx: number) => {
+      const m = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      const color = new THREE.Color();
+      plateBatch.getMatrixAt(idx, m);
+      m.decompose(position, quaternion, scale);
+      plateBatch.getColorAt(idx, color);
+      return { position, rotationY: new THREE.Euler().setFromQuaternion(quaternion, 'YXZ').y, scale, color: color.getHex() };
+    };
+    const p1Seg0 = decPlate(0);
+    const p1Seg1 = decPlate(1);
+    const p2Seg0 = decPlate(2);
+    const p2Seg2 = decPlate(4);
 
     expect(p1Seg0.position.x).toBeCloseTo(-8.5, 5);
     expect(p1Seg0.position.y).toBeCloseTo(1.2, 5);
     expect(p1Seg0.position.z).toBeCloseTo(-0.5, 5);
     expect(p1Seg1.position.z).toBeCloseTo(0.5, 5);
-    expect(p1Seg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(p1Seg0.rotationY).toBeCloseTo(Math.PI / 2, 5);
     expect(p1Seg0.scale.x).toBeCloseTo(1.0, 5);
     expect(p1Seg0.scale.y).toBeCloseTo(1.0, 5);
     expect(p1Seg0.scale.z).toBeCloseTo(0.1, 5);
-    expect(p1Seg0.material.color.getHex()).toBe(0x8b939c);
+    expect(p1Seg0.color).toBe(0x8b939c);
 
     expect(p2Seg0.scale.x).toBeCloseTo(3.2 / 3, 5);
     expect(p2Seg0.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 0.5, 5);
     expect(p2Seg2.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 2.5, 5);
-    expect(p2Seg0.material.color.getHex()).toBe(0x9a8f7c);
+    expect(p2Seg0.color).toBe(0x9a8f7c);
 
-    // 2. Lazy upgrade swaps all tiled plate segments in place.
+    // 2. Lazy upgrade swaps the instanced plate batch in place.
     const plateGeom = new THREE.BoxGeometry(1, 1, 1);
     const plateDisposeSpy = vi.spyOn(plateGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(plateGeom);
@@ -3100,9 +3188,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/frame_back_plate.glb', { unitFit: true });
     expect(internal.worldModelSlots['frame-back-plate']!.geometry).toBe(plateGeom);
-    for (const seg of internal.worldModelSlots['frame-back-plate']!.meshes) {
-      expect(seg.geometry).toBe(plateGeom);
-    }
+    expect(plateBatch.geometry).toBe(plateGeom);
 
     // 3. Rebuild with an X-aligned plate verifies unrotated X tiling + old resource cleanup.
     renderer.setLabWorld([
@@ -3118,21 +3204,29 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(plateDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(2);
-    const xSeg0 = internal.worldModelSlots['frame-back-plate']!.meshes[0]!;
-    expect(xSeg0.geometry).toBe(plateGeom);
-    expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
-    expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
-    expect(xSeg0.scale.x).toBeCloseTo(1.0, 5);
-    expect(xSeg0.scale.z).toBeCloseTo(0.1, 5);
-    const xMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+    expect(internal.worldModelSlots['frame-back-plate']!.meshes).toHaveLength(1);
+    const xBatch = internal.worldModelSlots['frame-back-plate']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(xBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(xBatch.count).toBe(2);
+    const xm = new THREE.Matrix4();
+    const xp = new THREE.Vector3();
+    const xq = new THREE.Quaternion();
+    const xs = new THREE.Vector3();
+    xBatch.getMatrixAt(0, xm);
+    xm.decompose(xp, xq, xs);
+    expect(xBatch.geometry).toBe(plateGeom);
+    expect(new THREE.Euler().setFromQuaternion(xq, 'YXZ').y).toBeCloseTo(0, 5);
+    expect(xp.x).toBeCloseTo(-0.5, 5);
+    expect(xs.x).toBeCloseTo(1.0, 5);
+    expect(xs.z).toBeCloseTo(0.1, 5);
+    const xMatDisposeSpy = vi.spyOn(xBatch.material, 'dispose');
 
     // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
     const plateGeom2 = new THREE.BoxGeometry(1, 1, 1);
     const plate2DisposeSpy = vi.spyOn(plateGeom2, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(plateGeom2);
     expect(await renderer.upgradePropModels({ frameBackPlate: '/frame_back_plate_v2.glb' })).toBe(1);
-    expect(xSeg0.geometry).toBe(plateGeom2);
+    expect(xBatch.geometry).toBe(plateGeom2);
 
     renderer.dispose();
     expect(internal.worldModelSlots['frame-back-plate']!.geometry).toBeNull();
@@ -3167,31 +3261,47 @@ describe('ThreeRenderer constructor resource disposal', () => {
         color: 0x9a8f7c
       }
     ]);
-    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(5);
-    const p1Seg0 = internal.worldModelSlots['frame-top-cap']!.meshes[0]!;
-    const p1Seg1 = internal.worldModelSlots['frame-top-cap']!.meshes[1]!;
-    const p2Seg0 = internal.worldModelSlots['frame-top-cap']!.meshes[2]!;
-    const p2Seg2 = internal.worldModelSlots['frame-top-cap']!.meshes[4]!;
-    const fallbackDisposeSpy = vi.spyOn(p1Seg0.geometry, 'dispose');
-    const p1MatDisposeSpy = vi.spyOn(p1Seg0.material, 'dispose');
-    const p2MatDisposeSpy = vi.spyOn(p2Seg0.material, 'dispose');
+    // All 5 tiled bays in gallery sector batch into 1 InstancedMesh using instanceColor.
+    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(1);
+    const capBatch = internal.worldModelSlots['frame-top-cap']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(capBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(capBatch.count).toBe(5);
+    const fallbackDisposeSpy = vi.spyOn(capBatch.geometry, 'dispose');
+    const p1MatDisposeSpy = vi.spyOn(capBatch.material, 'dispose');
+    const p2MatDisposeSpy = p1MatDisposeSpy;
+
+    const decCap = (idx: number) => {
+      const m = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      const color = new THREE.Color();
+      capBatch.getMatrixAt(idx, m);
+      m.decompose(position, quaternion, scale);
+      capBatch.getColorAt(idx, color);
+      return { position, rotationY: new THREE.Euler().setFromQuaternion(quaternion, 'YXZ').y, scale, color: color.getHex() };
+    };
+    const p1Seg0 = decCap(0);
+    const p1Seg1 = decCap(1);
+    const p2Seg0 = decCap(2);
+    const p2Seg2 = decCap(4);
 
     expect(p1Seg0.position.x).toBeCloseTo(-8.0, 5);
     expect(p1Seg0.position.y).toBeCloseTo(1.75, 5);
     expect(p1Seg0.position.z).toBeCloseTo(-0.5, 5);
     expect(p1Seg1.position.z).toBeCloseTo(0.5, 5);
-    expect(p1Seg0.rotation.y).toBeCloseTo(Math.PI / 2, 5);
+    expect(p1Seg0.rotationY).toBeCloseTo(Math.PI / 2, 5);
     expect(p1Seg0.scale.x).toBeCloseTo(1.0, 5);
     expect(p1Seg0.scale.y).toBeCloseTo(0.1, 5);
     expect(p1Seg0.scale.z).toBeCloseTo(1.1, 5);
-    expect(p1Seg0.material.color.getHex()).toBe(0x8b939c);
+    expect(p1Seg0.color).toBe(0x8b939c);
 
     expect(p2Seg0.scale.x).toBeCloseTo(3.2 / 3, 5);
     expect(p2Seg0.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 0.5, 5);
     expect(p2Seg2.position.z).toBeCloseTo(-1.6 + (3.2 / 3) * 2.5, 5);
-    expect(p2Seg0.material.color.getHex()).toBe(0x9a8f7c);
+    expect(p2Seg0.color).toBe(0x9a8f7c);
 
-    // 2. Lazy upgrade swaps all tiled cap segments in place.
+    // 2. Lazy upgrade swaps the instanced cap batch in place.
     const capGeom = new THREE.BoxGeometry(1, 1, 1);
     const capDisposeSpy = vi.spyOn(capGeom, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(capGeom);
@@ -3199,9 +3309,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(loaded).toBe(1);
     expect(loadNormalizedPropGeometryMock).toHaveBeenCalledWith('/frame_top_cap.glb', { unitFit: true });
     expect(internal.worldModelSlots['frame-top-cap']!.geometry).toBe(capGeom);
-    for (const seg of internal.worldModelSlots['frame-top-cap']!.meshes) {
-      expect(seg.geometry).toBe(capGeom);
-    }
+    expect(capBatch.geometry).toBe(capGeom);
 
     // 3. Rebuild with an X-aligned cap verifies unrotated X tiling + old resource cleanup.
     renderer.setLabWorld([
@@ -3217,21 +3325,29 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(p1MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(p2MatDisposeSpy).toHaveBeenCalledTimes(1);
     expect(capDisposeSpy).not.toHaveBeenCalled();
-    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(2);
-    const xSeg0 = internal.worldModelSlots['frame-top-cap']!.meshes[0]!;
-    expect(xSeg0.geometry).toBe(capGeom);
-    expect(xSeg0.rotation.y).toBeCloseTo(0, 5);
-    expect(xSeg0.position.x).toBeCloseTo(-0.5, 5);
-    expect(xSeg0.scale.x).toBeCloseTo(1.0, 5);
-    expect(xSeg0.scale.z).toBeCloseTo(1.1, 5);
-    const xMatDisposeSpy = vi.spyOn(xSeg0.material, 'dispose');
+    expect(internal.worldModelSlots['frame-top-cap']!.meshes).toHaveLength(1);
+    const xBatch = internal.worldModelSlots['frame-top-cap']!.meshes[0] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(xBatch).toBeInstanceOf(THREE.InstancedMesh);
+    expect(xBatch.count).toBe(2);
+    const xm = new THREE.Matrix4();
+    const xp = new THREE.Vector3();
+    const xq = new THREE.Quaternion();
+    const xs = new THREE.Vector3();
+    xBatch.getMatrixAt(0, xm);
+    xm.decompose(xp, xq, xs);
+    expect(xBatch.geometry).toBe(capGeom);
+    expect(new THREE.Euler().setFromQuaternion(xq, 'YXZ').y).toBeCloseTo(0, 5);
+    expect(xp.x).toBeCloseTo(-0.5, 5);
+    expect(xs.x).toBeCloseTo(1.0, 5);
+    expect(xs.z).toBeCloseTo(1.1, 5);
+    const xMatDisposeSpy = vi.spyOn(xBatch.material, 'dispose');
 
     // 4. Re-upgrade swaps geometry cleanly and dispose() frees everything exactly once.
     const capGeom2 = new THREE.BoxGeometry(1, 1, 1);
     const cap2DisposeSpy = vi.spyOn(capGeom2, 'dispose');
     loadNormalizedPropGeometryMock.mockResolvedValueOnce(capGeom2);
     expect(await renderer.upgradePropModels({ frameTopCap: '/frame_top_cap_v2.glb' })).toBe(1);
-    expect(xSeg0.geometry).toBe(capGeom2);
+    expect(xBatch.geometry).toBe(capGeom2);
 
     renderer.dispose();
     expect(internal.worldModelSlots['frame-top-cap']!.geometry).toBeNull();
@@ -3453,17 +3569,15 @@ describe('ThreeRenderer constructor resource disposal', () => {
 
     expect(internal.surfaceTextures).not.toBeNull();
     const firstCache = internal.surfaceTextures!;
-    // 3 surface groups (floor, wall, plain cylinder) + 4 merged wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged floor grate/hatch meshes (recess, steel) + 1 instanced wall-gauge mesh + 1 instanced wall-valve mesh.
-    expect(internal.labGroup.children.length).toBe(11);
+    // 3 surface groups (floor, wall, plain cylinder) + 3 merged vertex-colored trim meshes
+    // (room-dark-steel-trim, room-dark-matte-trim, room-dark-nonmetal-trim)
+    // + 2 instanced wall-prop meshes (wall-gauge-clusters, wall-valve-stations).
+    expect(internal.labGroup.children.length).toBe(8);
     expect(internal.labGroup.getObjectByName('wall-gauge-clusters')).toBeInstanceOf(THREE.InstancedMesh);
     expect(internal.labGroup.getObjectByName('wall-valve-stations')).toBeInstanceOf(THREE.InstancedMesh);
-    expect(internal.labGroup.getObjectByName('room-wall-coping')).toBeInstanceOf(THREE.Mesh);
-    expect(internal.labGroup.getObjectByName('room-wall-baseboard')).toBeInstanceOf(THREE.Mesh);
-    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeInstanceOf(THREE.Mesh);
-    expect(internal.labGroup.getObjectByName('room-wall-pipes')).toBeInstanceOf(THREE.Mesh);
-    expect(internal.labGroup.getObjectByName('floor-grate-recess')).toBeInstanceOf(THREE.Mesh);
-    expect(internal.labGroup.getObjectByName('floor-grate-steel')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-dark-matte-trim')).toBeInstanceOf(THREE.Mesh);
+    expect(internal.labGroup.getObjectByName('room-dark-nonmetal-trim')).toBeInstanceOf(THREE.Mesh);
 
     const meshes = internal.labGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
     const floorMesh = meshes.find((m) => m.material.color.getHex() === 0x3a3f45)!;
@@ -3754,34 +3868,25 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
 
     const meshes = internal.labGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-    // Floor + wall + 4 merged non-shadow-casting wall-trim meshes (coping, baseboard, pilasters, pipes)
-    // + 2 merged non-shadow-casting floor grate/hatch meshes (recess, steel)
+    // Floor + wall + 3 merged vertex-colored non-shadow-casting trim meshes
+    // (room-dark-steel-trim, room-dark-matte-trim, room-dark-nonmetal-trim)
     // + 2 instanced non-shadow-casting wall-prop meshes (wall-gauge-clusters, wall-valve-stations).
-    expect(meshes).toHaveLength(10);
+    expect(meshes).toHaveLength(7);
     const gaugeInst = meshes.find((m) => m.name === 'wall-gauge-clusters')!;
     const valveInst = meshes.find((m) => m.name === 'wall-valve-stations')!;
     expect(gaugeInst.castShadow).toBe(false);
     expect(gaugeInst.receiveShadow).toBe(true);
     expect(valveInst.castShadow).toBe(false);
     expect(valveInst.receiveShadow).toBe(true);
-    const coping = meshes.find((m) => m.name === 'room-wall-coping')!;
-    const baseboard = meshes.find((m) => m.name === 'room-wall-baseboard')!;
-    const pilasters = meshes.find((m) => m.name === 'room-wall-pilasters')!;
-    const pipes = meshes.find((m) => m.name === 'room-wall-pipes')!;
-    const grateRecess = meshes.find((m) => m.name === 'floor-grate-recess')!;
-    const grateSteel = meshes.find((m) => m.name === 'floor-grate-steel')!;
-    expect(coping.castShadow).toBe(false);
-    expect(coping.receiveShadow).toBe(true);
-    expect(baseboard.castShadow).toBe(false);
-    expect(baseboard.receiveShadow).toBe(true);
-    expect(pilasters.castShadow).toBe(false);
-    expect(pilasters.receiveShadow).toBe(true);
-    expect(pipes.castShadow).toBe(false);
-    expect(pipes.receiveShadow).toBe(true);
-    expect(grateRecess.castShadow).toBe(false);
-    expect(grateRecess.receiveShadow).toBe(true);
-    expect(grateSteel.castShadow).toBe(false);
-    expect(grateSteel.receiveShadow).toBe(true);
+    const darkSteel = meshes.find((m) => m.name === 'room-dark-steel-trim')!;
+    const darkMatte = meshes.find((m) => m.name === 'room-dark-matte-trim')!;
+    const darkNonmetal = meshes.find((m) => m.name === 'room-dark-nonmetal-trim')!;
+    for (const trim of [darkSteel, darkMatte, darkNonmetal]) {
+      expect(trim.castShadow).toBe(false);
+      expect(trim.receiveShadow).toBe(true);
+      expect((trim.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+      expect(trim.geometry.getAttribute('color')).toBeDefined();
+    }
     const floor = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x3a3f45)!;
     const wall = meshes.find((m) => (m.material as THREE.MeshStandardMaterial).color.getHex() === 0x2a2e33)!;
     expect(floor.castShadow).toBe(false);
@@ -4160,18 +4265,20 @@ describe('ThreeRenderer constructor resource disposal', () => {
       expect(sign.position.y - sign.height / 2).toBeGreaterThan(WALL_TRIM_SPECS.baseboardHeightEW);
     }
 
-    // Render test: one merged coping mesh and one merged baseboard mesh, non-shadow-casting, disposed once.
+    // Render test: vertex-colored merged dark steel (coping) and dark matte (baseboard) meshes, non-shadow-casting, disposed once.
     const renderer = new ThreeRenderer();
     renderer.setLabWorld(shellMeshes);
     const labGroup = (renderer as unknown as { labGroup: THREE.Group }).labGroup;
-    const copingMesh = labGroup.getObjectByName('room-wall-coping') as THREE.Mesh | undefined;
-    const baseboardMesh = labGroup.getObjectByName('room-wall-baseboard') as THREE.Mesh | undefined;
+    const copingMesh = labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
+    const baseboardMesh = labGroup.getObjectByName('room-dark-matte-trim') as THREE.Mesh | undefined;
     expect(copingMesh).toBeInstanceOf(THREE.Mesh);
     expect(baseboardMesh).toBeInstanceOf(THREE.Mesh);
     expect(copingMesh!.castShadow).toBe(false);
     expect(copingMesh!.receiveShadow).toBe(true);
     expect(baseboardMesh!.castShadow).toBe(false);
     expect(baseboardMesh!.receiveShadow).toBe(true);
+    expect((copingMesh!.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+    expect((baseboardMesh!.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
 
     const copingGeomSpy = vi.spyOn(copingMesh!.geometry, 'dispose');
     const copingMatSpy = vi.spyOn(copingMesh!.material as THREE.Material, 'dispose');
@@ -4184,8 +4291,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(copingMatSpy).toHaveBeenCalledTimes(1);
     expect(baseboardGeomSpy).toHaveBeenCalledTimes(1);
     expect(baseboardMatSpy).toHaveBeenCalledTimes(1);
-    expect(labGroup.getObjectByName('room-wall-coping')).toBeUndefined();
-    expect(labGroup.getObjectByName('room-wall-baseboard')).toBeUndefined();
+    expect(labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
+    expect(labGroup.getObjectByName('room-dark-matte-trim')).toBeUndefined();
 
     renderer.dispose();
     renderer.dispose();
@@ -4343,11 +4450,14 @@ describe('ThreeRenderer constructor resource disposal', () => {
     for (const spy of dormantMatDisposes) expect(spy).toHaveBeenCalledTimes(1);
 
     const litPropMeshes = internal.worldModelSlots['staged-prop']!.meshes;
-    expect(litPropMeshes).toHaveLength(litProps.length);
-    for (let i = 0; i < litProps.length; i += 1) {
-      expect(litPropMeshes[i]!.material.emissive.getHex()).toBe(litProps[i]!.color);
-      expect(litPropMeshes[i]!.material.emissiveIntensity).toBeCloseTo(0.72, 6);
+    const expectedEmissives = new Set(litProps.map((p) => p.color));
+    expect(litPropMeshes).toHaveLength(expectedEmissives.size);
+    const actualEmissives = new Set<number>();
+    for (const mesh of litPropMeshes) {
+      actualEmissives.add(mesh.material.emissive.getHex());
+      expect(mesh.material.emissiveIntensity).toBeCloseTo(0.72, 6);
     }
+    expect(actualEmissives).toEqual(expectedEmissives);
 
     for (const mesh of internal.worldModelSlots['clue-plate']!.meshes) {
       expect(mesh.material.emissive.getHex()).toBe(0x5fb8a6);
@@ -4493,31 +4603,31 @@ describe('ThreeRenderer constructor resource disposal', () => {
       }
     }
 
-    // Renderer merges all pilasters into 1 non-shadow-casting mesh and disposes cleanly once.
+    // Renderer merges all pilasters into the shared vertex-colored dark-steel mesh and disposes cleanly once.
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as { scene: THREE.Scene | null; labGroup: THREE.Group };
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
 
     renderer.setLabWorld(allMeshes);
-    const pilasterMesh = internal.labGroup.getObjectByName('room-wall-pilasters') as THREE.Mesh | undefined;
+    const pilasterMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
     expect(pilasterMesh).toBeInstanceOf(THREE.Mesh);
     expect(pilasterMesh!.castShadow).toBe(false);
     expect(pilasterMesh!.receiveShadow).toBe(true);
     const pilasterMat = pilasterMesh!.material as THREE.MeshStandardMaterial;
-    expect(pilasterMat.color.getHex()).toBe(WALL_PILASTER_SPECS.color);
+    expect(pilasterMat.vertexColors).toBe(true);
     const geomSpy = vi.spyOn(pilasterMesh!.geometry, 'dispose');
     const matSpy = vi.spyOn(pilasterMat, 'dispose');
 
     renderer.setLabWorld([]);
     expect(geomSpy).toHaveBeenCalledTimes(1);
     expect(matSpy).toHaveBeenCalledTimes(1);
-    expect(internal.labGroup.getObjectByName('room-wall-pilasters')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
 
     renderer.setLabWorld(allMeshes);
-    const rebuiltMesh = internal.labGroup.getObjectByName('room-wall-pilasters') as THREE.Mesh;
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
     const rebuiltGeomSpy = vi.spyOn(rebuiltMesh.geometry, 'dispose');
     const rebuiltMatSpy = vi.spyOn((rebuiltMesh.material as THREE.Material), 'dispose');
     renderer.dispose();
@@ -4756,10 +4866,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('floor-conduit-tray')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-matte-trim')).toBeUndefined();
 
     renderer.setLabWorld(aDoneWorld);
-    const trayMesh = internal.labGroup.getObjectByName('floor-conduit-tray') as THREE.Mesh | undefined;
+    const trayMesh = internal.labGroup.getObjectByName('room-dark-matte-trim') as THREE.Mesh | undefined;
     const busA = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-a') as THREE.Mesh | undefined;
     const busB = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-b') as THREE.Mesh | undefined;
     const busC = internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-c') as THREE.Mesh | undefined;
@@ -4793,7 +4903,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     for (const spy of firstSpies) expect(spy).toHaveBeenCalledTimes(1);
 
     const rebuiltMeshes = [
-      internal.labGroup.getObjectByName('floor-conduit-tray') as THREE.Mesh,
+      internal.labGroup.getObjectByName('room-dark-matte-trim') as THREE.Mesh,
       internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-a') as THREE.Mesh,
       internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-b') as THREE.Mesh,
       internal.labGroup.getObjectByName('floor-conduit-bus-door/branch-c') as THREE.Mesh
@@ -4928,10 +5038,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('room-ceiling-trusses')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
 
     renderer.setLabWorld(worldMeshes);
-    const trussMesh = internal.labGroup.getObjectByName('room-ceiling-trusses') as THREE.Mesh | undefined;
+    const trussMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
     expect(trussMesh).toBeInstanceOf(THREE.Mesh);
     expect(trussMesh!.castShadow).toBe(false);
     expect(trussMesh!.receiveShadow).toBe(true);
@@ -4942,7 +5052,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstGeomDispose).toHaveBeenCalledTimes(1);
     expect(firstMatDispose).toHaveBeenCalledTimes(1);
 
-    const rebuiltMesh = internal.labGroup.getObjectByName('room-ceiling-trusses') as THREE.Mesh;
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
     const rebuiltGeomDispose = vi.spyOn(rebuiltMesh.geometry, 'dispose');
     const rebuiltMatDispose = vi.spyOn(rebuiltMesh.material as THREE.Material, 'dispose');
     renderer.dispose();
@@ -5085,10 +5195,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('room-wall-pipes')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
 
     renderer.setLabWorld(worldMeshes);
-    const pipeMesh = internal.labGroup.getObjectByName('room-wall-pipes') as THREE.Mesh | undefined;
+    const pipeMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
     expect(pipeMesh).toBeInstanceOf(THREE.Mesh);
     expect(pipeMesh!.castShadow).toBe(false);
     expect(pipeMesh!.receiveShadow).toBe(true);
@@ -5099,7 +5209,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstGeomDispose).toHaveBeenCalledTimes(1);
     expect(firstMatDispose).toHaveBeenCalledTimes(1);
 
-    const rebuiltMesh = internal.labGroup.getObjectByName('room-wall-pipes') as THREE.Mesh;
+    const rebuiltMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
     const rebuiltGeomDispose = vi.spyOn(rebuiltMesh.geometry, 'dispose');
     const rebuiltMatDispose = vi.spyOn(rebuiltMesh.material as THREE.Material, 'dispose');
     renderer.dispose();
@@ -5274,12 +5384,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('floor-grate-recess')).toBeUndefined();
-    expect(internal.labGroup.getObjectByName('floor-grate-steel')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-nonmetal-trim')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
 
     renderer.setLabWorld(worldMeshes);
-    const recessMesh = internal.labGroup.getObjectByName('floor-grate-recess') as THREE.Mesh | undefined;
-    const steelMesh = internal.labGroup.getObjectByName('floor-grate-steel') as THREE.Mesh | undefined;
+    const recessMesh = internal.labGroup.getObjectByName('room-dark-nonmetal-trim') as THREE.Mesh | undefined;
+    const steelMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
     expect(recessMesh).toBeInstanceOf(THREE.Mesh);
     expect(steelMesh).toBeInstanceOf(THREE.Mesh);
     expect(recessMesh!.castShadow).toBe(false);
@@ -5297,8 +5407,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstSteelGeom).toHaveBeenCalledTimes(1);
     expect(firstSteelMat).toHaveBeenCalledTimes(1);
 
-    const rebuiltRecess = internal.labGroup.getObjectByName('floor-grate-recess') as THREE.Mesh;
-    const rebuiltSteel = internal.labGroup.getObjectByName('floor-grate-steel') as THREE.Mesh;
+    const rebuiltRecess = internal.labGroup.getObjectByName('room-dark-nonmetal-trim') as THREE.Mesh;
+    const rebuiltSteel = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
     const rGeom = vi.spyOn(rebuiltRecess.geometry, 'dispose');
     const rMat = vi.spyOn(rebuiltRecess.material as THREE.Material, 'dispose');
     const sGeom = vi.spyOn(rebuiltSteel.geometry, 'dispose');
@@ -5937,12 +6047,12 @@ describe('ThreeRenderer constructor resource disposal', () => {
     internal.scene = new THREE.Scene();
 
     renderer.setLabWorld([]);
-    expect(internal.labGroup.getObjectByName('room-cable-bridge-steel')).toBeUndefined();
-    expect(internal.labGroup.getObjectByName('room-cable-bridge-cables')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-steel-trim')).toBeUndefined();
+    expect(internal.labGroup.getObjectByName('room-dark-nonmetal-trim')).toBeUndefined();
 
     renderer.setLabWorld(worldMeshes);
-    const steelMesh = internal.labGroup.getObjectByName('room-cable-bridge-steel') as THREE.Mesh | undefined;
-    const cableMesh = internal.labGroup.getObjectByName('room-cable-bridge-cables') as THREE.Mesh | undefined;
+    const steelMesh = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh | undefined;
+    const cableMesh = internal.labGroup.getObjectByName('room-dark-nonmetal-trim') as THREE.Mesh | undefined;
     expect(steelMesh).toBeInstanceOf(THREE.Mesh);
     expect(cableMesh).toBeInstanceOf(THREE.Mesh);
     expect(steelMesh!.castShadow).toBe(false);
@@ -5960,8 +6070,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstCableGeomDispose).toHaveBeenCalledTimes(1);
     expect(firstCableMatDispose).toHaveBeenCalledTimes(1);
 
-    const rebuiltSteel = internal.labGroup.getObjectByName('room-cable-bridge-steel') as THREE.Mesh;
-    const rebuiltCable = internal.labGroup.getObjectByName('room-cable-bridge-cables') as THREE.Mesh;
+    const rebuiltSteel = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
+    const rebuiltCable = internal.labGroup.getObjectByName('room-dark-nonmetal-trim') as THREE.Mesh;
     const rebuiltSteelGeomDispose = vi.spyOn(rebuiltSteel.geometry, 'dispose');
     const rebuiltSteelMatDispose = vi.spyOn(rebuiltSteel.material as THREE.Material, 'dispose');
     const rebuiltCableGeomDispose = vi.spyOn(rebuiltCable.geometry, 'dispose');
@@ -5972,13 +6082,26 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(rebuiltSteelMatDispose).toHaveBeenCalledTimes(1);
     expect(rebuiltCableGeomDispose).toHaveBeenCalledTimes(1);
     expect(rebuiltCableMatDispose).toHaveBeenCalledTimes(1);
+
+    // Pre-filtered full walls match unfiltered placement outputs identically.
+    const extractedWalls = extractFullWalls(worldMeshes);
+    expect(extractedWalls.length).toBeGreaterThan(0);
+    expect(computeWallPilasterBoxes(worldMeshes, undefined, extractedWalls)).toEqual(computeWallPilasterBoxes(worldMeshes));
+    expect(computeWallGaugeClusterPlacements(worldMeshes, undefined, extractedWalls)).toEqual(computeWallGaugeClusterPlacements(worldMeshes));
+    expect(computeWallValveStationPlacements(worldMeshes, undefined, extractedWalls)).toEqual(computeWallValveStationPlacements(worldMeshes));
+    expect(computeWallPipeBoxes(worldMeshes, undefined, undefined, undefined, extractedWalls)).toEqual(computeWallPipeBoxes(worldMeshes));
+    expect(computeCeilingTrussBoxes(worldMeshes, undefined, undefined, extractedWalls)).toEqual(computeCeilingTrussBoxes(worldMeshes));
+    expect(computeOverheadCableBridgeBoxes(worldMeshes, undefined, undefined, extractedWalls)).toEqual(computeOverheadCableBridgeBoxes(worldMeshes));
   });
 
-  it('draws snap markers as non-wireframe ghost part shapes and hides occupied sockets', () => {
+  it('batches available snap markers as low-poly instanced shapes, keeps preview high-poly, and hides occupied sockets', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       scene: THREE.Scene | null;
       gearGeometry: THREE.BufferGeometry;
+      markerRingGeometry: THREE.BufferGeometry;
+      availableMarkerMaterial: THREE.MeshBasicMaterial;
+      availableMarkerMeshes: Record<'gear' | 'pipe' | 'box', THREE.InstancedMesh>;
       markerVisuals: Map<
         string,
         { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial }
@@ -5995,6 +6118,13 @@ describe('ThreeRenderer constructor resource disposal', () => {
         shape: 'gear'
       },
       {
+        socketId: 'sock/preview',
+        center: { x: 0, y: 1, z: 1 },
+        halfExtents: { x: 0.3, y: 0.08, z: 0.3 },
+        state: 'preview',
+        shape: 'gear'
+      },
+      {
         socketId: 'sock/busy',
         center: { x: 1, y: 1, z: 0 },
         halfExtents: { x: 0.3, y: 0.08, z: 0.3 },
@@ -6003,15 +6133,21 @@ describe('ThreeRenderer constructor resource disposal', () => {
       }
     ]);
 
-    const gearVisual = internal.markerVisuals.get('sock/gear');
-    const busyVisual = internal.markerVisuals.get('sock/busy');
-    expect(gearVisual).toBeDefined();
-    expect(gearVisual!.mesh.geometry).toBe(internal.gearGeometry);
-    expect(gearVisual!.material.wireframe).toBe(false);
-    expect(gearVisual!.material.depthWrite).toBe(false);
-    expect(gearVisual!.material.opacity).toBeCloseTo(0.18, 4);
-    expect(gearVisual!.mesh.visible).toBe(true);
-    expect(busyVisual!.mesh.visible).toBe(false);
+    expect(internal.markerVisuals.has('sock/gear')).toBe(false);
+    expect(internal.availableMarkerMeshes.gear.visible).toBe(true);
+    expect(internal.availableMarkerMeshes.gear.count).toBe(1);
+    expect(internal.availableMarkerMeshes.gear.geometry).toBe(internal.markerRingGeometry);
+    expect(internal.availableMarkerMaterial.wireframe).toBe(false);
+    expect(internal.availableMarkerMaterial.depthWrite).toBe(false);
+    expect(internal.availableMarkerMaterial.opacity).toBeCloseTo(0.18, 4);
+
+    const previewVisual = internal.markerVisuals.get('sock/preview');
+    expect(previewVisual).toBeDefined();
+    expect(previewVisual!.mesh.geometry).toBe(internal.gearGeometry);
+    expect(previewVisual!.mesh.visible).toBe(true);
+    expect(internal.markerVisuals.has('sock/busy')).toBe(false);
+    expect(internal.availableMarkerMeshes.pipe.visible).toBe(false);
+    renderer.dispose();
   });
 
   it('disables shadow casting on structural/trim and static machinery models while keeping door slabs shadow-casting', () => {
@@ -6093,8 +6229,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(bearingMeshes[0]!.castShadow).toBe(false);
 
     const postMeshes = internal.worldModelSlots['door-post']!.meshes;
-    expect(postMeshes).toHaveLength(4);
-    expect(postMeshes[0]).not.toBeInstanceOf(THREE.InstancedMesh);
+    expect(postMeshes).toHaveLength(1);
+    expect(postMeshes[0]).toBeInstanceOf(THREE.InstancedMesh);
+    expect((postMeshes[0] as THREE.InstancedMesh).count).toBe(4);
+    expect(postMeshes[0]!.castShadow).toBe(false);
 
     const instDisposeSpy = vi.spyOn(bearingMeshes[0] as THREE.InstancedMesh, 'dispose');
     renderer.dispose();
@@ -6122,8 +6260,9 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
 
-    expect(key.target.position.x).toBeCloseTo(9, 3);
-    expect(key.target.position.z).toBeCloseTo(21, 3);
+    // Light-view texel snapping keeps target within half a shadow texel (~0.01 m) of the 3 m cell center.
+    expect(key.target.position.x).toBeCloseTo(9, 1);
+    expect(key.target.position.z).toBeCloseTo(21, 1);
     expect(key.shadow.camera.left).toBe(-10);
     expect(key.shadow.camera.right).toBe(10);
     expect(key.shadow.camera.top).toBe(10);
@@ -6131,7 +6270,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     renderer.dispose();
   });
 
-  it('snaps key-light shadow target to 3 m cells and avoids redundant projection matrix updates on sub-cell moves', () => {
+  it('snaps key-light shadow target to 3 m cells (texel-aligned) and avoids redundant projection matrix updates on sub-cell moves', () => {
     const renderer = new ThreeRenderer();
     const internal = renderer as unknown as {
       keyLight: THREE.DirectionalLight | null;
@@ -6152,8 +6291,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
-    expect(key.target.position.x).toBe(9);
-    expect(key.target.position.z).toBe(21);
+    const cell1X = key.target.position.x;
+    const cell1Z = key.target.position.z;
+    expect(cell1X).toBeCloseTo(9, 1);
+    expect(cell1Z).toBeCloseTo(21, 1);
 
     // Move 1.2 m inside the same 3 m cell: target stays snapped, projection matrix is untouched.
     renderer.syncPlayerMarker({
@@ -6165,10 +6306,10 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
-    expect(key.target.position.x).toBe(9);
-    expect(key.target.position.z).toBe(21);
+    expect(key.target.position.x).toBe(cell1X);
+    expect(key.target.position.z).toBe(cell1Z);
 
-    // Move past the cell boundary: target snaps to 12, projection matrix still untouched.
+    // Move past the cell boundary: target snaps to cell near 12, projection matrix still untouched.
     renderer.syncPlayerMarker({
       position: { x: 11.0, y: 0, z: 20.0 },
       facingYaw: 0,
@@ -6178,8 +6319,8 @@ describe('ThreeRenderer constructor resource disposal', () => {
       grounded: true
     });
     expect(projSpy).toHaveBeenCalledTimes(1);
-    expect(key.target.position.x).toBe(12);
-    expect(key.target.position.z).toBe(21);
+    expect(key.target.position.x).toBeCloseTo(12, 1);
+    expect(key.target.position.z).toBeCloseTo(21, 1);
     renderer.dispose();
   });
 
@@ -6367,6 +6508,208 @@ describe('ThreeRenderer constructor resource disposal', () => {
     ]);
     expect(internal.destructibleFx.scorchCount).toBe(1);
 
+    renderer.dispose();
+  });
+
+  it('gates DPR EMA behind warmup, recovers after sustained fast frames, and supports setGraphicsQuality()', () => {
+    const renderer = new ThreeRenderer({ maxPixelRatio: 1.5 });
+    const internal = renderer as unknown as {
+      renderer: {
+        render: ReturnType<typeof vi.fn>;
+        setPixelRatio: ReturnType<typeof vi.fn>;
+        setSize: ReturnType<typeof vi.fn>;
+        dispose: ReturnType<typeof vi.fn>;
+        shadowMap: { enabled: boolean; autoUpdate: boolean; needsUpdate: boolean };
+      } | null;
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      keyLight: THREE.DirectionalLight | null;
+      pixelRatio: number;
+      degraded: boolean;
+      dprSteppedDown: boolean;
+      frameEmaMs: number;
+      lastRenderAt: number;
+    };
+    const key = new THREE.DirectionalLight(0xffffff, 1);
+    key.castShadow = true;
+    internal.renderer = {
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn(),
+      shadowMap: { enabled: true, autoUpdate: false, needsUpdate: false }
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 120);
+    internal.keyLight = key;
+    renderer.resize(1280, 720, 1.5);
+
+    // First 30 frames with huge spikes must NOT poison EMA or lock DPR to 1.0.
+    let fakeNow = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
+    try {
+      for (let i = 0; i < 30; i += 1) {
+        fakeNow += 120;
+        renderer.render(1);
+      }
+      expect(internal.frameEmaMs).toBeCloseTo(16.7, 1);
+      expect(internal.degraded).toBe(false);
+      expect(internal.pixelRatio).toBe(1.5);
+
+      // Force degraded state and verify 300+ fast frames (< 13.5 ms) step DPR back up.
+      internal.degraded = true;
+      internal.dprSteppedDown = true;
+      internal.pixelRatio = 1;
+      for (let i = 0; i < 300; i += 1) {
+        fakeNow += 10;
+        renderer.render(1);
+      }
+      expect(internal.degraded).toBe(false);
+      expect(internal.pixelRatio).toBe(1.25);
+
+      for (let i = 0; i < 300; i += 1) {
+        fakeNow += 10;
+        renderer.render(1);
+      }
+      expect(internal.dprSteppedDown).toBe(false);
+      expect(internal.pixelRatio).toBe(1.5);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // Explicit quality toggle overrides DPR cap & shadows cleanly.
+    renderer.setGraphicsQuality('low');
+    expect(internal.pixelRatio).toBe(1);
+    expect(internal.renderer.shadowMap.enabled).toBe(false);
+    expect(key.castShadow).toBe(false);
+
+    renderer.setGraphicsQuality('high');
+    expect(internal.pixelRatio).toBe(1.5);
+    expect(internal.renderer.shadowMap.enabled).toBe(true);
+    expect(key.castShadow).toBe(true);
+
+    renderer.setGraphicsQuality('auto');
+    expect(internal.pixelRatio).toBe(1.5);
+    expect(internal.renderer.shadowMap.enabled).toBe(true);
+    renderer.dispose();
+  });
+
+  it('culls idle carryables and available sockets per sector + doorway occlusion, and uses partial updateRanges on FX', () => {
+    const renderer = new ThreeRenderer();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      idleCarryableMeshes: Map<string, THREE.InstancedMesh>;
+      availableMarkerMeshes: Record<'gear' | 'pipe' | 'box', THREE.InstancedMesh>;
+      tracerGeometry: THREE.BufferGeometry;
+      impactMesh: THREE.InstancedMesh;
+      scannerRouteGeometry: THREE.BufferGeometry;
+      updateWorldSectorVisibility: (cam: THREE.Camera) => void;
+      updateDynamicVisibility: (cam: THREE.Camera) => void;
+    };
+    internal.scene = new THREE.Scene();
+    renderer.setLabWorld([
+      { kind: 'box', min: { x: 0, y: 0, z: 14 }, max: { x: 1, y: 1, z: 15 }, color: 0x556677, model: 'bearing-block' }
+    ]);
+
+    renderer.setCarryables([
+      {
+        id: 'c-hub',
+        visual: 'gear',
+        center: { x: -12, y: 0.5, z: 14 },
+        halfExtents: { x: 0.25, y: 0.1, z: 0.25 },
+        yaw: 0,
+        spinAngle: 0,
+        held: false,
+        attached: false,
+        blocked: false
+      }
+    ]);
+    renderer.setSnapMarkers([
+      {
+        socketId: 's-hub',
+        center: { x: -12, y: 0.5, z: 14 },
+        halfExtents: { x: 0.3, y: 0.1, z: 0.3 },
+        state: 'available',
+        shape: 'gear'
+      }
+    ]);
+
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 120);
+    cam.position.set(-14, 1.6, 0); // Gallery looking toward Hub behind solid wall at z=8.25
+    internal.updateWorldSectorVisibility(cam);
+    internal.updateDynamicVisibility(cam);
+    expect(internal.idleCarryableMeshes.get('gear')?.visible).toBe(false);
+    expect(internal.availableMarkerMeshes.gear.visible).toBe(false);
+
+    // Move camera into the Hub -> both become visible in the batched InstancedMeshes.
+    cam.position.set(-12, 1.6, 10);
+    internal.updateWorldSectorVisibility(cam);
+    internal.updateDynamicVisibility(cam);
+    expect(internal.idleCarryableMeshes.get('gear')?.visible).toBe(true);
+    expect(internal.idleCarryableMeshes.get('gear')?.count).toBe(1);
+    expect(internal.availableMarkerMeshes.gear.visible).toBe(true);
+    expect(internal.availableMarkerMeshes.gear.count).toBe(1);
+
+    // Shot effects & scanner overlay write tight partial updateRanges.
+    renderer.setShotEffects({
+      tracers: [{ from: { x: 0, y: 1, z: 0 }, to: { x: 1, y: 1, z: 0 }, strength: 1 }],
+      muzzleFlash: 0,
+      flashPoint: { x: 0, y: 1, z: 0 },
+      impacts: [{ point: { x: 1, y: 1, z: 0 }, normal: { x: 0, y: 1, z: 0 }, strength: 1 }]
+    });
+    expect((internal.tracerGeometry.getAttribute('position') as THREE.BufferAttribute).updateRanges).toEqual([
+      { start: 0, count: 6 }
+    ]);
+    expect(internal.impactMesh.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }]);
+
+    renderer.setScannerOverlay({
+      strength: 1,
+      targets: [],
+      route: [
+        { x: 0, y: 1, z: 0 },
+        { x: 1, y: 1, z: 0 }
+      ]
+    });
+    expect((internal.scannerRouteGeometry.getAttribute('position') as THREE.BufferAttribute).updateRanges).toEqual([
+      { start: 0, count: 6 }
+    ]);
+
+    renderer.dispose();
+  });
+
+  it('re-prewarms shaders asynchronously after upgradePlayerBody() mounts a new SkinnedMesh body', async () => {
+    const renderer = new ThreeRenderer();
+    const compileAsync = vi.fn().mockResolvedValue(undefined);
+    const internal = renderer as unknown as {
+      renderer: unknown;
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      prewarmShaders: () => void;
+    };
+    internal.renderer = {
+      compileAsync,
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn(),
+      shadowMap: { autoUpdate: false, needsUpdate: false }
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 120);
+
+    internal.prewarmShaders();
+    await Promise.resolve();
+    expect(compileAsync).toHaveBeenCalledTimes(1);
+
+    loadGltfCharacterMock.mockResolvedValueOnce({
+      object: new THREE.Group(),
+      update: vi.fn(),
+      facts: vi.fn(),
+      dispose: vi.fn()
+    });
+    expect(await renderer.upgradePlayerBody('/operator.glb')).toBe(true);
+    await Promise.resolve();
+    expect(compileAsync).toHaveBeenCalledTimes(2);
     renderer.dispose();
   });
 });

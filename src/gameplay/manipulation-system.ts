@@ -365,6 +365,11 @@ export class ManipulationSystem {
   private readonly scratchVacated = { min: vec3(), max: vec3() };
   /** Five bottom-face probe points for the yawed footprint: four corners + centre. */
   private readonly scratchSupportPoints: ReadonlyArray<Vec3> = [vec3(), vec3(), vec3(), vec3(), vec3()];
+  /** Reused collider publishing buffers (zero per-move array/object churn). */
+  private readonly colliderBoxBuffer: OrientedBox[] = [];
+  private readonly colliderBoxPool: Array<{ center: Vec3; halfExtents: Vec3; yaw: number }> = [];
+  private readonly colliderAabbBuffer: StaticCollider[] = [];
+  private readonly colliderAabbPool: Array<{ min: Vec3; max: Vec3 }> = [];
 
   constructor(
     physics: PhysicsPort,
@@ -504,6 +509,12 @@ export class ManipulationSystem {
     return this.order.map((id) => this.snapshotOf(this.records.get(id)!));
   }
 
+  /** O(1) read-only live pose lookup for one authored carryable, or null if unknown. */
+  poseOf(instanceId: string): Pose | null {
+    const record = this.records.get(instanceId);
+    return record ? this.clonePose(record.pose) : null;
+  }
+
   /**
    * Read-only view of one record's last committed pose — the save layer's
    * EC-SAVE-02 hook: a held object is persisted at its `lastValidPose`, never
@@ -596,10 +607,13 @@ export class ManipulationSystem {
       // the armed grab becomes a hold one step later unless it is dropped first.
       if (input.actions.secondary || input.actions.cancel) {
         const record = this.recordOf(this.heldObjectId);
-        if (record) this.restore(record, record.preGrabPose);
-        if (record) this.startFall(record);
-        this.transition('Exploration');
         this.heldObjectId = null;
+        this.transition('Exploration');
+        if (record) {
+          this.restore(record, record.preGrabPose);
+          this.publishRecord(record, true);
+          this.startFall(record);
+        }
         this.emit('Cancelled', this.focusId ?? null);
       } else {
         this.transition('Manipulation');
@@ -1232,10 +1246,12 @@ export class ManipulationSystem {
     // Lifting first is what a person does, and it is always legal in this world: the hold is
     // chest-high, so there is nothing above a plinth to lift into (and the box check still
     // refuses it if there is). The horizontal move is then retried from the lifted pose.
+    let lifted = false;
     if (advanced <= 0 && dy > 0) {
       const lift = this.advanceAlong(record, 0, 1, 0, Math.abs(dy));
       if (lift > 0) {
         record.pose.center.y += lift;
+        lifted = true;
         advanced = this.advanceAlong(record, dirX, dirY, dirZ, allowed);
       }
     }
@@ -1266,10 +1282,11 @@ export class ManipulationSystem {
 
     if (advanced <= 0) {
       // Nowhere to go even upward, and neither axis alone is free: hold the previous (valid)
-      // pose instead of embedding. The player walking on then grows the hold range, which
-      // soft-detaches cleanly.
+      // pose instead of embedding. If lift succeeded before the horizontal retry failed, publish
+      // the raised height so physics and interaction stay in sync.
       this.blocked = true;
       record.blocked = true;
+      if (lifted) this.publishRecord(record, false);
       return;
     }
 
@@ -1510,39 +1527,55 @@ export class ManipulationSystem {
     // Prefer true yawed boxes when the port supports them (17/12/2026): the player then
     // collides with a rotated part's real footprint instead of its inflated AABB.
     if (this.physics.setCarryableBoxes) {
-      const boxes: OrientedBox[] = [];
+      const boxes = this.colliderBoxBuffer;
+      boxes.length = 0;
+      let count = 0;
       for (const id of this.order) {
         const record = this.records.get(id);
         if (!record || record.publishedCenter === null) continue;
         // The part in the player's hands is not an obstacle for the player's own body.
         if (id === this.heldObjectId) continue;
-        boxes.push({
-          center: vec3(record.publishedCenter.x, record.publishedCenter.y, record.publishedCenter.z),
-          halfExtents: record.binding.definition.halfExtents,
-          yaw: record.publishedYaw
-        });
+        let slot = this.colliderBoxPool[count];
+        if (slot === undefined) {
+          slot = { center: vec3(), halfExtents: record.binding.definition.halfExtents, yaw: 0 };
+          this.colliderBoxPool[count] = slot;
+        }
+        slot.center.x = record.publishedCenter.x;
+        slot.center.y = record.publishedCenter.y;
+        slot.center.z = record.publishedCenter.z;
+        slot.halfExtents = record.binding.definition.halfExtents;
+        slot.yaw = record.publishedYaw;
+        boxes.push(slot);
+        count += 1;
       }
       this.physics.setCarryableBoxes(boxes);
       return;
     }
-    const colliders: StaticCollider[] = [];
+    const colliders = this.colliderAabbBuffer;
+    colliders.length = 0;
+    let count = 0;
     for (const id of this.order) {
       const record = this.records.get(id);
       if (!record || record.publishedCenter === null) continue;
       if (id === this.heldObjectId) continue;
-      const half = rotatedHalfExtents(record.binding.definition.halfExtents, record.publishedYaw, vec3());
-      colliders.push({
-        min: vec3(
-          record.publishedCenter.x - half.x,
-          record.publishedCenter.y - half.y,
-          record.publishedCenter.z - half.z
-        ),
-        max: vec3(
-          record.publishedCenter.x + half.x,
-          record.publishedCenter.y + half.y,
-          record.publishedCenter.z + half.z
-        )
-      });
+      const half = rotatedHalfExtents(
+        record.binding.definition.halfExtents,
+        record.publishedYaw,
+        this.scratchHalfExtents
+      );
+      let slot = this.colliderAabbPool[count];
+      if (slot === undefined) {
+        slot = { min: vec3(), max: vec3() };
+        this.colliderAabbPool[count] = slot;
+      }
+      slot.min.x = record.publishedCenter.x - half.x;
+      slot.min.y = record.publishedCenter.y - half.y;
+      slot.min.z = record.publishedCenter.z - half.z;
+      slot.max.x = record.publishedCenter.x + half.x;
+      slot.max.y = record.publishedCenter.y + half.y;
+      slot.max.z = record.publishedCenter.z + half.z;
+      colliders.push(slot);
+      count += 1;
     }
     this.physics.setCarryableColliders(colliders);
   }

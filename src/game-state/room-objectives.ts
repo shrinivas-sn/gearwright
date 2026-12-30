@@ -90,6 +90,7 @@ export type RoomEvent =
       readonly detectedThreatIds?: ReadonlyArray<string>;
       readonly laserHitIds?: ReadonlyArray<string>;
       readonly turretHitIds?: ReadonlyArray<string>;
+      readonly stealthFactor?: number | undefined;
     }
   | {
       readonly type: 'complete_objective';
@@ -174,12 +175,21 @@ function stepDoor(door: DoorState, dt: number): DoorState {
   return door;
 }
 
+function includesId(ids: ReadonlyArray<string> | undefined, id: string): boolean {
+  if (ids === undefined || ids.length === 0) return false;
+  for (let i = 0; i < ids.length; i += 1) {
+    if (ids[i] === id) return true;
+  }
+  return false;
+}
+
 function stepThreat(
   threat: ThreatState,
   dt: number,
   seen: boolean,
   laserHit: boolean,
-  turretHit: boolean
+  turretHit: boolean,
+  stealthFactor = 1
 ): { threat: ThreatState; damage: number } {
   if (threat.disabled) return { threat, damage: 0 };
 
@@ -193,11 +203,19 @@ function stepThreat(
       angle = threat.sweepMin;
       sweepDir = 1;
     }
-    const delta = seen ? dt * 0.9 : -dt * 0.5;
+    const delta = seen ? dt * 0.9 * stealthFactor : -dt * 0.5;
     const detection = Math.min(1, Math.max(0, threat.detection + delta));
+    const active = detection >= 1;
+    const nextThreat =
+      angle === threat.angle &&
+      sweepDir === threat.sweepDir &&
+      detection === threat.detection &&
+      active === threat.active
+        ? threat
+        : { ...threat, angle, sweepDir, detection, active };
     return {
-      threat: { ...threat, angle, sweepDir, detection, active: detection >= 1 },
-      damage: detection >= 1 ? threat.dps * dt : 0
+      threat: nextThreat,
+      damage: active ? threat.dps * dt : 0
     };
   }
 
@@ -205,8 +223,12 @@ function stepThreat(
     const period = Math.max(0.2, threat.periodSec);
     const phaseSec = (threat.phaseSec + dt) % period;
     const active = phaseSec < period * 0.5;
+    const nextThreat =
+      phaseSec === threat.phaseSec && active === threat.active
+        ? threat
+        : { ...threat, phaseSec, active };
     return {
-      threat: { ...threat, phaseSec, active },
+      threat: nextThreat,
       damage: active && laserHit ? threat.dps * dt : 0
     };
   }
@@ -328,27 +350,51 @@ export function stepRoomState(
   const dt = Number.isFinite(event.dt) && event.dt > 0 ? Math.min(event.dt, 0.25) : 0;
   if (dt === 0) return { state, completedObjectiveId: null, checkpointTriggered: false, unlockedDoorId: null };
 
-  const doors: Record<string, DoorState> = {};
-  for (const [id, door] of Object.entries(state.doors)) doors[id] = stepDoor(door, dt);
+  const stealthFactor =
+    event.stealthFactor !== undefined && Number.isFinite(event.stealthFactor) && event.stealthFactor >= 0
+      ? event.stealthFactor
+      : 1;
 
-  const seenSet = event.detectedThreatIds ? new Set(event.detectedThreatIds) : null;
-  const laserSet = event.laserHitIds ? new Set(event.laserHitIds) : null;
-  const turretSet = event.turretHitIds ? new Set(event.turretHitIds) : null;
+  let nextDoors: Record<string, DoorState> | null = null;
+  for (const id in state.doors) {
+    const door = state.doors[id]!;
+    const stepped = stepDoor(door, dt);
+    if (stepped !== door) {
+      if (nextDoors === null) nextDoors = { ...state.doors };
+      nextDoors[id] = stepped;
+    }
+  }
+
   let totalDamage = 0;
-  const threats = state.threats.map((threat) => {
+  let nextThreats: ThreatState[] | null = null;
+  for (let i = 0; i < state.threats.length; i += 1) {
+    const threat = state.threats[i]!;
     const stepped = stepThreat(
       threat,
       dt,
-      seenSet?.has(threat.id) ?? false,
-      laserSet?.has(threat.id) ?? false,
-      turretSet?.has(threat.id) ?? false
+      includesId(event.detectedThreatIds, threat.id),
+      includesId(event.laserHitIds, threat.id),
+      includesId(event.turretHitIds, threat.id),
+      stealthFactor
     );
     totalDamage += stepped.damage;
-    return stepped.threat;
-  });
+    if (stepped.threat !== threat) {
+      if (nextThreats === null) nextThreats = state.threats.slice();
+      nextThreats[i] = stepped.threat;
+    }
+  }
 
-  const nextIntegrity = Math.max(0, state.integrity - totalDamage);
-  const nextState: SectorState = { ...state, doors, threats, integrity: nextIntegrity };
+  if (nextDoors === null && nextThreats === null && totalDamage === 0) {
+    return { state, completedObjectiveId: null, checkpointTriggered: false, unlockedDoorId: null };
+  }
+
+  const nextIntegrity = totalDamage === 0 ? state.integrity : Math.max(0, state.integrity - totalDamage);
+  const nextState: SectorState = {
+    ...state,
+    doors: nextDoors ?? state.doors,
+    threats: nextThreats ?? state.threats,
+    integrity: nextIntegrity
+  };
   if (nextIntegrity <= 0) {
     return { state: resetToCheckpoint(nextState), completedObjectiveId: null, checkpointTriggered: true, unlockedDoorId: null };
   }

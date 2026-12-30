@@ -45,8 +45,8 @@ export interface HubDoor {
   readonly z: number;
 }
 
-/** Doors B/C stand just in front of the north wall (z = 20). */
-const DOOR_Z = 19.3;
+/** Doors B/C sit flush against the north wall's south face (z = 20, posts 19.5..20.0). */
+const DOOR_Z = 19.5;
 
 /**
  * The three branch doors (§6). A opens from the start, B once A completes, C once B does;

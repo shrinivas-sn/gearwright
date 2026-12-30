@@ -70,6 +70,7 @@ interface GainNodeLike extends AudioNodeLike {
 interface OscillatorNodeLike extends AudioNodeLike {
   type: string;
   readonly frequency: AudioParamLike;
+  onended?: ((ev: Event) => unknown) | null;
   start(when?: number): void;
   stop(when?: number): void;
 }
@@ -100,6 +101,14 @@ interface BiquadFilterNodeLike extends AudioNodeLike {
   readonly Q?: AudioParamLike;
 }
 
+interface DynamicsCompressorNodeLike extends AudioNodeLike {
+  readonly threshold?: AudioParamLike;
+  readonly knee?: AudioParamLike;
+  readonly ratio?: AudioParamLike;
+  readonly attack?: AudioParamLike;
+  readonly release?: AudioParamLike;
+}
+
 interface AudioBufferLike {
   getChannelData(channel: number): Float32Array;
 }
@@ -107,6 +116,7 @@ interface AudioBufferLike {
 interface AudioBufferSourceNodeLike extends AudioNodeLike {
   buffer: AudioBufferLike | null;
   loop: boolean;
+  onended?: ((ev: Event) => unknown) | null;
   start(when?: number): void;
   stop(when?: number): void;
 }
@@ -121,6 +131,7 @@ interface AudioContextLike {
   createOscillator(): OscillatorNodeLike;
   createPanner(): PannerNodeLike;
   createBiquadFilter?(): BiquadFilterNodeLike;
+  createDynamicsCompressor?(): DynamicsCompressorNodeLike;
   createBuffer?(channels: number, length: number, sampleRate: number): AudioBufferLike;
   createBufferSource?(): AudioBufferSourceNodeLike;
   resume(): Promise<void>;
@@ -912,9 +923,9 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
     bus: 'sfx',
     seconds: 1.25,
     tones: [
-      { waveform: 'sine', frequency: 110, endFrequency: 28, startSeconds: 0, attackSeconds: 0.004, holdSeconds: 0.14, releaseSeconds: 0.85, gain: 0.32 },
-      { waveform: 'sawtooth', frequency: 165, endFrequency: 42, startSeconds: 0.008, attackSeconds: 0.003, holdSeconds: 0.07, releaseSeconds: 0.42, gain: 0.11 },
-      { waveform: 'triangle', frequency: 74, endFrequency: 32, startSeconds: 0.08, attackSeconds: 0.02, holdSeconds: 0.22, releaseSeconds: 0.72, gain: 0.15 }
+      { waveform: 'sine', frequency: 110, endFrequency: 28, startSeconds: 0, attackSeconds: 0.004, holdSeconds: 0.14, releaseSeconds: 0.85, gain: 0.26 },
+      { waveform: 'sawtooth', frequency: 165, endFrequency: 42, startSeconds: 0.008, attackSeconds: 0.003, holdSeconds: 0.07, releaseSeconds: 0.42, gain: 0.09 },
+      { waveform: 'triangle', frequency: 74, endFrequency: 32, startSeconds: 0.08, attackSeconds: 0.02, holdSeconds: 0.22, releaseSeconds: 0.72, gain: 0.12 }
     ],
     noise: [
       {
@@ -926,7 +937,7 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         attackSeconds: 0.002,
         holdSeconds: 0.08,
         releaseSeconds: 0.44,
-        gain: 0.3
+        gain: 0.24
       },
       {
         filterType: 'lowpass',
@@ -937,7 +948,7 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         attackSeconds: 0.015,
         holdSeconds: 0.22,
         releaseSeconds: 0.96,
-        gain: 0.28
+        gain: 0.22
       },
       {
         filterType: 'bandpass',
@@ -948,7 +959,7 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         attackSeconds: 0.004,
         holdSeconds: 0.05,
         releaseSeconds: 0.28,
-        gain: 0.11
+        gain: 0.09
       },
       {
         filterType: 'bandpass',
@@ -959,7 +970,7 @@ export const AUDIO_CUE_RECIPES: Readonly<Record<AudioCueId, AudioCueRecipe>> = {
         attackSeconds: 0.004,
         holdSeconds: 0.035,
         releaseSeconds: 0.24,
-        gain: 0.075
+        gain: 0.06
       }
     ]
   },
@@ -1019,7 +1030,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.001,
         holdSeconds: 0.006,
         releaseSeconds: 0.05,
-        gain: 0.14
+        gain: 0.115
       },
       {
         waveform: 'square',
@@ -1029,7 +1040,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.002,
         holdSeconds: 0.02,
         releaseSeconds: Math.min(0.12, spec.seconds - 0.03),
-        gain: 0.16
+        gain: 0.13
       },
       {
         waveform: 'sine',
@@ -1039,7 +1050,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.008,
         holdSeconds: 0.04,
         releaseSeconds: Math.min(0.32, spec.seconds - 0.06),
-        gain: 0.11
+        gain: 0.09
       }
     ],
     noise: [
@@ -1053,7 +1064,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.001,
         holdSeconds: 0.008,
         releaseSeconds: 0.065,
-        gain: 0.24
+        gain: 0.2
       },
       // Pressure-wave body thump.
       {
@@ -1065,7 +1076,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.002,
         holdSeconds: 0.022,
         releaseSeconds: Math.min(0.16, spec.seconds - 0.03),
-        gain: 0.22
+        gain: 0.18
       },
       // Room tail echo.
       {
@@ -1077,7 +1088,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.012,
         holdSeconds: 0.03,
         releaseSeconds: spec.tailNoiseSeconds,
-        gain: 0.11
+        gain: 0.09
       },
       // Deterministic shell-casing tink (4.2-5.4 kHz, 0.14-0.22 s delay).
       {
@@ -1089,7 +1100,7 @@ function gunshotRecipe(spec: {
         attackSeconds: 0.001,
         holdSeconds: 0.003,
         releaseSeconds: 0.035,
-        gain: 0.055
+        gain: 0.045
       }
     ]
   };
@@ -1104,6 +1115,8 @@ interface BusVoice {
   readonly panner: PannerNodeLike;
   /** Context time this voice is reusable; the steal victim is the smallest one. */
   freeAt: number;
+  /** Deferred waveform swap timer scheduled when stealing mid-fade to avoid timbre clicks. */
+  pendingTypeTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface BusChannel {
@@ -1145,9 +1158,13 @@ export class WebAudioBus implements AudioPort {
   private readonly factory: AudioContextFactory;
   private context: AudioContextLike | null = null;
   private master: GainNodeLike | null = null;
+  private limiter: DynamicsCompressorNodeLike | null = null;
   private readonly channels = new Map<AudioBusId, BusChannel>();
   private readonly pools = new Map<AudioBusId, BusVoice[]>();
   private readonly activeLoops = new Map<string, ActiveLoop>();
+  private readonly pendingLoopCleanups = new Map<ReturnType<typeof setTimeout>, () => void>();
+  private readonly loopOrderScratch: Array<{ id: string; kind: 'hum' | 'hiss'; emitter: AudioPoint }> = [];
+  private readonly loopWantedScratch = new Set<string>();
   private noiseBuffer: AudioBufferLike | null = null;
   private listenerEye: AudioPoint | null = null;
   private listenerTarget: AudioPoint | null = null;
@@ -1200,11 +1217,25 @@ export class WebAudioBus implements AudioPort {
     if (context === null) return false;
 
     const createdGains: GainNodeLike[] = [];
+    let createdLimiter: DynamicsCompressorNodeLike | null = null;
     try {
       const master = context.createGain();
       createdGains.push(master);
       master.gain.setValueAtTime(AUDIO_BUS_LEVELS.master, context.currentTime);
-      master.connect(context.destination);
+      let masterDest: AudioNodeLike = context.destination;
+      if (typeof context.createDynamicsCompressor === 'function') {
+        const limiter = context.createDynamicsCompressor();
+        createdLimiter = limiter;
+        limiter.threshold?.setValueAtTime(-3, context.currentTime);
+        limiter.knee?.setValueAtTime(6, context.currentTime);
+        limiter.ratio?.setValueAtTime(12, context.currentTime);
+        limiter.attack?.setValueAtTime(0.002, context.currentTime);
+        limiter.release?.setValueAtTime(0.12, context.currentTime);
+        limiter.connect(context.destination);
+        this.limiter = limiter;
+        masterDest = limiter;
+      }
+      master.connect(masterDest);
       this.master = master;
       this.channels.clear();
       // Every bus — `master` included — is one uniform channel record, so the volume
@@ -1230,12 +1261,20 @@ export class WebAudioBus implements AudioPort {
           // Already disconnected or hostile node: keep cleaning up.
         }
       }
+      if (createdLimiter !== null) {
+        try {
+          createdLimiter.disconnect();
+        } catch {
+          // Already disconnected or hostile node: keep cleaning up.
+        }
+      }
       try {
         void Promise.resolve(context.close()).catch(() => {});
       } catch {
         // Already closed (or refusing to close): still degrade to silence.
       }
       this.master = null;
+      this.limiter = null;
       this.channels.clear();
       this.context = null;
       return false;
@@ -1361,16 +1400,24 @@ export class WebAudioBus implements AudioPort {
     if (ambience === undefined || !context.createBiquadFilter) return;
 
     const eye = this.listenerEye;
-    const ordered = [...loops];
-    if (eye !== null) {
+    const ordered = this.loopOrderScratch;
+    ordered.length = 0;
+    for (let i = 0; i < loops.length; i += 1) {
+      ordered.push(loops[i]!);
+    }
+    if (eye !== null && ordered.length > 1) {
       ordered.sort((a, b) => {
         const da = (a.emitter.x - eye.x) ** 2 + (a.emitter.y - eye.y) ** 2 + (a.emitter.z - eye.z) ** 2;
         const db = (b.emitter.x - eye.x) ** 2 + (b.emitter.y - eye.y) ** 2 + (b.emitter.z - eye.z) ** 2;
         return da - db;
       });
     }
-    const kept = ordered.slice(0, MAX_LOOPS);
-    const wantedIds = new Set(kept.map((entry) => entry.id));
+    const keptCount = Math.min(ordered.length, MAX_LOOPS);
+    const wantedIds = this.loopWantedScratch;
+    wantedIds.clear();
+    for (let i = 0; i < keptCount; i += 1) {
+      wantedIds.add(ordered[i]!.id);
+    }
     const now = context.currentTime;
 
     for (const [id, loop] of this.activeLoops) {
@@ -1379,7 +1426,8 @@ export class WebAudioBus implements AudioPort {
       this.activeLoops.delete(id);
     }
 
-    for (const entry of kept) {
+    for (let i = 0; i < keptCount; i += 1) {
+      const entry = ordered[i]!;
       const existing = this.activeLoops.get(entry.id);
       if (existing !== undefined) {
         if (existing.kind === entry.kind) {
@@ -1398,6 +1446,7 @@ export class WebAudioBus implements AudioPort {
       const created = this.startLoop(context, ambience.gain, entry, now);
       if (created !== null) this.activeLoops.set(entry.id, created);
     }
+    ordered.length = 0;
   }
 
   private startLoop(
@@ -1462,19 +1511,63 @@ export class WebAudioBus implements AudioPort {
     }
   }
 
+  private disconnectLoopNodes(loop: ActiveLoop): void {
+    for (const src of loop.sources) {
+      try {
+        src.disconnect();
+      } catch {
+        /* ignore already-disconnected or hostile nodes */
+      }
+    }
+    for (const node of [loop.filter, loop.gain, loop.panner] as const) {
+      try {
+        node.disconnect();
+      } catch {
+        /* ignore already-disconnected or hostile nodes */
+      }
+    }
+  }
+
   private stopLoop(loop: ActiveLoop, now: number, immediate = false): void {
     try {
       if (immediate) {
-        for (const src of loop.sources) src.stop(now);
-        loop.filter.disconnect();
-        loop.gain.disconnect();
-        loop.panner.disconnect();
+        for (const src of loop.sources) {
+          try {
+            src.stop(now);
+          } catch {
+            /* ignore already-stopped or hostile nodes */
+          }
+        }
+        this.disconnectLoopNodes(loop);
       } else {
         loop.gain.gain.cancelScheduledValues(now);
         loop.gain.gain.setValueAtTime(loop.gain.gain.value, now);
         loop.gain.gain.linearRampToValueAtTime(0, now + LOOP_FADE_SECONDS);
         for (const src of loop.sources) src.stop(now + LOOP_FADE_SECONDS);
-        loop.panner.disconnect();
+
+        // Defer disconnect until fade-out finishes so audio never cuts off with a hard click.
+        let cleaned = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = (): void => {
+          if (cleaned) return;
+          cleaned = true;
+          if (timer !== null) {
+            clearTimeout(timer);
+            this.pendingLoopCleanups.delete(timer);
+            timer = null;
+          }
+          this.disconnectLoopNodes(loop);
+        };
+        const primary = loop.sources[0];
+        if (primary !== undefined) {
+          try {
+            primary.onended = cleanup;
+          } catch {
+            /* ignore fakes lacking writable onended */
+          }
+        }
+        timer = setTimeout(cleanup, (LOOP_FADE_SECONDS + 0.05) * 1000);
+        this.pendingLoopCleanups.set(timer, cleanup);
       }
     } catch {
       /* ignore already-stopped or hostile nodes */
@@ -1485,13 +1578,55 @@ export class WebAudioBus implements AudioPort {
     const context = this.context;
     if (context === null) return;
     const now = context.currentTime;
+    for (const [timer, cleanup] of this.pendingLoopCleanups) {
+      clearTimeout(timer);
+      this.pendingLoopCleanups.delete(timer);
+      cleanup();
+    }
     for (const loop of this.activeLoops.values()) this.stopLoop(loop, now, true);
     this.activeLoops.clear();
+    for (const pool of this.pools.values()) {
+      for (const voice of pool) {
+        if (voice.pendingTypeTimer !== null) {
+          clearTimeout(voice.pendingTypeTimer);
+          voice.pendingTypeTimer = null;
+        }
+        try {
+          voice.oscillator.stop(now);
+        } catch {
+          /* ignore already-stopped or hostile nodes */
+        }
+        for (const node of [voice.oscillator, voice.gain, voice.panner] as const) {
+          try {
+            node.disconnect();
+          } catch {
+            /* ignore already-disconnected or hostile nodes */
+          }
+        }
+      }
+    }
+    for (const channel of this.channels.values()) {
+      try {
+        channel.gain.disconnect();
+      } catch {
+        /* ignore already-disconnected or hostile nodes */
+      }
+    }
+    if (this.limiter !== null) {
+      try {
+        this.limiter.disconnect();
+      } catch {
+        /* ignore already-disconnected or hostile nodes */
+      }
+      this.limiter = null;
+    }
     this.noiseBuffer = null;
     this.context = null;
     this.master = null;
     this.channels.clear();
     this.pools.clear();
+    this.loopOrderScratch.length = 0;
+    this.loopWantedScratch.clear();
     this.listenerEye = null;
     this.listenerTarget = null;
     try {
@@ -1592,6 +1727,23 @@ export class WebAudioBus implements AudioPort {
       filter.connect(gain);
       gain.connect(panner);
       panner.connect(channel.gain);
+      let cleaned = false;
+      const cleanup = (): void => {
+        if (cleaned) return;
+        cleaned = true;
+        for (const node of createdNodes) {
+          try {
+            node.disconnect();
+          } catch {
+            // Ignore hostile or already-disconnected nodes.
+          }
+        }
+      };
+      try {
+        src.onended = cleanup;
+      } catch {
+        // Ignore fakes lacking writable onended.
+      }
       src.start(start);
       src.stop(end + 0.01);
     } catch {
@@ -1626,12 +1778,30 @@ export class WebAudioBus implements AudioPort {
     const holdEnd = attackEnd + Math.max(tone.holdSeconds, 0);
     const end = holdEnd + Math.max(tone.releaseSeconds, 0);
 
-    // Keep the voice busy until *this* envelope ends, even when it was stolen from a
-    // longer cue: the pool's bookkeeping stays conservative rather than optimistic.
-    voice.freeAt = Math.max(voice.freeAt, end);
+    // When stolen, the old envelope was cancelled and faded out — track *this* envelope's end
+    // so a stolen long cue does not leave dead busy time behind.
+    voice.freeAt = faded ? end : Math.max(voice.freeAt, end);
+
+    if (voice.pendingTypeTimer !== null) {
+      clearTimeout(voice.pendingTypeTimer);
+      voice.pendingTypeTimer = null;
+    }
 
     try {
-      voice.oscillator.type = tone.waveform;
+      if (faded && voice.oscillator.type !== tone.waveform) {
+        const targetType = tone.waveform;
+        voice.pendingTypeTimer = setTimeout(() => {
+          voice.pendingTypeTimer = null;
+          if (this.context === null) return;
+          try {
+            voice.oscillator.type = targetType;
+          } catch {
+            // Ignore hostile or disposed oscillator.
+          }
+        }, STEAL_FADE_SECONDS * 1000);
+      } else {
+        voice.oscillator.type = tone.waveform;
+      }
 
       const frequency = voice.oscillator.frequency;
       frequency.cancelScheduledValues(start);
@@ -1722,7 +1892,7 @@ export class WebAudioBus implements AudioPort {
       // Started once, at silence: from here on the voice is only ever re-enveloped, which
       // is what makes a steady state allocation-free (§32.2 node pooling).
       oscillator.start(context.currentTime);
-      return { oscillator, gain, panner, freeAt: 0 };
+      return { oscillator, gain, panner, freeAt: 0, pendingTypeTimer: null };
     } catch {
       for (const node of createdNodes) {
         try {

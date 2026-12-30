@@ -523,6 +523,9 @@ export interface RenderPort {
   /** Stop decorative motion (such as socket pulses) when reduced motion is enabled. Optional. */
   setReduceMotion?(enabled: boolean): void;
 
+  /** Configure rendering quality mode (`'auto'` adaptive DPR, `'low'` DPR 1 + no shadows, `'high'` full DPR + shadows). Optional. */
+  setGraphicsQuality?(quality: 'auto' | 'low' | 'high'): void;
+
   /** Draw the diegetic 3D objective waypoint beacon above the active target. Optional. */
   setWaypointBeacon?(state: WaypointBeaconState | null): void;
 

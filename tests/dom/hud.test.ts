@@ -182,6 +182,8 @@ describe('Hud — §33.1 read-model render', () => {
     // An empty log hides: "you have found nothing" is not "the world holds nothing".
     expect(root.querySelector('.gw-hud-log')?.classList.contains('gw-hud-hidden')).toBe(true);
 
+    // Both the focus parent surface and its inner line hide directly (no CSS :has(:empty)).
+    expect(root.querySelector('.gw-hud-focus')?.classList.contains('gw-hud-hidden')).toBe(true);
     expect(root.querySelector('.gw-hud-focus-line')?.classList.contains('gw-hud-hidden')).toBe(true);
     expect(root.querySelector('.gw-hud-objective-failure')?.classList.contains('gw-hud-hidden')).toBe(
       true
@@ -674,8 +676,9 @@ describe('Hud — the weapon block (weapons pass)', () => {
     // The held slot is marked by a class (weight), never by colour alone (§33.2 rule 4).
     expect(chips[1]?.classList.contains('gw-hud-weapon-slot--active')).toBe(true);
     expect(chips[0]?.classList.contains('gw-hud-weapon-slot--active')).toBe(false);
-    // Spread is shape: the reticle's gap is a number, not a colour.
-    expect(root.querySelector('.gw-hud-reticle')?.getAttribute('style') ?? '').toContain('--gw-reticle-gap:');
+    // Spread is shape: the reticle renders 4 dynamic ticks and its gap is a number, not a colour.
+    expect(root.querySelectorAll('.gw-hud-reticle-tick')).toHaveLength(4);
+    expect(root.querySelector('.gw-hud-reticle')?.getAttribute('style') ?? '').toContain('--gw-reticle-gap: 35px');
     root.remove();
   });
 
@@ -806,6 +809,7 @@ describe('Hud — the weapon block (weapons pass)', () => {
     try {
       const { root, hud } = mountHud();
       expect(root.querySelector('.gw-hud')?.classList.contains('gw-hud-reduced-motion')).toBe(true);
+      expect(root.classList.contains('gw-reduced-motion')).toBe(true);
       hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: 0.8 } }));
       expect(root.querySelector<HTMLElement>('.gw-hud-hitmarker')?.style.transform).toBe(
         'translate(-50%, -50%) scale(1)'
@@ -814,6 +818,83 @@ describe('Hud — the weapon block (weapons pass)', () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+
+  it('toggles reduced motion live via setReducedMotion and updates active hitmarker immediately', () => {
+    const { root, hud } = mountHud();
+    const host = root.querySelector('.gw-hud')!;
+    const hitmarker = root.querySelector<HTMLElement>('.gw-hud-hitmarker')!;
+
+    hud.render(makeSnapshot({ weapon: { ...VIEW, hitMarker: 0.8 } }));
+    expect(host.classList.contains('gw-hud-reduced-motion')).toBe(false);
+    expect(root.classList.contains('gw-reduced-motion')).toBe(false);
+    expect(hitmarker.style.transform).not.toBe('translate(-50%, -50%) scale(1)');
+
+    hud.setReducedMotion(true);
+    expect(host.classList.contains('gw-hud-reduced-motion')).toBe(true);
+    expect(root.classList.contains('gw-reduced-motion')).toBe(true);
+    expect(hitmarker.style.transform).toBe('translate(-50%, -50%) scale(1)');
+
+    hud.setReducedMotion(false);
+    expect(host.classList.contains('gw-hud-reduced-motion')).toBe(false);
+    expect(root.classList.contains('gw-reduced-motion')).toBe(false);
+    expect(hitmarker.style.transform).not.toBe('translate(-50%, -50%) scale(1)');
+
+    hud.dispose();
+    hud.setReducedMotion(true);
+    expect(root.classList.contains('gw-reduced-motion')).toBe(false);
+    root.remove();
+  });
+
+  it('hides .gw-hud-focus surface directly when empty and skips redundant state writes when unchanged', () => {
+    const { root, hud } = mountHud();
+    const focus = root.querySelector<HTMLElement>('.gw-hud-focus')!;
+    const socket = root.querySelector<HTMLElement>('.gw-hud-socket')!;
+    const scanner = root.querySelector<HTMLButtonElement>('.gw-hud-scanner-button')!;
+    const scopeChip = root.querySelector<HTMLElement>('.gw-hud-weapon-scope')!;
+
+    hud.render(makeSnapshot({ focus: { targetName: '', verb: null, keyLabel: null, valid: null } }));
+    expect(focus.classList.contains('gw-hud-hidden')).toBe(true);
+
+    hud.render(makeSnapshot({ focus: { targetName: 'Valve', verb: 'Turn', keyLabel: 'E', valid: true }, weapon: VIEW }));
+    expect(focus.classList.contains('gw-hud-hidden')).toBe(false);
+
+    // Re-rendering with same socket/scanner/scope should keep cached classes without churning.
+    const socketSpy = vi.spyOn(socket.classList, 'toggle');
+    const scannerSpy = vi.spyOn(scanner.classList, 'toggle');
+    const scopeSpy = vi.spyOn(scopeChip.classList, 'toggle');
+    hud.render(makeSnapshot({ focus: { targetName: 'Valve', verb: 'Turn', keyLabel: 'E', valid: true }, weapon: VIEW }));
+    expect(socketSpy).not.toHaveBeenCalled();
+    expect(scannerSpy).not.toHaveBeenCalled();
+    expect(scopeSpy).not.toHaveBeenCalled();
+
+    // Changing state updates classes correctly.
+    hud.render(
+      makeSnapshot({
+        manipulation: {
+          heldName: 'Gear',
+          rotateKey: 'Q',
+          confirmKey: 'E',
+          cancelKey: 'Esc',
+          socketState: 'occupied'
+        },
+        hint: {
+          level: 0,
+          levelName: 'Environmental cue',
+          text: null,
+          keyLabel: 'H',
+          scannerState: 'ready',
+          scannerText: null
+        },
+        weapon: { ...VIEW, scope: '2x' }
+      })
+    );
+    expect(socket.classList.contains('gw-hud-socket--occupied')).toBe(true);
+    expect(scanner.classList.contains('gw-hud-scanner--ready')).toBe(true);
+    expect(scopeChip.textContent).toBe('OPTIC 2x');
+    expect(scopeChip.classList.contains('gw-hud-weapon-chip--active')).toBe(true);
+
+    root.remove();
   });
 });
 

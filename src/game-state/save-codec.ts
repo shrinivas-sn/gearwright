@@ -292,10 +292,10 @@ export class SaveCodec {
 
   /** Canonical JSON with FNV-1a integrity checksum. Throws only on non-finite numbers. */
   encode(save: SaveFile): string {
-    assertJsonSafe(save);
-    const body = JSON.stringify(save);
+    const body = JSON.stringify(save, rejectNonFinite);
     const checksum = fnv1aHex(body);
-    return JSON.stringify({ ...save, checksum });
+    if (body === '{}') return `{"checksum":"${checksum}"}`;
+    return `${body.slice(0, -1)},"checksum":"${checksum}"}`;
   }
 
 
@@ -372,7 +372,10 @@ export class SaveCodec {
     ) {
       return fail('schema', 'progression.completedPuzzles/storyClues must be arrays');
     }
-    for (const clue of [...save.progression['storyClues'], ...save.progression['completedPuzzles']]) {
+    for (const clue of save.progression['storyClues']) {
+      if (typeof clue !== 'string') return fail('schema', 'progression entries must be strings');
+    }
+    for (const clue of save.progression['completedPuzzles']) {
       if (typeof clue !== 'string') return fail('schema', 'progression entries must be strings');
     }
     // v2 (ADR-018): the action history is canonical, so it is validated like every
@@ -465,18 +468,22 @@ export class SaveCodec {
         return fail('schema', 'material counts must be non-negative safe integers');
       }
     }
+    const seenIds = new Set<string>();
     for (const grant of save.rewards['granted']) {
       if (typeof grant !== 'string') return fail('schema', 'rewards.granted entries must be strings');
+      if (seenIds.has(grant)) return fail('duplicate-id', `duplicate id "${grant}" in reward/inventory sets`);
+      seenIds.add(grant);
     }
-    for (const id of [...save.rewards['granted'], ...save.inventory['parts'], ...save.inventory['blueprints']]) {
+    for (const id of save.inventory['parts']) {
       if (typeof id !== 'string') return fail('schema', 'id sets must contain only strings');
+      if (seenIds.has(id)) return fail('duplicate-id', `duplicate id "${id}" in reward/inventory sets`);
+      seenIds.add(id);
     }
-    const duplicate = firstDuplicate([
-      ...save.rewards['granted'],
-      ...save.inventory['parts'],
-      ...save.inventory['blueprints']
-    ]);
-    if (duplicate !== null) return fail('duplicate-id', `duplicate id "${duplicate}" in reward/inventory sets`);
+    for (const id of save.inventory['blueprints']) {
+      if (typeof id !== 'string') return fail('schema', 'id sets must contain only strings');
+      if (seenIds.has(id)) return fail('duplicate-id', `duplicate id "${id}" in reward/inventory sets`);
+      seenIds.add(id);
+    }
 
     if (!isValidLoadout(save.loadout)) {
       return fail('schema', 'loadout block is malformed');
@@ -552,8 +559,11 @@ export class SaveCodec {
     // writes into the ledger's own set, and the restore below is seeded from
     // the save's (reconciled) row list â€” see `restoredRows` below.
     const completionGrantIds = new Map<string, string>();
+    const puzzleIdByGrantId = new Map<string, string>();
     for (const puzzle of this.puzzleDefinitions) {
-      completionGrantIds.set(puzzle.id, `${puzzle.id}:${puzzle.milestoneId}`);
+      const grantId = `${puzzle.id}:${puzzle.milestoneId}`;
+      completionGrantIds.set(puzzle.id, grantId);
+      puzzleIdByGrantId.set(grantId, puzzle.id);
     }
 
     const puzzleStates: Record<string, string> = {};
@@ -566,15 +576,14 @@ export class SaveCodec {
     const granted = new Set(save.rewards.granted);
     const restoredRows = [...save.rewards.granted];
     for (const grant of save.rewards.granted) {
-      for (const [puzzleId, grantId] of completionGrantIds) {
-        if (grant !== grantId) continue;
-        if (puzzleStates[puzzleId] !== 'Complete') {
-          this.log.push({
-            code: 'ledger-reconciled-puzzle',
-            detail: `${puzzleId}: reward "${grant}" recorded; puzzle state repaired to Complete (ledger authoritative)`
-          });
-          puzzleStates[puzzleId] = 'Complete';
-        }
+      const puzzleId = puzzleIdByGrantId.get(grant);
+      if (puzzleId === undefined) continue;
+      if (puzzleStates[puzzleId] !== 'Complete') {
+        this.log.push({
+          code: 'ledger-reconciled-puzzle',
+          detail: `${puzzleId}: reward "${grant}" recorded; puzzle state repaired to Complete (ledger authoritative)`
+        });
+        puzzleStates[puzzleId] = 'Complete';
       }
     }
 
@@ -705,7 +714,12 @@ function isValidLoadout(value: unknown): value is LoadoutState {
   const tier = value['backpackTier'];
   if (typeof tier !== 'number' || !Number.isInteger(tier) || tier < 0 || tier > 3) return false;
   const active = value['activeSlot'];
-  if (active !== null && !(WEAPON_SLOTS as ReadonlyArray<string>).includes(String(active))) return false;
+  if (
+    active !== null &&
+    (typeof active !== 'string' || !(WEAPON_SLOTS as ReadonlyArray<string>).includes(active))
+  ) {
+    return false;
+  }
   const slots = value['slots'];
   if (!isRecord(slots)) return false;
   for (const slot of WEAPON_SLOTS) {
@@ -787,34 +801,16 @@ function isFinitePose(value: unknown): value is SavedPose {
   );
 }
 
-function firstDuplicate(ids: ReadonlyArray<string>): string | null {
-  const seen = new Set<string>();
-  for (const id of ids) {
-    if (seen.has(id)) return id;
-    seen.add(id);
-  }
-  return null;
-}
-
 function clonePose(pose: SavedPose): SavedPose {
   return { center: { x: pose.center.x, y: pose.center.y, z: pose.center.z }, yaw: pose.yaw };
 }
 
 /** JSON.stringify turns NaN/Infinity into `null` silently â€” refuse instead. */
-function assertJsonSafe(save: SaveFile): void {
-  const walk = (value: unknown, path: string): void => {
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new Error(`save contains a non-finite number at ${path}`);
-    }
-    if (Array.isArray(value)) {
-      value.forEach((entry, index) => walk(entry, `${path}[${index}]`));
-      return;
-    }
-    if (isRecord(value)) {
-      for (const [key, entry] of Object.entries(value)) walk(entry, `${path}.${key}`);
-    }
-  };
-  walk(save, '$');
+function rejectNonFinite(key: string, value: unknown): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(`save contains a non-finite number at ${key || '$'}`);
+  }
+  return value;
 }
 /** Canonical pose â†’ JSON-safe pose DTO (the owner already quantised it). */
 export function savedPoseOf(pose: Pose): SavedPose {

@@ -444,15 +444,12 @@ function wallPilasterBox(
 }
 
 /**
- * Pure helper generating stepped base/shaft/capital boxes only for pilasters whose full
- * width is backed flush by a real full-height room wall inside `meshes`.
+ * Pure helper pre-filtering static full-height (4.0 m) architectural box walls once so
+ * `setLabWorld()` avoids scanning the full world mesh list six separate times.
  */
-export function computeWallPilasterBoxes(
-  meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
-): WallTrimBox[] {
+export function extractFullWalls(meshes: ReadonlyArray<LabWorldMesh>): LabWorldMesh[] {
   const eps = 1e-4;
-  const fullWalls = meshes.filter(
+  return meshes.filter(
     (mesh) =>
       mesh.model === undefined &&
       mesh.kind === 'box' &&
@@ -461,6 +458,19 @@ export function computeWallPilasterBoxes(
       Math.abs(mesh.min.y) <= eps &&
       Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
   );
+}
+
+/**
+ * Pure helper generating stepped base/shaft/capital boxes only for pilasters whose full
+ * width is backed flush by a real full-height room wall inside `meshes`.
+ */
+export function computeWallPilasterBoxes(
+  meshes: ReadonlyArray<LabWorldMesh>,
+  specs: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
+): WallTrimBox[] {
+  const eps = 1e-4;
+  const fullWalls = prefilteredWalls ?? extractFullWalls(meshes);
   if (fullWalls.length === 0) return [];
 
   const halfCap = WALL_PILASTER_SPECS.capWidth / 2;
@@ -538,18 +548,11 @@ export const SHIPPED_WALL_GAUGE_CLUSTERS: ReadonlyArray<WallGaugeClusterSpec> = 
 function filterWallBackedSpecs<T extends WallGaugeClusterSpec>(
   meshes: ReadonlyArray<LabWorldMesh>,
   specs: ReadonlyArray<T>,
-  width: number
+  width: number,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): T[] {
   const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
+  const fullWalls = prefilteredWalls ?? extractFullWalls(meshes);
   if (fullWalls.length === 0) return [];
 
   const halfW = width / 2;
@@ -574,9 +577,10 @@ function filterWallBackedSpecs<T extends WallGaugeClusterSpec>(
 
 export function computeWallGaugeClusterPlacements(
   meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS
+  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_GAUGE_CLUSTERS,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): WallGaugeClusterSpec[] {
-  return filterWallBackedSpecs(meshes, specs, WALL_GAUGE_CLUSTER_SPECS.width);
+  return filterWallBackedSpecs(meshes, specs, WALL_GAUGE_CLUSTER_SPECS.width, prefilteredWalls);
 }
 
 /**
@@ -619,9 +623,10 @@ export const SHIPPED_WALL_VALVE_STATIONS: ReadonlyArray<WallGaugeClusterSpec> = 
  */
 export function computeWallValveStationPlacements(
   meshes: ReadonlyArray<LabWorldMesh>,
-  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_VALVE_STATIONS
+  specs: ReadonlyArray<WallGaugeClusterSpec> = SHIPPED_WALL_VALVE_STATIONS,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): WallGaugeClusterSpec[] {
-  return filterWallBackedSpecs(meshes, specs, WALL_VALVE_STATION_SPECS.width);
+  return filterWallBackedSpecs(meshes, specs, WALL_VALVE_STATION_SPECS.width, prefilteredWalls);
 }
 
 export interface CornerRiserSpec {
@@ -789,18 +794,11 @@ export function computeWallPipeBoxes(
   meshes: ReadonlyArray<LabWorldMesh>,
   risers: ReadonlyArray<CornerRiserSpec> = SHIPPED_CORNER_RISERS,
   runs: ReadonlyArray<PerimeterPipeRunSpec> = SHIPPED_PERIMETER_PIPE_RUNS,
-  pilasters: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS
+  pilasters: ReadonlyArray<WallPilasterSpec> = SHIPPED_WALL_PILASTERS,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): WallTrimBox[] {
   const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
+  const fullWalls = prefilteredWalls ?? extractFullWalls(meshes);
   if (fullWalls.length === 0) return [];
 
   const wallBackedAt = (wallCoord: number, normal: WallPilasterNormal, minAlong: number, maxAlong: number): boolean =>
@@ -1461,18 +1459,11 @@ function ceilingBeamBox(
 export function computeCeilingTrussBoxes(
   meshes: ReadonlyArray<LabWorldMesh>,
   trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES,
-  purlins: ReadonlyArray<CeilingPurlinSpec> = SHIPPED_CEILING_PURLINS
+  purlins: ReadonlyArray<CeilingPurlinSpec> = SHIPPED_CEILING_PURLINS,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): WallTrimBox[] {
   const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
+  const fullWalls = prefilteredWalls ?? extractFullWalls(meshes);
   if (fullWalls.length === 0) return [];
 
   const supported = (axis: CeilingTrussAxis, coord: number, edge: number): boolean =>
@@ -1591,8 +1582,8 @@ export const SHIPPED_OVERHEAD_CABLE_BRIDGES: ReadonlyArray<OverheadCableBridgeSp
   // Pressure Gallery (N-S spans flanking central lamp boom at x = 0, crossing all 4 E-W trusses).
   { id: 'gallery-ns-w', axis: 'z', coord: -12, start: -20, end: 8.0 },
   { id: 'gallery-ns-e', axis: 'z', coord: 12, start: -20, end: 8.0 },
-  // Crucible Hall (E-W spans clearing Great Regulator sky-well, crossing all 4 N-S trusses).
-  { id: 'hall-ew-south', axis: 'x', coord: 11.25, start: -20, end: 20 },
+  // Crucible Hall (E-W spans clearing Door A signboard sightline and Great Regulator sky-well).
+  { id: 'hall-ew-south', axis: 'x', coord: 9.6, start: -20, end: 20 },
   { id: 'hall-ew-north', axis: 'x', coord: 18.25, start: -20, end: 20 },
   // Branch B — Thermal Line (N-S spans flanking central lamp boom, crossing all 3 E-W trusses).
   { id: 'branch-b-ns-w', axis: 'z', coord: -4, start: 21, end: 33 },
@@ -1631,18 +1622,11 @@ function cableBridgeBox(
 export function computeOverheadCableBridgeBoxes(
   meshes: ReadonlyArray<LabWorldMesh>,
   specs: ReadonlyArray<OverheadCableBridgeSpec> = SHIPPED_OVERHEAD_CABLE_BRIDGES,
-  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES
+  trusses: ReadonlyArray<CeilingTrussSpec> = SHIPPED_CEILING_TRUSSES,
+  prefilteredWalls?: ReadonlyArray<LabWorldMesh>
 ): { steelBoxes: WallTrimBox[]; cableBoxes: WallTrimBox[] } {
   const eps = 1e-4;
-  const fullWalls = meshes.filter(
-    (mesh) =>
-      mesh.model === undefined &&
-      mesh.kind === 'box' &&
-      isFinitePoint(mesh.min) &&
-      isFinitePoint(mesh.max) &&
-      Math.abs(mesh.min.y) <= eps &&
-      Math.abs(mesh.max.y - WALL_TRIM_SPECS.wallHeight) <= eps
-  );
+  const fullWalls = prefilteredWalls ?? extractFullWalls(meshes);
   if (fullWalls.length === 0) return { steelBoxes: [], cableBoxes: [] };
 
   const supported = (axis: OverheadCableBridgeAxis, coord: number, edge: number): boolean =>

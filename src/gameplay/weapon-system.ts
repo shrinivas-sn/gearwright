@@ -309,6 +309,7 @@ export interface OrientedBoxEntry {
 
 const EMPTY_SHOTS: ReadonlyArray<WeaponShot> = [];
 const EMPTY_IMPACTS: ReadonlyArray<WeaponImpact> = [];
+const ZERO_RECOIL = { pitch: 0, yaw: 0 };
 const ORIGIN_FALLBACK = vec3();
 const PRONE_STABILITY_SCALE = 0.55;
 
@@ -547,6 +548,9 @@ export class WeaponSystem {
       this.cancelReload();
       this.burstRemaining = 0;
       this.adsBlend = 0;
+      this.holdingBreath = false;
+      this.meleeTimer = 0;
+      this.meleeHitIds.clear();
       this.triggerHeldLastStep = false;
       this.kickPitch = 0;
       this.kickYaw = 0;
@@ -617,18 +621,17 @@ export class WeaponSystem {
       this.triggerHeldLastStep = false;
       this.kickPitch = 0;
       this.kickYaw = 0;
-      const impacts: WeaponImpact[] = [];
-      this.stepBullets(clampedDt, input.hitVolumes, impacts);
+      const impacts = this.stepBullets(clampedDt, input.hitVolumes);
       this.refreshView(input);
       return {
         shots: EMPTY_SHOTS,
-        impacts: impacts.length === 0 ? EMPTY_IMPACTS : impacts,
+        impacts,
         reloadStarted: false,
         reloadFinished: false,
         switchedTo,
         fireModeChanged: null,
         refused: null,
-        recoilKick: { pitch: 0, yaw: 0 },
+        recoilKick: ZERO_RECOIL,
         view: this.view
       };
     }
@@ -685,7 +688,12 @@ export class WeaponSystem {
 
     // ---- 4. Timers -------------------------------------------------------------------
     if (this.swapTimer > 0) this.swapTimer = Math.max(0, this.swapTimer - clampedDt);
-    if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - clampedDt);
+    if (this.fireCooldown > 0) {
+      this.fireCooldown -= clampedDt;
+      if (this.fireCooldown < -clampedDt) this.fireCooldown = -clampedDt;
+    } else {
+      this.fireCooldown = 0;
+    }
     let reloadFinished = false;
     if (this.reloading) {
       this.reloadTimer -= clampedDt;
@@ -734,10 +742,9 @@ export class WeaponSystem {
         refused = 'cooldown';
       } else {
         this.fireShot(input, shots);
-        // One round per fixed step is the ceiling (1800 rpm at 30 Hz). Every authored
-        // weapon is far below it, and this assignment keeps the cadence honest if one is
-        // ever authored above it.
-        this.fireCooldown = 60 / Math.max(this.definition.rpm, 1);
+        // Preserve fractional cooldown overshoot (clamped to -clampedDt) so 30 Hz stepping
+        // does not systematically quantize authored RPM downward.
+        this.fireCooldown = Math.max(-clampedDt, this.fireCooldown) + 60 / Math.max(this.definition.rpm, 1);
       }
     }
 
@@ -748,14 +755,13 @@ export class WeaponSystem {
     }
 
     // ---- 7. Bullets ------------------------------------------------------------------
-    const impacts: WeaponImpact[] = [];
-    this.stepBullets(clampedDt, input.hitVolumes, impacts);
+    const impacts = this.stepBullets(clampedDt, input.hitVolumes);
 
     // ---- 8. Report -------------------------------------------------------------------
     this.refreshView(input);
     return {
       shots: shots.length === 0 ? EMPTY_SHOTS : shots,
-      impacts: impacts.length === 0 ? EMPTY_IMPACTS : impacts,
+      impacts,
       reloadStarted,
       reloadFinished,
       switchedTo,
@@ -765,7 +771,10 @@ export class WeaponSystem {
       meleeStarted,
       meleeActive: this.meleeSweepActive,
       refused,
-      recoilKick: { pitch: this.kickPitch, yaw: this.kickYaw },
+      recoilKick:
+        this.kickPitch === 0 && this.kickYaw === 0
+          ? ZERO_RECOIL
+          : { pitch: this.kickPitch, yaw: this.kickYaw },
       view: this.view
     };
   }
@@ -939,9 +948,10 @@ export class WeaponSystem {
 
   private stepBullets(
     dt: number,
-    volumes: ReadonlyArray<HitVolume>,
-    impacts: WeaponImpact[]
-  ): void {
+    volumes: ReadonlyArray<HitVolume>
+  ): ReadonlyArray<WeaponImpact> {
+    if (this.activeBulletCount === 0) return EMPTY_IMPACTS;
+    let impacts: WeaponImpact[] | null = null;
     for (const bullet of this.bullets) {
       if (!bullet.active) continue;
 
@@ -989,20 +999,26 @@ export class WeaponSystem {
         const allowTie = bestNormal !== null && bestVolume === null && tieEpsilon > 0;
         const volumeMaxDistance = allowTie ? bestDistance + tieEpsilon : bestDistance;
         if (volume.obb !== undefined) {
-          const hit = segmentOrientedBoxEntry(
+          const hitDistance = segmentOrientedBoxEntryInto(
             bullet.position,
             this.scratchUnitSegment,
             volume.obb,
-            volumeMaxDistance
+            volumeMaxDistance,
+            OBB_CANDIDATE_NORMAL
           );
           if (
-            hit === null ||
+            hitDistance === null ||
             (bestNormal !== null &&
-              (allowTie ? hit.distance > bestDistance + tieEpsilon : hit.distance >= bestDistance))
+              (allowTie ? hitDistance > bestDistance + tieEpsilon : hitDistance >= bestDistance))
           ) continue;
-          bestDistance = hit.distance;
+          bestDistance = hitDistance;
           bestVolume = volume;
-          vec3Set(this.scratchNormal, hit.normal.x, hit.normal.y, hit.normal.z);
+          vec3Set(
+            this.scratchNormal,
+            OBB_CANDIDATE_NORMAL.x,
+            OBB_CANDIDATE_NORMAL.y,
+            OBB_CANDIDATE_NORMAL.z
+          );
           bestNormal = this.scratchNormal;
           continue;
         }
@@ -1030,6 +1046,7 @@ export class WeaponSystem {
       }
 
       if (bestNormal !== null) {
+        if (impacts === null) impacts = [];
         impacts.push({
           bulletId: bullet.bulletId,
           weaponId: bullet.weaponId,
@@ -1062,6 +1079,7 @@ export class WeaponSystem {
       bullet.position.z += segmentZ;
       bullet.travelled += segmentLength;
     }
+    return impacts === null ? EMPTY_IMPACTS : impacts;
   }
 
   // ---------------------------------------------------------------------------------
@@ -1147,11 +1165,11 @@ export function segmentBoxEntry(
   let axis: 'x' | 'y' | 'z' = 'x';
   let sign = 1;
 
-  for (const candidate of ['x', 'y', 'z'] as const) {
-    const direction = segment[candidate];
-    const start = origin[candidate];
-    const low = box.min[candidate];
-    const high = box.max[candidate];
+  for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) {
+    const direction = axisIndex === 0 ? segment.x : axisIndex === 1 ? segment.y : segment.z;
+    const start = axisIndex === 0 ? origin.x : axisIndex === 1 ? origin.y : origin.z;
+    const low = axisIndex === 0 ? box.min.x : axisIndex === 1 ? box.min.y : box.min.z;
+    const high = axisIndex === 0 ? box.max.x : axisIndex === 1 ? box.max.y : box.max.z;
 
     if (!Number.isFinite(direction) || Math.abs(direction) < 1e-9) {
       // Parallel to this slab: either always inside it or never.
@@ -1172,7 +1190,7 @@ export function segmentBoxEntry(
     if (far < exit) exit = far;
     if (near > enter) {
       enter = near;
-      axis = candidate;
+      axis = axisIndex === 0 ? 'x' : axisIndex === 1 ? 'y' : 'z';
       sign = nearSign;
     }
     if (enter > exit) return null;
@@ -1184,23 +1202,20 @@ export function segmentBoxEntry(
   return { distance: Math.max(0, enter), axis, sign: enter === 0 ? 1 : sign };
 }
 
-/** Reused input scratch for `segmentOrientedBoxEntry` (never returned or aliased). */
+/** Reused input/output scratch for `segmentOrientedBoxEntryInto` (never returned directly). */
 const OBB_LOCAL_ORIGIN = vec3();
 const OBB_LOCAL_SEGMENT = vec3();
 const OBB_LOCAL_BOX = { min: vec3(), max: vec3() };
+const OBB_CANDIDATE_NORMAL = vec3();
 
-/**
- * Segment vs yaw-rotated box entry test. Transforms the segment into the box's local
- * frame (inverse of Three.js `rotation.y = yaw`, matching `src/core/geometry.ts`),
- * delegates to `segmentBoxEntry`, and rotates the hit face normal back to world space.
- * Pass a unit-length `segment` to read `distance` as metres.
- */
-export function segmentOrientedBoxEntry(
+/** Allocation-free segment vs yaw-rotated box entry test writing world outward normal to `outNormal`. */
+function segmentOrientedBoxEntryInto(
   origin: Vec3,
   segment: Vec3,
   obb: HitVolumeObb,
-  maxDistance: number
-): OrientedBoxEntry | null {
+  maxDistance: number,
+  outNormal: Vec3
+): number | null {
   const dx = origin.x - obb.center.x;
   const dy = origin.y - obb.center.y;
   const dz = origin.z - obb.center.z;
@@ -1227,11 +1242,36 @@ export function segmentOrientedBoxEntry(
 
   // Local -> world normal: x maps to (cos, 0, -sin), z maps to (sin, 0, cos).
   const sign = hit.sign;
-  const normal =
-    hit.axis === 'x'
-      ? vec3(sign * cos, 0, -sign * sin)
-      : hit.axis === 'y'
-        ? vec3(0, sign, 0)
-        : vec3(sign * sin, 0, sign * cos);
-  return { distance: hit.distance, normal };
+  if (hit.axis === 'x') {
+    outNormal.x = sign * cos;
+    outNormal.y = 0;
+    outNormal.z = -sign * sin;
+  } else if (hit.axis === 'y') {
+    outNormal.x = 0;
+    outNormal.y = sign;
+    outNormal.z = 0;
+  } else {
+    outNormal.x = sign * sin;
+    outNormal.y = 0;
+    outNormal.z = sign * cos;
+  }
+  return hit.distance;
+}
+
+/**
+ * Segment vs yaw-rotated box entry test. Transforms the segment into the box's local
+ * frame (inverse of Three.js `rotation.y = yaw`, matching `src/core/geometry.ts`),
+ * delegates to `segmentBoxEntry`, and rotates the hit face normal back to world space.
+ * Pass a unit-length `segment` to read `distance` as metres.
+ */
+export function segmentOrientedBoxEntry(
+  origin: Vec3,
+  segment: Vec3,
+  obb: HitVolumeObb,
+  maxDistance: number
+): OrientedBoxEntry | null {
+  const normal = vec3();
+  const distance = segmentOrientedBoxEntryInto(origin, segment, obb, maxDistance, normal);
+  if (distance === null) return null;
+  return { distance, normal };
 }

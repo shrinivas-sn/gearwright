@@ -355,6 +355,7 @@ export class CharacterRig implements PlayerBody {
   private readonly previousPosition = new THREE.Vector3();
   private carryBlend = 0;
   private weaponBlend = 0;
+  private lastEmissiveMode: 'idle' | 'run' | 'carry' | null = null;
   /** Smoothed torso twist toward the aim, radians (character-space yaw). */
   private aimTwist = 0;
   /** The two hands' points on a carried part, world space (split across the body's lateral axis). */
@@ -486,20 +487,26 @@ export class CharacterRig implements PlayerBody {
     // at two points either side of its centre — both hands on one atom read as touching a prop,
     // not holding one. A drawn weapon aims each hand at its own end of the gun (rear + front).
     const holding = state.carrying && state.holdTarget !== null;
-    const blendStep = dt * CARRY_BLEND_RATE;
-    this.carryBlend = holding
-      ? Math.min(1, this.carryBlend + blendStep)
-      : Math.max(0, this.carryBlend - blendStep);
+    const meleeOn =
+      !holding &&
+      state.meleeProgress !== undefined &&
+      Number.isFinite(state.meleeProgress) &&
+      state.meleeProgress > 0 &&
+      state.meleeProgress <= 1;
+    const blendAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 0;
+    this.carryBlend += ((holding ? 1 : 0) - this.carryBlend) * blendAlpha;
+    if (holding && this.carryBlend > 0.999) this.carryBlend = 1;
+    else if (!holding && this.carryBlend < 0.001) this.carryBlend = 0;
     if (this.carryBlend > 0 && state.holdTarget !== null) {
       const rightX = Math.cos(this.rootYaw);
       const rightZ = -Math.sin(this.rootYaw);
       splitGrip(state.holdTarget, rightX, rightZ, CARRY_HAND_SPREAD, this.carryLeft, this.carryRight);
       this.applyHandAim(this.carryLeft, this.carryRight, this.carryBlend);
     }
-    const gripping = !holding && state.weaponGrip !== null;
-    this.weaponBlend = gripping
-      ? Math.min(1, this.weaponBlend + blendStep)
-      : Math.max(0, this.weaponBlend - blendStep);
+    const gripping = !holding && !meleeOn && state.weaponGrip !== null;
+    this.weaponBlend += ((gripping ? 1 : 0) - this.weaponBlend) * blendAlpha;
+    if (gripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
+    else if (!gripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
     if (this.weaponBlend > 0 && state.weaponGrip !== null) {
       this.applyHandAim(state.weaponGrip.front, state.weaponGrip.rear, this.weaponBlend);
     }
@@ -517,8 +524,13 @@ export class CharacterRig implements PlayerBody {
 
     // Subtle material feedback without making the worker glow like plastic metal.
     const running = speed > walkSpeed + (runSpeed - walkSpeed) * 0.5;
-    this.material.emissiveIntensity = state.carrying ? 0.34 : running ? 0.24 : 0.14;
-    this.material.emissive.setHex(state.carrying ? 0x5c4212 : 0x261c12);
+    const emissiveMode = state.carrying ? 'carry' : running ? 'run' : 'idle';
+    if (emissiveMode !== this.lastEmissiveMode) {
+      this.lastEmissiveMode = emissiveMode;
+      this.material.emissiveIntensity =
+        emissiveMode === 'carry' ? 0.34 : emissiveMode === 'run' ? 0.24 : 0.14;
+      this.material.emissive.setHex(emissiveMode === 'carry' ? 0x5c4212 : 0x261c12);
+    }
 
     // A spring arm pulled inside the body would show the inside of the head.
     this.mesh.visible =
@@ -590,11 +602,11 @@ export class CharacterRig implements PlayerBody {
    * the character is standing — otherwise a foot would be nailed to a crate top mid-stride.
    */
   private stepFootPlant(ground: CharacterUpdate['footGroundY'], grounded: boolean, dt: number): void {
-    const blendStep = dt * CARRY_BLEND_RATE;
-    this.footPlant = grounded
-      ? Math.min(1, this.footPlant + blendStep)
-      : Math.max(0, this.footPlant - blendStep);
-    const rate = Math.min(dt * FOOT_FOLLOW_RATE, 1);
+    const plantAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 0;
+    this.footPlant += ((grounded ? 1 : 0) - this.footPlant) * plantAlpha;
+    if (grounded && this.footPlant > 0.999) this.footPlant = 1;
+    else if (!grounded && this.footPlant < 0.001) this.footPlant = 0;
+    const rate = dt > 0 ? 1 - Math.exp(-FOOT_FOLLOW_RATE * dt) : 0;
     const phase = this.gait.phase;
     const gaitWeight = this.pose.gaitWeight;
 
@@ -742,10 +754,10 @@ export class CharacterRig implements PlayerBody {
    * neck carries the rest, both clamped, both scaling back to the posed pose as the target goes.
    */
   private stepHeadLook(target: Vec3 | null, dt: number): void {
-    const blendStep = dt * HEAD_FOLLOW_RATE;
-    this.headBlend = target === null
-      ? Math.max(0, this.headBlend - blendStep)
-      : Math.min(1, this.headBlend + blendStep);
+    const headAlpha = dt > 0 ? 1 - Math.exp(-HEAD_FOLLOW_RATE * dt) : 0;
+    this.headBlend += ((target !== null ? 1 : 0) - this.headBlend) * headAlpha;
+    if (target !== null && this.headBlend > 0.999) this.headBlend = 1;
+    else if (target === null && this.headBlend < 0.001) this.headBlend = 0;
     if (target === null || this.headBlend <= 0) return;
     const neck = this.bones.get('neck');
     const head = this.bones.get('head');
@@ -756,7 +768,7 @@ export class CharacterRig implements PlayerBody {
     this.scratchLook.applyAxisAngle(UP, -this.object.rotation.y);
     const rest = HEAD_REST;
     const dx = this.scratchLook.x - rest.x;
-    const dy = this.scratchLook.y - (rest.y + this.pose.hipsRise);
+    const dy = this.scratchLook.y - (rest.y + this.effectiveRise);
     const dz = this.scratchLook.z - rest.z;
     const length = Math.hypot(dx, dy, dz);
     if (!(length > 0.05)) return;
@@ -803,7 +815,8 @@ export class CharacterRig implements PlayerBody {
       desired = clampTwist(aimYawOf(localX, localZ), MAX_AIM_TWIST);
     }
     const rate = Math.abs(desired) > Math.abs(this.aimTwist) ? AIM_TWIST_RATE : AIM_TWIST_RELEASE_RATE;
-    this.aimTwist += (desired - this.aimTwist) * Math.min(dt * rate, 1);
+    const twistAlpha = dt > 0 ? 1 - Math.exp(-rate * dt) : 0;
+    this.aimTwist += (desired - this.aimTwist) * twistAlpha;
     if (!Number.isFinite(this.aimTwist)) this.aimTwist = 0;
 
     const spine = this.bones.get('spine');

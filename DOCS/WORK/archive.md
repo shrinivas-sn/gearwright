@@ -2,6 +2,39 @@
 
 Text moved out of the status file when it was trimmed, verbatim, newest date first.
 
+## 2026-12-30 — v5.4.0 WIP swarm optimization & polish details
+
+- **`v5.4.0` WIP — Swarm optimization & polish pass (uncommitted on top of `387e6a7`):**
+  - **Renderer, culling & visual quality (`three-renderer.ts`, `room-geometry.ts`, `destructible-fx.ts`, `procedural-textures.ts`, `gltf-props.ts`, `v4-assets.ts`):**
+    - Fixed cold-boot DPR permanently locking to `1.0` (`DPR_WARMUP_FRAMES = 30`, `80 ms` spike clamp, re-prewarm shaders after `upgradePlayerBody()`/`upgradePropModels()`, `300`-frame recovery `< 13.5 ms`, removed dead `1024` resize check); added `setGraphicsQuality('auto' | 'low' | 'high')`.
+    - Per-sector `InstancedMesh` splitting (`G`/`H`/`W`/`C`) batched by `(modelId, castShadow, emissive)` with `instanceColor` (culls previously un-culled `139.8k` tris); instanced & occlusion-culled idle carryables (`62` → batched + active override pool); low-poly instanced available socket markers (high-poly silhouette kept for `preview`).
+    - Kept `flashLight.visible = true` (`intensity = 0`) to eliminate first-explosion shader recompile hitch; added `clearUpdateRanges()/addUpdateRange()` on debris/explosions/scorch/tracers/impacts/scanner; replaced `setDestructibles` string sig with numeric dirty check & burning-only drum re-upload.
+    - Merged 10 static dark trim meshes → 3 vertex-colored meshes (**−7 draws/view**); extracted shared `extractFullWalls(meshes)`; eliminated Vite mixed-import warning for `gltf-props.ts`; skipped eager `MeshoptDecoder` WASM init for uncompressed prop GLBs (lazy retry fallback).
+    - `createSignboardTexture` rivets moved out of `512×128` loop (~800× fewer `Math.hypot` calls). Added `anisotropy = min(4, maxAniso)`, `far = 120`, `key.shadow.radius = 2`, `weaponMesh.castShadow = false`, light-view texel shadow snapping.
+    - Fixed `mountAmbientDust` hard-edged pale squares (`gallery.png`/`hall.png`) with a `16×16` radial-falloff `DataTexture`; moved `hall-ew-south` cable tray `11.25 → 9.6` clear of `A: PRESSURE GALLERY` signboard.
+  - **GLB & VRAM optimization (`scripts/optimize-glbs.mjs`, 27 `assets/models/*.glb`, `assets/characters/operator.glb`, `PROVENANCE.md`):**
+    - Offline `meshoptimizer` decimation (0.0000 m AABB Δ, ≤0.02 m world error, zero extensions/cracks/flips, `gear*.glb` skipped): Batch 1 (12 props, `1,274.1 → 637.4 KB`, `38,030 → 15,092` tris, **−60.3%**), Batch 2 (15 props, `786.3 → 507.1 KB`, **−54,586** scene tris, **−44.8%**).
+    - `operator.glb` embedded 2048² JPEGs → 1024² (`LANCZOS`, 4:4:4 for ORM/normal): `1,948.9 → 1,444.7 KB` (**−504.2 KB**), GPU VRAM **48 MB → 12 MB**.
+  - **Anim, IK, FX & Web Audio (`web-audio-bus.ts`, `gltf-character.ts`, `character-rig.ts`, `core/stance.ts`, `core/arm-ik.ts`, `weapon-fx.ts`):**
+    - Fixed `playNoiseBurst` node leaks (`onended` disconnect), `stopLoop` synchronous disconnect cutting fade-out, clipping gains (added optional `DynamicsCompressorNode` limiter + ~18% blast/gunshot trim), `playTone` fade-steal `freeAt`/deferred `type`, `setLoops` scratch reuse, full `dispose()` cleanup.
+    - Fixed prone torso clearance (`forwardOffset = -0.22`) so rear weapon grip isn't pushed forward; early-exited `gltf-character.ts` mixer/IK/matrices when hidden/scoped; reset fire clip on rising edge; guarded rapid upper swaps; kept `handR` fresh after melee; exponential damping & dirty emissive writes in fallback `character-rig.ts`; zero-alloc scratch in `weapon-fx.ts`.
+  - **Gameplay, physics, graph & save (`phase-world.ts`, `manipulation-system.ts`, `weapon-system.ts`, `v4-mission-controller.ts`, `room-objectives.ts`, `destructible-system.ts`, `kinematic-physics.ts`, `player-controller.ts`, `camera-rig.ts`, `machine-graph.ts`, `save-codec.ts`):**
+    - Wired `prone: player.prone` into `weapons.step()`; fixed 1-step `Grab` cancel solidity & lift publish; cleared `meleeTimer`/`holdingBreath` on holster; preserved 30 Hz RPM cooldown overshoot (AR ~630 vs 600 RPM); unified stealth camera damage gating; fixed all-rooms-complete `importSave()` (`activeRoomId = ''`); fixed `rotation -> pressure` converter topological ordering in `machine-graph.ts`; fixed `isValidLoadout` array coercion in `save-codec.ts`.
+    - Unified duplicate static grids in `kinematic-physics.ts`; added `ManipulationSystem.poseOf(id)` (O(1)); dirty-cached `DestructibleSystem.hitVolumes()` + pooled debris/explosion renders; fast-pathed idle `stepBullets()` & `stepRoomState()`; pre-indexed BFS in `machine-graph.ts`; single-pass `JSON.stringify` + O(1) reconcile in `save-codec.ts`.
+  - **V4 hygiene, placements & UI (`v4-runtime.ts`, `v4-assets.ts`, `hub.ts`, `works.ts`, `hud.ts`, `settings-panel.ts`, `settings-store.ts`, `title-screen.ts`, `feedback-composer.ts`, `style.css`, `v4.css`, `index.html`, `main.ts`, `render-port.ts`):**
+    - Fixed leaked cloned emissive materials in `V4Runtime.dispose()` (16 mats); dirty-gated drawer sync; aligned B/C door frames flush at `z=20.0`, moved `room/s3-terminal` off `c1-header`, moved `cam/s2-north` clear of `bm2-flywheel` & `thermal` vantage, fixed 7 overlapping `w3CageBoxes`.
+    - Dynamic GPU-composited `--gw-reticle-gap` crosshair ticks; removed `#hud-root` `aria-live="polite"`; replaced `:has(:empty)` on `.gw-hud-focus`; live `hud.setReducedMotion()` + `v4.css` guards; `graphicsQuality` setting persisted; `TitleScreen` shows real `APP_VERSION` (`5.3.0`); fixed `main.ts` 60 Hz → true 30 Hz HUD throttle, gated `audio.setLoops`, pre-indexed puzzle/machine/socket maps, lazy-split `ending-screen`/`key-bindings-panel`/`save-code-panel`.
+  - **Harness (`scripts/browser-check.mjs`):** added `lights`/`programs`/`geometries`/`textures`/`effectiveDpr` telemetry, optional `--screenshots=<dir>`, and order-independent CLI flag parsing.
+- **`perf` (Wave 1 baseline → Wave 5 final):**
+  - `hall`: `185→132` draws (`-28.6%`), `354.5k→178.0k` tris (`-49.8%`), avg `444.9→16.5 ms` (`-96.3%`, `2.2→60.7 fps`).
+  - `gallery`: `118→73` draws (`-38.1%`), `330.1k→171.3k` tris (`-48.1%`), `61.6 fps`.
+  - `thermal`: `177→81` draws (`-54.2%`), `283.7k→102.1k` tris (`-64.0%`), `61.0 fps`.
+  - `crucible`: `219→121` draws (`-44.7%`), `276.6k→117.1k` tris (`-57.7%`), `59.4 fps`.
+  - `works-north`: `98→65` draws (`-33.7%`), `319.1k→159.6k` tris (`-50.0%`), `60.7 fps`.
+  - `works-south`: `132→61` draws (`-53.8%`), `368.2k→108.9k` tris (`-70.4%`), `60.6 fps`.
+  - `finale-north`: `73→53` draws (`-27.4%`), `269.7k→149.5k` tris (`-44.6%`), `61.5 fps`.
+  - `finale-south`: `236→143` draws (`-39.4%`), `431.1k→186.1k` tris (`-56.8%`), `61.3 fps`.
+
 ## Closed 28/12/2026 — Gearwright 1.0.0 plan set
 
 ### PLAN.md

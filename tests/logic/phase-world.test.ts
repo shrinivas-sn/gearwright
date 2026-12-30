@@ -972,4 +972,41 @@ describe('PhaseWorld — §28 carry speed upgrade wiring', () => {
     expect(baseUpgrades.valueOf('carrySpeedScale', CARRY_WALK_SCALE)).toBeCloseTo(CARRY_WALK_SCALE, 6);
     expect(baseUpgrades.valueOf('carrySpeedScale', CARRY_RUN_SCALE)).toBeCloseTo(CARRY_RUN_SCALE, 6);
   });
+
+  it('forwards player.prone to WeaponSystem for tighter spread and recoil', () => {
+    function shootFirstShot(prone: boolean): { spread: number; recoilPitch: number } {
+      const physics = new KinematicPhysics();
+      physics.setStaticColliders(LAB_WORLD.colliders);
+      const weapons = new WeaponSystem(physics, WEAPON_DEFINITIONS, LOADOUT);
+      const world = new PhaseWorld({
+        input: new InputSystem(),
+        player: new PlayerController(
+          physics,
+          vec3(LAB_WORLD.spawn.x, LAB_WORLD.spawn.y, LAB_WORLD.spawn.z)
+        ),
+        camera: new CameraRig(physics),
+        weapons
+      });
+      if (prone) {
+        // KeyZ toggles prone in InputSystem; settle onto the floor first.
+        world.step(DT, neutralSample({ pressed: new Set(['KeyZ']) }));
+        for (let i = 0; i < 6; i += 1) world.step(DT, neutralSample());
+        expect(world.player.snapshot().prone).toBe(true);
+      } else {
+        for (let i = 0; i < 6; i += 1) world.step(DT, neutralSample());
+        expect(world.player.snapshot().prone).toBe(false);
+      }
+      const res = world.step(DT, neutralSample({ primaryPressed: true, primaryHeld: true }));
+      expect(res.weapon?.shots).toHaveLength(1);
+      return {
+        spread: res.weapon!.shots[0]!.spread,
+        recoilPitch: res.weapon!.recoilKick.pitch
+      };
+    }
+
+    const standing = shootFirstShot(false);
+    const prone = shootFirstShot(true);
+    expect(prone.spread).toBeCloseTo(standing.spread * 0.55, 4);
+    expect(prone.recoilPitch).toBeCloseTo(standing.recoilPitch * 0.55, 4);
+  });
 });

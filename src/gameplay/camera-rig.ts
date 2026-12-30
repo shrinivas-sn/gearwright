@@ -554,8 +554,8 @@ export class CameraRig {
     // Re-orient the shoulder + lean offset when pending look rotates the view (eliminates swim).
     const baseShoulder = this.tuning.shoulderOffset ?? 0;
     const rawOffset = baseShoulder * this.shoulderBlend + this.leanBlend * 0.42;
-    if (Math.abs(rawOffset) >= 1e-4 && (lookX !== 0 || this.recoilYaw !== 0)) {
-      const oldYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw);
+    if (Math.abs(rawOffset) >= 1e-4 && lookX !== 0) {
+      const oldYaw = wrapAngle(this.yaw + this.freeLookYaw + this.recoilYaw + this.swayYaw + this.shakeYaw);
       const oldRx = Math.cos(oldYaw);
       const oldRz = -Math.sin(oldYaw);
       const newRx = Math.cos(yaw);
@@ -658,9 +658,11 @@ export class CameraRig {
     this.roll = input.reduceMotion ? 0 : -this.leanBlend * 0.105;
     const sprintGoal = input.sprinting && !input.reduceMotion && this.adsBlend < 0.1 ? 1 : 0;
     this.sprintFovBlend += (sprintGoal - this.sprintFovBlend) * (1 - Math.exp(-8.5 * dt));
-    const stance: Stance = input.stance ?? (input.prone ? 'prone' : input.crouched ? 'crouch' : 'stand');
-    const stanceGoal = STANCE_SPECS[stance].eyeHeight - this.tuning.targetHeight;
-    this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-STANCE_HEIGHT_LERP_RATE * dt));
+    if (input.eyeHeight === undefined || !Number.isFinite(input.eyeHeight)) {
+      const stance: Stance = input.stance ?? (input.prone ? 'prone' : input.crouched ? 'crouch' : 'stand');
+      const stanceGoal = STANCE_SPECS[stance].eyeHeight - this.tuning.targetHeight;
+      this.stanceHeightOffset += (stanceGoal - this.stanceHeightOffset) * (1 - Math.exp(-STANCE_HEIGHT_LERP_RATE * dt));
+    }
     const dipGoal = clamp(Number.isFinite(input.landDip) ? (input.landDip ?? 0) : 0, 0, 1);
     this.landDipBlend += (dipGoal - this.landDipBlend) * (1 - Math.exp(-16 * dt));
   }

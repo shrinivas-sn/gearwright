@@ -33,12 +33,15 @@ describe('DestructibleFx — pooled destructibles, debris shards & layered blast
         'blast_puffs',
         'blast_sparks',
         'blast_shockwaves',
-        'blast_scorch_decals',
-        'blast_flash_light'
+        'blast_scorch_decals'
       ];
       for (const name of names) {
         expect(getChild(fx, name).visible).toBe(false);
       }
+      // Flash light stays visible at intensity 0 so the first blast never triggers a shader recompile.
+      const flashLight = getChild<THREE.PointLight>(fx, 'blast_flash_light');
+      expect(flashLight.visible).toBe(true);
+      expect(flashLight.intensity).toBe(0);
       expect(fx.scorchCount).toBe(0);
     } finally {
       fx.dispose();
@@ -135,12 +138,13 @@ describe('DestructibleFx — pooled destructibles, debris shards & layered blast
       expect(scorch.visible && scorch.count === 6).toBe(true);
       expect(light.visible && light.intensity > 0 && !light.castShadow).toBe(true);
 
-      // Completed blast hides transient light/waves/puffs/sparks while retaining scorch decal.
+      // Completed blast hides transient waves/puffs/sparks, zeroes flash intensity (stays visible), retains scorch decal.
       fx.setExplosions([{ id: 'blast-0', x: 0, y: 0.5, z: 0, radius: 4.5, progress: 1.0, kind: 'blast', intensity: 1 }]);
       expect(puffs.visible).toBe(false);
       expect(sparks.visible).toBe(false);
       expect(waves.visible).toBe(false);
-      expect(light.visible).toBe(false);
+      expect(light.visible).toBe(true);
+      expect(light.intensity).toBe(0);
       expect(scorch.visible && scorch.count === 6).toBe(true);
 
       // Ring buffer caps scorch decals at MAX_SCORCH_DECALS.
@@ -161,7 +165,8 @@ describe('DestructibleFx — pooled destructibles, debris shards & layered blast
       expect(puffs.count).toBe(0);
       expect(sparks.visible && sparks.geometry.drawRange.count > 0).toBe(true);
       expect(waves.visible).toBe(false);
-      expect(light.visible).toBe(false);
+      expect(light.visible).toBe(true);
+      expect(light.intensity).toBe(0);
 
       const woodGeoSpy = vi.spyOn(getChild<THREE.InstancedMesh>(fx, 'debris_wood').geometry, 'dispose');
       const lightSpy = vi.spyOn(light, 'dispose');
@@ -234,6 +239,49 @@ describe('DestructibleFx — pooled destructibles, debris shards & layered blast
       cam.updateMatrixWorld(true);
       fx.updateVisibility(cam);
       expect(barrels.visible).toBe(true);
+    } finally {
+      fx.dispose();
+    }
+  });
+
+  it('uses partial updateRanges on debris/FX buffers and only re-uploads explosive-drum while burning', () => {
+    const fx = new DestructibleFx();
+    try {
+      const states: DestructibleRenderState[] = [
+        { id: 'c1', kind: 'crate', x: 0, y: 0.4, z: 0, sx: 0.8, sy: 0.8, sz: 0.8, yaw: 0, damaged01: 0 },
+        { id: 'd1', kind: 'explosive-drum', x: 2, y: 0.5, z: 0, sx: 0.6, sy: 1, sz: 0.6, yaw: 0, damaged01: 0.5, burning: true }
+      ];
+      fx.setDestructibles(states);
+      const crates = getChild<THREE.InstancedMesh>(fx, 'destruct_crates');
+      const drums = getChild<THREE.InstancedMesh>(fx, 'destruct_drums');
+      const crateSetMatrix = vi.spyOn(crates, 'setMatrixAt');
+      const drumSetMatrix = vi.spyOn(drums, 'setMatrixAt');
+
+      // Second identical frame with burning drum re-uploads ONLY the drum batch.
+      fx.setDestructibles(states);
+      expect(crateSetMatrix).not.toHaveBeenCalled();
+      expect(drumSetMatrix).toHaveBeenCalledTimes(1);
+      expect(drums.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }]);
+
+      fx.setDebris([
+        { kind: 'crate', x: 0, y: 1, z: 0, rx: 0, ry: 0, rz: 0, sx: 0.2, sy: 0.1, sz: 0.1, alpha: 1 }
+      ]);
+      const wood = getChild<THREE.InstancedMesh>(fx, 'debris_wood');
+      expect(wood.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }]);
+      if (wood.instanceColor !== null) {
+        expect(wood.instanceColor.updateRanges).toEqual([{ start: 0, count: 3 }]);
+      }
+
+      fx.setExplosions([
+        { id: 'ex-range', x: 0, y: 0.5, z: 0, radius: 3, progress: 0.2, kind: 'blast', intensity: 1 }
+      ]);
+      const puffs = getChild<THREE.InstancedMesh>(fx, 'blast_puffs');
+      const waves = getChild<THREE.InstancedMesh>(fx, 'blast_shockwaves');
+      const sparks = getChild<THREE.Points>(fx, 'blast_sparks');
+      const posAttr = sparks.geometry.getAttribute('position') as THREE.BufferAttribute;
+      expect(puffs.instanceMatrix.updateRanges).toEqual([{ start: 0, count: puffs.count * 16 }]);
+      expect(waves.instanceMatrix.updateRanges).toEqual([{ start: 0, count: waves.count * 16 }]);
+      expect(posAttr.updateRanges).toEqual([{ start: 0, count: sparks.geometry.drawRange.count * 3 }]);
     } finally {
       fx.dispose();
     }

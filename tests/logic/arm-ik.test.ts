@@ -7,6 +7,7 @@ import {
   aimYawOf,
   clampGripTarget,
   clampOutsideTorso,
+  clampOutsideTorsoForStance,
   clampTurnDirection,
   clampTwist,
   splitGrip,
@@ -164,6 +165,25 @@ describe('clampOutsideTorso — a reach never passes through the body', () => {
     const noAxis = point(0, 0, 0);
     expect(clampOutsideTorso(FEET, 0, 0, point(0, 1.2, -0.05), CLEARANCE, noAxis)).toBe(false);
     expect(noAxis.z).toBeCloseTo(-0.05, 6);
+  });
+
+  it('keeps prone rear weapon grip (+0.18 m forward, y=0.26 m) untouched while protecting prone torso/pack', () => {
+    // Facing -Z (right = +X, forward = -Z): rear grip sits at z = -0.18, y = 0.26.
+    const rearGrip = point(0.04, 0.26, -0.18);
+    const rearOut = point(0, 0, 0);
+    expect(clampOutsideTorsoForStance(FEET, 1, 0, rearGrip, 'prone', rearOut)).toBe(false);
+    expect(rearOut).toEqual(rearGrip);
+
+    // Front grip (+0.36 m forward) also stays untouched.
+    const frontGrip = point(0.04, 0.26, -0.36);
+    const frontOut = point(0, 0, 0);
+    expect(clampOutsideTorsoForStance(FEET, 1, 0, frontGrip, 'prone', frontOut)).toBe(false);
+    expect(frontOut).toEqual(frontGrip);
+
+    // A hand inside the prone torso/pack behind the elbows (z = +0.35 -> forward = -0.35) is pushed out.
+    const torsoOut = point(0, 0, 0);
+    expect(clampOutsideTorsoForStance(FEET, 1, 0, point(0, 0.2, 0.35), 'prone', torsoOut)).toBe(true);
+    expect(Math.abs(torsoOut.x) >= 0.22 - 1e-6 || torsoOut.z >= 0.58 - 1e-6).toBe(true);
   });
 });
 

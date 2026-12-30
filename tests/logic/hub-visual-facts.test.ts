@@ -49,17 +49,17 @@ function stateReader(system: ProgressionSystem) {
   return (branchId: string) => system.branchState(branchId);
 }
 
-/** Boxes spanning z 19.45–19.65, 2 m wide, full door height: only slabs match. */
+/** Boxes spanning z 19.65–19.85, 2 m wide, full door height: only slabs match. */
 function slabs(meshes: ReadonlyArray<LabWorldMesh>, doorX: number): LabWorldMesh[] {
   return meshes.filter(
     (mesh) =>
       Math.abs(mesh.max.x - mesh.min.x - 2) < 1e-9 &&
       mesh.min.y === 0 &&
       mesh.max.y === 3.2 &&
-      mesh.min.z > 19.4 &&
-      mesh.min.z < 19.5 &&
-      mesh.max.z > 19.6 &&
-      mesh.max.z < 19.7 &&
+      mesh.min.z > 19.6 &&
+      mesh.min.z < 19.7 &&
+      mesh.max.z > 19.8 &&
+      mesh.max.z < 19.9 &&
       mesh.min.x > doorX - 1.05 &&
       mesh.max.x < doorX + 1.05
   );

@@ -14,16 +14,16 @@ humanoid skeleton** and **28 in-place Meshopt-compressed CC0 1.0 clips**.
 
 | | |
 |---|---|
-| What | A rigged, 2048² PBR tactical operator (1 mesh, 1 material `Operator_Armor_PBR`, 3 embedded 2048×2048 JPEGs: `baseColor`, `ORM` metallicRoughness, `normal`; 19 462 triangles, 16 965 verts, 66 bones, 1 995 632 B) |
+| What | A rigged, 1024² PBR tactical operator (1 mesh, 1 material `Operator_Armor_PBR`, 3 embedded 1024×1024 JPEGs downscaled from 2048² via `scripts/optimize-glbs.mjs` (`diffuse` q85 4:2:0, `orm`/`normal` q90 4:4:4; 48 MB → 12 MB VRAM); 19 462 triangles, 16 965 verts, 66 bones, 1 479 372 B) |
 | Skeleton | Exact Mesh2Motion UE-style human rig (`root`, `pelvis`, `spine_01..03`, `neck_01`, `head`, `head_leaf`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, full fingers, `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r`) |
 | Height | Normalized at build time to exact **1.800 m** (`bounds x [-0.914, 0.913] y [0.000, 1.800] z [-0.206, 0.205]`, facing `+Z`, rotated `π` on load) |
 | Socket measurements | `spine_03` flat back armor plate at `-0.192 m` local `-Z` (`BACKPACK_MOUNT_Z = -0.185 m`); `pelvis` outer right hip pouch at `-0.231 m` local `-X` (`sidearm.offset.x = -0.235 m`) |
 | Extensions | `operator.glb`: standard glTF 2.0 GLB (no required extensions). `animations/*.glb`: `EXT_meshopt_compression` (decoded via Three.js bundled `MeshoptDecoder`) |
 | Base mesh source | `https://mint.gg/free-3d-models/download/sci-fi-soldier-character.glb` (CC0 1.0, sha256 `e41ab77a8fe14609a5720833edac0ad1db754b229bbe0c7fb2854bb14de64fde`) |
 | Skeleton source | `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/main/static/assets/human/skeleton.glb` (CC0 1.0, sha256 `1784d9aa20e2...`, 18 688 B) |
-| Build script | `node scripts/skin-character.mjs --input <sci-fi-soldier-character.glb> --skeleton <skeleton.glb> --out assets/characters/operator.glb` (region-masked welded Laplacian diffusion, 0 NaNs, 0 bad weight sums) |
+| Build script | `node scripts/skin-character.mjs --input <sci-fi-soldier-character.glb> --skeleton <skeleton.glb> --out assets/characters/operator.glb` (region-masked welded Laplacian diffusion, 0 NaNs, 0 bad weight sums), then `node scripts/optimize-glbs.mjs --apply --only=operator` (LANCZOS 2048² → 1024² embedded JPEG downscale; geometry/skin untouched) |
 | Licence | **CC0 1.0 Universal** (public domain dedication; `MESH2MOTION-LICENSE.txt`, sha256 `a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499`) |
-| sha256 (`operator.glb`) | `9a277dbcf5928efdbde3c58d3909e1e92407818861927747fb0df560d1f4e4fb` |
+| sha256 (`operator.glb`) | `401e2bb6b7311dcd830223e9594d5a36df34a91bb132c3bde61a3af50655de3d` |
 
 ### `animations/*.glb` — 28 in-place CC0 1.0 clips (exact 66/66 bone match, `rootD = 0.000`, 1 738 440 B total)
 

@@ -252,9 +252,9 @@ describe('CharacterRig — the player’s body (procedural skinned humanoid)', (
   it('plants each foot on its own surface, knee forward, pelvis dropping to reach', () => {
     const rig = new CharacterRig();
     try {
-      // Standing still, a crate top under the left foot only (a few frames for the plant to
-      // ease in, exactly as the game's own frame loop would).
-      for (let i = 0; i < 3; i += 1) {
+      // Standing still, a crate top under the left foot only (enough frames for exponential
+      // plant damping to settle, exactly as the game's own frame loop would).
+      for (let i = 0; i < 6; i += 1) {
         rig.update(makeUpdate({ footGroundY: { left: 0.4, right: 0 }, dt: 0.1 }));
       }
       const ankleL = boneWorld(rig, 'footL');
@@ -267,8 +267,10 @@ describe('CharacterRig — the player’s body (procedural skinned humanoid)', (
       expect(knee.z).toBeLessThan(hip.z - 0.05);
       expect(Math.abs(knee.x - hip.x)).toBeLessThan(0.1);
 
-      // Flat ground: both feet on the floor, nothing floating.
-      rig.update(makeUpdate({ footGroundY: { left: 0, right: 0 }, dt: 0.5 }));
+      // Flat ground: both feet on the floor, nothing floating (update clamps dt to 0.25 s).
+      for (let i = 0; i < 2; i += 1) {
+        rig.update(makeUpdate({ footGroundY: { left: 0, right: 0 }, dt: 0.25 }));
+      }
       expect(boneWorld(rig, 'footL').y).toBeCloseTo(CHARACTER_ANKLE_HEIGHT, 2);
       expect(boneWorld(rig, 'footR').y).toBeCloseTo(CHARACTER_ANKLE_HEIGHT, 2);
 
@@ -477,5 +479,30 @@ describe('CharacterRig — the player’s body (procedural skinned humanoid)', (
     expect(skeletonSpy).toHaveBeenCalledTimes(1);
     expect(rig.object.children).toHaveLength(0);
     expect(internal.bones.size).toBe(0);
+  });
+
+  it('guards emissive material writes on state change and gates weaponBlend during meleeProgress', () => {
+    const rig = new CharacterRig();
+    const internal = rig as unknown as {
+      material: THREE.MeshStandardMaterial;
+      weaponBlend: number;
+    };
+    try {
+      const hexSpy = vi.spyOn(internal.material.emissive, 'setHex');
+      rig.update(makeUpdate({ speed: 0 }));
+      rig.update(makeUpdate({ speed: 0 }));
+      rig.update(makeUpdate({ speed: 0 }));
+      expect(hexSpy).toHaveBeenCalledTimes(1);
+
+      rig.update(makeUpdate({ carrying: true, holdTarget: { x: 0, y: 1.3, z: -0.4 } }));
+      expect(hexSpy).toHaveBeenCalledTimes(2);
+
+      // weaponBlend must not ramp up while a melee slash is active.
+      const grip = { rear: { x: 0, y: 1.32, z: -0.36 }, front: { x: 0, y: 1.32, z: -0.48 } };
+      rig.update(makeUpdate({ carrying: false, weaponGrip: grip, meleeProgress: 0.4, dt: 0.1 }));
+      expect(internal.weaponBlend).toBe(0);
+    } finally {
+      rig.dispose();
+    }
   });
 });

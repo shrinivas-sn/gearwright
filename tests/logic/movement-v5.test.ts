@@ -237,7 +237,7 @@ describe('v5.0.0 — smooth stance transitions & torso clearance', () => {
       vec3(0, 0, 0), 1, 0, vec3(0, 0.2, 0), 'prone', out
     );
     expect(moved).toBe(true);
-    expect(Math.abs(out.x) >= 0.22 - 1e-6 || Math.abs(out.z) >= 0.36 - 1e-6).toBe(true);
+    expect(Math.abs(out.x) >= 0.22 - 1e-6 || out.z <= -0.14 + 1e-6 || out.z >= 0.58 - 1e-6).toBe(true);
   });
 
   it('rotates elbow pole right axis with chest twist and clamps head look angles', () => {

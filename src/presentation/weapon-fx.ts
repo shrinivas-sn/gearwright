@@ -110,6 +110,8 @@ export class WeaponEffects {
   private readonly shotEffects: MutableShotEffectsView;
   private readonly weaponView: MutableWeaponView;
   private readonly visualMuzzleScratch = { x: 0, y: 0, z: 0 };
+  private readonly missEndScratch = { x: 0, y: 0, z: 0 };
+  private readonly usedImpacts = new Set<number>();
   private flashRemaining = 0;
   /**
    * Last hand-off, so a steady frame writes nothing (the scanner's own discipline).
@@ -188,19 +190,22 @@ export class WeaponEffects {
 
     if (result !== null && view !== null) {
       const impacts = result.impacts;
-      const usedImpacts = new Set<number>();
+      const hasShots = result.shots.length > 0;
+      const hasImpacts = impacts.length > 0;
+      if (hasShots && hasImpacts) this.usedImpacts.clear();
       for (const shot of result.shots) {
-        const matchedIndex = findMatchingImpact(shot, impacts, usedImpacts);
+        const matchedIndex = hasImpacts ? findMatchingImpact(shot, impacts, this.usedImpacts) : -1;
         const impact = matchedIndex >= 0 ? impacts[matchedIndex] ?? null : null;
-        if (matchedIndex >= 0) usedImpacts.add(matchedIndex);
-        const end =
-          impact === null
-            ? {
-                x: shot.origin.x + shot.direction.x * this.tuning.missTracerDistance,
-                y: shot.origin.y + shot.direction.y * this.tuning.missTracerDistance,
-                z: shot.origin.z + shot.direction.z * this.tuning.missTracerDistance
-              }
-            : impact.point;
+        if (matchedIndex >= 0) this.usedImpacts.add(matchedIndex);
+        let end: Vec3;
+        if (impact === null) {
+          this.missEndScratch.x = shot.origin.x + shot.direction.x * this.tuning.missTracerDistance;
+          this.missEndScratch.y = shot.origin.y + shot.direction.y * this.tuning.missTracerDistance;
+          this.missEndScratch.z = shot.origin.z + shot.direction.z * this.tuning.missTracerDistance;
+          end = this.missEndScratch;
+        } else {
+          end = impact.point;
+        }
         const visualOrigin = resolveVisualMuzzle(
           shot.origin,
           shot.direction,
@@ -212,7 +217,7 @@ export class WeaponEffects {
       for (const impact of impacts) {
         this.addImpact(impact.point, impact.normal);
       }
-      if (result.shots.length > 0) {
+      if (hasShots) {
         const firstShot = result.shots[0]!;
         this.flashRemaining = this.tuning.flashSeconds;
         resolveVisualMuzzle(
@@ -296,6 +301,7 @@ export class WeaponEffects {
     for (const impact of this.impacts) impact.remaining = 0;
     this.tracerList.length = 0;
     this.impactList.length = 0;
+    this.usedImpacts.clear();
     this.flashRemaining = 0;
     // Force the next `present` to hand the port a clear, even if the last frame was already
     // empty (the port may hold a picture this presenter no longer knows about).
@@ -314,12 +320,15 @@ export class WeaponEffects {
 
   /** Oldest-wins-the-slot: the pool is a budget, so a full pool replaces, never grows. */
   private addTracer(from: Vec3, to: Vec3): void {
-    let slot = this.tracers.find((tracer) => tracer.remaining <= 0) ?? null;
-    if (slot === null) {
-      slot = this.tracers.reduce(
-        (oldest, tracer) => (tracer.remaining < oldest.remaining ? tracer : oldest),
-        this.tracers[0] as TracerEntry
-      );
+    const list = this.tracers;
+    let slot = list[0] as TracerEntry;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (entry.remaining <= 0) {
+        slot = entry;
+        break;
+      }
+      if (entry.remaining < slot.remaining) slot = entry;
     }
     slot.remaining = this.tuning.tracerSeconds;
     slot.from.x = from.x;
@@ -331,12 +340,15 @@ export class WeaponEffects {
   }
 
   private addImpact(point: Vec3, normal: Vec3): void {
-    let slot = this.impacts.find((impact) => impact.remaining <= 0) ?? null;
-    if (slot === null) {
-      slot = this.impacts.reduce(
-        (oldest, impact) => (impact.remaining < oldest.remaining ? impact : oldest),
-        this.impacts[0] as ImpactEntry
-      );
+    const list = this.impacts;
+    let slot = list[0] as ImpactEntry;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (entry.remaining <= 0) {
+        slot = entry;
+        break;
+      }
+      if (entry.remaining < slot.remaining) slot = entry;
     }
     slot.remaining = this.tuning.impactSeconds;
     slot.view.point.x = point.x;

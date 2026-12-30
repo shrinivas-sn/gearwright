@@ -268,7 +268,7 @@ export class PlayerController {
     // Sanitize owned state every step: a poisoned value never survives into
     // the next step's math (ARCH §38 pose sanitizer, L2 edition).
     vec3Sanitize(this.position, this.position, this.spawn);
-    vec3Sanitize(this.velocity, this.velocity, vec3());
+    vec3Sanitize(this.velocity, this.velocity, ZERO_VEC);
 
     // Decay landing recovery compression dip smoothly (exponential spring tail).
     if (this.landDip > 0) {
@@ -924,3 +924,4 @@ const VAULT_ARC_HEIGHT = 0.22;
 const PRONE_MAX_PUSHBACK = 0.18;
 // Maximum initial scoot when entering prone flush against a wall (front reach 0.705 - r 0.30).
 const PRONE_ENTER_MAX_PUSHBACK = 0.48;
+const ZERO_VEC: Readonly<Vec3> = Object.freeze(vec3());

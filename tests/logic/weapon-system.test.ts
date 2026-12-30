@@ -493,7 +493,8 @@ describe('WeaponSystem — ammo', () => {
 describe('WeaponSystem — recoil', () => {
   it('walks the authored pattern in order, one entry per shot', () => {
     const { system } = makeSystem();
-    const kicks = run(system, AR.recoilPattern.length * 3, { fireHeld: true })
+    const stepsForOnePattern = Math.ceil(((AR.recoilPattern.length - 1) * 60) / AR.rpm / DT) + 1;
+    const kicks = run(system, stepsForOnePattern, { fireHeld: true })
       .map((result) => result.recoilKick)
       .filter((kick) => kick.pitch !== 0 || kick.yaw !== 0);
 
@@ -1258,5 +1259,31 @@ describe('WeaponSystem — extreme and non-finite bullet segments', () => {
     expect(infiniteResult.impacts).toHaveLength(0);
     expect(infiniteSystem.liveBullets).toBe(0);
     expect(castRayCalls).toBe(0);
+  });
+
+  it('preserves fractional fire cooldown overshoot for accurate RPM at 30 Hz', () => {
+    const hugeMagAr: WeaponDefinition = {
+      ...AR,
+      id: 'test/ar-630rpm',
+      magazineSize: 200,
+      reserveAmmo: 200,
+      rpm: 630,
+      fireModes: ['auto']
+    };
+    const system = new WeaponSystem(new FakePhysics(), [hugeMagAr], [hugeMagAr.id]);
+    // 10 seconds at 30 Hz = 300 steps; 630 RPM => 105 intervals => 105 or 106 rounds (never 100).
+    const results = run(system, 300, { fireHeld: true });
+    const fired = shotCount(results);
+    expect(fired).toBeGreaterThanOrEqual(105);
+    expect(fired).toBeLessThanOrEqual(106);
+
+    // Sitting idle must never store negative cooldown credit before the first shot.
+    const idleSystem = new WeaponSystem(new FakePhysics(), [hugeMagAr], [hugeMagAr.id]);
+    run(idleSystem, 30, { fireHeld: false });
+    const burst = run(idleSystem, 3, { fireHeld: true });
+    // Step 0 fires, steps 1 and 2 must be cooldown (period = 0.0952 s > 2 * 1/30 s).
+    expect(shotCount(burst)).toBe(1);
+    expect(burst[1]?.refused).toBe('cooldown');
+    expect(burst[2]?.refused).toBe('cooldown');
   });
 });

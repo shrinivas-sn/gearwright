@@ -347,4 +347,18 @@ describe('v5.3.0 — WeaponSystem scopes, magazines, hold-breath & knife slash',
     sys.damageProp(SHIPPED_DESTRUCTIBLES[0]!.id, 10);
     expect(sys.renderVersion).toBeGreaterThan(v0);
   });
+
+  it('caches hitVolumes() until a prop breaks or resets', () => {
+    const sys = new DestructibleSystem(SHIPPED_DESTRUCTIBLES);
+    const h1 = sys.hitVolumes();
+    const initialCount = h1.length;
+    const firstItem = h1[0];
+    const h2 = sys.hitVolumes();
+    expect(h2).toBe(h1);
+    expect(h2[0]).toBe(firstItem);
+    const target = SHIPPED_DESTRUCTIBLES[0]!;
+    sys.damageProp(target.id, target.hp + 100, true);
+    const h3 = sys.hitVolumes();
+    expect(h3.length).toBe(initialCount - 1);
+  });
 });

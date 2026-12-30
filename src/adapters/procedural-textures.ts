@@ -390,12 +390,23 @@ export function createSignboardTexture(label: string, accentHex: number): THREE.
       const vGrad = (y / height - 0.5) * 0.03;
       const base = 0.12 + brush + micro + vGrad;
       writePixel(data, idx, base * 0.96, base * 1.0, base * 1.07);
+    }
+  }
 
-      for (const [rx, ry] of rivetPositions) {
-        const d = Math.hypot(x - rx, y - ry);
+  // Stamp the 4 corner rivets in small 9×9 patches instead of inside the 512×128 loop.
+  for (const [rx, ry] of rivetPositions) {
+    for (let dy = -4; dy <= 4; dy += 1) {
+      const y = ry + dy;
+      if (y < border || y >= height - border) continue;
+      const inAccentBandY = (y >= 11 && y <= 15) || (y >= height - 16 && y <= height - 12);
+      for (let dx = -4; dx <= 4; dx += 1) {
+        const x = rx + dx;
+        if (x < border || x >= width - border) continue;
+        if (inAccentBandY && x >= 14 && x < width - 14) continue;
+        const d = Math.hypot(dx, dy);
         if (d < 4.5) {
           const rShade = d < 2.5 ? 0.44 : 0.22;
-          writePixel(data, idx, rShade * 0.95, rShade, rShade * 1.05);
+          writePixel(data, (y * width + x) * 4, rShade * 0.95, rShade, rShade * 1.05);
         }
       }
     }

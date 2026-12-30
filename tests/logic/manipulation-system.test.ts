@@ -1474,4 +1474,48 @@ describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
     expect(sm.currentPose).toEqual(before);
     expect(sm.lastValidPoseOf('gear')).toEqual(before);
   });
+
+  it('re-publishes part collider when cancelling inside the 1-step Grab state', () => {
+    const physics = new KinematicPhysics();
+    const gear: CarryableBinding = {
+      instanceId: 'gear',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 0, y: 0.9, z: 0 }, yaw: 0 }
+    };
+    const sm = new ManipulationSystem(physics, gear, null);
+    const capsule = { radius: 0.3, height: 1.8, stepHeight: 0.3 };
+
+    // Initially solid at spawn pose.
+    expect(physics.isPoseValid({ x: 0, y: 0, z: 0 }, capsule)).toBe(false);
+
+    // Focus then press primary -> enters Grab (part unpublished while armed).
+    step(sm, { focus: { id: gear.instanceId, kind: 'loose', distance: 1.2 } });
+    const grabbed = step(sm, {
+      focus: { id: gear.instanceId, kind: 'loose', distance: 1.2 },
+      actions: { primary: true }
+    });
+    expect(grabbed.state).toBe('Grab');
+
+    // Cancel on the very next step inside Grab -> part must return to physics colliders.
+    const cancelled = step(sm, {
+      focus: { id: gear.instanceId, kind: 'loose', distance: 1.2 },
+      actions: { cancel: true }
+    });
+    expect(cancelled.state).toBe('Exploration');
+    expect(sm.heldId).toBeNull();
+    expect(physics.isPoseValid({ x: 0, y: 0, z: 0 }, capsule)).toBe(false);
+  });
+
+  it('provides O(1) poseOf(id) matching snapshot poses and returning null for unknown ids', () => {
+    const physics = new KinematicPhysics();
+    const gear: CarryableBinding = {
+      instanceId: 'gear',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 1.25, y: 0.75, z: -2.5 }, yaw: 0.4 }
+    };
+    const sm = new ManipulationSystem(physics, gear, null);
+    const pose = sm.poseOf('gear');
+    expect(pose).toEqual({ center: { x: 1.25, y: 0.75, z: -2.5 }, yaw: 0.4 });
+    expect(sm.poseOf('missing-id')).toBeNull();
+  });
 });

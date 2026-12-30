@@ -339,19 +339,20 @@ export function w3CageBoxes(open: boolean): { colliders: StaticCollider[]; meshe
   ];
   // Visuals: open steel corner posts + horizontal & vertical bars so the brass gear inside is clearly visible.
   const bars: ReadonlyArray<StructureBox> = [
-    // 4 corner posts
-    { min: [15.85, 0, -5.25], max: [15.95, 1.55, -5.15], color: postColor, solid: false },
-    { min: [17.05, 0, -5.25], max: [17.15, 1.55, -5.15], color: postColor, solid: false },
-    { min: [15.85, 0, -4.05], max: [15.95, 1.55, -3.95], color: postColor, solid: false },
-    { min: [17.05, 0, -4.05], max: [17.15, 1.55, -3.95], color: postColor, solid: false },
+    // 4 corner posts (butt flush under the top rim at y = 1.48)
+    { min: [15.85, 0, -5.25], max: [15.95, 1.48, -5.15], color: postColor, solid: false },
+    { min: [17.05, 0, -5.25], max: [17.15, 1.48, -5.15], color: postColor, solid: false },
+    { min: [15.85, 0, -4.05], max: [15.95, 1.48, -3.95], color: postColor, solid: false },
+    { min: [17.05, 0, -4.05], max: [17.15, 1.48, -3.95], color: postColor, solid: false },
     // Top rim frame
     { min: [15.85, 1.48, -5.25], max: [17.15, 1.58, -5.15], color: postColor, solid: false },
     { min: [15.85, 1.48, -4.05], max: [17.15, 1.58, -3.95], color: postColor, solid: false },
     { min: [15.85, 1.48, -5.15], max: [15.95, 1.58, -4.05], color: postColor, solid: false },
     { min: [17.05, 1.48, -5.15], max: [17.15, 1.58, -4.05], color: postColor, solid: false },
-    // Crossbars supporting the latch plate
+    // Crossbars supporting the latch plate (split X-bar butts flush against Z-bar)
     { min: [16.44, 1.48, -5.15], max: [16.56, 1.56, -4.05], color: barColor, solid: false },
-    { min: [15.95, 1.48, -4.66], max: [17.05, 1.56, -4.54], color: barColor, solid: false },
+    { min: [15.95, 1.48, -4.66], max: [16.44, 1.56, -4.54], color: barColor, solid: false },
+    { min: [16.56, 1.48, -4.66], max: [17.05, 1.56, -4.54], color: barColor, solid: false },
     // Front & back vertical slats
     { min: [16.22, 0.04, -4.03], max: [16.27, 1.48, -3.97], color: barColor, solid: false },
     { min: [16.475, 0.04, -4.03], max: [16.525, 1.48, -3.97], color: barColor, solid: false },
@@ -366,8 +367,8 @@ export function w3CageBoxes(open: boolean): { colliders: StaticCollider[]; meshe
     { min: [17.07, 0.04, -4.85], max: [17.13, 1.48, -4.80], color: barColor, solid: false },
     { min: [17.07, 0.04, -4.62], max: [17.13, 1.48, -4.57], color: barColor, solid: false },
     { min: [17.07, 0.04, -4.39], max: [17.13, 1.48, -4.34], color: barColor, solid: false },
-    // Machined roof mounting flange + four corner bolt caps seated on the crossbars (y = 1.56)
-    { min: [16.28, 1.55, -4.80], max: [16.72, 1.62, -4.40], color: postColor, solid: false },
+    // Machined roof mounting flange + four corner bolt caps seated flush on the crossbars (y = 1.56)
+    { min: [16.28, 1.56, -4.80], max: [16.72, 1.62, -4.40], color: postColor, solid: false },
     { min: [16.30, 1.62, -4.78], max: [16.36, 1.66, -4.72], color: 0x8b95a0, solid: false },
     { min: [16.64, 1.62, -4.78], max: [16.70, 1.66, -4.72], color: 0x8b95a0, solid: false },
     { min: [16.30, 1.62, -4.48], max: [16.36, 1.66, -4.42], color: 0x8b95a0, solid: false },

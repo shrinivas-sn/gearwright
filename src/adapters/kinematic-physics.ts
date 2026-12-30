@@ -40,11 +40,6 @@ const MAX_CELLS_PER_ITEM = 64;
 const MAX_QUERY_CELLS = 256;
 const MAX_DDA_STEPS = 128;
 
-interface InternalCollider {
-  readonly min: Vec3;
-  readonly max: Vec3;
-}
-
 interface InternalSolid {
   readonly id: string | undefined;
   readonly isStatic: boolean;
@@ -244,7 +239,6 @@ const _supportOut = { y: 0, groundY: 0, supported: false };
 const _probeOut = { supported: false, groundY: 0 };
 const _solidCandidates: InternalSolid[] = [];
 const _stepCandidates: InternalSolid[] = [];
-const _colliderCandidates: InternalCollider[] = [];
 const _proneObb: ProneObb = { center: vec3(), halfExtents: vec3(), yaw: 0 };
 const _proneHalfSafe = vec3();
 const _proneCenterSafe = vec3();
@@ -265,7 +259,22 @@ function clampDisplacement(value: number): number {
   return Math.min(Math.max(value, -60), 60);
 }
 
-function sanitiseAabb(collider: StaticCollider): InternalCollider | null {
+function sanitiseStaticSolid(collider: StaticCollider): InternalSolid | null {
+  if (!vec3IsFinite(collider.min) || !vec3IsFinite(collider.max)) return null;
+  const min = vec3(
+    Math.min(collider.min.x, collider.max.x),
+    Math.min(collider.min.y, collider.max.y),
+    Math.min(collider.min.z, collider.max.z)
+  );
+  const max = vec3(
+    Math.max(collider.min.x, collider.max.x),
+    Math.max(collider.min.y, collider.max.y),
+    Math.max(collider.min.z, collider.max.z)
+  );
+  return solidFromAabb(min, max, true);
+}
+
+function sanitiseAabb(collider: StaticCollider): { min: Vec3; max: Vec3 } | null {
   if (!vec3IsFinite(collider.min) || !vec3IsFinite(collider.max)) return null;
   return {
     min: vec3(
@@ -384,10 +393,8 @@ function capsuleOverlapsAt(
 export class KinematicPhysics implements PhysicsPort {
   readonly kind = 'kinematic';
 
-  private colliders: InternalCollider[] = [];
   private staticSolids: InternalSolid[] = [];
   private dynamicSolids: InternalSolid[] = [];
-  private readonly staticGrid = new SpatialGrid<InternalCollider>();
   private readonly staticSolidGrid = new SpatialGrid<InternalSolid>();
   private readonly dynamicGrid = new SpatialGrid<InternalSolid>();
   private readonly solidWorld: SolidWorld = {
@@ -400,18 +407,13 @@ export class KinematicPhysics implements PhysicsPort {
   private sockets: InternalInteractable[] = [];
 
   setStaticColliders(colliders: ReadonlyArray<StaticCollider>): void {
-    const next: InternalCollider[] = [];
     const nextSolids: InternalSolid[] = [];
     for (let i = 0; i < colliders.length; i += 1) {
-      const clean = sanitiseAabb(colliders[i]!);
-      if (!clean) continue;
-      next.push(clean);
-      nextSolids.push(solidFromAabb(clean.min, clean.max, true));
+      const solid = sanitiseStaticSolid(colliders[i]!);
+      if (solid) nextSolids.push(solid);
     }
-    this.colliders = next;
     this.staticSolids = nextSolids;
     (this.solidWorld as { staticSolids: ReadonlyArray<InternalSolid> }).staticSolids = nextSolids;
-    this.staticGrid.rebuild(next);
     this.staticSolidGrid.rebuild(nextSolids);
   }
 
@@ -497,7 +499,7 @@ export class KinematicPhysics implements PhysicsPort {
   /** Static-only AABB overlap via spatial hash. */
   isBoxBlocked(min: Vec3, max: Vec3): boolean {
     if (!vec3IsFinite(min) || !vec3IsFinite(max)) return false;
-    const list = this.staticGrid.queryXZ(min.x, min.z, max.x, max.z, _colliderCandidates, this.colliders);
+    const list = this.staticSolidGrid.queryXZ(min.x, min.z, max.x, max.z, _solidCandidates, this.staticSolids);
     for (let i = 0; i < list.length; i += 1) {
       const collider = list[i]!;
       if (
@@ -516,10 +518,10 @@ export class KinematicPhysics implements PhysicsPort {
     if (!vec3IsFinite(center) || !vec3IsFinite(halfExtents) || !Number.isFinite(yaw)) return false;
     const rx = Math.abs(Math.cos(yaw)) * Math.abs(halfExtents.x) + Math.abs(Math.sin(yaw)) * Math.abs(halfExtents.z);
     const rz = Math.abs(Math.sin(yaw)) * Math.abs(halfExtents.x) + Math.abs(Math.cos(yaw)) * Math.abs(halfExtents.z);
-    const list = this.staticGrid.queryXZ(
+    const list = this.staticSolidGrid.queryXZ(
       center.x - rx, center.z - rz,
       center.x + rx, center.z + rz,
-      _colliderCandidates, this.colliders
+      _solidCandidates, this.staticSolids
     );
     for (let i = 0; i < list.length; i += 1) {
       const collider = list[i]!;
@@ -575,12 +577,10 @@ export class KinematicPhysics implements PhysicsPort {
   }
 
   dispose(): void {
-    this.colliders = [];
     this.staticSolids = [];
     this.dynamicSolids = [];
     (this.solidWorld as { staticSolids: ReadonlyArray<InternalSolid> }).staticSolids = this.staticSolids;
     (this.solidWorld as { dynamicSolids: ReadonlyArray<InternalSolid> }).dynamicSolids = this.dynamicSolids;
-    this.staticGrid.clear();
     this.staticSolidGrid.clear();
     this.dynamicGrid.clear();
     this.interactables = [];
@@ -637,9 +637,9 @@ export class KinematicPhysics implements PhysicsPort {
     const max = clampFinite(maxDistance, 0, WORLD_MAX);
     if (!normaliseInto(direction, _dir)) return null;
 
-    _colliderCandidates.length = 0;
-    const list = this.staticGrid.appendQueryRayXZ(
-      origin.x, origin.z, _dir.x, _dir.z, max, _colliderCandidates, this.colliders
+    _solidCandidates.length = 0;
+    const list = this.staticSolidGrid.appendQueryRayXZ(
+      origin.x, origin.z, _dir.x, _dir.z, max, _solidCandidates, this.staticSolids
     );
 
     let bestDist = Infinity;
@@ -713,10 +713,10 @@ export class KinematicPhysics implements PhysicsPort {
 
     const endX = origin.x + _dir.x * max;
     const endZ = origin.z + _dir.z * max;
-    const list = this.staticGrid.queryXZ(
+    const list = this.staticSolidGrid.queryXZ(
       Math.min(origin.x, endX) - radius, Math.min(origin.z, endZ) - radius,
       Math.max(origin.x, endX) + radius, Math.max(origin.z, endZ) + radius,
-      _colliderCandidates, this.colliders
+      _solidCandidates, this.staticSolids
     );
 
     let bestDist = Infinity;

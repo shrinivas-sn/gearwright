@@ -11,6 +11,7 @@ import { RewardLedger } from '../../src/game-state/reward-ledger.ts';
 import {
   SaveCodec,
   SAVE_SCHEMA_VERSION,
+  fnv1aHex,
   poseOfSaved,
   savedPoseOf,
   type SaveCaptureInput,
@@ -311,6 +312,7 @@ describe('save/load — round-trip + version + malformed data (TEST §11)', () =
     }));
     const encoded = codecInstance.encode(save);
     expect(encoded).toContain('"checksum":"');
+    expect(encoded).toBe(JSON.stringify({ ...save, checksum: fnv1aHex(JSON.stringify(save)) }));
     const decoded = codecInstance.decode(encoded);
     expect(decoded.ok).toBe(true);
     if (decoded.ok) expect(decoded.save).toEqual(save);
@@ -352,6 +354,14 @@ describe('save/load — round-trip + version + malformed data (TEST §11)', () =
     const codecInstance = codec();
     const base = JSON.parse(codecInstance.encode(codecInstance.capture(captureInput()))) as Record<string, unknown>;
     (base['inventory'] as Record<string, unknown>)['materials'] = { scrap: 1e25, brass: 0, sealant: 0, alloy: 0 };
+    expect(codecInstance.decode(JSON.stringify(base))).toMatchObject({ ok: false, reason: 'schema' });
+  });
+
+  it('rejects non-string loadout.activeSlot values such as ["primary1"]', () => {
+    const codecInstance = codec();
+    const base = JSON.parse(codecInstance.encode(codecInstance.capture(captureInput()))) as Record<string, unknown>;
+    delete base['checksum'];
+    (base['loadout'] as Record<string, unknown>)['activeSlot'] = ['primary1'];
     expect(codecInstance.decode(JSON.stringify(base))).toMatchObject({ ok: false, reason: 'schema' });
   });
 

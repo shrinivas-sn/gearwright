@@ -132,6 +132,8 @@ export function stanceSpeedScale(from: Stance, to: Stance, t: number): number {
 export interface StanceTorsoBox {
   readonly halfWidth: number;
   readonly halfDepth: number;
+  /** Optional forward shift (m) along facing direction; negative shifts the volume rearward. */
+  readonly forwardOffset?: number;
   readonly minHeight: number;
   readonly maxHeight: number;
 }
@@ -140,7 +142,9 @@ export interface StanceTorsoBox {
 export const STANCE_TORSO_CLEARANCE: Readonly<Record<Stance, StanceTorsoBox>> = {
   stand: { halfWidth: 0.2, halfDepth: 0.14, minHeight: 0.8, maxHeight: 1.62 },
   crouch: { halfWidth: 0.2, halfDepth: 0.16, minHeight: 0.48, maxHeight: 1.12 },
-  prone: { halfWidth: 0.22, halfDepth: 0.36, minHeight: 0.04, maxHeight: 0.34 }
+  // Shift rearward (-0.22 m) so forward spans [-0.58, +0.14] m: protects the prone torso and
+  // backpack behind the braced elbows without pushing the rear weapon grip (+0.18 m) forward.
+  prone: { halfWidth: 0.22, halfDepth: 0.36, forwardOffset: -0.22, minHeight: 0.04, maxHeight: 0.34 }
 };
 
 export function torsoClearanceFor(stance: Stance): StanceTorsoBox {

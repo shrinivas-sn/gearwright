@@ -139,4 +139,34 @@ describe('TitleScreen — PLAN T6.2', () => {
       vi.useRealTimers();
     }
   });
+
+  it('omits stale hardcoded version when unset and safely renders an explicit version label', () => {
+    const defaultScreen = new TitleScreen(document.body, {
+      hasSave: false,
+      controlsTable: document.createElement('table')
+    });
+    expect(document.querySelector('.gw-title-eyebrow')?.textContent).toBe('INDUSTRIAL RESTORATION');
+    defaultScreen.dispose();
+
+    const versionedScreen = new TitleScreen(document.body, {
+      hasSave: false,
+      controlsTable: document.createElement('table'),
+      version: '5.3.0'
+    });
+    expect(document.querySelector('.gw-title-eyebrow')?.textContent).toBe(
+      'INDUSTRIAL RESTORATION · VERSION 5.3.0'
+    );
+    versionedScreen.dispose();
+
+    const hostileScreen = new TitleScreen(document.body, {
+      hasSave: false,
+      controlsTable: document.createElement('table'),
+      version: '<img src=x onerror=1>'
+    });
+    expect(document.querySelector('.gw-title-eyebrow img')).toBeNull();
+    expect(document.querySelector('.gw-title-eyebrow')?.textContent).toBe(
+      'INDUSTRIAL RESTORATION · VERSION <img src=x onerror=1>'
+    );
+    hostileScreen.dispose();
+  });
 });

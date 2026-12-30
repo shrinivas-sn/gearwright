@@ -27,7 +27,7 @@ describe('settings-store', () => {
   it('loads valid settings, clamps numeric bounds, and falls back on non-finite/wrong types', () => {
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 1.75, invertY: true, volume: 0.35, fov: 75, reduceMotion: true, uiScale: 1.5, effectsVolume: 0.6, ambienceVolume: 0.4 })
+      JSON.stringify({ sensitivity: 1.75, invertY: true, volume: 0.35, fov: 75, reduceMotion: true, uiScale: 1.5, graphicsQuality: 'high', effectsVolume: 0.6, ambienceVolume: 0.4 })
     );
     expect(loadSettings()).toEqual({
       sensitivity: 1.75,
@@ -37,6 +37,7 @@ describe('settings-store', () => {
       fov: 75,
       reduceMotion: true,
       uiScale: 1.5,
+      graphicsQuality: 'high',
       effectsVolume: 0.6,
       ambienceVolume: 0.4,
       crouchToggle: false,
@@ -46,7 +47,7 @@ describe('settings-store', () => {
 
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 99, invertY: 'yes', volume: -2, fov: 120, reduceMotion: 'yes', uiScale: 1.7, effectsVolume: -1, ambienceVolume: 2 })
+      JSON.stringify({ sensitivity: 99, invertY: 'yes', volume: -2, fov: 120, reduceMotion: 'yes', uiScale: 1.7, graphicsQuality: 'ultra', effectsVolume: -1, ambienceVolume: 2 })
     );
     expect(loadSettings()).toEqual({
       sensitivity: 3,
@@ -56,6 +57,7 @@ describe('settings-store', () => {
       fov: 90,
       reduceMotion: false,
       uiScale: 1,
+      graphicsQuality: 'auto',
       effectsVolume: 0,
       ambienceVolume: 1,
       crouchToggle: false,
@@ -75,6 +77,7 @@ describe('settings-store', () => {
       fov: 50,
       reduceMotion: false,
       uiScale: 1,
+      graphicsQuality: 'auto',
       effectsVolume: 1,
       ambienceVolume: 1,
       crouchToggle: false,
@@ -84,7 +87,7 @@ describe('settings-store', () => {
 
     window.localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ sensitivity: 'fast', invertY: 1, volume: null, fov: 'wide', uiScale: 'big', effectsVolume: null, ambienceVolume: 'loud' })
+      JSON.stringify({ sensitivity: 'fast', invertY: 1, volume: null, fov: 'wide', uiScale: 'big', graphicsQuality: 123, effectsVolume: null, ambienceVolume: 'loud' })
     );
     expect(loadSettings()).toEqual({
       sensitivity: DEFAULT_SETTINGS.sensitivity,
@@ -94,12 +97,25 @@ describe('settings-store', () => {
       fov: DEFAULT_SETTINGS.fov,
       reduceMotion: false,
       uiScale: DEFAULT_SETTINGS.uiScale,
+      graphicsQuality: DEFAULT_SETTINGS.graphicsQuality,
       effectsVolume: DEFAULT_SETTINGS.effectsVolume,
       ambienceVolume: DEFAULT_SETTINGS.ambienceVolume,
       crouchToggle: false,
       runToggle: false,
       latchByHand: false
     });
+  });
+
+  it('defaults graphicsQuality to auto and persists valid values with safe fallback', () => {
+    expect(DEFAULT_SETTINGS.graphicsQuality).toBe('auto');
+    for (const quality of ['auto', 'low', 'high'] as const) {
+      saveSettings({ ...DEFAULT_SETTINGS, graphicsQuality: quality });
+      expect(loadSettings().graphicsQuality).toBe(quality);
+    }
+    for (const invalid of ['medium', 'ultra', null, 42, true, {}]) {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ graphicsQuality: invalid }));
+      expect(loadSettings().graphicsQuality, `invalid=${String(invalid)}`).toBe('auto');
+    }
   });
 
   it('persists settings via saveSettings and ignores storage errors gracefully', () => {
@@ -111,6 +127,7 @@ describe('settings-store', () => {
       fov: 80,
       reduceMotion: true,
       uiScale: 2 as const,
+      graphicsQuality: 'low' as const,
       effectsVolume: 0.7,
       ambienceVolume: 0.3,
       crouchToggle: true,

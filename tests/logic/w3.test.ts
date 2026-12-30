@@ -65,4 +65,20 @@ describe('W3 Turbine and latched cage', () => {
     expect(cylinders.length).toBeGreaterThanOrEqual(5);
     expect(w3CageBoxes(true).meshes).toHaveLength(0);
   });
+
+  it('butts every structural box in w3CageBoxes flush with zero volumetric overlap', () => {
+    const boxes = w3CageBoxes(false).meshes.filter((m) => m.kind === 'box');
+    const eps = 1e-4;
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const ox = Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x);
+        const oy = Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y);
+        const oz = Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z);
+        const overlaps = ox > eps && oy > eps && oz > eps;
+        expect(overlaps, `box[${i}] overlaps box[${j}] by (${ox.toFixed(3)}, ${oy.toFixed(3)}, ${oz.toFixed(3)})`).toBe(false);
+      }
+    }
+  });
 });

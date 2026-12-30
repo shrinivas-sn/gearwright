@@ -91,6 +91,18 @@ const DEFAULT_EMISSIVE_NODES = [
   'fuse_amber_glow'
 ] as const;
 
+const DEFAULT_EMISSIVE_NODE_SET: ReadonlySet<string> = new Set(DEFAULT_EMISSIVE_NODES);
+const EMISSIVE_NAME_SET_CACHE = new Map<string, ReadonlySet<string>>();
+
+function getNodeNameSet(names: readonly string[]): ReadonlySet<string> {
+  const key = names.join('\0');
+  const cached = EMISSIVE_NAME_SET_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const set = new Set<string>(names);
+  EMISSIVE_NAME_SET_CACHE.set(key, set);
+  return set;
+}
+
 const STATUS_COLORS = {
   locked: 0xff3322,
   active: 0xffaa18,
@@ -129,9 +141,8 @@ function collectStandardMaterials(root: THREE.Object3D, out: Set<THREE.MeshStand
 export function cacheObjectiveNodes(obj: THREE.Object3D | null): CachedObjectiveNodes {
   if (obj === null) return { emissiveMaterials: [], lastStatus: null };
   const mats = new Set<THREE.MeshStandardMaterial>();
-  const targetNames = new Set<string>(DEFAULT_EMISSIVE_NODES);
   obj.traverse((node) => {
-    if (targetNames.has(node.name)) collectStandardMaterials(node, mats);
+    if (DEFAULT_EMISSIVE_NODE_SET.has(node.name)) collectStandardMaterials(node, mats);
   });
   return { emissiveMaterials: Array.from(mats), lastStatus: null };
 }
@@ -181,14 +192,14 @@ export function resolveThreatAlertBand(detected01: number, disabled: boolean): T
   return 'low';
 }
 
-/** Apply camera/turret swivel & LED tint using cached refs; zero scene traversal. */
+/** Apply camera/turret swivel & LED tint using cached refs; zero scene traversal or redundant rotation writes. */
 export function applyCachedCameraThreat(
   nodes: CachedThreatNodes,
   yawRad: number,
   detected01: number,
   disabled: boolean
 ): void {
-  if (nodes.head !== null && Number.isFinite(yawRad)) {
+  if (nodes.head !== null && Number.isFinite(yawRad) && Math.abs(nodes.head.rotation.y - yawRad) > 1e-6) {
     nodes.head.rotation.y = yawRad;
   }
   const band = resolveThreatAlertBand(detected01, disabled);
@@ -268,25 +279,39 @@ export class V4AssetCache {
   /** Clone a cached prototype sharing geometry/base materials; clones emissive node materials when requested. */
   spawnInstance(
     key: V4AssetKey,
-    options?: { readonly cloneEmissiveNodes?: readonly string[] }
+    options?: {
+      readonly cloneEmissiveNodes?: readonly string[];
+      readonly clonedMaterialsOut?: THREE.Material[];
+    }
   ): THREE.Object3D | null {
     const proto = this.loaded.get(key);
     if (proto === undefined || proto === null) return null;
     const instance = proto.root.clone(true);
-    const names = options?.cloneEmissiveNodes ?? [];
-    if (names.length > 0) {
-      const targetSet = new Set(names);
-      instance.traverse((node) => {
-        if (!targetSet.has(node.name)) return;
-        cloneEmissiveMaterials(node);
-      });
+    const names = options?.cloneEmissiveNodes;
+    const clonedOut = options?.clonedMaterialsOut;
+    if (names !== undefined && names.length > 0) {
+      if (names.length === 1) {
+        const target = names[0]!;
+        instance.traverse((node) => {
+          if (node.name === target) cloneEmissiveMaterials(node, clonedOut);
+        });
+      } else {
+        const targetSet = getNodeNameSet(names);
+        instance.traverse((node) => {
+          if (!targetSet.has(node.name)) return;
+          cloneEmissiveMaterials(node, clonedOut);
+        });
+      }
     }
     return instance;
   }
 
   async loadAndSpawn(
     key: V4AssetKey,
-    options?: { readonly cloneEmissiveNodes?: readonly string[] }
+    options?: {
+      readonly cloneEmissiveNodes?: readonly string[];
+      readonly clonedMaterialsOut?: THREE.Material[];
+    }
   ): Promise<THREE.Object3D | null> {
     const prop = await this.load(key);
     if (prop === null || this.disposed) return null;
@@ -550,13 +575,20 @@ export function applyObjectiveStatus(
   }
 }
 
-function cloneEmissiveMaterials(root: THREE.Object3D): void {
+function cloneEmissiveMaterials(root: THREE.Object3D, clonedOut?: THREE.Material[]): void {
   root.traverse((node) => {
     if (!(node instanceof THREE.Mesh)) return;
     if (Array.isArray(node.material)) {
-      node.material = node.material.map((m) => (m instanceof THREE.Material ? m.clone() : m));
+      node.material = node.material.map((m) => {
+        if (!(m instanceof THREE.Material)) return m;
+        const cloned = m.clone();
+        clonedOut?.push(cloned);
+        return cloned;
+      });
     } else if (node.material instanceof THREE.Material) {
-      node.material = node.material.clone();
+      const cloned = node.material.clone();
+      clonedOut?.push(cloned);
+      node.material = cloned;
     }
   });
 }

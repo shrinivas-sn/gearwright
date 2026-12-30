@@ -163,11 +163,15 @@ function portFor(
   carrier: PortCarrier,
   accept: (port: PortDefinition) => boolean
 ): PortDefinition | null {
-  if (!definition?.ports) return null;
-  const matches = definition.ports
-    .filter((port) => port.carrier === carrier && accept(port))
-    .sort((a, b) => compareId(a.id, b.id));
-  return matches[0] ?? null;
+  const ports = definition?.ports;
+  if (!ports) return null;
+  let best: PortDefinition | null = null;
+  for (let i = 0; i < ports.length; i += 1) {
+    const port = ports[i]!;
+    if (port.carrier !== carrier || !accept(port)) continue;
+    if (best === null || compareId(port.id, best.id) < 0) best = port;
+  }
+  return best;
 }
 
 interface ContentIndex {
@@ -420,7 +424,13 @@ export class MachineGraph {
    */
   private propagate(): DerivedTopology {
     const edges = sortEdges(this.deriveEdges());
-    const nodeIds = [...new Set(edges.flatMap((edge) => [edge.from, edge.to]))].sort();
+    const nodeSet = new Set<string>();
+    for (let i = 0; i < edges.length; i += 1) {
+      const edge = edges[i]!;
+      nodeSet.add(edge.from);
+      nodeSet.add(edge.to);
+    }
+    const nodeIds = [...nodeSet].sort();
 
     const machines: MachineDerivedState[] = [];
     for (const machine of this.index.machines) machines.push(this.deriveMachine(machine, edges));
@@ -554,8 +564,7 @@ export class MachineGraph {
         if (bridgeId === undefined) continue;
         const bridge = registry.definitionFor(bridgeId);
         if (!bridge) continue;
-        const tags = new Set(bridge.tags);
-        if (!link.viaTags.every((tag) => tags.has(tag))) continue;
+        if (!link.viaTags.every((tag) => bridge.tags.includes(tag))) continue;
 
         const bridgePort = portFor(bridge, link.carrier, (port) => port.role !== 'source');
         if (!bridgePort) continue;
@@ -589,47 +598,142 @@ export class MachineGraph {
   /** One machine's scope, propagation, node states and outputs. */
   private deriveMachine(machine: MachineDefinition, allEdges: ReadonlyArray<TopologyEdge>): MachineDerivedState {
     const scope = this.scopeOf(machine, machine.rootNodes.map(nodeIdOf), allEdges);
+    const sortedScope = [...scope].sort();
     const edges = allEdges.filter((edge) => scope.has(edge.from) && scope.has(edge.to));
 
+    // Pre-index outgoing edges per carrier once; `edges` preserves `sortEdges` order
+    // so each adjacency list is already sorted by (id, to).
     const carriers = new Set<PortCarrier>();
-    for (const edge of edges) if (edge.carrier) carriers.add(edge.carrier);
-    for (const nodeId of scope) {
+    const outgoingByCarrier = new Map<PortCarrier, Map<string, TopologyEdge[]>>();
+    for (let i = 0; i < edges.length; i += 1) {
+      const edge = edges[i]!;
+      const carrier = edge.carrier;
+      if (!carrier) continue;
+      carriers.add(carrier);
+      let byNode = outgoingByCarrier.get(carrier);
+      if (!byNode) {
+        byNode = new Map<string, TopologyEdge[]>();
+        outgoingByCarrier.set(carrier, byNode);
+      }
+      let out = byNode.get(edge.from);
+      if (!out) {
+        out = [];
+        byNode.set(edge.from, out);
+      }
+      out.push(edge);
+    }
+
+    type Seed = { node: string; value: number; spin: SpinDirection | null };
+    type ConverterEntry = {
+      nodeId: string;
+      from: PortCarrier;
+      factor: number;
+      spin: SpinDirection;
+    };
+    const sourcesByCarrier = new Map<PortCarrier, Seed[]>();
+    const convertersByCarrier = new Map<PortCarrier, ConverterEntry[]>();
+    for (let i = 0; i < sortedScope.length; i += 1) {
+      const nodeId = sortedScope[i]!;
       if (!nodeId.startsWith('component:')) continue;
       const definition = this.content.registry.definitionFor(nodeId.slice('component:'.length));
-      for (const port of definition?.ports ?? []) if (port.role === 'source') carriers.add(port.carrier);
-      if (definition?.converter) carriers.add(definition.converter.to);
+      if (!definition) continue;
+      const seenSourceCarriers = new Set<PortCarrier>();
+      for (const port of definition.ports ?? []) {
+        if (port.role !== 'source') continue;
+        carriers.add(port.carrier);
+        if (seenSourceCarriers.has(port.carrier)) continue;
+        seenSourceCarriers.add(port.carrier);
+        const bestSource = portFor(definition, port.carrier, (candidate) => candidate.role === 'source');
+        if (!bestSource) continue;
+        let seeds = sourcesByCarrier.get(port.carrier);
+        if (!seeds) {
+          seeds = [];
+          sourcesByCarrier.set(port.carrier, seeds);
+        }
+        seeds.push({
+          node: nodeId,
+          value: quantise(bestSource.value ?? 1),
+          spin: bestSource.spin ?? null
+        });
+      }
+      const converter = definition.converter;
+      if (converter) {
+        carriers.add(converter.to);
+        let list = convertersByCarrier.get(converter.to);
+        if (!list) {
+          list = [];
+          convertersByCarrier.set(converter.to, list);
+        }
+        list.push({
+          nodeId,
+          from: converter.from,
+          factor: converter.factor,
+          spin: converter.spin
+        });
+      }
+    }
+
+    // Topological carrier ordering (Kahn's algorithm, alphabetical tie-break) so
+    // converters like rotation -> pressure run after their input carrier. If
+    // converters form a carrier cycle, remaining carriers follow in sorted order
+    // and a bounded fixpoint loop re-runs carriers whose converters activate later.
+    const sortedCarriers = [...carriers].sort(compareId);
+    const inDegree = new Map<PortCarrier, number>();
+    const dependents = new Map<PortCarrier, Set<PortCarrier>>();
+    for (const carrier of sortedCarriers) {
+      inDegree.set(carrier, 0);
+      dependents.set(carrier, new Set<PortCarrier>());
+    }
+    for (const [toCarrier, entries] of convertersByCarrier) {
+      for (const entry of entries) {
+        if (entry.from === toCarrier || !carriers.has(entry.from)) continue;
+        const deps = dependents.get(entry.from)!;
+        if (deps.has(toCarrier)) continue;
+        deps.add(toCarrier);
+        inDegree.set(toCarrier, (inDegree.get(toCarrier) ?? 0) + 1);
+      }
+    }
+    const carrierOrder: PortCarrier[] = [];
+    const ready: PortCarrier[] = [];
+    for (const carrier of sortedCarriers) {
+      if ((inDegree.get(carrier) ?? 0) === 0) ready.push(carrier);
+    }
+    while (ready.length > 0) {
+      const nextCarrier = ready.shift()!;
+      carrierOrder.push(nextCarrier);
+      for (const dep of dependents.get(nextCarrier) ?? []) {
+        const remaining = (inDegree.get(dep) ?? 0) - 1;
+        inDegree.set(dep, remaining);
+        if (remaining === 0) {
+          // Keep `ready` sorted by id for deterministic tie-breaking.
+          let insertAt = ready.length;
+          while (insertAt > 0 && compareId(dep, ready[insertAt - 1]!) < 0) insertAt -= 1;
+          ready.splice(insertAt, 0, dep);
+        }
+      }
+    }
+    const hasCarrierCycle = carrierOrder.length < sortedCarriers.length;
+    if (hasCarrierCycle) {
+      const placed = new Set<PortCarrier>(carrierOrder);
+      for (const carrier of sortedCarriers) {
+        if (!placed.has(carrier)) carrierOrder.push(carrier);
+      }
     }
 
     const warnings = new Set<MachineWarning>();
     const nodeStates = new Map<string, NodeStateEntry>();
+    const activeConverters = new Set<string>();
 
-    for (const carrier of [...carriers].sort()) {
-      const seeds: Array<{ node: string; value: number; spin: SpinDirection | null }> = [];
-      for (const nodeId of [...scope].sort()) {
-        if (!nodeId.startsWith('component:')) continue;
-        const definition = this.content.registry.definitionFor(nodeId.slice('component:'.length));
-        const source = portFor(definition, carrier, (port) => port.role === 'source');
-        if (source) seeds.push({ node: nodeId, value: quantise(source.value ?? 1), spin: source.spin ?? null });
-        const converter = definition?.converter;
-        if (converter && converter.to === carrier) {
-          const inputState = nodeStates.get(nodeId);
-          if (inputState && inputState.phase === 'powered' && inputState.carrier === converter.from) {
-            seeds.push({
-              node: nodeId,
-              value: quantise(inputState.value * converter.factor),
-              spin: converter.spin
-            });
-          }
-        }
-      }
-      if (seeds.length === 0) continue;
+    const propagateCarrier = (carrier: PortCarrier, seeds: ReadonlyArray<Seed>): void => {
+      if (seeds.length === 0) return;
 
-      // Deterministic BFS: sorted frontier, edges sorted by id, magnitudes summed at
+      // Deterministic BFS: sorted frontier, pre-sorted adjacency, magnitudes summed at
       // equal hop distance, so convergent paths never depend on visit order.
       const distance = new Map<string, number>();
       const value = new Map<string, number>();
       const spin = new Map<string, SpinDirection | null>();
       const blocked = new Set<string>();
+      const outgoing = outgoingByCarrier.get(carrier);
 
       for (const seed of seeds) {
         distance.set(seed.node, 0);
@@ -643,10 +747,10 @@ export class MachineGraph {
         const next: string[] = [];
         for (const nodeId of frontier) {
           const here = distance.get(nodeId) ?? 0;
-          const out = edges
-            .filter((edge) => edge.from === nodeId && edge.carrier === carrier)
-            .sort((a, b) => compareId(a.id, b.id) || compareId(a.to, b.to));
-          for (const edge of out) {
+          const out = outgoing?.get(nodeId);
+          if (!out) continue;
+          for (let i = 0; i < out.length; i += 1) {
+            const edge = out[i]!;
             const contribution = quantise((value.get(nodeId) ?? 0) * edge.transfer);
             if (!edge.conducts) {
               // The carrier was refused here: the node is reached but not powered.
@@ -673,7 +777,7 @@ export class MachineGraph {
       }
 
       for (const nodeId of [...distance.keys()].sort()) {
-        if (nodeStates.has(nodeId)) continue; // an earlier (sorted) carrier reached it first
+        if (nodeStates.has(nodeId)) continue; // an earlier carrier reached it first
         nodeStates.set(nodeId, {
           nodeId,
           phase: 'powered',
@@ -692,9 +796,57 @@ export class MachineGraph {
           spin: null
         });
       }
+    };
+
+    const collectSeeds = (carrier: PortCarrier): Seed[] => {
+      const seeds: Seed[] = [];
+      const sources = sourcesByCarrier.get(carrier);
+      if (sources) seeds.push(...sources);
+      const converters = convertersByCarrier.get(carrier);
+      if (converters) {
+        for (const converter of converters) {
+          const inputState = nodeStates.get(converter.nodeId);
+          if (inputState && inputState.phase === 'powered' && inputState.carrier === converter.from) {
+            seeds.push({
+              node: converter.nodeId,
+              value: quantise(inputState.value * converter.factor),
+              spin: converter.spin
+            });
+            activeConverters.add(converter.nodeId);
+          }
+        }
+      }
+      return seeds;
+    };
+
+    for (const carrier of carrierOrder) {
+      propagateCarrier(carrier, collectSeeds(carrier));
     }
 
-    for (const nodeId of [...scope].sort()) {
+    if (hasCarrierCycle) {
+      for (let pass = 1; pass < carrierOrder.length; pass += 1) {
+        let progressed = false;
+        for (const carrier of carrierOrder) {
+          const converters = convertersByCarrier.get(carrier);
+          if (!converters) continue;
+          let hasNewReady = false;
+          for (const converter of converters) {
+            if (activeConverters.has(converter.nodeId)) continue;
+            const inputState = nodeStates.get(converter.nodeId);
+            if (inputState && inputState.phase === 'powered' && inputState.carrier === converter.from) {
+              hasNewReady = true;
+              break;
+            }
+          }
+          if (!hasNewReady) continue;
+          propagateCarrier(carrier, collectSeeds(carrier));
+          progressed = true;
+        }
+        if (!progressed) break;
+      }
+    }
+
+    for (const nodeId of sortedScope) {
       if (!nodeStates.has(nodeId)) {
         nodeStates.set(nodeId, { nodeId, phase: 'unpowered', carrier: null, value: 0, spin: null });
       }
@@ -759,6 +911,8 @@ export class MachineGraph {
       link(edge.to, edge.from);
     }
 
+    for (const neighbours of adjacency.values()) neighbours.sort();
+
     const isForeignSocket = (nodeId: string): boolean => {
       const socketMachineId = this.machineIdOfSocketNode(nodeId);
       return socketMachineId !== null && socketMachineId !== machine.id;
@@ -766,15 +920,19 @@ export class MachineGraph {
 
     const scope = new Set<string>();
     const queue = [...roots].sort();
-    while (queue.length > 0) {
-      const nodeId = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+      const nodeId = queue[head++]!;
       if (scope.has(nodeId)) continue;
       // Another machine's socket is not this machine's node: skipping it entirely
       // (rather than just not expanding past it) keeps a shared frame from putting
       // a neighbouring machine's machinery into this machine's node states.
       if (isForeignSocket(nodeId)) continue;
       scope.add(nodeId);
-      for (const neighbour of [...(adjacency.get(nodeId) ?? [])].sort()) {
+      const neighbours = adjacency.get(nodeId);
+      if (!neighbours) continue;
+      for (let i = 0; i < neighbours.length; i += 1) {
+        const neighbour = neighbours[i]!;
         if (!scope.has(neighbour)) queue.push(neighbour);
       }
     }

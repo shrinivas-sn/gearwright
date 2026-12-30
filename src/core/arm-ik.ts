@@ -218,6 +218,8 @@ export interface TorsoClearance {
   readonly halfWidth: number;
   /** Half-depth along the body's forward axis, metres. */
   readonly halfDepth: number;
+  /** Optional forward shift (m) along facing direction; negative shifts the volume rearward. */
+  readonly forwardOffset?: number;
   /** Bottom of the torso volume above the feet, metres. */
   readonly minHeight: number;
   /** Top of the torso volume above the feet, metres. */
@@ -276,7 +278,7 @@ export function clampOutsideTorso(
   const dx = tx - finite(feet.x);
   const dz = tz - finite(feet.z);
   const lateral = dx * rx + dz * rz;
-  const forward = dx * fx + dz * fz;
+  const forward = dx * fx + dz * fz - finite(clearance.forwardOffset ?? 0);
 
   const halfWidth = Math.max(finite(clearance.halfWidth), 0);
   const halfDepth = Math.max(finite(clearance.halfDepth), 0);

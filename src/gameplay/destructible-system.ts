@@ -117,8 +117,33 @@ export class DestructibleSystem {
   private readonly colliderCache: StaticCollider[] = [];
   private readonly renderStateCache: DestructibleRenderState[] = [];
   private readonly explosionRenderCache: ExplosionRenderState[] = [];
+  private readonly explosionRenderPool: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    progress: number;
+    kind: 'blast' | 'shatter';
+    intensity: number;
+  }> = [];
   private readonly debrisRenderCache: DebrisRenderState[] = [];
+  private readonly debrisRenderPool: Array<{
+    kind: DestructibleKind;
+    x: number;
+    y: number;
+    z: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    alpha: number;
+  }> = [];
+  private readonly scratchRot = { x: 0, y: 0, z: 0 };
   private _destroyedVersion = 1;
+  private cachedHitVolumeVersion = -1;
   private _renderVersion = 1;
   private cachedRenderVersion = -1;
   private _activeExplosionCount = 0;
@@ -236,6 +261,7 @@ export class DestructibleSystem {
     this._activeFuseCount = 0;
     this.rngState = 0x51a7f3c9;
     this._destroyedVersion += 1;
+    this.cachedHitVolumeVersion = -1;
     this._renderVersion += 1;
     this.cachedRenderVersion = -1;
   }
@@ -243,7 +269,7 @@ export class DestructibleSystem {
   /** Static colliders for all intact solid destructibles (rebuilt only on destroy/reset). */
   activeColliders(): ReadonlyArray<StaticCollider> {
     this.colliderCache.length = 0;
-    const rot = { x: 0, y: 0, z: 0 };
+    const rot = this.scratchRot;
     for (let i = 0; i < this.states.length; i += 1) {
       const st = this.states[i]!;
       if (st.destroyed || !st.def.solid) continue;
@@ -265,10 +291,14 @@ export class DestructibleSystem {
     return this.colliderCache;
   }
 
-  /** Bullet hit volumes for all intact destructibles (`kind: 'target'` so carryables remain distinct). */
+  /** Bullet hit volumes for all intact destructibles (cached per `destroyedVersion`). */
   hitVolumes(): ReadonlyArray<HitVolume> {
+    if (this.cachedHitVolumeVersion === this._destroyedVersion) {
+      return this.hitVolumeCache;
+    }
+    this.cachedHitVolumeVersion = this._destroyedVersion;
     this.hitVolumeCache.length = 0;
-    const rot = { x: 0, y: 0, z: 0 };
+    const rot = this.scratchRot;
     for (let i = 0; i < this.states.length; i += 1) {
       const st = this.states[i]!;
       if (st.destroyed) continue;
@@ -516,49 +546,67 @@ export class DestructibleSystem {
     return this.renderStateCache;
   }
 
-  /** Active explosion/shatter VFX states for `RenderPort.setExplosions` (zero-alloc when empty). */
+  /** Active explosion/shatter VFX states for `RenderPort.setExplosions` (zero-alloc). */
   explosionRenderStates(): ReadonlyArray<ExplosionRenderState> {
     if (this._activeExplosionCount === 0) return EMPTY_EXPLOSION_RENDERS;
     this.explosionRenderCache.length = 0;
+    let count = 0;
     for (let i = 0; i < this.explosions.length; i += 1) {
       const ex = this.explosions[i]!;
       if (!ex.active) continue;
-      this.explosionRenderCache.push({
-        id: ex.id,
-        x: ex.x,
-        y: ex.y,
-        z: ex.z,
-        radius: ex.radius,
-        progress: Math.min(1, Math.max(0, ex.age / ex.duration)),
-        kind: ex.kind,
-        intensity: ex.intensity
-      });
+      let slot = this.explosionRenderPool[count];
+      if (slot === undefined) {
+        slot = { id: '', x: 0, y: 0, z: 0, radius: 0, progress: 0, kind: 'shatter', intensity: 1 };
+        this.explosionRenderPool[count] = slot;
+      }
+      slot.id = ex.id;
+      slot.x = ex.x;
+      slot.y = ex.y;
+      slot.z = ex.z;
+      slot.radius = ex.radius;
+      slot.progress = Math.min(1, Math.max(0, ex.age / ex.duration));
+      slot.kind = ex.kind;
+      slot.intensity = ex.intensity;
+      this.explosionRenderCache.push(slot);
+      count += 1;
     }
     return this.explosionRenderCache;
   }
 
-  /** Active debris shard states for `RenderPort.setDebris` (zero-alloc when empty). */
+  /** Active debris shard states for `RenderPort.setDebris` (zero-alloc). */
   debrisRenderStates(): ReadonlyArray<DebrisRenderState> {
     if (this._liveDebrisCount === 0) return EMPTY_DEBRIS_RENDERS;
     this.debrisRenderCache.length = 0;
+    let count = 0;
     for (let i = 0; i < this.debris.length; i += 1) {
       const sh = this.debris[i]!;
       if (!sh.active) continue;
       const lifeT = sh.age / sh.maxLife;
       const alpha = lifeT < 0.7 ? 1 : Math.max(0, 1 - (lifeT - 0.7) / 0.3);
-      this.debrisRenderCache.push({
-        kind: sh.kind,
-        x: sh.x,
-        y: sh.y,
-        z: sh.z,
-        rx: sh.rx,
-        ry: sh.ry,
-        rz: sh.rz,
-        sx: sh.sx,
-        sy: sh.sy,
-        sz: sh.sz,
-        alpha
-      });
+      let slot = this.debrisRenderPool[count];
+      if (slot === undefined) {
+        slot = {
+          kind: 'crate',
+          x: 0, y: 0, z: 0,
+          rx: 0, ry: 0, rz: 0,
+          sx: 0, sy: 0, sz: 0,
+          alpha: 1
+        };
+        this.debrisRenderPool[count] = slot;
+      }
+      slot.kind = sh.kind;
+      slot.x = sh.x;
+      slot.y = sh.y;
+      slot.z = sh.z;
+      slot.rx = sh.rx;
+      slot.ry = sh.ry;
+      slot.rz = sh.rz;
+      slot.sx = sh.sx;
+      slot.sy = sh.sy;
+      slot.sz = sh.sz;
+      slot.alpha = alpha;
+      this.debrisRenderCache.push(slot);
+      count += 1;
     }
     return this.debrisRenderCache;
   }

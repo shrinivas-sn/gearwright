@@ -68,11 +68,25 @@ interface MinimalGltfLoader {
 }
 
 let loaderPromise: Promise<MinimalGltfLoader> | null = null;
+let meshoptLoaderPromise: Promise<MinimalGltfLoader> | null = null;
 
-/** Lazily load `GLTFLoader` + `MeshoptDecoder` once and share across all prop fetches. */
+/** Lazily load `GLTFLoader` without blocking cold boot on `MeshoptDecoder` WASM init. */
 function getGltfLoader(): Promise<MinimalGltfLoader> {
   if (loaderPromise === null) {
-    loaderPromise = Promise.all([
+    loaderPromise = import('three/addons/loaders/GLTFLoader.js')
+      .then(({ GLTFLoader }) => new GLTFLoader() as MinimalGltfLoader)
+      .catch((error: unknown) => {
+        loaderPromise = null;
+        throw error;
+      });
+  }
+  return loaderPromise;
+}
+
+/** Lazily attach `MeshoptDecoder` only when a GLB actually requires `EXT_meshopt_compression`. */
+function getMeshoptGltfLoader(): Promise<MinimalGltfLoader> {
+  if (meshoptLoaderPromise === null) {
+    meshoptLoaderPromise = Promise.all([
       import('three/addons/loaders/GLTFLoader.js'),
       import('three/addons/libs/meshopt_decoder.module.js')
     ])
@@ -83,11 +97,27 @@ function getGltfLoader(): Promise<MinimalGltfLoader> {
         return loader as MinimalGltfLoader;
       })
       .catch((error: unknown) => {
-        loaderPromise = null;
+        meshoptLoaderPromise = null;
         throw error;
       });
   }
-  return loaderPromise;
+  return meshoptLoaderPromise;
+}
+
+function isMeshoptRequiredError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /meshopt|EXT_meshopt_compression/i.test(message);
+}
+
+async function loadGltfScene(url: string): Promise<{ scene: THREE.Group }> {
+  const loader = await getGltfLoader();
+  try {
+    return await loader.loadAsync(url);
+  } catch (error: unknown) {
+    if (!isMeshoptRequiredError(error)) throw error;
+    const meshoptLoader = await getMeshoptGltfLoader();
+    return await meshoptLoader.loadAsync(url);
+  }
 }
 
 export function extractMergedGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
@@ -197,8 +227,7 @@ export async function loadNormalizedPropGeometry(
   options: NormalizePropOptions = {}
 ): Promise<THREE.BufferGeometry | null> {
   try {
-    const loader = await getGltfLoader();
-    const gltf = await loader.loadAsync(url);
+    const gltf = await loadGltfScene(url);
     const geometry = extractMergedGeometry(gltf.scene);
     if (geometry === null) return null;
     return normalizePropGeometry(geometry, options);
@@ -327,8 +356,7 @@ export async function loadMultiPartProp(
   options: MultiPartPropOptions = {}
 ): Promise<MultiPartProp | null> {
   try {
-    const loader = await getGltfLoader();
-    const gltf = await loader.loadAsync(url);
+    const gltf = await loadGltfScene(url);
     return prepareMultiPartProp(gltf.scene, options);
   } catch {
     return null;

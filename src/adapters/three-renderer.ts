@@ -16,6 +16,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
 import { DestructibleFx } from './destructible-fx.ts';
 import { PowerFlowLayer } from './fx/power-flow.ts';
+import { loadNormalizedPropGeometry } from './gltf-props.ts';
 import {
   applyWorldBoxUVs,
   createHazardStripeTexture,
@@ -110,6 +111,7 @@ import {
   type WallTrimBox,
   WALL_TRIM_SPECS,
   computeRoomWallTrim,
+  extractFullWalls,
   WALL_PILASTER_SPECS,
   computeWallPilasterBoxes,
   type WallGaugeClusterSpec,
@@ -174,6 +176,7 @@ export {
   type WallTrimBox,
   WALL_TRIM_SPECS,
   computeRoomWallTrim,
+  extractFullWalls,
   type WallPilasterNormal,
   type WallPilasterSpec,
   WALL_PILASTER_SPECS,
@@ -240,6 +243,87 @@ const WORLD_SECTOR_HUB = 2;
 const WORLD_SECTOR_WORKS = 4;
 const WORLD_SECTOR_CRUCIBLE = 8;
 
+const DPR_WARMUP_FRAMES = 30;
+const DPR_MAX_SAMPLE_MS = 80;
+const DPR_RECOVERY_FRAMES = 300;
+const DPR_RECOVERY_THRESHOLD_MS = 13.5;
+const MAX_IDLE_CARRYABLES_PER_KIND = 64;
+const MAX_AVAILABLE_MARKERS_PER_KIND = 64;
+
+export type GraphicsQualityMode = 'auto' | 'low' | 'high';
+
+type IdleCarryableKey =
+  | 'crate'
+  | 'gear'
+  | 'gear-small'
+  | 'gear-large'
+  | 'gear-idler'
+  | 'valve'
+  | 'valve-shutoff'
+  | 'pipe'
+  | 'plate';
+
+type AvailableMarkerKey = 'gear' | 'pipe' | 'box';
+
+interface OccluderWall {
+  readonly z: number;
+  readonly gaps: ReadonlyArray<readonly [number, number]>;
+  readonly gapHeight: number;
+}
+
+/** Solid shipped partition walls used for conservative doorway-occlusion culling. */
+const DOORWAY_OCCLUDER_WALLS: ReadonlyArray<OccluderWall> = [
+  { z: 8.25, gaps: [[-7.2, -4.8]], gapHeight: 3.2 },
+  {
+    z: 20.5,
+    gaps: [
+      [-1.3, 1.3],
+      [10.7, 13.3]
+    ],
+    gapHeight: 3.2
+  }
+];
+
+function isSphereOccludedByDoorways(
+  camX: number,
+  camY: number,
+  camZ: number,
+  x: number,
+  y: number,
+  z: number,
+  r: number,
+  hr: number
+): boolean {
+  const dz = z - camZ;
+  if (Math.abs(dz) < 1e-4) return false;
+  for (let i = 0; i < DOORWAY_OCCLUDER_WALLS.length; i += 1) {
+    const wall = DOORWAY_OCCLUDER_WALLS[i]!;
+    const sideCam = camZ - wall.z;
+    const sideObj = z - wall.z;
+    if (sideCam * sideObj >= 0 || Math.abs(sideObj) <= r || Math.abs(sideCam) <= 0.25) {
+      continue;
+    }
+    const t = (wall.z - camZ) / dz;
+    if (t <= 0 || t >= 1) continue;
+    const xHit = camX + (x - camX) * t;
+    const yHit = camY + (y - camY) * t;
+    const pad = hr * (1 + Math.min(0.5, Math.abs(1 - t) / Math.max(t, 0.25)) * 0.15);
+    const xMin = xHit - pad;
+    const xMax = xHit + pad;
+    if (yHit - r > wall.gapHeight) return true;
+    let seesGap = false;
+    for (let g = 0; g < wall.gaps.length; g += 1) {
+      const gap = wall.gaps[g]!;
+      if (xMax >= gap[0] && xMin <= gap[1]) {
+        seesGap = true;
+        break;
+      }
+    }
+    if (!seesGap) return true;
+  }
+  return false;
+}
+
 function classifyWorldSector(x: number, z: number): number {
   if (z < 8.25) return WORLD_SECTOR_GALLERY;
   if (z <= 20.5) return WORLD_SECTOR_HUB;
@@ -252,6 +336,54 @@ interface SectorInstancedRecord {
   readonly sectors: Uint8Array;
   readonly matrices: Float32Array;
   readonly total: number;
+}
+
+interface SectorStaticRecord {
+  readonly mesh: THREE.Object3D;
+  readonly sector: number;
+}
+
+interface IdleCarryableRecord {
+  key: IdleCarryableKey;
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  yaw: number;
+  color: number;
+  sector: number;
+  r: number;
+  hr: number;
+}
+
+interface AvailableMarkerRecord {
+  key: AvailableMarkerKey;
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  sector: number;
+  r: number;
+  hr: number;
+}
+
+interface PendingWorldModelEntry {
+  position: THREE.Vector3;
+  rotationY: number;
+  scale: THREE.Vector3;
+  color: number;
+}
+
+interface PendingWorldModelBatch {
+  modelId: WorldModelId;
+  sector: number;
+  castShadow: boolean;
+  glow: WorldModelEmissiveState;
+  entries: PendingWorldModelEntry[];
 }
 
 /** One pooled carryable visual: the mesh plus its own material (per-object tint). */
@@ -303,30 +435,34 @@ export class ThreeRenderer implements RenderPort {
   private disposables: Array<{ dispose(): void }> = [];
   private worldDisposables: Array<{ dispose(): void }> = [];
   private sectorInstanced: SectorInstancedRecord[] = [];
+  private sectorStaticMeshes: SectorStaticRecord[] = [];
   private lastWorldSectorMask = -1;
   private worldOpenDoorsMask = 0;
-  private pendingWorldModelBatches: Map<
-    string,
-    {
-      modelId: WorldModelId;
-      color: number;
-      glow: WorldModelEmissiveState;
-      entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
-    }
-  > = new Map();
+  private pendingWorldModelBatches: Map<string, PendingWorldModelBatch> = new Map();
   private powerFlow: PowerFlowLayer | null = null;
   private surfaceTextures: { floor: SurfaceTextureSet; wall: SurfaceTextureSet } | null = null;
   private readonly options: Required<RendererOptions>;
   private width = 1;
   private height = 1;
   private pixelRatio = 1;
+  private lastRequestedPixelRatio = 1;
+  private qualityMode: GraphicsQualityMode = 'auto';
+  private shadowsEnabled = true;
   private frameEmaMs = 16.7;
   private lastRenderAt = 0;
   private renderedFrames = 0;
+  private fastFrameStreak = 0;
   private dprSteppedDown = false;
   private degraded = false;
   private disposed = false;
   private shaderPrewarmed = false;
+  private shaderPrewarmInFlight: Promise<void> | null = null;
+  private lastDynamicCamX = Number.NaN;
+  private lastDynamicCamY = Number.NaN;
+  private lastDynamicCamZ = Number.NaN;
+  private lastDynamicSectorMask = -1;
+  private idleCarryablesDirty = false;
+  private availableMarkersDirty = false;
   /** The player's body: a procedurally-built skinned humanoid (see `character-rig.ts`). */
   private readonly character = new CharacterRig();
   /**
@@ -424,7 +560,35 @@ export class ThreeRenderer implements RenderPort {
   private wallValveStationMeshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly doorBeaconMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly carryableVisuals = new Map<string, CarryableVisual>();
+  private readonly idleCarryables = new Map<string, IdleCarryableRecord>();
+  private readonly idleCarryableMeshes = new Map<
+    IdleCarryableKey,
+    THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  >();
+  private readonly idleCarryableCounts: Record<IdleCarryableKey, number> = {
+    crate: 0,
+    gear: 0,
+    'gear-small': 0,
+    'gear-large': 0,
+    'gear-idler': 0,
+    valve: 0,
+    'valve-shutoff': 0,
+    pipe: 0,
+    plate: 0
+  };
   private readonly markerGeometry: THREE.BoxGeometry;
+  private readonly markerRingGeometry: THREE.TorusGeometry;
+  private readonly markerPipeGeometry: THREE.CylinderGeometry;
+  private readonly availableMarkerMaterial: THREE.MeshBasicMaterial;
+  private readonly availableMarkerMeshes: Readonly<
+    Record<AvailableMarkerKey, THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>
+  >;
+  private readonly availableMarkers = new Map<string, AvailableMarkerRecord>();
+  private readonly availableMarkerCounts: Record<AvailableMarkerKey, number> = {
+    gear: 0,
+    pipe: 0,
+    box: 0
+  };
   private readonly markerVisuals = new Map<string, MarkerVisual>();
   private hazardShared: {
     readonly baseMat: THREE.MeshStandardMaterial;
@@ -500,6 +664,10 @@ export class ThreeRenderer implements RenderPort {
   private readonly scratchScale = new THREE.Vector3();
   private readonly scratchYAxis = new THREE.Vector3(0, 1, 0);
   private readonly scratchOffsetMatrix = new THREE.Matrix4();
+  private readonly scratchColor = new THREE.Color();
+  private readonly shadowLightForward = new THREE.Vector3();
+  private readonly shadowLightRight = new THREE.Vector3();
+  private readonly shadowLightUp = new THREE.Vector3();
   /** Pooled `seen` sets reused every frame across renderer setters (zero GC churn). */
   private readonly seenCarryables = new Set<string>();
   private readonly seenMarkers = new Set<string>();
@@ -549,6 +717,35 @@ export class ThreeRenderer implements RenderPort {
     this.targetGeometry = new THREE.BoxGeometry(0.65, 1.55, 0.14);
     this.targetGeometry.translate(0, 0.775, 0);
     this.markerGeometry = new THREE.BoxGeometry(1, 1, 1);
+    this.markerRingGeometry = new THREE.TorusGeometry(0.42, 0.05, 6, 12);
+    this.markerRingGeometry.rotateX(Math.PI / 2);
+    this.markerPipeGeometry = new THREE.CylinderGeometry(0.18, 0.18, 1, 12);
+    this.availableMarkerMaterial = new THREE.MeshBasicMaterial({
+      color: 0x5fb8a6,
+      wireframe: false,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.18
+    });
+    const makeAvailBatch = (
+      name: string,
+      geom: THREE.BufferGeometry
+    ): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> => {
+      const im = new THREE.InstancedMesh(geom, this.availableMarkerMaterial, MAX_AVAILABLE_MARKERS_PER_KIND);
+      im.name = name;
+      im.count = 0;
+      im.visible = false;
+      im.castShadow = false;
+      im.receiveShadow = false;
+      im.frustumCulled = false;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      return im;
+    };
+    this.availableMarkerMeshes = {
+      gear: makeAvailBatch('available-markers-gear', this.markerRingGeometry),
+      pipe: makeAvailBatch('available-markers-pipe', this.markerPipeGeometry),
+      box: makeAvailBatch('available-markers-box', this.markerGeometry)
+    };
 
     // Feedback pulse (M6): one short, localised burst, drawn only while the L4
     // composer reports a strength above zero.
@@ -589,7 +786,7 @@ export class ThreeRenderer implements RenderPort {
       buildWeaponGeometry(),
       new THREE.MeshStandardMaterial({ color: 0x2f3338, roughness: 0.55, metalness: 0.45 })
     );
-    this.weaponMesh.castShadow = true;
+    this.weaponMesh.castShadow = false;
     this.weaponGroup.add(this.weaponMesh);
 
     this.tracerGeometry = new THREE.BufferGeometry();
@@ -649,6 +846,12 @@ export class ThreeRenderer implements RenderPort {
       this.pipeGeometry,
       this.targetGeometry,
       this.markerGeometry,
+      this.markerRingGeometry,
+      this.markerPipeGeometry,
+      this.availableMarkerMaterial,
+      this.availableMarkerMeshes.gear,
+      this.availableMarkerMeshes.pipe,
+      this.availableMarkerMeshes.box,
       this.pulseMesh.geometry,
       this.pulseMaterial,
       this.scannerBoxGeometry,
@@ -684,10 +887,10 @@ export class ThreeRenderer implements RenderPort {
     renderer.toneMappingExposure = 1.25;
     // PLAN T5.1: one shadow map. PCFSoftShadowMap was removed in r186 (it warns and falls back),
     // so PCFShadowMap is the correct soft-ish filter here.
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = this.shadowsEnabled;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = this.shadowsEnabled;
     renderer.setClearColor(0x1b1d20, 1);
     this.renderer = renderer;
     this.disposed = false;
@@ -697,7 +900,7 @@ export class ThreeRenderer implements RenderPort {
     scene.fog = new THREE.Fog(0x24272c, 32, 90);
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(60, this.width / this.height, 0.1, 400);
+    const camera = new THREE.PerspectiveCamera(60, this.width / this.height, 0.1, 120);
     camera.position.set(6, 5, 9);
     camera.lookAt(0, 0.6, 0);
     this.camera = camera;
@@ -708,6 +911,9 @@ export class ThreeRenderer implements RenderPort {
     // `syncPlayerMarker`, which also positions it.
     scene.add(this.body.object);
     scene.add(this.labGroup);
+    scene.add(this.availableMarkerMeshes.gear);
+    scene.add(this.availableMarkerMeshes.pipe);
+    scene.add(this.availableMarkerMeshes.box);
     scene.add(this.focusMarker);
     scene.add(this.debugRay);
     scene.add(this.pulseMesh);
@@ -744,7 +950,9 @@ export class ThreeRenderer implements RenderPort {
       this.worldModelSlots[id].meshes = [];
     }
     this.sectorInstanced = [];
+    this.sectorStaticMeshes = [];
     this.lastWorldSectorMask = -1;
+    this.lastDynamicSectorMask = -1;
     this.labGroup.clear();
 
     // One merged mesh per surface + colour: same look, a fraction of the draw calls.
@@ -753,8 +961,31 @@ export class ThreeRenderer implements RenderPort {
       string,
       { color: number; surface: ShellSurface; glow: number; geometries: THREE.BufferGeometry[] }
     >();
-    const copingGeoms: THREE.BufferGeometry[] = [];
-    const baseboardGeoms: THREE.BufferGeometry[] = [];
+    const darkSteelGeoms: THREE.BufferGeometry[] = [];
+    const darkMatteGeoms: THREE.BufferGeometry[] = [];
+    const darkNonmetalGeoms: THREE.BufferGeometry[] = [];
+    const colorScratch = this.scratchColor;
+    const pushColoredTrimBox = (target: THREE.BufferGeometry[], box: WallTrimBox, colorHex: number) => {
+      const sx = Math.max(0.001, box.max.x - box.min.x);
+      const sy = Math.max(0.001, box.max.y - box.min.y);
+      const sz = Math.max(0.001, box.max.z - box.min.z);
+      const geom = new THREE.BoxGeometry(sx, sy, sz);
+      geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
+      const count = geom.getAttribute('position').count;
+      const colors = new Float32Array(count * 3);
+      colorScratch.setHex(colorHex);
+      const cr = colorScratch.r;
+      const cg = colorScratch.g;
+      const cb = colorScratch.b;
+      for (let i = 0; i < count; i += 1) {
+        const o = i * 3;
+        colors[o] = cr;
+        colors[o + 1] = cg;
+        colors[o + 2] = cb;
+      }
+      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      target.push(geom);
+    };
     const pushTrimBox = (target: THREE.BufferGeometry[], box: WallTrimBox) => {
       const sx = Math.max(0.001, box.max.x - box.min.x);
       const sy = Math.max(0.001, box.max.y - box.min.y);
@@ -763,6 +994,7 @@ export class ThreeRenderer implements RenderPort {
       geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
       target.push(geom);
     };
+    const fullWalls = extractFullWalls(meshes);
     this.pendingWorldModelBatches.clear();
     for (const mesh of meshes) {
       if (!isFinitePoint(mesh.min) || !isFinitePoint(mesh.max)) continue;
@@ -791,9 +1023,9 @@ export class ThreeRenderer implements RenderPort {
         surface = isFloorSurfaceBox(mesh.min, mesh.max) ? 'floor' : 'wall';
         if (surface === 'wall') {
           const trim = computeRoomWallTrim(mesh.min, mesh.max);
-          if (trim.copingLower !== null) pushTrimBox(copingGeoms, trim.copingLower);
-          if (trim.copingUpper !== null) pushTrimBox(copingGeoms, trim.copingUpper);
-          if (trim.baseboard !== null) pushTrimBox(baseboardGeoms, trim.baseboard);
+          if (trim.copingLower !== null) pushColoredTrimBox(darkSteelGeoms, trim.copingLower, WALL_TRIM_SPECS.copingColor);
+          if (trim.copingUpper !== null) pushColoredTrimBox(darkSteelGeoms, trim.copingUpper, WALL_TRIM_SPECS.copingColor);
+          if (trim.baseboard !== null) pushColoredTrimBox(darkMatteGeoms, trim.baseboard, WALL_TRIM_SPECS.baseboardColor);
         }
       }
       const glow = mesh.glow ?? 0;
@@ -812,11 +1044,13 @@ export class ThreeRenderer implements RenderPort {
       roughness: number,
       metalness: number,
       emissive = 0x000000,
-      emissiveIntensity = 0
+      emissiveIntensity = 0,
+      vertexColors = false
     ) => {
       if (geometries.length === 0) return;
       const material = new THREE.MeshStandardMaterial({
-        color,
+        color: vertexColors ? 0xffffff : color,
+        vertexColors,
         roughness,
         metalness,
         emissive,
@@ -847,69 +1081,27 @@ export class ThreeRenderer implements RenderPort {
       trimMesh.updateMatrix();
       this.labGroup.add(trimMesh);
     };
-    addMergedTrim('room-wall-coping', copingGeoms, WALL_TRIM_SPECS.copingColor, 0.44, 0.62);
-    addMergedTrim('room-wall-baseboard', baseboardGeoms, WALL_TRIM_SPECS.baseboardColor, 0.56, 0.52);
-    const pilasterGeoms: THREE.BufferGeometry[] = [];
-    for (const box of computeWallPilasterBoxes(meshes)) pushTrimBox(pilasterGeoms, box);
-    addMergedTrim(
-      'room-wall-pilasters',
-      pilasterGeoms,
-      WALL_PILASTER_SPECS.color,
-      WALL_PILASTER_SPECS.roughness,
-      WALL_PILASTER_SPECS.metalness
-    );
-    const trussGeoms: THREE.BufferGeometry[] = [];
-    for (const box of computeCeilingTrussBoxes(meshes)) pushTrimBox(trussGeoms, box);
-    addMergedTrim(
-      'room-ceiling-trusses',
-      trussGeoms,
-      CEILING_TRUSS_SPECS.color,
-      CEILING_TRUSS_SPECS.roughness,
-      CEILING_TRUSS_SPECS.metalness
-    );
-    const pipeGeoms: THREE.BufferGeometry[] = [];
-    for (const box of computeWallPipeBoxes(meshes)) pushTrimBox(pipeGeoms, box);
-    addMergedTrim(
-      'room-wall-pipes',
-      pipeGeoms,
-      WALL_PIPE_SPECS.color,
-      WALL_PIPE_SPECS.roughness,
-      WALL_PIPE_SPECS.metalness
-    );
-    const bridgeGeomData = computeOverheadCableBridgeBoxes(meshes);
-    if (bridgeGeomData.steelBoxes.length > 0) {
-      const bridgeSteelGeoms: THREE.BufferGeometry[] = [];
-      for (const box of bridgeGeomData.steelBoxes) pushTrimBox(bridgeSteelGeoms, box);
-      addMergedTrim(
-        'room-cable-bridge-steel',
-        bridgeSteelGeoms,
-        OVERHEAD_CABLE_BRIDGE_SPECS.steelColor,
-        OVERHEAD_CABLE_BRIDGE_SPECS.steelRoughness,
-        OVERHEAD_CABLE_BRIDGE_SPECS.steelMetalness
-      );
+    for (const box of computeWallPilasterBoxes(meshes, undefined, fullWalls)) {
+      pushColoredTrimBox(darkSteelGeoms, box, WALL_PILASTER_SPECS.color);
     }
-    if (bridgeGeomData.cableBoxes.length > 0) {
-      const bridgeCableGeoms: THREE.BufferGeometry[] = [];
-      for (const box of bridgeGeomData.cableBoxes) pushTrimBox(bridgeCableGeoms, box);
-      addMergedTrim(
-        'room-cable-bridge-cables',
-        bridgeCableGeoms,
-        OVERHEAD_CABLE_BRIDGE_SPECS.cableColor,
-        OVERHEAD_CABLE_BRIDGE_SPECS.cableRoughness,
-        OVERHEAD_CABLE_BRIDGE_SPECS.cableMetalness
-      );
+    for (const box of computeCeilingTrussBoxes(meshes, undefined, undefined, fullWalls)) {
+      pushColoredTrimBox(darkSteelGeoms, box, CEILING_TRUSS_SPECS.color);
+    }
+    for (const box of computeWallPipeBoxes(meshes, undefined, undefined, undefined, fullWalls)) {
+      pushColoredTrimBox(darkSteelGeoms, box, WALL_PIPE_SPECS.color);
+    }
+    const bridgeGeomData = computeOverheadCableBridgeBoxes(meshes, undefined, undefined, fullWalls);
+    for (const box of bridgeGeomData.steelBoxes) {
+      pushColoredTrimBox(darkSteelGeoms, box, OVERHEAD_CABLE_BRIDGE_SPECS.steelColor);
+    }
+    for (const box of bridgeGeomData.cableBoxes) {
+      pushColoredTrimBox(darkNonmetalGeoms, box, OVERHEAD_CABLE_BRIDGE_SPECS.cableColor);
     }
     const conduitGeomData = computeFloorConduitGeometry(meshes);
     if (conduitGeomData.trayBoxes.length > 0) {
-      const trayGeoms: THREE.BufferGeometry[] = [];
-      for (const box of conduitGeomData.trayBoxes) pushTrimBox(trayGeoms, box);
-      addMergedTrim(
-        'floor-conduit-tray',
-        trayGeoms,
-        FLOOR_CONDUIT_SPECS.trayColor,
-        FLOOR_CONDUIT_SPECS.trayRoughness,
-        FLOOR_CONDUIT_SPECS.trayMetalness
-      );
+      for (const box of conduitGeomData.trayBoxes) {
+        pushColoredTrimBox(darkMatteGeoms, box, FLOOR_CONDUIT_SPECS.trayColor);
+      }
       const conduitStates = resolveFloorConduitStates(meshes);
       for (const [doorId, busBoxes] of conduitGeomData.busBoxesByDoor) {
         const busGeoms: THREE.BufferGeometry[] = [];
@@ -927,28 +1119,16 @@ export class ThreeRenderer implements RenderPort {
       }
     }
     const grateGeomData = computeFloorGrateBoxes(meshes);
-    if (grateGeomData.recessBoxes.length > 0) {
-      const recessGeoms: THREE.BufferGeometry[] = [];
-      for (const box of grateGeomData.recessBoxes) pushTrimBox(recessGeoms, box);
-      addMergedTrim(
-        'floor-grate-recess',
-        recessGeoms,
-        FLOOR_GRATE_SPECS.recessColor,
-        FLOOR_GRATE_SPECS.recessRoughness,
-        FLOOR_GRATE_SPECS.recessMetalness
-      );
+    for (const box of grateGeomData.recessBoxes) {
+      pushColoredTrimBox(darkNonmetalGeoms, box, FLOOR_GRATE_SPECS.recessColor);
     }
-    if (grateGeomData.steelBoxes.length > 0) {
-      const steelGeoms: THREE.BufferGeometry[] = [];
-      for (const box of grateGeomData.steelBoxes) pushTrimBox(steelGeoms, box);
-      addMergedTrim(
-        'floor-grate-steel',
-        steelGeoms,
-        FLOOR_GRATE_SPECS.steelColor,
-        FLOOR_GRATE_SPECS.steelRoughness,
-        FLOOR_GRATE_SPECS.steelMetalness
-      );
+    for (const box of grateGeomData.steelBoxes) {
+      pushColoredTrimBox(darkSteelGeoms, box, FLOOR_GRATE_SPECS.steelColor);
     }
+    // 3 vertex-colored PBR buckets replace 10 separate static trim draw calls (-7 draws/view).
+    addMergedTrim('room-dark-steel-trim', darkSteelGeoms, 0xffffff, 0.47, 0.63, 0x000000, 0, true);
+    addMergedTrim('room-dark-matte-trim', darkMatteGeoms, 0xffffff, 0.56, 0.55, 0x000000, 0, true);
+    addMergedTrim('room-dark-nonmetal-trim', darkNonmetalGeoms, 0xffffff, 0.85, 0.145, 0x000000, 0, true);
     for (const { color, surface, glow, geometries } of byKey.values()) {
       let material: THREE.MeshStandardMaterial;
       if (surface === 'floor' || surface === 'wall') {
@@ -1001,8 +1181,8 @@ export class ThreeRenderer implements RenderPort {
     this.flushWorldModelBatches(this.pendingWorldModelBatches);
     this.pendingWorldModelBatches.clear();
     this.labGroup.visible = this.labGroup.children.length > 0;
-    this.mountWallGaugeClusters(meshes);
-    this.mountWallValveStations(meshes);
+    this.mountWallGaugeClusters(meshes, fullWalls);
+    this.mountWallValveStations(meshes, fullWalls);
     this.updateDoorBeacons(meshes);
     const doorStates = resolveDoorBeaconStates(meshes);
     this.worldOpenDoorsMask =
@@ -1011,6 +1191,7 @@ export class ThreeRenderer implements RenderPort {
       (doorStates.get('door/branch-c') === true ? WORLD_SECTOR_CRUCIBLE : 0);
     this.updateRegulatorCore(meshes);
     this.markShadowDirty(true);
+    this.shaderPrewarmed = false;
     this.prewarmShaders();
   }
 
@@ -1042,6 +1223,8 @@ export class ThreeRenderer implements RenderPort {
     this.scene.add(body.object);
     this.body = body;
     this.markShadowDirty(true);
+    // Re-prewarm shaders so the newly mounted SkinnedMesh PBR material compiles asynchronously.
+    this.shaderPrewarmed = false;
     this.prewarmShaders();
     return true;
   }
@@ -1052,8 +1235,6 @@ export class ThreeRenderer implements RenderPort {
    * untouched.
    */
   async upgradePropModels(urls: PropModelUrls): Promise<number> {
-    if (this.disposed || this.scene === null) return 0;
-    const { loadNormalizedPropGeometry } = await import('./gltf-props.ts');
     if (this.disposed || this.scene === null) return 0;
     let loaded = 0;
 
@@ -1074,33 +1255,50 @@ export class ThreeRenderer implements RenderPort {
       loaded += 1;
     };
 
+    const syncIdleCarryableGeom = (key: IdleCarryableKey, g: THREE.BufferGeometry): void => {
+      const im = this.idleCarryableMeshes.get(key);
+      if (im !== undefined) {
+        im.geometry = g;
+        im.computeBoundingSphere();
+      }
+    };
+
     await Promise.all([
       trySwap(urls.gear, (g) => {
         this.gearGeometry = g;
+        syncIdleCarryableGeom('gear', g);
       }),
       trySwap(urls.gearSmall, (g) => {
         this.gearSmallGeometry = g;
+        syncIdleCarryableGeom('gear-small', g);
       }),
       trySwap(urls.gearLarge, (g) => {
         this.gearLargeGeometry = g;
+        syncIdleCarryableGeom('gear-large', g);
       }),
       trySwap(urls.gearIdler, (g) => {
         this.gearIdlerGeometry = g;
+        syncIdleCarryableGeom('gear-idler', g);
       }),
       trySwap(urls.valve, (g) => {
         this.valveGeometry = g;
+        syncIdleCarryableGeom('valve', g);
       }),
       trySwap(urls.valveShutoff, (g) => {
         this.valveShutoffGeometry = g;
+        syncIdleCarryableGeom('valve-shutoff', g);
       }),
       trySwap(urls.pipe, (g) => {
         this.pipeGeometry = g;
+        syncIdleCarryableGeom('pipe', g);
       }),
       trySwap(urls.plate, (g) => {
         this.plateGeometry = g;
+        syncIdleCarryableGeom('plate', g);
       }),
       trySwap(urls.crate, (g) => {
         this.crateGeometry = g;
+        syncIdleCarryableGeom('crate', g);
       }),
       trySwap(
         urls.rifle,
@@ -1294,6 +1492,7 @@ export class ThreeRenderer implements RenderPort {
     ]);
     if (loaded > 0) {
       this.markShadowDirty(true);
+      this.shaderPrewarmed = false;
       this.prewarmShaders();
     }
     return loaded;
@@ -1420,35 +1619,184 @@ export class ThreeRenderer implements RenderPort {
     this.focusMarker.visible = true;
   }
 
+  private resolveCarryableGeometryKey(visual: CarryableRenderState['visual']): IdleCarryableKey {
+    return visual === 'gear-small'
+      ? 'gear-small'
+      : visual === 'gear-large'
+        ? 'gear-large'
+        : visual === 'gear-idler'
+          ? 'gear-idler'
+          : visual === 'gear'
+            ? 'gear'
+            : visual === 'valve-shutoff'
+              ? 'valve-shutoff'
+              : visual === 'valve'
+                ? 'valve'
+                : visual === 'pipe'
+                  ? 'pipe'
+                  : visual === 'plate' || visual === 'blanking-plate'
+                    ? 'plate'
+                    : 'crate';
+  }
+
+  private resolveCarryableGeometry(key: IdleCarryableKey): THREE.BufferGeometry {
+    switch (key) {
+      case 'gear-small':
+        return this.gearSmallGeometry;
+      case 'gear-large':
+        return this.gearLargeGeometry;
+      case 'gear-idler':
+        return this.gearIdlerGeometry;
+      case 'gear':
+        return this.gearGeometry;
+      case 'valve-shutoff':
+        return this.valveShutoffGeometry;
+      case 'valve':
+        return this.valveGeometry;
+      case 'pipe':
+        return this.pipeGeometry;
+      case 'plate':
+        return this.plateGeometry;
+      case 'crate':
+      default:
+        return this.crateGeometry;
+    }
+  }
+
+  private ensureIdleCarryableMesh(
+    key: IdleCarryableKey
+  ): THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+    const existing = this.idleCarryableMeshes.get(key);
+    if (existing !== undefined) return existing;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.4,
+      metalness: 0.55,
+      emissive: 0x1f3f39,
+      emissiveIntensity: 0.3
+    });
+    const im = new THREE.InstancedMesh(
+      this.resolveCarryableGeometry(key),
+      mat,
+      MAX_IDLE_CARRYABLES_PER_KIND
+    );
+    im.name = `carryables-idle-${key}`;
+    im.count = 0;
+    im.visible = false;
+    im.castShadow = false;
+    im.receiveShadow = true;
+    im.frustumCulled = false;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene?.add(im);
+    this.disposables.push(mat, im);
+    this.idleCarryableMeshes.set(key, im);
+    return im;
+  }
+
   setCarryables(states: ReadonlyArray<CarryableRenderState>): void {
     if (!this.scene) return;
     const seen = this.seenCarryables;
     seen.clear();
     let anyHeld = false;
     let shadowChanged = false;
+    const idleMap = this.idleCarryables;
+    let idleChanged = false;
+    const shadowHalf = KEY_SHADOW_HALF_EXTENT;
+    const hasShadowCenter = Number.isFinite(this.keyShadowCenterX) && Number.isFinite(this.keyShadowCenterZ);
+    const activeMask = this.lastWorldSectorMask;
+
     for (const state of states) {
       const { center, halfExtents } = state;
       if (!isFinitePoint(center) || !isFinitePoint(halfExtents)) continue;
       seen.add(state.id);
-      const visual = this.carryableVisual(state.id);
-      const geometry =
+      const key = this.resolveCarryableGeometryKey(state.visual);
+      const overpressured = state.overpressured === true && state.attached;
+      const isOverride = state.held || state.blocked || overpressured || state.attached;
+      const idleColor =
         state.visual === 'gear-small'
-          ? this.gearSmallGeometry
+          ? 0xe0b44e
           : state.visual === 'gear-large'
-            ? this.gearLargeGeometry
+            ? 0x6a849e
             : state.visual === 'gear-idler'
-              ? this.gearIdlerGeometry
-              : state.visual === 'gear'
-                ? this.gearGeometry
-                : state.visual === 'valve-shutoff'
-                  ? this.valveShutoffGeometry
-                  : state.visual === 'valve'
-                    ? this.valveGeometry
-                    : state.visual === 'pipe'
-                      ? this.pipeGeometry
-                      : state.visual === 'plate' || state.visual === 'blanking-plate'
-                        ? this.plateGeometry
-                        : this.crateGeometry;
+              ? 0xd47642
+              : state.visual === 'valve-shutoff'
+                ? 0xc2483c
+                : state.visual === 'blanking-plate'
+                  ? 0x7c8692
+                  : 0x5fb8a6;
+      const sx = Math.max(0.001, halfExtents.x * 2);
+      const sy = Math.max(0.001, halfExtents.y * 2);
+      const sz = Math.max(0.001, halfExtents.z * 2);
+      const yaw = Number.isFinite(state.yaw) ? state.yaw : 0;
+      const spin = Number.isFinite(state.spinAngle) ? state.spinAngle : 0;
+      const finalYaw = yaw + spin;
+
+      if (!isOverride) {
+        const existingOverride = this.carryableVisuals.get(state.id);
+        if (existingOverride !== undefined && existingOverride.mesh.visible) {
+          existingOverride.mesh.visible = false;
+          shadowChanged = true;
+        }
+        const sector = classifyWorldSector(center.x, center.z);
+        const r = Math.hypot(sx, sy, sz) * 0.55;
+        const hr = Math.hypot(sx, sz) * 0.52;
+        const prev = idleMap.get(state.id);
+        if (prev === undefined) {
+          idleMap.set(state.id, {
+            key,
+            x: center.x,
+            y: center.y,
+            z: center.z,
+            sx,
+            sy,
+            sz,
+            yaw: finalYaw,
+            color: idleColor,
+            sector,
+            r,
+            hr
+          });
+          idleChanged = true;
+        } else if (
+          prev.key !== key ||
+          prev.x !== center.x ||
+          prev.y !== center.y ||
+          prev.z !== center.z ||
+          prev.sx !== sx ||
+          prev.sy !== sy ||
+          prev.sz !== sz ||
+          prev.yaw !== finalYaw ||
+          prev.color !== idleColor
+        ) {
+          if (
+            Math.abs(center.x - prev.x) > KEY_SHADOW_MOVE_EPS ||
+            Math.abs(center.y - prev.y) > KEY_SHADOW_MOVE_EPS ||
+            Math.abs(center.z - prev.z) > KEY_SHADOW_MOVE_EPS
+          ) {
+            shadowChanged = true;
+          }
+          prev.key = key;
+          prev.x = center.x;
+          prev.y = center.y;
+          prev.z = center.z;
+          prev.sx = sx;
+          prev.sy = sy;
+          prev.sz = sz;
+          prev.yaw = finalYaw;
+          prev.color = idleColor;
+          prev.sector = sector;
+          prev.r = r;
+          prev.hr = hr;
+          idleChanged = true;
+        }
+        continue;
+      }
+
+      if (idleMap.delete(state.id)) {
+        idleChanged = true;
+      }
+      const visual = this.carryableVisual(state.id);
+      const geometry = this.resolveCarryableGeometry(key);
       if (visual.mesh.geometry !== geometry) {
         visual.mesh.geometry = geometry;
         shadowChanged = true;
@@ -1466,34 +1814,8 @@ export class ThreeRenderer implements RenderPort {
       ) {
         shadowChanged = true;
       }
-      visual.mesh.scale.set(
-        Math.max(0.001, halfExtents.x * 2),
-        Math.max(0.001, halfExtents.y * 2),
-        Math.max(0.001, halfExtents.z * 2)
-      );
-      // `spinAngle` is presentation-only motion added on top of the logical yaw
-      // (M6): non-finite values can only come from a bad caller, never from logic.
-      const yaw = Number.isFinite(state.yaw) ? state.yaw : 0;
-      const spin = Number.isFinite(state.spinAngle) ? state.spinAngle : 0;
-      visual.mesh.rotation.y = yaw + spin;
-      // State is readable without colour alone (ARCH §18 feedback): held objects
-      // glow warm, a refused step flashes the hazard tint, and a machine over its declared
-      // ceiling redlines (§24.1 `overpressure`). A machine that is over-fed is still
-      // `running`, so without that last case it would draw the healthy green of one that
-      // works — the state is visible in the world, not only in the HUD (§24 rule 6).
-      const overpressured = state.overpressured === true && state.attached;
-      const idleColor =
-        state.visual === 'gear-small'
-          ? 0xe0b44e
-          : state.visual === 'gear-large'
-            ? 0x6a849e
-            : state.visual === 'gear-idler'
-              ? 0xd47642
-              : state.visual === 'valve-shutoff'
-                ? 0xc2483c
-                : state.visual === 'blanking-plate'
-                  ? 0x7c8692
-                  : 0x5fb8a6;
+      visual.mesh.scale.set(sx, sy, sz);
+      visual.mesh.rotation.y = finalYaw;
       const color = state.blocked
         ? 0xd2604f
         : state.held
@@ -1517,9 +1839,16 @@ export class ThreeRenderer implements RenderPort {
                 : 0x1f3f39
       );
       visual.material.emissiveIntensity = state.held ? 0.85 : overpressured ? 1 : powered ? 0.9 : 0.3;
-      visual.mesh.visible = true;
-      // The player's hands grip whatever this call says is held — on its near face, not at its
-      // centre, so the arms close on the part instead of reaching through it.
+
+      const sector = classifyWorldSector(center.x, center.z);
+      const inShadow =
+        !hasShadowCenter ||
+        (Math.abs(center.x - this.keyShadowCenterX) <= shadowHalf &&
+          Math.abs(center.z - this.keyShadowCenterZ) <= shadowHalf);
+      const inActiveSector = activeMask < 0 || (activeMask & sector) !== 0;
+      visual.mesh.castShadow = this.shadowsEnabled && (state.held || (inShadow && inActiveSector));
+      visual.mesh.visible = state.held || inActiveSector;
+
       if (state.held) {
         anyHeld = true;
         this.heldPartCenter.x = center.x;
@@ -1537,15 +1866,77 @@ export class ThreeRenderer implements RenderPort {
       }
     }
     this.holding = anyHeld;
-    // A component that left the level's set is hidden, not destroyed: the pool is
-    // keyed by id and reused if it comes back.
     for (const [id, visual] of this.carryableVisuals) {
       if (!seen.has(id) && visual.mesh.visible) {
         visual.mesh.visible = false;
         shadowChanged = true;
       }
     }
+    for (const id of idleMap.keys()) {
+      if (!seen.has(id)) {
+        idleMap.delete(id);
+        idleChanged = true;
+      }
+    }
+    if (idleChanged) {
+      this.idleCarryablesDirty = true;
+      this.flushIdleCarryables(this.camera);
+    }
     if (shadowChanged) this.markShadowDirty(false);
+  }
+
+  private flushIdleCarryables(camera: THREE.Camera | null): void {
+    const counts = this.idleCarryableCounts;
+    for (const key of Object.keys(counts) as IdleCarryableKey[]) {
+      counts[key] = 0;
+    }
+    const useCull = camera !== null && this.lastWorldSectorMask >= 0;
+    const mask = this.lastWorldSectorMask;
+    const camX = camera?.position.x ?? 0;
+    const camY = camera?.position.y ?? 0;
+    const camZ = camera?.position.z ?? 0;
+    const pos = this.scratchPos;
+    const quat = this.scratchQuat;
+    const scale = this.scratchScale;
+    const mat4 = this.scratchMatrix;
+    const yAxis = this.scratchYAxis;
+    const color = this.scratchColor;
+
+    for (const entry of this.idleCarryables.values()) {
+      if (useCull) {
+        if ((mask & entry.sector) === 0) continue;
+        if (isSphereOccludedByDoorways(camX, camY, camZ, entry.x, entry.y, entry.z, entry.r, entry.hr)) {
+          continue;
+        }
+      }
+      const im = this.ensureIdleCarryableMesh(entry.key);
+      const idx = counts[entry.key];
+      if (idx >= MAX_IDLE_CARRYABLES_PER_KIND) continue;
+      pos.set(entry.x, entry.y, entry.z);
+      quat.setFromAxisAngle(yAxis, entry.yaw);
+      scale.set(entry.sx, entry.sy, entry.sz);
+      mat4.compose(pos, quat, scale);
+      im.setMatrixAt(idx, mat4);
+      im.setColorAt(idx, color.setHex(entry.color));
+      counts[entry.key] = idx + 1;
+    }
+
+    for (const [key, im] of this.idleCarryableMeshes) {
+      const count = counts[key];
+      im.count = count;
+      im.visible = count > 0;
+      if (count > 0) {
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, count * 16);
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor !== null) {
+          im.instanceColor.clearUpdateRanges();
+          im.instanceColor.addUpdateRange(0, count * 3);
+          im.instanceColor.needsUpdate = true;
+        }
+      }
+    }
+    this.idleCarryablesDirty = false;
   }
 
   setReduceMotion(enabled: boolean): void {
@@ -1557,14 +1948,72 @@ export class ThreeRenderer implements RenderPort {
     const seen = this.seenMarkers;
     seen.clear();
     const pulse = this.reduceMotion ? 1 : 1 + 0.05 * Math.sin(performance.now() * 0.008);
+    const availMap = this.availableMarkers;
+    let availChanged = false;
+
     for (const state of states) {
       if (!isFinitePoint(state.center) || !isFinitePoint(state.halfExtents)) continue;
       seen.add(state.socketId);
-      const visual = this.markerVisual(state.socketId);
       if (state.state === 'occupied') {
-        visual.mesh.visible = false;
+        const existing = this.markerVisuals.get(state.socketId);
+        if (existing !== undefined) existing.mesh.visible = false;
+        if (availMap.delete(state.socketId)) availChanged = true;
         continue;
       }
+
+      if (state.state === 'available') {
+        const existing = this.markerVisuals.get(state.socketId);
+        if (existing !== undefined) existing.mesh.visible = false;
+        const key: AvailableMarkerKey =
+          state.shape === 'gear' ? 'gear' : state.shape === 'pipe' ? 'pipe' : 'box';
+        const sx = Math.max(0.001, state.halfExtents.x * 2);
+        const sy = Math.max(0.001, state.halfExtents.y * 2);
+        const sz = Math.max(0.001, state.halfExtents.z * 2);
+        const sector = classifyWorldSector(state.center.x, state.center.z);
+        const r = Math.hypot(sx, sy, sz) * 0.55;
+        const hr = Math.hypot(sx, sz) * 0.52;
+        const prev = availMap.get(state.socketId);
+        if (prev === undefined) {
+          availMap.set(state.socketId, {
+            key,
+            x: state.center.x,
+            y: state.center.y,
+            z: state.center.z,
+            sx,
+            sy,
+            sz,
+            sector,
+            r,
+            hr
+          });
+          availChanged = true;
+        } else if (
+          prev.key !== key ||
+          prev.x !== state.center.x ||
+          prev.y !== state.center.y ||
+          prev.z !== state.center.z ||
+          prev.sx !== sx ||
+          prev.sy !== sy ||
+          prev.sz !== sz
+        ) {
+          prev.key = key;
+          prev.x = state.center.x;
+          prev.y = state.center.y;
+          prev.z = state.center.z;
+          prev.sx = sx;
+          prev.sy = sy;
+          prev.sz = sz;
+          prev.sector = sector;
+          prev.r = r;
+          prev.hr = hr;
+          availChanged = true;
+        }
+        continue;
+      }
+
+      // `state === 'preview'`: keep full high-poly GLB silhouette for clear placement feedback.
+      if (availMap.delete(state.socketId)) availChanged = true;
+      const visual = this.markerVisual(state.socketId);
       const geometry =
         state.shape === 'gear'
           ? this.gearGeometry
@@ -1575,19 +2024,76 @@ export class ThreeRenderer implements RenderPort {
               : this.crateGeometry;
       if (visual.mesh.geometry !== geometry) visual.mesh.geometry = geometry;
       visual.mesh.position.set(state.center.x, state.center.y, state.center.z);
-      const s = state.state === 'preview' ? pulse : 1;
       visual.mesh.scale.set(
-        Math.max(0.001, state.halfExtents.x * 2 * s),
-        Math.max(0.001, state.halfExtents.y * 2 * s),
-        Math.max(0.001, state.halfExtents.z * 2 * s)
+        Math.max(0.001, state.halfExtents.x * 2 * pulse),
+        Math.max(0.001, state.halfExtents.y * 2 * pulse),
+        Math.max(0.001, state.halfExtents.z * 2 * pulse)
       );
-      visual.material.color.setHex(state.state === 'preview' ? 0xe8b23a : 0x5fb8a6);
-      visual.material.opacity = state.state === 'preview' ? 0.55 : 0.18;
+      visual.material.color.setHex(0xe8b23a);
+      visual.material.opacity = 0.55;
       visual.mesh.visible = true;
     }
+
     for (const [id, visual] of this.markerVisuals) {
       if (!seen.has(id)) visual.mesh.visible = false;
     }
+    for (const id of availMap.keys()) {
+      if (!seen.has(id)) {
+        availMap.delete(id);
+        availChanged = true;
+      }
+    }
+    if (availChanged) {
+      this.availableMarkersDirty = true;
+      this.flushAvailableMarkers(this.camera);
+    }
+  }
+
+  private flushAvailableMarkers(camera: THREE.Camera | null): void {
+    const counts = this.availableMarkerCounts;
+    counts.gear = 0;
+    counts.pipe = 0;
+    counts.box = 0;
+    const useCull = camera !== null && this.lastWorldSectorMask >= 0;
+    const mask = this.lastWorldSectorMask;
+    const camX = camera?.position.x ?? 0;
+    const camY = camera?.position.y ?? 0;
+    const camZ = camera?.position.z ?? 0;
+    const pos = this.scratchPos;
+    const quat = this.scratchQuat;
+    const scale = this.scratchScale;
+    const mat4 = this.scratchMatrix;
+    quat.identity();
+
+    for (const entry of this.availableMarkers.values()) {
+      if (useCull) {
+        if ((mask & entry.sector) === 0) continue;
+        if (isSphereOccludedByDoorways(camX, camY, camZ, entry.x, entry.y, entry.z, entry.r, entry.hr)) {
+          continue;
+        }
+      }
+      const im = this.availableMarkerMeshes[entry.key];
+      const idx = counts[entry.key];
+      if (idx >= MAX_AVAILABLE_MARKERS_PER_KIND) continue;
+      pos.set(entry.x, entry.y, entry.z);
+      scale.set(entry.sx, entry.sy, entry.sz);
+      mat4.compose(pos, quat, scale);
+      im.setMatrixAt(idx, mat4);
+      counts[entry.key] = idx + 1;
+    }
+
+    for (const key of ['gear', 'pipe', 'box'] as const) {
+      const im = this.availableMarkerMeshes[key];
+      const count = counts[key];
+      im.count = count;
+      im.visible = count > 0;
+      if (count > 0) {
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, count * 16);
+        im.instanceMatrix.needsUpdate = true;
+      }
+    }
+    this.availableMarkersDirty = false;
   }
 
   setPowerFlow(segments: ReadonlyArray<PowerSegmentState>): void {
@@ -1659,16 +2165,36 @@ export class ThreeRenderer implements RenderPort {
     }
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const texSize = 16;
+    const texData = new Uint8Array(texSize * texSize * 4);
+    const half = (texSize - 1) / 2;
+    for (let y = 0; y < texSize; y += 1) {
+      for (let x = 0; x < texSize; x += 1) {
+        const dist = Math.hypot((x - half) / half, (y - half) / half);
+        const alpha = dist >= 1 ? 0 : Math.pow(1 - dist, 2);
+        const o = (y * texSize + x) * 4;
+        texData[o] = 255;
+        texData[o + 1] = 255;
+        texData[o + 2] = 255;
+        texData[o + 3] = Math.round(alpha * 255);
+      }
+    }
+    const dustMap = new THREE.DataTexture(texData, texSize, texSize, THREE.RGBAFormat);
+    dustMap.magFilter = THREE.LinearFilter;
+    dustMap.minFilter = THREE.LinearFilter;
+    dustMap.needsUpdate = true;
     const mat = new THREE.PointsMaterial({
       color: 0xd8cdb8,
-      size: 0.09,
+      map: dustMap,
+      size: 0.065,
       transparent: true,
-      opacity: 0.34,
+      alphaTest: 0.01,
+      opacity: 0.28,
       depthWrite: false
     });
     const points = new THREE.Points(geom, mat);
     scene.add(points);
-    this.disposables.push(geom, mat);
+    this.disposables.push(geom, dustMap, mat);
     this.dustPoints = points;
   }
 
@@ -1961,7 +2487,11 @@ export class ThreeRenderer implements RenderPort {
       attribute.setXYZ(written, point.x, point.y, point.z);
       written += 1;
     }
-    attribute.needsUpdate = true;
+    if (written > 0) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, written * 3);
+      attribute.needsUpdate = true;
+    }
     this.scannerRouteGeometry.setDrawRange(0, written);
     this.scannerRouteMaterial.opacity = 0.35 + 0.55 * strength;
     this.scannerRoute.visible = written >= 2;
@@ -2053,7 +2583,14 @@ export class ThreeRenderer implements RenderPort {
   resize(width: number, height: number, pixelRatio: number): void {
     if (Number.isFinite(width)) this.width = Math.max(1, Math.floor(width));
     if (Number.isFinite(height)) this.height = Math.max(1, Math.floor(height));
-    if (this.degraded) {
+    if (Number.isFinite(pixelRatio)) {
+      this.lastRequestedPixelRatio = Math.max(0.5, pixelRatio);
+    }
+    if (this.qualityMode === 'low') {
+      this.pixelRatio = 1;
+    } else if (this.qualityMode === 'high') {
+      this.pixelRatio = Math.min(Math.max(this.lastRequestedPixelRatio, 1), Math.max(this.options.maxPixelRatio, 1.5));
+    } else if (this.degraded) {
       this.pixelRatio = 1;
     } else if (Number.isFinite(pixelRatio)) {
       this.pixelRatio = Math.min(Math.max(0.5, pixelRatio), this.options.maxPixelRatio);
@@ -2066,24 +2603,86 @@ export class ThreeRenderer implements RenderPort {
     this.applyViewport();
   }
 
+  /** Configure rendering quality mode (`'auto'` adaptive DPR, `'low'` DPR 1 + no shadows, `'high'` full DPR + shadows). */
+  setGraphicsQuality(quality: GraphicsQualityMode): void {
+    this.qualityMode = quality;
+    this.fastFrameStreak = 0;
+    if (quality === 'low') {
+      this.degraded = false;
+      this.dprSteppedDown = false;
+      this.pixelRatio = 1;
+      this.shadowsEnabled = false;
+    } else if (quality === 'high') {
+      this.degraded = false;
+      this.dprSteppedDown = false;
+      this.pixelRatio = Math.min(
+        Math.max(this.lastRequestedPixelRatio, 1),
+        Math.max(this.options.maxPixelRatio, 1.5)
+      );
+      this.shadowsEnabled = true;
+    } else {
+      this.degraded = false;
+      this.dprSteppedDown = false;
+      this.pixelRatio = Math.min(this.lastRequestedPixelRatio, this.options.maxPixelRatio);
+      this.shadowsEnabled = true;
+    }
+    if (this.renderer) {
+      this.renderer.shadowMap.enabled = this.shadowsEnabled;
+      this.renderer.shadowMap.needsUpdate = this.shadowsEnabled;
+    }
+    if (this.keyLight) {
+      this.keyLight.castShadow = this.shadowsEnabled;
+    }
+    if (this.shadowsEnabled) {
+      this.markShadowDirty(true);
+    }
+    this.applyViewport();
+  }
+
   render(_alpha: number): void {
     const renderer = this.renderer;
     const scene = this.scene;
     const camera = this.camera;
     if (!renderer || !scene || !camera) return;
 
-    // PLAN T5.4: if frames stay slow (EMA > 24 ms after 3 s of play), drop to pixel ratio 1 and
-    // a 1024 shadow map once. Presentation only; never touches the simulation.
     const now = performance.now();
     let frameDtMs = 0;
+    let frameMs = 0;
     if (this.lastRenderAt > 0) {
-      const frameMs = now - this.lastRenderAt;
+      frameMs = now - this.lastRenderAt;
       if (Number.isFinite(frameMs) && frameMs > 0) {
         frameDtMs = Math.min(frameMs, 250);
       }
-      if (frameMs < 250) this.frameEmaMs = this.frameEmaMs * 0.95 + frameMs * 0.05;
     }
     this.lastRenderAt = now;
+    this.renderedFrames += 1;
+
+    // Discard the first DPR_WARMUP_FRAMES and clamp outlier spikes so concurrent GLB
+    // loads/shader compiles during cold boot cannot permanently lock DPR to 1.0.
+    if (this.renderedFrames > DPR_WARMUP_FRAMES && frameMs > 0 && frameMs < 250) {
+      const sampleMs = Math.min(frameMs, DPR_MAX_SAMPLE_MS);
+      this.frameEmaMs = this.frameEmaMs * 0.95 + sampleMs * 0.05;
+      if (this.qualityMode === 'auto' && (this.degraded || this.dprSteppedDown)) {
+        if (sampleMs < DPR_RECOVERY_THRESHOLD_MS) {
+          this.fastFrameStreak += 1;
+          if (this.fastFrameStreak >= DPR_RECOVERY_FRAMES) {
+            this.fastFrameStreak = 0;
+            const targetCap = Math.min(this.lastRequestedPixelRatio, this.options.maxPixelRatio);
+            if (this.degraded) {
+              this.degraded = false;
+              this.pixelRatio = Math.min(1.25, targetCap);
+            } else {
+              this.dprSteppedDown = false;
+              this.pixelRatio = targetCap;
+            }
+            this.applyViewport();
+          }
+        } else {
+          this.fastFrameStreak = 0;
+        }
+      }
+    }
+
     this.powerFlow?.update(Math.min(frameDtMs / 1000, 0.05));
     if (this.waypointGroup !== null && this.waypointGroup.visible && this.waypointDiamond !== null) {
       const pulseY = this.reduceMotion ? 2.6 : 2.6 + Math.sin(now * 0.004) * 0.22;
@@ -2097,38 +2696,29 @@ export class ThreeRenderer implements RenderPort {
         Math.cos(now * 0.00015) * 0.3
       );
     }
-    this.renderedFrames += 1;
-    // Two-stage adaptive DPR reacts quickly so lagging laptops drop fillrate within ~1–2 s.
-    if (!this.dprSteppedDown && !this.degraded && this.renderedFrames > 45 && this.frameEmaMs > 19.5 && this.pixelRatio > 1.25) {
-      this.dprSteppedDown = true;
-      this.pixelRatio = 1.25;
-      this.applyViewport();
-    }
-    if (!this.degraded && this.renderedFrames > 90 && this.frameEmaMs > 24) {
-      this.degraded = true;
-      this.dprSteppedDown = true;
-      this.pixelRatio = 1;
-      this.applyViewport();
-      let shadowResized = false;
-      for (const light of this.lights) {
-        if (light instanceof THREE.DirectionalLight && light.castShadow) {
-          if (light.shadow.mapSize.x !== 1024 || light.shadow.mapSize.y !== 1024) {
-            light.shadow.mapSize.set(1024, 1024);
-            light.shadow.dispose();
-            light.shadow.map = null;
-            light.shadow.mapPass = null;
-            light.shadow.needsUpdate = true;
-            shadowResized = true;
-          }
-        }
+
+    // Two-stage adaptive DPR in 'auto' mode after warmup settles.
+    if (this.qualityMode === 'auto') {
+      if (
+        !this.dprSteppedDown &&
+        !this.degraded &&
+        this.renderedFrames > DPR_WARMUP_FRAMES + 45 &&
+        this.frameEmaMs > 19.5 &&
+        this.pixelRatio > 1.25
+      ) {
+        this.dprSteppedDown = true;
+        this.fastFrameStreak = 0;
+        this.pixelRatio = 1.25;
+        this.applyViewport();
       }
-      if (shadowResized) {
-        if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
-        this.keyShadowDirty = false;
-        this.keyShadowForceImmediate = false;
-        this.keyShadowLastRefreshAt = now;
+      if (!this.degraded && this.renderedFrames > DPR_WARMUP_FRAMES + 90 && this.frameEmaMs > 24) {
+        this.degraded = true;
+        this.dprSteppedDown = true;
+        this.fastFrameStreak = 0;
+        this.pixelRatio = 1;
+        this.applyViewport();
+        console.info(`[render] sustained ${this.frameEmaMs.toFixed(1)} ms frames — pixel ratio 1, shadow map 1024`);
       }
-      console.info(`[render] sustained ${this.frameEmaMs.toFixed(1)} ms frames — pixel ratio 1, shadow map 1024`);
     }
 
     // Interpolation is visual-only (ADR-003): pose application never feeds back
@@ -2160,7 +2750,7 @@ export class ThreeRenderer implements RenderPort {
       this.regulatorCoreMesh.material.emissiveIntensity = coreState.emissiveIntensity * pulse;
     }
 
-    if (this.keyLight !== null && this.keyShadowDirty) {
+    if (this.shadowsEnabled && this.keyLight !== null && this.keyShadowDirty) {
       const intervalMs = this.degraded ? KEY_SHADOW_DEGRADED_REFRESH_MS : KEY_SHADOW_DYNAMIC_REFRESH_MS;
       if (
         this.keyShadowForceImmediate ||
@@ -2176,6 +2766,7 @@ export class ThreeRenderer implements RenderPort {
     }
 
     this.updateWorldSectorVisibility(camera);
+    this.updateDynamicVisibility(camera);
     this.destructibleFx.updateVisibility(camera);
     renderer.render(scene, camera);
   }
@@ -2255,7 +2846,11 @@ export class ThreeRenderer implements RenderPort {
       drawn += 1;
       strongest = Math.max(strongest, clamp01Finite(tracer.strength));
     }
-    if (drawn > 0) attribute.needsUpdate = true;
+    if (drawn > 0) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, drawn * 6);
+      attribute.needsUpdate = true;
+    }
     this.tracerGeometry.setDrawRange(0, drawn * 2);
     this.tracerLine.visible = drawn > 0;
     this.tracerLine.material.opacity = 0.25 + 0.7 * strongest;
@@ -2286,7 +2881,11 @@ export class ThreeRenderer implements RenderPort {
       marks += 1;
       strongestMark = Math.max(strongestMark, strength);
     }
-    if (marks > 0) this.impactMesh.instanceMatrix.needsUpdate = true;
+    if (marks > 0) {
+      this.impactMesh.instanceMatrix.clearUpdateRanges();
+      this.impactMesh.instanceMatrix.addUpdateRange(0, marks * 16);
+      this.impactMesh.instanceMatrix.needsUpdate = true;
+    }
     this.impactMesh.count = marks;
     this.impactMesh.visible = marks > 0;
     this.impactMaterial.opacity = 0.25 + 0.6 * strongestMark;
@@ -2448,6 +3047,9 @@ export class ThreeRenderer implements RenderPort {
       this.body = this.character;
     }
     this.carryableVisuals.clear();
+    this.idleCarryables.clear();
+    this.idleCarryableMeshes.clear();
+    this.availableMarkers.clear();
     this.markerVisuals.clear();
     this.hazardVisuals.clear();
     this.hazardShared = null;
@@ -2468,7 +3070,14 @@ export class ThreeRenderer implements RenderPort {
     this.wallValveStationMeshes = [];
     this.doorBeaconMaterials.clear();
     this.sectorInstanced = [];
+    this.sectorStaticMeshes = [];
     this.lastWorldSectorMask = -1;
+    this.lastDynamicSectorMask = -1;
+    this.lastDynamicCamX = Number.NaN;
+    this.lastDynamicCamY = Number.NaN;
+    this.lastDynamicCamZ = Number.NaN;
+    this.idleCarryablesDirty = false;
+    this.availableMarkersDirty = false;
     this.worldOpenDoorsMask = 0;
     this.targetVisuals.clear();
     this.regulatorCoreMesh = null;
@@ -2511,72 +3120,94 @@ export class ThreeRenderer implements RenderPort {
     this.renderer = null;
     this.dprSteppedDown = false;
     this.degraded = false;
+    this.qualityMode = 'auto';
+    this.shadowsEnabled = true;
+    this.fastFrameStreak = 0;
     this.shaderPrewarmed = false;
+    this.shaderPrewarmInFlight = null;
     this.renderedFrames = 0;
     this.lastRenderAt = 0;
     this.frameEmaMs = 16.7;
     this.lastMarkerAt = 0;
   }
 
-  private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
-    const key = `${modelId}:${mesh.color}`;
+  private addPendingWorldEntry(
+    modelId: WorldModelId,
+    castShadow: boolean,
+    color: number,
+    glow: WorldModelEmissiveState,
+    px: number,
+    py: number,
+    pz: number,
+    rotationY: number,
+    sx: number,
+    sy: number,
+    sz: number
+  ): void {
+    const sector = classifyWorldSector(px, pz);
+    const key = `${sector}:${modelId}:${castShadow ? 1 : 0}:${glow.emissive}:${glow.emissiveIntensity}`;
     let batch = this.pendingWorldModelBatches.get(key);
     if (batch === undefined) {
-      batch = {
-        modelId,
-        color: mesh.color,
-        glow: resolveWorldModelEmissive(modelId, mesh.color),
-        entries: []
-      };
+      batch = { modelId, sector, castShadow, glow, entries: [] };
       this.pendingWorldModelBatches.set(key, batch);
     }
+    batch.entries.push({
+      position: new THREE.Vector3(px, py, pz),
+      rotationY,
+      scale: new THREE.Vector3(sx, sy, sz),
+      color
+    });
+  }
+
+  private placeWorldModel(mesh: LabWorldMesh, modelId: WorldModelId): void {
     const spec = WORLD_MODEL_SPECS[modelId];
+    const glow = resolveWorldModelEmissive(modelId, mesh.color);
+    const castShadow = !NO_SHADOW_WORLD_MODELS.has(modelId);
     if (spec.tiled !== undefined) {
       for (const transform of computeTiledBayTransforms(mesh.min, mesh.max, spec.tiled)) {
-        batch.entries.push({
-          position: new THREE.Vector3(transform.position.x, transform.position.y, transform.position.z),
-          rotationY: transform.rotationY,
-          scale: new THREE.Vector3(transform.scale.x, transform.scale.y, transform.scale.z)
-        });
+        this.addPendingWorldEntry(
+          modelId,
+          castShadow,
+          mesh.color,
+          glow,
+          transform.position.x,
+          transform.position.y,
+          transform.position.z,
+          transform.rotationY,
+          transform.scale.x,
+          transform.scale.y,
+          transform.scale.z
+        );
       }
       return;
     }
     const sizeX = Math.max(0.001, mesh.max.x - mesh.min.x);
     const sizeY = Math.max(0.001, mesh.max.y - mesh.min.y);
     const sizeZ = Math.max(0.001, mesh.max.z - mesh.min.z);
-    batch.entries.push({
-      position: new THREE.Vector3(mesh.min.x + sizeX / 2, mesh.min.y + sizeY / 2, mesh.min.z + sizeZ / 2),
-      rotationY: 0,
-      scale: new THREE.Vector3(sizeX, sizeY, sizeZ)
-    });
+    this.addPendingWorldEntry(
+      modelId,
+      castShadow,
+      mesh.color,
+      glow,
+      mesh.min.x + sizeX / 2,
+      mesh.min.y + sizeY / 2,
+      mesh.min.z + sizeZ / 2,
+      0,
+      sizeX,
+      sizeY,
+      sizeZ
+    );
   }
 
-  private flushWorldModelBatches(
-    batches: Map<
-      string,
-      {
-        modelId: WorldModelId;
-        color: number;
-        glow: WorldModelEmissiveState;
-        entries: Array<{ position: THREE.Vector3; rotationY: number; scale: THREE.Vector3 }>;
-      }
-    >
-  ): void {
+  private flushWorldModelBatches(batches: Map<string, PendingWorldModelBatch>): void {
     const fallbackByModel = new Map<WorldModelId, THREE.BufferGeometry>();
     const quat = this.scratchQuat;
     const yAxis = this.scratchYAxis;
     const matrix = this.scratchMatrix;
-    for (const { modelId, color, glow, entries } of batches.values()) {
+    const tmpColor = this.scratchColor;
+    for (const { modelId, sector, castShadow, glow, entries } of batches.values()) {
       const spec = WORLD_MODEL_SPECS[modelId];
       const slot = this.worldModelSlots[modelId];
-      const material = new THREE.MeshStandardMaterial({
-        color,
-        roughness: spec.roughness,
-        metalness: spec.metalness,
-        emissive: glow.emissive,
-        emissiveIntensity: glow.emissiveIntensity
-      });
-      this.worldDisposables.push(material);
       let geometry = slot.geometry;
       if (geometry === null) {
         let fallback = fallbackByModel.get(modelId);
@@ -2587,34 +3218,17 @@ export class ThreeRenderer implements RenderPort {
         }
         geometry = fallback;
       }
-      const castShadow = !NO_SHADOW_WORLD_MODELS.has(modelId);
-      if (entries.length > 4) {
-        const instanced = new THREE.InstancedMesh(geometry, material, entries.length);
-        const sectors = new Uint8Array(entries.length);
-        const matrices = new Float32Array(entries.length * 16);
-        for (let i = 0; i < entries.length; i += 1) {
-          const entry = entries[i]!;
-          quat.setFromAxisAngle(yAxis, entry.rotationY);
-          matrix.compose(entry.position, quat, entry.scale);
-          instanced.setMatrixAt(i, matrix);
-          sectors[i] = classifyWorldSector(entry.position.x, entry.position.z);
-          matrices.set(matrix.elements, i * 16);
-        }
-        instanced.instanceMatrix.needsUpdate = true;
-        instanced.computeBoundingSphere();
-        instanced.castShadow = castShadow;
-        instanced.receiveShadow = true;
-        instanced.matrixAutoUpdate = false;
-        instanced.updateMatrix();
-        this.worldDisposables.push(instanced);
-        this.labGroup.add(instanced);
-        slot.meshes.push(instanced);
-        if (!castShadow) {
-          this.sectorInstanced.push({ mesh: instanced, sectors, matrices, total: entries.length });
-        }
-        continue;
-      }
-      for (const entry of entries) {
+
+      if (entries.length === 1) {
+        const entry = entries[0]!;
+        const material = new THREE.MeshStandardMaterial({
+          color: entry.color,
+          roughness: spec.roughness,
+          metalness: spec.metalness,
+          emissive: glow.emissive,
+          emissiveIntensity: glow.emissiveIntensity
+        });
+        this.worldDisposables.push(material);
         const propMesh = new THREE.Mesh(geometry, material);
         propMesh.position.copy(entry.position);
         propMesh.rotation.y = entry.rotationY;
@@ -2625,6 +3239,51 @@ export class ThreeRenderer implements RenderPort {
         propMesh.updateMatrix();
         this.labGroup.add(propMesh);
         slot.meshes.push(propMesh);
+        if (!castShadow) {
+          this.sectorStaticMeshes.push({ mesh: propMesh, sector });
+        }
+        continue;
+      }
+
+      const firstColor = entries[0]!.color;
+      let multiColor = false;
+      for (let i = 1; i < entries.length; i += 1) {
+        if (entries[i]!.color !== firstColor) {
+          multiColor = true;
+          break;
+        }
+      }
+      const material = new THREE.MeshStandardMaterial({
+        color: multiColor ? 0xffffff : firstColor,
+        roughness: spec.roughness,
+        metalness: spec.metalness,
+        emissive: glow.emissive,
+        emissiveIntensity: glow.emissiveIntensity
+      });
+      this.worldDisposables.push(material);
+
+      const instanced = new THREE.InstancedMesh(geometry, material, entries.length);
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        quat.setFromAxisAngle(yAxis, entry.rotationY);
+        matrix.compose(entry.position, quat, entry.scale);
+        instanced.setMatrixAt(i, matrix);
+        if (multiColor) {
+          instanced.setColorAt(i, tmpColor.setHex(entry.color));
+        }
+      }
+      instanced.instanceMatrix.needsUpdate = true;
+      if (instanced.instanceColor !== null) instanced.instanceColor.needsUpdate = true;
+      instanced.computeBoundingSphere();
+      instanced.castShadow = castShadow;
+      instanced.receiveShadow = true;
+      instanced.matrixAutoUpdate = false;
+      instanced.updateMatrix();
+      this.worldDisposables.push(instanced);
+      this.labGroup.add(instanced);
+      slot.meshes.push(instanced);
+      if (!castShadow) {
+        this.sectorStaticMeshes.push({ mesh: instanced, sector });
       }
     }
   }
@@ -2637,16 +3296,23 @@ export class ThreeRenderer implements RenderPort {
     if (this.disposed || !renderer || !scene || !camera) return Promise.resolve();
     const compileAsync = (renderer as Partial<{ compileAsync(s: THREE.Scene, c: THREE.Camera): Promise<unknown> }>).compileAsync;
     if (typeof compileAsync !== 'function') return Promise.resolve();
+    if (this.shaderPrewarmInFlight !== null) return this.shaderPrewarmInFlight;
     this.shaderPrewarmed = true;
-    return compileAsync.call(renderer, scene, camera).then(
-      () => undefined,
-      () => undefined
+    const pending = compileAsync.call(renderer, scene, camera).then(
+      () => {
+        if (this.shaderPrewarmInFlight === pending) this.shaderPrewarmInFlight = null;
+      },
+      () => {
+        if (this.shaderPrewarmInFlight === pending) this.shaderPrewarmInFlight = null;
+      }
     );
+    this.shaderPrewarmInFlight = pending;
+    return pending;
   }
 
   private prewarmShaders(): void {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
-    if (!this.shaderPrewarmed) {
+    if (!this.shaderPrewarmed && this.shaderPrewarmInFlight === null) {
       void this.prewarmShadersAsync();
     }
   }
@@ -2694,8 +3360,26 @@ export class ThreeRenderer implements RenderPort {
     if (cellShifted) {
       this.keyShadowCenterX = snapX;
       this.keyShadowCenterZ = snapZ;
-      key.target.position.set(snapX, 0, snapZ);
-      key.position.set(snapX + KEY_LIGHT_OFFSET.x, KEY_LIGHT_OFFSET.y, snapZ + KEY_LIGHT_OFFSET.z);
+
+      // Snap the cell center in light-view space to exact texel increments to prevent shimmer.
+      const texelSize = (KEY_SHADOW_HALF_EXTENT * 2) / KEY_SHADOW_MAP_SIZE;
+      const forward = this.shadowLightForward.set(-KEY_LIGHT_OFFSET.x, -KEY_LIGHT_OFFSET.y, -KEY_LIGHT_OFFSET.z).normalize();
+      const right = this.shadowLightRight.crossVectors(forward, this.scratchYAxis).normalize();
+      const lightUp = this.shadowLightUp.crossVectors(right, forward).normalize();
+      const rawU = snapX * right.x + snapZ * right.z;
+      const rawV = snapX * lightUp.x + snapZ * lightUp.z;
+      const du = Math.round(rawU / texelSize) * texelSize - rawU;
+      const dv = Math.round(rawV / texelSize) * texelSize - rawV;
+      const targetX = snapX + right.x * du + lightUp.x * dv;
+      const targetY = right.y * du + lightUp.y * dv;
+      const targetZ = snapZ + right.z * du + lightUp.z * dv;
+
+      key.target.position.set(targetX, targetY, targetZ);
+      key.position.set(
+        targetX + KEY_LIGHT_OFFSET.x,
+        targetY + KEY_LIGHT_OFFSET.y,
+        targetZ + KEY_LIGHT_OFFSET.z
+      );
       key.target.updateMatrixWorld();
       this.keyShadowPlayerX = x;
       this.keyShadowPlayerZ = z;
@@ -2718,12 +3402,21 @@ export class ThreeRenderer implements RenderPort {
     }
   }
 
+  private getTargetAnisotropy(): number {
+    const caps = this.renderer?.capabilities as Partial<{ getMaxAnisotropy(): number }> | undefined;
+    const maxAniso = typeof caps?.getMaxAnisotropy === 'function' ? caps.getMaxAnisotropy() : 1;
+    return Math.max(1, Math.min(4, maxAniso));
+  }
+
   private ensureSurfaceTextures(): { floor: SurfaceTextureSet; wall: SurfaceTextureSet } {
     if (this.surfaceTextures === null) {
-      this.surfaceTextures = {
-        floor: createSurfaceTextureSet('floor'),
-        wall: createSurfaceTextureSet('wall')
-      };
+      const aniso = this.getTargetAnisotropy();
+      const floor = createSurfaceTextureSet('floor');
+      const wall = createSurfaceTextureSet('wall');
+      for (const tex of [floor.map, floor.roughnessMap, floor.bumpMap, wall.map, wall.roughnessMap, wall.bumpMap]) {
+        tex.anisotropy = aniso;
+      }
+      this.surfaceTextures = { floor, wall };
     }
     return this.surfaceTextures;
   }
@@ -2744,7 +3437,7 @@ export class ThreeRenderer implements RenderPort {
     const key = new THREE.DirectionalLight(0xfff4e6, 2.0);
     key.position.set(shadowConfig.position.x, shadowConfig.position.y, shadowConfig.position.z);
     key.target.position.set(shadowConfig.target.x, shadowConfig.target.y, shadowConfig.target.z);
-    key.castShadow = true;
+    key.castShadow = this.shadowsEnabled;
     key.shadow.mapSize.set(KEY_SHADOW_MAP_SIZE, KEY_SHADOW_MAP_SIZE);
     const shadowCamera = key.shadow.camera;
     shadowCamera.left = shadowConfig.left;
@@ -2756,7 +3449,8 @@ export class ThreeRenderer implements RenderPort {
     shadowCamera.updateProjectionMatrix();
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.02;
-    key.shadow.needsUpdate = true;
+    key.shadow.radius = 2;
+    key.shadow.needsUpdate = this.shadowsEnabled;
     scene.add(key);
     scene.add(key.target);
     this.lights.push(key);
@@ -2812,17 +3506,27 @@ export class ThreeRenderer implements RenderPort {
 
   private updateWorldSectorVisibility(camera: THREE.Camera): void {
     const records = this.sectorInstanced;
-    if (records.length === 0) return;
+    const statics = this.sectorStaticMeshes;
+    if (records.length === 0 && statics.length === 0) return;
     const mask = this.computeVisibleWorldSectorMask(camera);
     if (mask === this.lastWorldSectorMask) return;
     this.lastWorldSectorMask = mask;
+    for (let s = 0; s < statics.length; s += 1) {
+      const entry = statics[s]!;
+      entry.mesh.visible = (mask & entry.sector) !== 0;
+    }
     for (let r = 0; r < records.length; r += 1) {
       const rec = records[r]!;
       const arr = rec.mesh.instanceMatrix.array as Float32Array;
+      const src = rec.matrices;
       let written = 0;
       for (let i = 0; i < rec.total; i += 1) {
         if ((mask & rec.sectors[i]!) === 0) continue;
-        arr.set(rec.matrices.subarray(i * 16, i * 16 + 16), written * 16);
+        const srcOff = i * 16;
+        const dstOff = written * 16;
+        for (let k = 0; k < 16; k += 1) {
+          arr[dstOff + k] = src[srcOff + k]!;
+        }
         written += 1;
       }
       rec.mesh.count = written;
@@ -2832,6 +3536,33 @@ export class ThreeRenderer implements RenderPort {
         rec.mesh.instanceMatrix.addUpdateRange(0, written * 16);
         rec.mesh.instanceMatrix.needsUpdate = true;
       }
+    }
+  }
+
+  private updateDynamicVisibility(camera: THREE.Camera): void {
+    if (this.idleCarryables.size === 0 && this.availableMarkers.size === 0) return;
+    const mask = this.lastWorldSectorMask;
+    const cx = camera.position.x;
+    const cy = camera.position.y;
+    const cz = camera.position.z;
+    const moved =
+      !Number.isFinite(this.lastDynamicCamX) ||
+      Math.abs(cx - this.lastDynamicCamX) > 0.35 ||
+      Math.abs(cy - this.lastDynamicCamY) > 0.35 ||
+      Math.abs(cz - this.lastDynamicCamZ) > 0.35;
+    const maskChanged = mask !== this.lastDynamicSectorMask;
+    if (!moved && !maskChanged && !this.idleCarryablesDirty && !this.availableMarkersDirty) {
+      return;
+    }
+    this.lastDynamicCamX = cx;
+    this.lastDynamicCamY = cy;
+    this.lastDynamicCamZ = cz;
+    this.lastDynamicSectorMask = mask;
+    if (this.idleCarryables.size > 0) {
+      this.flushIdleCarryables(camera);
+    }
+    if (this.availableMarkers.size > 0) {
+      this.flushAvailableMarkers(camera);
     }
   }
 
@@ -2885,9 +3616,12 @@ export class ThreeRenderer implements RenderPort {
     return instanced;
   }
 
-  private mountWallGaugeClusters(meshes: ReadonlyArray<LabWorldMesh>): void {
+  private mountWallGaugeClusters(
+    meshes: ReadonlyArray<LabWorldMesh>,
+    prefilteredWalls?: ReadonlyArray<LabWorldMesh>
+  ): void {
     this.wallGaugeClusterMeshes = [];
-    const placements = computeWallGaugeClusterPlacements(meshes);
+    const placements = computeWallGaugeClusterPlacements(meshes, undefined, prefilteredWalls);
     if (placements.length === 0) return;
 
     if (this.wallGaugeClusterFallbackGeometry === null) {
@@ -2919,9 +3653,12 @@ export class ThreeRenderer implements RenderPort {
     this.labGroup.visible = true;
   }
 
-  private mountWallValveStations(meshes: ReadonlyArray<LabWorldMesh>): void {
+  private mountWallValveStations(
+    meshes: ReadonlyArray<LabWorldMesh>,
+    prefilteredWalls?: ReadonlyArray<LabWorldMesh>
+  ): void {
     this.wallValveStationMeshes = [];
-    const placements = computeWallValveStationPlacements(meshes);
+    const placements = computeWallValveStationPlacements(meshes, undefined, prefilteredWalls);
     if (placements.length === 0) return;
 
     if (this.wallValveStationFallbackGeometry === null) {
@@ -3107,6 +3844,7 @@ export class ThreeRenderer implements RenderPort {
     });
     const faceGeom = new THREE.PlaneGeometry(1, 1);
     const hazardTex = createHazardStripeTexture(128);
+    hazardTex.anisotropy = this.getTargetAnisotropy();
     const thresholdMat = new THREE.MeshStandardMaterial({
       map: hazardTex,
       roughness: 0.86,

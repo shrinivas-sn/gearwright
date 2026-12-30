@@ -60,8 +60,8 @@ import { InventorySystem } from './game-state/inventory-system.ts';
 import { CheckpointSystem, type CheckpointDefinition } from './game-state/checkpoint-system.ts';
 import { ProgressionSystem, type BranchState } from './game-state/progression-system.ts';
 import { RewardSystem } from './gameplay/reward-system.ts';
+import { version as APP_VERSION } from '../package.json';
 import { SaveSystem, type SaveWorldView } from './gameplay/save-system.ts';
-import { SAVE_GAME_VERSION } from './game-state/save-codec.ts';
 import { LocalStorageAdapter } from './adapters/storage-local.ts';
 import { REWARD_DEFINITIONS, SCANNER_BLUEPRINT } from './data/rewards.ts';
 import { BRANCH_DEFINITIONS } from './data/branches.ts';
@@ -83,14 +83,13 @@ import { ScannerOverlay, type ScannerSpec, type ScannerState } from './presentat
 import { Hud, type HudSnapshot, type HudObjectiveView, type HudMachineMeter, type HudResourceView, type HudLogView, type HudHintView, type HudCaptureView, type HudScannerState, type HudSocketState, type HudWeaponView } from './presentation/hud.ts';
 import { PauseOverlay, type PauseCause } from './presentation/pause-overlay.ts';
 import { TitleScreen } from './presentation/title-screen.ts';
-import { EndingScreen } from './presentation/ending-screen.ts';
+import type { EndingScreen } from './presentation/ending-screen.ts';
 import { nextStep, promptFor, type Step as OnboardingStep } from './presentation/onboarding.ts';
 import { showFatalScreen } from './presentation/fatal-screen.ts';
 import { resolveFocusedPuzzle, type FocusIdentity } from './presentation/focus-puzzle.ts';
 import { buildControlsTable, type ControlRow } from './presentation/controls-table.ts';
 import { buildSettingsPanel } from './presentation/settings-panel.ts';
-import { buildKeyBindingsPanel, type KeyBindAction } from './presentation/key-bindings-panel.ts';
-import { buildSaveCodePanel } from './presentation/save-code-panel.ts';
+import type { KeyBindAction } from './presentation/key-bindings-panel.ts';
 import { CompassBar, type CompassWaypoint } from './presentation/compass.ts';
 import { HintCard } from './presentation/hint-card.ts';
 import { ActBanner } from './presentation/banner.ts';
@@ -212,6 +211,10 @@ const REQUIREMENT_BY_ID = indexRequirements(
   PUZZLE_DEFINITIONS.flatMap((definition) => [...definition.requirements])
 );
 
+/** Static lookup indexes for shipped definitions (built once at boot). */
+const PUZZLE_BY_ID = new Map(PUZZLE_DEFINITIONS.map((definition) => [definition.id, definition]));
+const MACHINE_BY_ID = new Map(MACHINE_DEFINITIONS.map((definition) => [definition.id, definition]));
+
 /** Authored plain-language text per puzzle id (§33.1: requirement text is data). */
 const OBJECTIVE_TEXT_BY_PUZZLE: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map(
   PUZZLE_DEFINITIONS.map((definition) => [definition.id, definition.objectiveText ?? {}])
@@ -270,7 +273,7 @@ function buildFeedbackView(
   const poseOf = (componentId: string): Pose | null => {
     const attached = snap.attachedPose(componentId);
     if (attached) return attached;
-    return manipulation.snapshots().find((snapshot) => snapshot.id === componentId) ?? null;
+    return manipulation.poseOf(componentId);
   };
 
   /**
@@ -279,7 +282,7 @@ function buildFeedbackView(
    * positional cue land where the machine actually is — and can never disagree.
    */
   const machineAnchorOf = (machineId: string): Vec3 | null => {
-    const machine = MACHINE_DEFINITIONS.find((definition) => definition.id === machineId);
+    const machine = MACHINE_BY_ID.get(machineId);
     const root = machine?.rootNodes[0];
     if (!root || root.kind !== 'component') return null;
     return poseOf(root.id)?.center ?? null;
@@ -297,7 +300,7 @@ function buildFeedbackView(
     machineStateOf: (machineId) => graph.machineState(machineId),
     // A puzzle's completion feedback belongs where its machine stands.
     puzzleAnchorOf: (puzzleId) => {
-      const puzzle = PUZZLE_DEFINITIONS.find((definition) => definition.id === puzzleId);
+      const puzzle = PUZZLE_BY_ID.get(puzzleId);
       const activation = puzzle?.activation;
       if (!activation || activation.kind !== 'machineRunning') return null;
       return machineAnchorOf(activation.machineId);
@@ -450,20 +453,22 @@ function buildHudRenderer(deps: {
     return result;
   })();
   const puzzleCenterById = new Map(puzzleMachineCenters.map((entry) => [entry.puzzleId, entry]));
-  const puzzleOfMachine = (machineId: string): PuzzleSystem | null =>
-    puzzleSystems.find((system) => {
-      const activation = activationOf.get(system.puzzleId);
-      return activation?.kind === 'machineRunning' && activation.machineId === machineId;
-    }) ?? null;
+  const puzzleSystemById = new Map(puzzleSystems.map((system) => [system.puzzleId, system]));
+  const puzzleByMachineId = new Map<string, PuzzleSystem>();
+  for (const system of puzzleSystems) {
+    const activation = activationOf.get(system.puzzleId);
+    if (activation?.kind === 'machineRunning') {
+      puzzleByMachineId.set(activation.machineId, system);
+    }
+  }
+  const puzzleOfMachine = (machineId: string): PuzzleSystem | null => puzzleByMachineId.get(machineId) ?? null;
   const puzzleOfComponent = (componentId: string): PuzzleSystem | null => {
     const attached = machineOfComponent(componentId);
     if (attached !== null) return puzzleOfMachine(attached);
     // A loose part carries the puzzle that requires it (§22 `required`), so the
     // objective line names the puzzle its part belongs to even before assembly.
     const required = content.registry.get(componentId)?.flags.required;
-    return required === undefined
-      ? null
-      : puzzleSystems.find((system) => system.puzzleId === required) ?? null;
+    return required === undefined ? null : puzzleSystemById.get(required) ?? null;
   };
 
   const puzzleOfFocus = (focus: FocusIdentity | null): PuzzleSystem | null =>
@@ -540,10 +545,10 @@ function buildHudRenderer(deps: {
       if (activePuzzle === null || activePuzzle.state === 'Complete') return null;
       const activation = activationOf.get(activePuzzle.puzzleId);
       if (activation?.kind !== 'machineRunning') return null;
-      const machine = MACHINE_DEFINITIONS.find((definition) => definition.id === activation.machineId);
+      const machine = MACHINE_BY_ID.get(activation.machineId);
       if (machine === undefined) return null;
       const derived = graph.machineState(activation.machineId);
-      const puzzleDef = PUZZLE_DEFINITIONS.find((definition) => definition.id === activePuzzle.puzzleId);
+      const puzzleDef = PUZZLE_BY_ID.get(activePuzzle.puzzleId);
       const targetReq = puzzleDef?.requirements.find(
         (req) => req.kind === 'output' && req.machineId === activation.machineId && req.equals !== undefined
       );
@@ -922,6 +927,21 @@ function boot(): void {
   const spawnById = new Map(carryables.map((entry) => [entry.instanceId, entry.spawn]));
   let recoveryTick = 0;
   const resolvedSockets = resolveSockets([...SHIPPED_SOCKETS]);
+  const resolvedSocketById = new Map(resolvedSockets.map((entry) => [entry.instance.id, entry]));
+  const normalizedSockets = resolvedSockets.map((socket) => ({
+    socket,
+    lowerId: socket.instance.id.toLowerCase()
+  }));
+  const puzzleKeyById = new Map(
+    PUZZLE_DEFINITIONS.map((definition) => [definition.id, definition.id.toLowerCase().replace('-', '')])
+  );
+  const socketsByPuzzleKey = new Map<string, ReadonlyArray<(typeof resolvedSockets)[number]>>();
+  for (const [puzzleId, key] of puzzleKeyById) {
+    socketsByPuzzleKey.set(
+      puzzleId,
+      normalizedSockets.filter((entry) => entry.lowerId.includes(key)).map((entry) => entry.socket)
+    );
+  }
   const snap = new SnapSystem(
     physics,
     graph,
@@ -951,6 +971,7 @@ function boot(): void {
         readActions: () => actions.actions
       })
   );
+  const puzzleSystemById = new Map(puzzleSystems.map((system) => [system.puzzleId, system]));
 
   // §29 hint ladder (M10): one row per composed puzzle, tracked independently of
   // puzzle state (§29.2) — the ladder never evaluates a requirement and never writes
@@ -1204,7 +1225,7 @@ function boot(): void {
    */
   const structureComplete = (machineId: string): boolean => {
     const machine = graph.machineState(machineId);
-    const definition = MACHINE_DEFINITIONS.find((entry) => entry.id === machineId);
+    const definition = MACHINE_BY_ID.get(machineId);
     return (
       machine !== null &&
       definition !== undefined &&
@@ -1365,7 +1386,7 @@ function boot(): void {
       refreshHubVisuals();
     }
     if (events.some((event) => event.type === 'PuzzleCompleted' && event.puzzleId === 'F1')) {
-      if (pendingEndingDelay === null && !endingScreen.visible) {
+      if (pendingEndingDelay === null && endingScreen?.visible !== true) {
         pendingEndingDelay = 3;
       }
     }
@@ -1390,6 +1411,7 @@ function boot(): void {
     settings = { ...settings, reduceMotion: defaultReduceMotion(), uiScale: defaultUiScale() };
   }
   let worldReduceMotionSink: ((enabled: boolean) => void) | null = null;
+  let hudReduceMotionSink: ((enabled: boolean) => void) | null = null;
   let latchByHandSink: ((enabled: boolean) => void) | null = null;
   const applySettings = (): void => {
     input.setLookScale(settings.sensitivity, settings.invertY);
@@ -1401,7 +1423,9 @@ function boot(): void {
     audio.setBusVolume('ambience', settings.ambienceVolume);
     camera.setFov(settings.fov);
     worldReduceMotionSink?.(settings.reduceMotion);
+    hudReduceMotionSink?.(settings.reduceMotion);
     renderPort.setReduceMotion?.(settings.reduceMotion);
+    renderPort.setGraphicsQuality?.(settings.graphicsQuality);
     latchByHandSink?.(settings.latchByHand);
     document.documentElement.style.setProperty('--gw-ui-scale', String(settings.uiScale));
   };
@@ -1417,6 +1441,8 @@ function boot(): void {
   // Read-model consumer + intent emitter (§33.2 rule 2): it renders a snapshot and
   // reports intents; the systems below own every decision those intents name.
   const hud = new Hud(hudRoot);
+  hudReduceMotionSink = (enabled) => hud.setReducedMotion(enabled);
+  hud.setReducedMotion(settings.reduceMotion);
   let explicitLegacyHolster = false;
   const v4Enabled = new URLSearchParams(window.location.search).get('v4') !== '0';
   let v4Runtime: V4Runtime | null = null;
@@ -1488,13 +1514,49 @@ function boot(): void {
   window.addEventListener('unhandledrejection', handleUnhandledRejection);
 
   // PLAN T1.2: a paused game shows why it is paused and resumes on a click.
-  const pauseOverlay = new PauseOverlay(document.body, SAVE_GAME_VERSION);
+  const pauseOverlay = new PauseOverlay(document.body, APP_VERSION);
   // PLAN T6.2: title screen shown at boot; ?skipTitle bypasses it for tests and automation.
   const skipTitle = new URLSearchParams(window.location.search).has('skipTitle');
   const titleScreen = skipTitle
     ? null
-    : new TitleScreen(document.body, { hasSave: loaded.ok, controlsTable: buildControlsTable(document, controlRows()) });
-  const endingScreen = new EndingScreen(document.body);
+    : new TitleScreen(document.body, {
+        hasSave: loaded.ok,
+        controlsTable: buildControlsTable(document, controlRows()),
+        version: APP_VERSION
+      });
+  let endingScreen: EndingScreen | null = null;
+  let endingScreenPromise: Promise<EndingScreen> | null = null;
+  let endingDisposed = false;
+  const ensureEndingScreen = (): Promise<EndingScreen> => {
+    if (endingScreen !== null) return Promise.resolve(endingScreen);
+    if (endingScreenPromise === null) {
+      endingScreenPromise = import('./presentation/ending-screen.ts').then((module) => {
+        const screen = new module.EndingScreen(document.body);
+        screen.onContinue(() => {
+          screen.hide();
+          document.body.dataset.screen = 'play';
+          camera.setOrbitMode(null);
+          compassBar.setVisible(true);
+          missionTracker.setVisible(true);
+          stancePill.setVisible(true);
+          if (app.snapshot().lifecycle === 'paused') {
+            inputSource.clearAll();
+            app.resume('user');
+          }
+          canvas.focus({ preventScroll: true });
+          void inputSource.requestPointerLock();
+        });
+        screen.onNewGame(() => startNewGame());
+        if (endingDisposed) {
+          screen.dispose();
+        } else {
+          endingScreen = screen;
+        }
+        return screen;
+      });
+    }
+    return endingScreenPromise;
+  };
   const compassBar = new CompassBar(document.body);
   const hintCard = new HintCard(document.body);
   const actBanner = new ActBanner(document.body);
@@ -1531,8 +1593,8 @@ function boot(): void {
     return 'Finale · Regulator Drive';
   };
   const showHintCardFor = (puzzleId: string, level: number): void => {
-    const def = PUZZLE_DEFINITIONS.find((d) => d.id === puzzleId);
-    const activePuzzle = puzzleSystems.find((p) => p.puzzleId === puzzleId);
+    const def = PUZZLE_BY_ID.get(puzzleId);
+    const activePuzzle = puzzleSystemById.get(puzzleId);
     const goalText = def?.title ? `Restore ${def.title}` : 'Restore this machine';
     const tier = Math.max(1, Math.min(3, level));
     const reasonCode = activePuzzle?.reasonCodes[0];
@@ -1562,6 +1624,7 @@ function boot(): void {
   let lastStanceKey = 'stand';
   let lastWaypointUpdateAt = 0;
   let lastPowerFlowDerived: typeof graph.derived | null = null;
+  let lastAudioLoopDerived: typeof graph.derived | null = null;
   let pendingEndingDelay: number | null = null;
   const showEndingScreen = (): void => {
     const hintsAsked = hints.snapshot().reduce((sum, row) => sum + row.requests, 0);
@@ -1579,7 +1642,10 @@ function boot(): void {
       fov: 60,
       startAngle: Math.PI - 0.55
     });
-    endingScreen.show({ playtimeSec: save.playtimeSec, hintsAsked, machinesRestored });
+    void ensureEndingScreen().then((screen) => {
+      if (endingDisposed) return;
+      screen.show({ playtimeSec: save.playtimeSec, hintsAsked, machinesRestored });
+    });
   };
 
   const startNewGame = (): void => {
@@ -1604,7 +1670,7 @@ function boot(): void {
     id: string
   ): { readonly center: Vec3; readonly halfExtents: Vec3 } | null => {
     if (kind === 'socket') {
-      const socket = resolvedSockets.find((entry) => entry.instance.id === id);
+      const socket = resolvedSocketById.get(id);
       return socket === undefined
         ? null
         : { center: socket.instance.pose.center, halfExtents: socket.instance.halfExtents };
@@ -1762,7 +1828,7 @@ function boot(): void {
     puzzleSystems,
     inventory,
     playerPosition: () => player.snapshot().position,
-    isPuzzleComplete: (puzzleId) => puzzleSystems.find((system) => system.puzzleId === puzzleId)?.state === 'Complete',
+    isPuzzleComplete: (puzzleId) => puzzleSystemById.get(puzzleId)?.state === 'Complete',
     discoveredClueIds: () => progression.discoveredClueIds,
     // Only upgrades the player has forged appear: the panel grows with the save, it never
     // advertises the system before the first forge (and the forge's own verb covers the rest).
@@ -1813,7 +1879,7 @@ function boot(): void {
     return result;
   })();
   const isPuzzleDone = (puzzleId: string): boolean =>
-    puzzleSystems.find((system) => system.puzzleId === puzzleId)?.state === 'Complete';
+    puzzleSystemById.get(puzzleId)?.state === 'Complete';
   const machineEmitterOf = new Map<string, Vec3>();
   for (const socket of content.sockets) {
     const machineId = machineOfSocket.get(socket.id);
@@ -2008,8 +2074,56 @@ function boot(): void {
   const interpAnchorOut = { x: 0, y: 0, z: 0 };
   const interpMarkerOut = { x: 0, y: 0, z: 0 };
   const footGroundScratch: { left: number | null; right: number | null } = { left: null, right: null };
+  const focusMarkerScratch = {
+    id: '',
+    kind: '',
+    verb: '',
+    point: { x: 0, y: 0, z: 0 }
+  };
+  const playerMarkerScratch = {
+    position: interpMarkerOut,
+    facingYaw: 0,
+    grounded: false,
+    footGroundY: footGroundScratch,
+    speed: 0,
+    horizontalSpeed: 0,
+    moveLocalX: 0,
+    moveLocalZ: 0,
+    verticalVelocity: 0,
+    airTime: 0,
+    stance: 'stand' as 'stand' | 'crouch' | 'prone',
+    stanceBlend: 1,
+    freeLookYaw: 0,
+    freeLookPitch: 0,
+    turnRate: 0,
+    accelBankX: 0,
+    accelBankZ: 0,
+    reloading: false,
+    reloadProgress: 0,
+    firing: false,
+    adsBlend: 0,
+    meleeProgress: 0,
+    scoped: false,
+    frameDelta: DEFAULT_LOOP_CONFIG.fixedDt,
+    walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
+    runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
+    crouched: false,
+    prone: false,
+    sprinting: false,
+    lean: 0,
+    vaulting: false,
+    landDip: 0
+  };
   let lastHudRenderAt = 0;
-  let lastHudStep = -1;
+  let hudDirty = true;
+  let lastHudFocusId: string | null = null;
+  let lastHudFocusVerb: string | null = null;
+  let lastHudHeldId: string | null = null;
+  let lastHudCandidateId: string | null = null;
+  let lastHudManipState = manipulation.state;
+  let lastHudHitMarkerActive = false;
+  let lastHudScopeActive = false;
+  let lastHudWeaponNotice = false;
   let lastWeaponFiring = false;
   let lastWeaponReloading = false;
   let lastWeaponReloadProgress = 0;
@@ -2088,12 +2202,18 @@ function boot(): void {
           if (result.weapon.scopeChanged != null) {
             audio.play({ cue: 'scope-toggle', emitter: null });
             hud.toast(`Scope: ${SCOPE_SPECS[result.weapon.scopeChanged].label}`, 'info');
+            hudDirty = true;
           }
           if (result.weapon.magModChanged != null) {
             hud.toast(`Magazine: ${MAG_MOD_SPECS[result.weapon.magModChanged].label}`, 'info');
+            hudDirty = true;
           }
           if (result.weapon.meleeStarted === true) {
             audio.play({ cue: 'knife-slash', emitter: null });
+            hudDirty = true;
+          }
+          if (result.weapon.shots.length > 0) {
+            hudDirty = true;
           }
         } else {
           lastWeaponFiring = false;
@@ -2310,18 +2430,22 @@ function boot(): void {
           }
         }
         if (audio.state === 'running') {
-          const runningLoops: Array<{ id: string; kind: 'hum' | 'hiss'; emitter: Vec3 }> = [];
-          for (const machine of graph.derived.machines) {
-            if (machine.state !== 'running') continue;
-            const emitter = machineEmitterOf.get(machine.machineId);
-            if (emitter === undefined) continue;
-            const kind = machine.outputs.some((out) => out.kind === 'pressure') ? 'hiss' : 'hum';
-            runningLoops.push({ id: machine.machineId, kind, emitter });
-          }
-          const sig = runningLoops.map((loop) => `${loop.id}:${loop.kind}`).join(',');
-          if (sig !== lastLoopIds) {
-            lastLoopIds = sig;
-            audio.setLoops?.(runningLoops);
+          const derivedNow = graph.derived;
+          if (derivedNow !== lastAudioLoopDerived) {
+            lastAudioLoopDerived = derivedNow;
+            const runningLoops: Array<{ id: string; kind: 'hum' | 'hiss'; emitter: Vec3 }> = [];
+            for (const machine of derivedNow.machines) {
+              if (machine.state !== 'running') continue;
+              const emitter = machineEmitterOf.get(machine.machineId);
+              if (emitter === undefined) continue;
+              const kind = machine.outputs.some((out) => out.kind === 'pressure') ? 'hiss' : 'hum';
+              runningLoops.push({ id: machine.machineId, kind, emitter });
+            }
+            const sig = runningLoops.map((loop) => `${loop.id}:${loop.kind}`).join(',');
+            if (sig !== lastLoopIds) {
+              lastLoopIds = sig;
+              audio.setLoops?.(runningLoops);
+            }
           }
         }
         recoveryTick += 1;
@@ -2376,12 +2500,16 @@ function boot(): void {
             const text = hintToastText(hintPuzzleId, level);
             if (text !== null) hud.toast(text, 'info');
             showHintCardFor(hintPuzzleId, level);
+            hudDirty = true;
           }
         }
         // M10 (§31.4): a scanner-blueprint unlock is the MVP's "new capability" beat,
         // so it is announced like the other reward edges — exactly once, by the ledger.
         for (const update of result.puzzles) {
-          if (update.events.length > 0) handlePuzzleEvents(update.events);
+          if (update.events.length > 0) {
+            handlePuzzleEvents(update.events);
+            hudDirty = true;
+          }
         }
         // ADR-018: the staged presses (§31.4 trigger), consumed where composition can
         // reach the history. `primary` in Exploration with a staged prop focused is an
@@ -2475,12 +2603,39 @@ function boot(): void {
         // comparison is free and `setLabWorld` is documented idempotent.
         refreshHubVisuals();
 
-        // M10: HUD render runs when a sim step completed or at ~30 Hz (never 144 Hz DOM churn).
+        // M10: HUD render runs at ~30 Hz (never 60/144 Hz DOM churn), plus immediately on discrete edges.
         const hudNow = performance.now();
         const loopSnap = app.snapshot().loop;
-        if (hudNow - lastHudRenderAt >= 33 || loopSnap.steps !== lastHudStep) {
+        const focusEdge = interaction.focus;
+        const focusEdgeId = focusEdge?.id ?? null;
+        const focusEdgeVerb = focusEdge?.verb ?? null;
+        const heldEdgeId = manipulation.heldId;
+        const candEdgeId = snap.candidate?.socketId ?? null;
+        const manipEdgeState = manipulation.state;
+        const hitMarkerEdge = hitMarkerRemaining > 0;
+        const scopeEdge = lastScoped && !manipulation.isHolding;
+        const noticeEdge = weaponNotice.remaining > 0;
+        const discreteChanged =
+          hudDirty ||
+          focusEdgeId !== lastHudFocusId ||
+          focusEdgeVerb !== lastHudFocusVerb ||
+          heldEdgeId !== lastHudHeldId ||
+          candEdgeId !== lastHudCandidateId ||
+          manipEdgeState !== lastHudManipState ||
+          hitMarkerEdge !== lastHudHitMarkerActive ||
+          scopeEdge !== lastHudScopeActive ||
+          noticeEdge !== lastHudWeaponNotice;
+        if (discreteChanged || hudNow - lastHudRenderAt >= 33) {
           lastHudRenderAt = hudNow;
-          lastHudStep = loopSnap.steps;
+          hudDirty = false;
+          lastHudFocusId = focusEdgeId;
+          lastHudFocusVerb = focusEdgeVerb;
+          lastHudHeldId = heldEdgeId;
+          lastHudCandidateId = candEdgeId;
+          lastHudManipState = manipEdgeState;
+          lastHudHitMarkerActive = hitMarkerEdge;
+          lastHudScopeActive = scopeEdge;
+          lastHudWeaponNotice = noticeEdge;
           hudRendered.render();
         }
         const playerState = player.snapshotInto(playerNowScratch);
@@ -2560,44 +2715,41 @@ function boot(): void {
           cache: true,
           skip: playerState.prone || !playerState.grounded
         });
-        renderPort.syncPlayerMarker({
-          position: markerPosition,
-          facingYaw: markerYaw,
-          grounded: playerState.grounded,
-          footGroundY: footGrounding.writeSnapshot(footGroundScratch),
-          speed: playerState.horizontalSpeed,
-          horizontalSpeed: playerState.horizontalSpeed,
-          moveLocalX: playerState.moveLocalX,
-          moveLocalZ: playerState.moveLocalZ,
-          verticalVelocity: playerState.verticalVelocity,
-          airTime: playerState.airTime,
-          stance: playerState.stance,
-          stanceBlend: playerState.stanceBlend,
-          freeLookYaw: camera.currentFreeLookYaw,
-          freeLookPitch: camera.currentFreeLookPitch,
-          turnRate: playerState.turnRate,
-          accelBankX: playerState.accelBankX,
-          accelBankZ: playerState.accelBankZ,
-          reloading: lastWeaponReloading && !manipulation.isHolding,
-          reloadProgress: manipulation.isHolding ? 0 : lastWeaponReloadProgress,
-          firing: lastWeaponFiring && !manipulation.isHolding,
-          adsBlend: manipulation.isHolding ? 0 : lastWeaponAdsBlend,
-          meleeProgress: manipulation.isHolding ? 0 : lastMeleeProgress,
-          scoped: lastScoped && !manipulation.isHolding,
-          frameDelta,
-          walkSpeed: DEFAULT_PLAYER_TUNING.walkSpeed,
-          runSpeed: DEFAULT_PLAYER_TUNING.runSpeed,
-          crouched: playerState.crouched,
-          prone: playerState.prone,
-          sprinting:
-            input.actions.run &&
-            !playerState.crouched &&
-            !playerState.prone &&
-            playerState.horizontalSpeed > 4.5,
-          lean: input.actions.lean,
-          vaulting: playerState.vaulting,
-          landDip: playerState.landDip
-        });
+        const holdingNow = manipulation.isHolding;
+        playerMarkerScratch.facingYaw = markerYaw;
+        playerMarkerScratch.grounded = playerState.grounded;
+        footGrounding.writeSnapshot(footGroundScratch);
+        playerMarkerScratch.speed = playerState.horizontalSpeed;
+        playerMarkerScratch.horizontalSpeed = playerState.horizontalSpeed;
+        playerMarkerScratch.moveLocalX = playerState.moveLocalX;
+        playerMarkerScratch.moveLocalZ = playerState.moveLocalZ;
+        playerMarkerScratch.verticalVelocity = playerState.verticalVelocity;
+        playerMarkerScratch.airTime = playerState.airTime;
+        playerMarkerScratch.stance = playerState.stance;
+        playerMarkerScratch.stanceBlend = playerState.stanceBlend;
+        playerMarkerScratch.freeLookYaw = camera.currentFreeLookYaw;
+        playerMarkerScratch.freeLookPitch = camera.currentFreeLookPitch;
+        playerMarkerScratch.turnRate = playerState.turnRate;
+        playerMarkerScratch.accelBankX = playerState.accelBankX;
+        playerMarkerScratch.accelBankZ = playerState.accelBankZ;
+        playerMarkerScratch.reloading = lastWeaponReloading && !holdingNow;
+        playerMarkerScratch.reloadProgress = holdingNow ? 0 : lastWeaponReloadProgress;
+        playerMarkerScratch.firing = lastWeaponFiring && !holdingNow;
+        playerMarkerScratch.adsBlend = holdingNow ? 0 : lastWeaponAdsBlend;
+        playerMarkerScratch.meleeProgress = holdingNow ? 0 : lastMeleeProgress;
+        playerMarkerScratch.scoped = lastScoped && !holdingNow;
+        playerMarkerScratch.frameDelta = frameDelta;
+        playerMarkerScratch.crouched = playerState.crouched;
+        playerMarkerScratch.prone = playerState.prone;
+        playerMarkerScratch.sprinting =
+          input.actions.run &&
+          !playerState.crouched &&
+          !playerState.prone &&
+          playerState.horizontalSpeed > 4.5;
+        playerMarkerScratch.lean = input.actions.lean;
+        playerMarkerScratch.vaulting = playerState.vaulting;
+        playerMarkerScratch.landDip = playerState.landDip;
+        renderPort.syncPlayerMarker(playerMarkerScratch);
         stancePill.update({
           posture: playerState.vaulting
             ? 'VAULT'
@@ -2619,8 +2771,7 @@ function boot(): void {
         const uiNow = performance.now();
         if (uiNow - lastWaypointUpdateAt >= 90) {
           lastWaypointUpdateAt = uiNow;
-          const isDone = (id: string) => puzzleSystems.some((p) => p.puzzleId === id && p.state === 'Complete');
-          const countDone = (ids: ReadonlyArray<string>) => ids.filter(isDone).length;
+          const countDone = (ids: ReadonlyArray<string>) => ids.filter(isPuzzleDone).length;
           const a1Done = countDone(['P1', 'P2', 'P3', 'BM-1']);
           const a2Done = countDone(['B1', 'B2', 'B3', 'BM-2', 'C1', 'C2', 'C3', 'CM-3']);
           const a3Done = countDone(['W1', 'W2', 'W3']);
@@ -2640,10 +2791,10 @@ function boot(): void {
             waypoint = { x: 0, z: 15.5, kind: 'goal', label: 'Great Regulator' };
           } else if (manipulation.isHolding && manipulation.heldId !== null) {
             const heldDef = content.registry.definitionFor(manipulation.heldId);
-            const openSocket = resolvedSockets.find(
+            const puzzleSockets = socketsByPuzzleKey.get(activeId) ?? [];
+            const openSocket = puzzleSockets.find(
               (s) =>
                 !snap.isSocketOccupied(s.instance.id) &&
-                s.instance.id.toLowerCase().includes(activeId.toLowerCase().replace('-', '')) &&
                 (heldDef?.tags.some((t) => s.definition.accepts.includes(t)) ?? false)
             );
             if (openSocket !== undefined) {
@@ -2659,21 +2810,19 @@ function boot(): void {
               (inst) => inst.kind === 'carryable' && inst.flags.required === activeId && graph.attachmentOf(inst.id) === null
             );
             if (neededPart !== undefined) {
-              const partSnap = manipulation.snapshots().find((s) => s.id === neededPart.id);
-              if (partSnap !== undefined) {
+              const partPose = manipulation.poseOf(neededPart.id);
+              if (partPose !== null) {
                 const partDef = componentDefinitionOf(neededPart.defId);
                 waypoint = {
-                  x: partSnap.center.x,
-                  z: partSnap.center.z,
+                  x: partPose.center.x,
+                  z: partPose.center.z,
                   kind: 'part',
                   label: `${activeId}: ${partDef?.title ?? neededPart.id}`
                 };
               }
             }
             if (waypoint === null) {
-              const socket = resolvedSockets.find((s) =>
-                s.instance.id.toLowerCase().includes(activeId.toLowerCase().replace('-', ''))
-              );
+              const socket = socketsByPuzzleKey.get(activeId)?.[0];
               if (socket !== undefined) {
                 waypoint = {
                   x: socket.instance.pose.center.x,
@@ -2724,9 +2873,17 @@ function boot(): void {
         }
 
         const focus = interaction.focus;
-        renderPort.setFocusMarker(
-          focus ? { id: focus.id, kind: focus.kind, verb: focus.verb, point: focus.point } : null
-        );
+        if (focus !== null) {
+          focusMarkerScratch.id = focus.id;
+          focusMarkerScratch.kind = focus.kind;
+          focusMarkerScratch.verb = focus.verb;
+          focusMarkerScratch.point.x = focus.point.x;
+          focusMarkerScratch.point.y = focus.point.y;
+          focusMarkerScratch.point.z = focus.point.z;
+          renderPort.setFocusMarker(focusMarkerScratch);
+        } else {
+          renderPort.setFocusMarker(null);
+        }
         if (debugFlagState.interactionRay) {
           const dx = cameraPose.target.x - cameraPose.eye.x;
           const dy = cameraPose.target.y - cameraPose.eye.y;
@@ -2789,8 +2946,8 @@ function boot(): void {
     stancePill.dispose();
     hud.dispose();
     v4Runtime?.dispose();
+    endingDisposed = true;
     titleScreen?.dispose();
-    endingScreen.dispose();
     pauseOverlay.dispose();
     app.dispose();
     return;
@@ -2829,21 +2986,6 @@ function boot(): void {
     void inputSource.requestPointerLock();
   });
   titleScreen?.onNewGame(() => startNewGame());
-  endingScreen.onContinue(() => {
-    endingScreen.hide();
-    document.body.dataset.screen = 'play';
-    camera.setOrbitMode(null);
-    compassBar.setVisible(true);
-    missionTracker.setVisible(true);
-    stancePill.setVisible(true);
-    if (app.snapshot().lifecycle === 'paused') {
-      inputSource.clearAll();
-      app.resume('user');
-    }
-    canvas.focus({ preventScroll: true });
-    void inputSource.requestPointerLock();
-  });
-  endingScreen.onNewGame(() => startNewGame());
 
   // PLAN T6.3: controls table and New Game in pause panel
   const pauseExtras = document.createElement('div');
@@ -2877,35 +3019,58 @@ function boot(): void {
       fireMode: b.fireMode
     };
   };
-  const keyBindingsPanel = buildKeyBindingsPanel(document, currentKeyMap(), (change) => {
-    const nextBindings = 'reset' in change
-      ? DEFAULT_BINDINGS
-      : rebind(input.bindingSnapshot, change.action, change.code);
-    input.setBindings(nextBindings);
-    const diff = diffBindings(nextBindings, DEFAULT_BINDINGS);
-    const { bindings: _old, ...rest } = settings;
-    settings = Object.keys(diff).length > 0 ? { ...rest, bindings: diff } : rest;
-    saveSettings(settings);
-    keyBindingsPanel.syncBindings?.(currentKeyMap());
-    const rebuilt = buildControlsTable(document, controlRows());
-    pauseControlsTable.replaceWith(rebuilt);
-    pauseControlsTable = rebuilt;
-    renderOnboarding();
+  let keyBindingsPanelRef: (HTMLElement & { dispose?(): void; syncBindings?(next: Readonly<Record<KeyBindAction, string>>): void }) | null = null;
+  let keyBindingsLoaded = false;
+  const keyBindingsPlaceholder = document.createElement('p');
+  keyBindingsPlaceholder.textContent = 'Opening key bindings…';
+  const keyBindingsDetails = makePauseSection('Change keys', keyBindingsPlaceholder);
+  keyBindingsDetails.addEventListener('toggle', () => {
+    if (!keyBindingsDetails.open || keyBindingsLoaded) return;
+    keyBindingsLoaded = true;
+    void import('./presentation/key-bindings-panel.ts').then((module) => {
+      if (endingDisposed) return;
+      const panel = module.buildKeyBindingsPanel(document, currentKeyMap(), (change) => {
+        const nextBindings = 'reset' in change
+          ? DEFAULT_BINDINGS
+          : rebind(input.bindingSnapshot, change.action, change.code);
+        input.setBindings(nextBindings);
+        const diff = diffBindings(nextBindings, DEFAULT_BINDINGS);
+        const { bindings: _old, ...rest } = settings;
+        settings = Object.keys(diff).length > 0 ? { ...rest, bindings: diff } : rest;
+        saveSettings(settings);
+        panel.syncBindings?.(currentKeyMap());
+        const rebuilt = buildControlsTable(document, controlRows());
+        pauseControlsTable.replaceWith(rebuilt);
+        pauseControlsTable = rebuilt;
+        renderOnboarding();
+      });
+      keyBindingsPanelRef = panel;
+      keyBindingsPlaceholder.replaceWith(panel);
+    });
   });
-  pauseExtras.append(
-    makePauseSection('Change keys', keyBindingsPanel),
-    makePauseSection(
-      'Save code',
-      buildSaveCodePanel(document, {
+
+  let saveCodeLoaded = false;
+  const saveCodePlaceholder = document.createElement('p');
+  saveCodePlaceholder.textContent = 'Opening save code…';
+  const saveCodeDetails = makePauseSection('Save code', saveCodePlaceholder);
+  saveCodeDetails.addEventListener('toggle', () => {
+    if (!saveCodeDetails.open || saveCodeLoaded) return;
+    saveCodeLoaded = true;
+    void import('./presentation/save-code-panel.ts').then((module) => {
+      if (endingDisposed) return;
+      const panel = module.buildSaveCodePanel(document, {
         onExport: () => save.exportCode(saveWorldView, knownComponentIds, Date.now()),
         onImport: (code) => save.importCode(code),
         onImported: () => {
           suppressLeaveSave = true;
           window.location.reload();
         }
-      })
-    )
-  );
+      });
+      saveCodePlaceholder.replaceWith(panel);
+    });
+  });
+
+  pauseExtras.append(keyBindingsDetails, saveCodeDetails);
   const pauseNewGame = document.createElement('button');
   pauseNewGame.type = 'button';
   pauseNewGame.className = 'gw-pause-resume gw-pause-noresume';
@@ -2968,7 +3133,11 @@ function boot(): void {
     makePauseSection(
       'Settings',
       buildSettingsPanel(document, settings, (next) => {
-        settings = { ...settings, ...next };
+        settings = {
+          ...settings,
+          ...next,
+          graphicsQuality: next.graphicsQuality ?? settings.graphicsQuality
+        };
         applySettings();
         saveSettings(settings);
       })
@@ -3173,7 +3342,7 @@ function boot(): void {
   // be read while paused, otherwise a focus-loss pause locks the player out.
   const handlePauseKey = (event: KeyboardEvent): void => {
     if (event.code !== 'Escape' && event.code !== 'KeyP') return;
-    if (titleScreen?.visible === true || endingScreen.visible) return;
+    if (titleScreen?.visible === true || endingScreen?.visible === true) return;
     const state = app.snapshot().lifecycle;
     if (state === 'running') {
       // While something is held, Escape belongs to the manipulation SM: it is the
@@ -3196,7 +3365,7 @@ function boot(): void {
   window.addEventListener('keydown', handlePauseKey);
   const handleV4Key = (event: KeyboardEvent): void => {
     if (v4Runtime === null || event.repeat) return;
-    if (titleScreen?.visible === true || endingScreen.visible) return;
+    if (titleScreen?.visible === true || endingScreen?.visible === true) return;
     if (app.snapshot().lifecycle !== 'running') return;
     // While carrying a part and the v4 drawer is closed, never silently unholster/switch
     // weapons via v4 keys (prevents a newly selected weapon from popping out on drop).
@@ -3239,7 +3408,7 @@ function boot(): void {
   // A refusal is announced once; later clicks may still succeed (Chrome refuses re-capture for ~1 s after Esc).
   canvas.tabIndex = 0;
   const handleCanvasPointer = (event: PointerEvent): void => {
-    if (titleScreen?.visible === true || endingScreen.visible) return;
+    if (titleScreen?.visible === true || endingScreen?.visible === true) return;
     canvas.focus({ preventScroll: true });
     if (!inputSource.isPointerLocked && event.button === 0) {
       void inputSource.requestPointerLock();
@@ -3252,7 +3421,7 @@ function boot(): void {
   // with a menu (and the pointer capture with it). Scoped to the canvas: the pause panel,
   // the title screen and the settings panel are ordinary DOM and keep their native menu.
   const handleCanvasContextMenu = (event: Event): void => {
-    if (titleScreen?.visible === true || endingScreen.visible) return;
+    if (titleScreen?.visible === true || endingScreen?.visible === true) return;
     event.preventDefault();
   };
   canvas.addEventListener('contextmenu', handleCanvasContextMenu);
@@ -3280,7 +3449,7 @@ function boot(): void {
   let lastOrbitAt = 0;
   const tick = (): void => {
     rafId = window.requestAnimationFrame(tick);
-    if (firstFrameSeen && (titleScreen?.visible === true || endingScreen.visible)) {
+    if (firstFrameSeen && (titleScreen?.visible === true || endingScreen?.visible === true)) {
       const now = performance.now();
       const orbitDt =
         lastOrbitAt > 0 ? Math.min(Math.max((now - lastOrbitAt) / 1000, 0), 0.05) : 1 / 60;
@@ -3320,7 +3489,7 @@ function boot(): void {
     pauseNewGame.removeEventListener('click', handlePauseNewGameClick);
     pauseRecall.removeEventListener('click', handlePauseRecallClick);
     pauseViewEnding.removeEventListener('click', handlePauseViewEndingClick);
-    keyBindingsPanel.dispose?.();
+    keyBindingsPanelRef?.dispose?.();
     canvas.removeEventListener('pointerdown', handleCanvasPointer);
     canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
     inputSource.dispose();
@@ -3337,8 +3506,9 @@ function boot(): void {
     hud.dispose();
     v4Runtime?.dispose();
     disarmPauseNewGame();
+    endingDisposed = true;
     titleScreen?.dispose();
-    endingScreen.dispose();
+    endingScreen?.dispose();
     pauseOverlay.dispose();
     app.dispose();
   };
@@ -3370,7 +3540,7 @@ function boot(): void {
       // can prove a *refusal* on an open puzzle — the graph says what the machine does, this
       // says what the game told the player about it. Dev-only, like everything here.
       puzzle: (puzzleId: string) => {
-        const system = puzzleSystems.find((entry) => entry.puzzleId === puzzleId);
+        const system = puzzleSystemById.get(puzzleId);
         return system === undefined
           ? null
           : { state: system.state, reasonCodes: [...system.reasonCodes] };
@@ -3381,7 +3551,7 @@ function boot(): void {
       // `syncBranchAccess` makes when a branch opens — which is the only way a scenario can
       // put a puzzle in the state a player reaches after A + B. Dev-only, like everything here.
       puzzleOpen: (puzzleId: string) => {
-        const system = puzzleSystems.find((entry) => entry.puzzleId === puzzleId);
+        const system = puzzleSystemById.get(puzzleId);
         if (system === undefined) return null;
         system.unlock();
         system.begin();

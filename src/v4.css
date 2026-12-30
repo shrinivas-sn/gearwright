@@ -13,7 +13,7 @@
 
 .gw-v4-obj {
   position: absolute;
-  top: 278px;
+  bottom: 324px;
   left: 16px;
   display: inline-flex;
   align-items: center;
@@ -172,4 +172,23 @@
 @keyframes gw-v4-pulse {
   from { box-shadow: 0 0 0 rgba(226, 128, 115, 0.0); }
   to { box-shadow: 0 0 12px rgba(226, 128, 115, 0.45); }
+}
+
+.gw-reduced-motion .gw-v4-integrity[data-low='1'],
+.gw-hud-reduced-motion .gw-v4-integrity[data-low='1'] {
+  animation: none;
+}
+
+.gw-reduced-motion .gw-v4-fill,
+.gw-hud-reduced-motion .gw-v4-fill {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gw-v4-integrity[data-low='1'] {
+    animation: none;
+  }
+  .gw-v4-fill {
+    transition: none;
+  }
 }

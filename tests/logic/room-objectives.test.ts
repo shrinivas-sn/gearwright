@@ -185,4 +185,23 @@ describe('room-objectives — declarative rooms, crush-safe doors & ADR-020 Opti
     expect(reset.state.threats.find((t) => t.id === 'cam-1')?.detection).toBe(0);
     expect(reset.state.threats.find((t) => t.id === 'fuse-1')?.disabled).toBe(false);
   });
+
+  it('scales camera detection delta and damage gating by stealthFactor and returns same state ref when idle', () => {
+    const idleState = createSectorState(DEFS, [], 100);
+    const idleRes = stepRoomState(idleState, DEFS, { type: 'tick', dt: 1 / 30 });
+    expect(idleRes.state).toBe(idleState);
+
+    const nearFullCam: ThreatState = { ...CAMERA, sweepSpeed: 0, detection: 0.95, dps: 100 };
+    const state = createSectorState(DEFS, [nearFullCam], 100);
+    const res = stepRoomState(state, DEFS, {
+      type: 'tick',
+      dt: 0.06,
+      detectedThreatIds: ['cam-1'],
+      stealthFactor: 0.55
+    });
+    const cam = res.state.threats.find((t) => t.id === 'cam-1')!;
+    expect(cam.detection).toBeCloseTo(0.95 + 0.06 * 0.9 * 0.55, 5);
+    expect(cam.active).toBe(false);
+    expect(res.state.integrity).toBe(100);
+  });
 });

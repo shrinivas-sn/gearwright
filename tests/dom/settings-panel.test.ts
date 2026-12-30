@@ -8,6 +8,7 @@ const BASE = {
   fov: 60,
   reduceMotion: false,
   uiScale: 1 as const,
+  graphicsQuality: 'auto' as const,
   effectsVolume: 1,
   ambienceVolume: 1,
   crouchToggle: false,
@@ -115,6 +116,34 @@ describe('buildSettingsPanel — PLAN T6.4', () => {
     scaleSelect.value = '1.5';
     scaleSelect.dispatchEvent(new Event('change', { bubbles: true }));
     expect(onChange).toHaveBeenLastCalledWith({ ...BASE, fov: 75, effectsVolume: 0.4, ambienceVolume: 0.3, reduceMotion: true, uiScale: 1.5 });
+  });
+
+  it('defaults graphicsQuality to auto for legacy settings and emits low/high selections', () => {
+    const onChange = vi.fn();
+    const { graphicsQuality: _omitted, ...legacy } = BASE;
+    void _omitted;
+    const panel = buildSettingsPanel(document, legacy, onChange);
+
+    const selects = panel.querySelectorAll('select');
+    expect(selects.length).toBe(2);
+    const qualitySelect = selects[1] as HTMLSelectElement;
+    expect(qualitySelect.value).toBe('auto');
+
+    qualitySelect.value = 'low';
+    qualitySelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, graphicsQuality: 'low' });
+
+    qualitySelect.value = 'high';
+    qualitySelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...BASE, graphicsQuality: 'high' });
+
+    // Invalid initial value falls back safely to 'auto'.
+    const fallbackPanel = buildSettingsPanel(
+      document,
+      { ...BASE, graphicsQuality: 'ultra' as unknown as 'auto' },
+      vi.fn()
+    );
+    expect((fallbackPanel.querySelectorAll('select')[1] as HTMLSelectElement).value).toBe('auto');
   });
 
   it('sanitises non-finite and out-of-range initial values and clamps/ignores invalid input events', () => {

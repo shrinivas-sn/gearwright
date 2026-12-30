@@ -5,7 +5,7 @@
 
 const TITLE_MARKUP = `
 <div class="gw-title-panel">
-  <div class="gw-title-eyebrow">INDUSTRIAL RESTORATION · VERSION 3.0</div>
+  <div class="gw-title-eyebrow">INDUSTRIAL RESTORATION</div>
   <h1 class="gw-title-name">GEARWRIGHT</h1>
   <p class="gw-title-tagline">The Great Regulator has stopped and every line it drove is going cold. Restore all four wings of the facility and set the drive turning again.</p>
   <div class="gw-title-roadmap">
@@ -71,12 +71,23 @@ export class TitleScreen {
     this.newGameHandler?.();
   };
 
-  constructor(root: HTMLElement, options: { readonly hasSave: boolean; readonly controlsTable: HTMLElement }) {
+  constructor(
+    root: HTMLElement,
+    options: {
+      readonly hasSave: boolean;
+      readonly controlsTable: HTMLElement;
+      readonly version?: string | undefined;
+    }
+  ) {
     const doc = root.ownerDocument;
     this.element = doc.createElement('div');
     this.element.className = 'gw-title';
     this.element.innerHTML = TITLE_MARKUP;
     root.appendChild(this.element);
+    const eyebrow = this.element.querySelector<HTMLElement>('.gw-title-eyebrow');
+    if (eyebrow !== null && options.version !== undefined && options.version.trim().length > 0) {
+      eyebrow.textContent = `INDUSTRIAL RESTORATION · VERSION ${options.version.trim()}`;
+    }
     const start = this.element.querySelector<HTMLButtonElement>('.gw-title-start');
     const fresh = this.element.querySelector<HTMLButtonElement>('.gw-title-new');
     const toggle = this.element.querySelector<HTMLButtonElement>('.gw-title-controls-toggle');
