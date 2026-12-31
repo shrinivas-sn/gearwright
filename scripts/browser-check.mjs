@@ -35,7 +35,11 @@ const PROFILE = join(ROOT, process.env.HARNESS_PROFILE ?? '.tmp-chrome-profile')
 // HARNESS_GUNS=0 flips the weapons pass off (`?guns=0`), which is how the pre-pass game is
 // verified from the same script: the flag restores the game exactly as it was before the
 // 16/10 weapons pass. Unset = the shipped default (weapons on).
-const QUERY = `?shoulder=0&skipTitle=1&log=1${process.env.HARNESS_BODY ? `&body=${process.env.HARNESS_BODY}` : ''}${process.env.HARNESS_GUNS ? `&guns=${process.env.HARNESS_GUNS}` : ''}`;
+// Pre-v4 Branch C puzzle scenarios enter the live `turret/s3-vault` zone (35 DPS on a fresh
+// save, resetting the player mid-carry), so default them to `?v4=0` unless `HARNESS_V4` is set.
+const V4_OFF_BY_DEFAULT = new Set(['crucible', 'decoy', 'branch']);
+const V4_PARAM = process.env.HARNESS_V4 ?? (V4_OFF_BY_DEFAULT.has(SCENARIO) ? '0' : '');
+const QUERY = `?shoulder=0&skipTitle=1&log=1${process.env.HARNESS_BODY ? `&body=${process.env.HARNESS_BODY}` : ''}${process.env.HARNESS_GUNS ? `&guns=${process.env.HARNESS_GUNS}` : ''}${V4_PARAM ? `&v4=${V4_PARAM}` : ''}`;
 const BASE = URL_ARG !== null ? URL_ARG.replace(/\/?$/, '/') + QUERY : (PRODUCTION ? `http://127.0.0.1:${PREVIEW_PORT}/` : `http://127.0.0.1:${DEV_PORT}/`) + QUERY;
 
 const report = { scenario: SCENARIO, production: PRODUCTION, logs: [], problems: [], data: {} };
@@ -1992,12 +1996,15 @@ async function scenarioCrucible(cdp) {
   // collider. Route planning is deliberately not used here — it takes doors as open, so it
   // could not tell a room check from a gate check.
   report.data.crucible.entered = await enterCrucibleRoom(cdp);
+  log(`crucible: entered room (grounded=${report.data.crucible.entered.grounded}, inRoom=${report.data.crucible.entered.inRoom})`);
 
   // 2. One open valve: the tuyere lights and the machine is not over-fed.
+  log('crucible: C1 valve-c1-1 -> socket-c1-flow-a');
   const grabA = await grabPart(cdp, valveA);
   const dockA = await dockInto(cdp, socketA, valveA);
   await sleep(900);
   const first = await machine();
+  log(`crucible: C1 first done (held=${String(grabA.held ?? 'none')}, dropped=${dockA.dropped === true}, state=${first?.state ?? '?'}, warnings=${JSON.stringify(first?.warnings ?? [])})`);
   report.data.crucible.first = {
     grabA,
     dropped: dockA.dropped === true,
@@ -2018,10 +2025,12 @@ async function scenarioCrucible(cdp) {
 
   // 3. A second open valve: the same machine now reports its ceiling. This is the branch's
   //    whole teaching, read from the graph rather than inferred from the HUD.
+  log('crucible: C1 valve-c1-2 -> socket-c1-flow-b');
   const grabB = await grabPart(cdp, valveB);
   const dockB = await dockInto(cdp, socketB, valveB);
   await sleep(900);
   const second = await machine();
+  log(`crucible: C1 second done (held=${String(grabB.held ?? 'none')}, dropped=${dockB.dropped === true}, state=${second?.state ?? '?'}, warnings=${JSON.stringify(second?.warnings ?? [])})`);
   report.data.crucible.second = {
     grabB,
     dropped: dockB.dropped === true,
@@ -2059,6 +2068,7 @@ async function scenarioCrucible(cdp) {
     meter: hudB?.objectiveMeter ?? null,
     over: hudB?.objectiveMeterOver ?? null
   };
+  log(`crucible: C1 HUD meter (focused=${focused}, over=${String(hudB?.objectiveMeterOver ?? null)}, text="${meterText}")`);
   if (!focused) {
     report.problems.push('crucible: the tuyere could not be brought into view, so the HUD meter was never read');
   } else if (!/Tuyere/.test(hudB?.objectiveTitle?.text ?? '')) {
@@ -2087,6 +2097,7 @@ async function scenarioCrucible(cdp) {
     }
     let attemptReport = null;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
+      log(`crucible: ${label} (attempt ${attempt})`);
       const grab = await grabPart(cdp, part);
       const dock = await dockInto(cdp, socket, part);
       await sleep(900);
@@ -2100,6 +2111,7 @@ async function scenarioCrucible(cdp) {
         dropped: dock.dropped === true,
         socket: dock.hud?.socket?.text ?? null
       };
+      log(`crucible: ${label} attempt ${attempt} done (held=${String(attemptReport.held)}, dropped=${attemptReport.dropped})`);
       if (grab.held === partId && dock.dropped !== true) break;
     }
     if (attemptReport.held !== partId) {
@@ -2231,10 +2243,12 @@ async function scenarioCrucible(cdp) {
     { id: 'cm3/prime-slag', x: 15.8 },
     { id: 'cm3/engage', x: 17.6 }
   ];
+  log('crucible: CM-3 staged panel presses');
   const cm3Presses = await pressStagedProps(cdp, cm3Props, 30.4, 30.8);
   await sleep(900);
   drainConsole(cdp);
   const cm3Logs = report.logs.slice(logsBeforeCm3).join('\n');
+  log(`crucible: CM-3 done (presses=${cm3Presses.map((p) => `${p.id}:${p.focus}`).join(', ')})`);
   report.data.crucible.cm3 = {
     pairs: cm3Pairs,
     built: { state: cm3Built?.state ?? null, outputs: cm3Built?.outputs ?? [], warnings: cm3Built?.warnings ?? [] },
@@ -3991,9 +4005,9 @@ async function main() {
         // frontSpan = frontForward (0.52) - rearForward (0.29) = 0.23
         const rearBack = 0.19;
         const frontSpan = 0.23;
-        const heightOffset = -0.02;
+        const heightOffset = -0.1;
         const frontSideOffset = -0.015;
-        const frontYOffset = -0.02;
+        const frontYOffset = 0.015;
         let rx = -dir.z;
         let rz = dir.x;
         const rlen = Math.hypot(rx, rz);

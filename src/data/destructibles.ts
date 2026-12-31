@@ -91,8 +91,8 @@ export const SHIPPED_DESTRUCTIBLES: ReadonlyArray<DestructiblePropDef> = [
   prop('prop/destr-hub-crate-1', 'crate', -9.5, 14.0, 0.15),
   prop('prop/destr-hub-drum-1', 'explosive-drum', -10.5, 14.6, 0),
   prop('prop/destr-hub-barrel-1', 'barrel', -11.4, 13.8, 0),
-  // Hub — glass panel placed flush along the south partition wall (clear of door, breaker, pilasters)
-  prop('prop/destr-hub-glass-1', 'glass-panel', -1.8, 8.68, 0),
+  // Hub — glass panel placed in the west destructible bay (instead of flat against the solid north partition wall)
+  prop('prop/destr-hub-glass-1', 'glass-panel', -8.2, 13.6, 0.25),
   // Hub — east chain cluster
   prop('prop/destr-hub-crate-2', 'crate', 6.5, 13.5, -0.25),
   prop('prop/destr-hub-drum-2', 'explosive-drum', 7.5, 13.2, 0),

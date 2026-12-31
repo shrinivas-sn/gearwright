@@ -344,14 +344,15 @@ describe('Crucible Hall — the walkthrough colour facts, as data (§6, §26)', 
     expect(warmed.filter((mesh) => mesh.model === 'regulator-cap')).toHaveLength(1);
   });
 
-  it('routes all power trunks and the shared bus cleanly above the 3.2 m doorway lintel and below the 3.74 m overhead cable bridges', () => {
+  it('routes all power trunks and the shared bus cleanly above the doorway signboards, beacons, and overhead cable bridges, and below the wall coping', () => {
     const system = progression();
     const meshes = hubMeshes(stateReader(system), system.hubStageIndex, () => false);
     const trunks = meshes.filter((mesh) => mesh.model === 'power-trunk');
     expect(trunks.length).toBeGreaterThanOrEqual(4);
     for (const mesh of trunks) {
-      expect(mesh.min.y).toBeGreaterThanOrEqual(3.25);
-      expect(mesh.max.y).toBeLessThan(3.74);
+      // Signboards span y = 3.32..3.88, beacons 3.49..3.71, cable bridges 3.74..3.88; wall coping starts at 4.00.
+      expect(mesh.min.y).toBeGreaterThan(3.88);
+      expect(mesh.max.y).toBeLessThan(4.0);
     }
   });
 

@@ -634,3 +634,383 @@ describe('GltfCharacterBody — bone sockets & perf cache', () => {
     }
   });
 });
+
+describe('GltfCharacterBody — sprint low-ready, palm polarity, finger curls & knife arc', () => {
+  it('blends smoothly into sprint low-ready and snaps immediately back to ready on fire/ADS/reload/holster', () => {
+    const { body, handR } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const handSocket = handR.getObjectByName('socket_hand')!;
+    const grip = {
+      rear: { x: 0.11, y: 1.4, z: -0.29 },
+      front: { x: 0.095, y: 1.38, z: -0.52 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      bladeYaw: -0.34,
+      isPistol: false
+    };
+    const internal = body as unknown as { lowReadyBlend: number };
+    const worldQuat = new THREE.Quaternion();
+    const muzzle = new THREE.Vector3();
+    try {
+      body.setActiveWeaponObject(rifle);
+
+      // Start sprinting: blend increases smoothly (not an instant 1.0 pop on frame 1).
+      body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBeGreaterThan(0);
+      expect(internal.lowReadyBlend).toBeLessThan(0.5);
+
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
+      }
+      expect(internal.lowReadyBlend).toBeCloseTo(1, 3);
+      body.object.updateMatrixWorld(true);
+      handSocket.getWorldQuaternion(worldQuat);
+      muzzle.set(0, 0, 1).applyQuaternion(worldQuat);
+      // Diagonal low-ready sweeps weapon left (-X) and downward (-Y).
+      expect(muzzle.x).toBeLessThan(-0.45);
+      expect(muzzle.y).toBeLessThan(-0.3);
+
+      // Firing immediately snaps lowReadyBlend to exact 0.
+      body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, firing: true, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBe(0);
+
+      // Re-engage, then verify ADS, reload, and holster all snap immediately to 0.
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
+      }
+      expect(internal.lowReadyBlend).toBe(1);
+      body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, adsBlend: 0.25, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBe(0);
+
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
+      }
+      body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, reloading: true, reloadProgress: 0.1, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBe(0);
+
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
+      }
+      body.update(makeUpdate({ weaponGrip: null, sprinting: true, speed: 6, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBe(0);
+
+      body.setActiveWeaponObject(null);
+    } finally {
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+
+  it('measures true bind-pose palm normals from finger bones (operator.glb polarity: +X left, -X right)', () => {
+    const scene = new THREE.Group();
+    const makeBone = (name: string, parent: THREE.Object3D | null, x = 0, y = 0, z = 0) => {
+      const b = new THREE.Bone();
+      b.name = name;
+      b.position.set(x, y, z);
+      parent?.add(b);
+      return b;
+    };
+    const root = makeBone('root', null);
+    const pelvis = makeBone('pelvis', root, 0, 0.94, 0);
+    const spine = makeBone('spine_03', pelvis, 0, 0.4, 0);
+    const upperL = makeBone('upperarm_l', spine, 0.2, 0.1, 0);
+    const lowerL = makeBone('lowerarm_l', upperL, 0.28, 0, 0);
+    const handL = makeBone('hand_l', lowerL, 0.28, 0, 0);
+    handL.quaternion.setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1))
+    );
+    const midL = makeBone('middle_01_l', handL, 0, 0.1, 0);
+    const idxL = makeBone('index_01_l', handL, 0, 0.1, 0.03);
+    const pnkL = makeBone('pinky_01_l', handL, 0, 0.1, -0.03);
+
+    const upperR = makeBone('upperarm_r', spine, -0.2, 0.1, 0);
+    const lowerR = makeBone('lowerarm_r', upperR, -0.28, 0, 0);
+    const handR = makeBone('hand_r', lowerR, -0.28, 0, 0);
+    handR.quaternion.setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1))
+    );
+    const midR = makeBone('middle_01_r', handR, 0, 0.1, 0);
+    const idxR = makeBone('index_01_r', handR, 0, 0.1, 0.03);
+    const pnkR = makeBone('pinky_01_r', handR, 0, 0.1, -0.03);
+
+    const skel = new THREE.Skeleton([root, pelvis, spine, upperL, lowerL, handL, midL, idxL, pnkL, upperR, lowerR, handR, midR, idxR, pnkR]);
+    const geo = new THREE.BoxGeometry(0.4, 1.8, 0.3);
+    const c = geo.getAttribute('position').count;
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(c * 4), 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(c * 4).fill(0.25), 4));
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+    mesh.add(root);
+    mesh.bind(skel);
+    scene.add(mesh);
+
+    const idle = new THREE.AnimationClip('Idle_Subtle', 1, [
+      new THREE.VectorKeyframeTrack('pelvis.position', [0, 1], [0, 0.94, 0, 0, 0.94, 0])
+    ]);
+    const body = new GltfCharacterBody(scene, [idle], 1.8);
+    const internal = body as unknown as {
+      arms: { left: { palmLocal: THREE.Vector3 }; right: { palmLocal: THREE.Vector3 } };
+    };
+    try {
+      expect(internal.arms.left.palmLocal.x).toBeGreaterThan(0.99);
+      expect(Math.abs(internal.arms.left.palmLocal.z)).toBeLessThan(0.01);
+      expect(internal.arms.right.palmLocal.x).toBeLessThan(-0.99);
+      expect(Math.abs(internal.arms.right.palmLocal.z)).toBeLessThan(0.01);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('preserves authored weapon-grip finger curls while keeping arm IK independent in stepUpperBodyLayer', () => {
+    const scene = new THREE.Group();
+    const makeBone = (name: string, parent: THREE.Object3D | null) => {
+      const b = new THREE.Bone();
+      b.name = name;
+      parent?.add(b);
+      return b;
+    };
+    const root = makeBone('root', null);
+    const pelvis = makeBone('pelvis', root);
+    const spine1 = makeBone('spine_01', pelvis);
+    const handR = makeBone('hand_r', spine1);
+    const idxR = makeBone('index_01_r', handR);
+    const skel = new THREE.Skeleton([root, pelvis, spine1, handR, idxR]);
+    const geo = new THREE.BoxGeometry(0.4, 1.8, 0.3);
+    const c = geo.getAttribute('position').count;
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(c * 4), 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(c * 4).fill(0.25), 4));
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+    mesh.add(root);
+    mesh.bind(skel);
+    scene.add(mesh);
+
+    const curledQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9);
+    const armQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.6);
+    const spineLiveQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.3);
+    const lowerIdle = new THREE.AnimationClip('Idle_Subtle', 1, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 1], [0, 0, 0, 1, spineLiveQ.x, spineLiveQ.y, spineLiveQ.z, spineLiveQ.w]),
+      new THREE.QuaternionKeyframeTrack('hand_r.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]),
+      new THREE.QuaternionKeyframeTrack('index_01_r.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1])
+    ]);
+    // Intentionally omit `spine_01` from rifleIdle to confirm un-animated bones stay live from lowerIdle.
+    const rifleIdle = new THREE.AnimationClip('Rifle_Idle', 1, [
+      new THREE.QuaternionKeyframeTrack('hand_r.quaternion', [0, 1], [armQ.x, armQ.y, armQ.z, armQ.w, armQ.x, armQ.y, armQ.z, armQ.w]),
+      new THREE.QuaternionKeyframeTrack('index_01_r.quaternion', [0, 1], [curledQ.x, curledQ.y, curledQ.z, curledQ.w, curledQ.x, curledQ.y, curledQ.z, curledQ.w])
+    ]);
+    const body = new GltfCharacterBody(scene, [lowerIdle, rifleIdle], 1.8);
+    const grip = {
+      rear: { x: 0.11, y: 1.4, z: -0.29 },
+      front: { x: 0.095, y: 1.38, z: -0.52 }
+    };
+    const internal = body as unknown as { upperQuatsPrimed: boolean; upperBlend: number };
+    try {
+      for (let i = 0; i < 15; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, dt: 0.05 }));
+      }
+      // Finger bone receives rifle-idle grip curl; arm/hand bone stays at 0% upper-body override so IK owns it.
+      expect(idxR.quaternion.angleTo(curledQ)).toBeLessThan(0.2);
+      expect(handR.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(0.01);
+      // Un-animated spine_01 must keep advancing with lowerIdle (never frozen at frame 1!).
+      expect(spine1.quaternion.angleTo(new THREE.Quaternion())).toBeGreaterThan(0.15);
+
+      // Exiting inactive (holster) must clear upperQuatsPrimed cleanly.
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: null, dt: 0.05 }));
+      }
+      expect(internal.upperBlend).toBe(0);
+      expect(internal.upperQuatsPrimed).toBe(false);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('pushes weapon grip forward in crouch/prone and lifts prone grip off the floor to prevent torso/helmet clipping', () => {
+    const { body } = createHazmatLikeRig();
+    const internal = body as unknown as {
+      stanceRearScratch: { x: number; y: number; z: number };
+      stanceFrontScratch: { x: number; y: number; z: number };
+    };
+    const crouchGrip = {
+      rear: { x: 0.11, y: 0.94, z: -0.29 },
+      front: { x: 0.095, y: 0.955, z: -0.52 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      isPistol: false
+    };
+    const proneGrip = {
+      rear: { x: 0.11, y: 0.16, z: -0.29 },
+      front: { x: 0.095, y: 0.175, z: -0.52 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      isPistol: false
+    };
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ stance: 'crouch', crouched: true, weaponGrip: crouchGrip, dt: 0.05 }));
+      }
+      expect(internal.stanceRearScratch.z).toBeLessThan(crouchGrip.rear.z - 0.08);
+      expect(internal.stanceRearScratch.x).toBeGreaterThan(crouchGrip.rear.x + 0.03);
+
+      for (let i = 0; i < 25; i += 1) {
+        body.update(makeUpdate({ stance: 'prone', prone: true, weaponGrip: proneGrip, dt: 0.05 }));
+      }
+      expect(internal.stanceRearScratch.z).toBeLessThan(proneGrip.rear.z - 0.3);
+      expect(internal.stanceFrontScratch.z).toBeLessThan(proneGrip.front.z - 0.3);
+      expect(internal.stanceRearScratch.y).toBeGreaterThan(proneGrip.rear.y + 0.06);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('pins hand_l to weaponGrip.front without coupling to hand_r socket_hand offset or walk sway', () => {
+    const { body } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    // Reachable two-handed grip on createHazmatLikeRig() (reach ≈ 0.544 m scaled to 1.8 m).
+    const grip = {
+      rear: { x: 0.11, y: 1.3, z: -0.29 },
+      front: { x: 0.06, y: 1.315, z: -0.44 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      bladeYaw: -0.34,
+      isPistol: false
+    };
+    const clavR = body.object.getObjectByName('clavicle_r')!;
+    const handR = body.object.getObjectByName('hand_r')!;
+    const baseClavPos = clavR.position.clone();
+    const prevHandRQuat = new THREE.Quaternion();
+    let maxHandRRot = 0;
+    try {
+      body.setActiveWeaponObject(rifle);
+      // Converge weaponBlend to 1.0 standing still.
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, dt: 0.05 }));
+      }
+      const still = body.facts();
+      expect(still.handR).toBeDefined();
+      expect(still.handL).toBeDefined();
+      const stillRearErr = Math.hypot(
+        still.handR!.x - grip.rear.x,
+        still.handR!.y - grip.rear.y,
+        still.handR!.z - grip.rear.z
+      );
+      const stillFrontErr = Math.hypot(
+        still.handL!.x - grip.front.x,
+        still.handL!.y - grip.front.y,
+        still.handL!.z - grip.front.z
+      );
+      expect(stillRearErr).toBeLessThan(0.01);
+      expect(stillFrontErr).toBeLessThan(0.01);
+
+      // Simulate walk shoulder sway: right clavicle shifts sideways/fore-aft, rotating hand_r
+      // (and its [0, 0.06, 0.02] socket_hand child) even though grip stays fixed relative to body.
+      handR.getWorldQuaternion(prevHandRQuat);
+      const curHandRQuat = new THREE.Quaternion();
+      let prevL = still.handL!;
+      let worstLeftStep = 0;
+      let worstFrontErr = stillFrontErr;
+      for (let i = 0; i < 16; i += 1) {
+        const phase = (i / 16) * Math.PI * 2;
+        clavR.position.set(
+          baseClavPos.x + Math.sin(phase) * 0.04,
+          baseClavPos.y + Math.cos(phase * 2) * 0.03,
+          baseClavPos.z + Math.cos(phase) * 0.05
+        );
+        body.update(makeUpdate({ weaponGrip: grip, speed: 1.8, dt: 1 / 30 }));
+        const f = body.facts();
+        handR.getWorldQuaternion(curHandRQuat);
+        maxHandRRot = Math.max(maxHandRRot, curHandRQuat.angleTo(prevHandRQuat));
+        prevHandRQuat.copy(curHandRQuat);
+        worstFrontErr = Math.max(
+          worstFrontErr,
+          Math.hypot(f.handL!.x - grip.front.x, f.handL!.y - grip.front.y, f.handL!.z - grip.front.z)
+        );
+        worstLeftStep = Math.max(
+          worstLeftStep,
+          Math.hypot(f.handL!.x - prevL.x, f.handL!.y - prevL.y, f.handL!.z - prevL.z)
+        );
+        prevL = f.handL!;
+      }
+      // Confirm the sway genuinely rotated hand_r (and thus swung socket_hand in world space).
+      expect(maxHandRRot).toBeGreaterThan(0.05);
+      expect(worstFrontErr).toBeLessThan(0.01);
+      expect(worstLeftStep).toBeLessThan(0.005);
+
+      body.setActiveWeaponObject(null);
+    } finally {
+      clavR.position.copy(baseClavPos);
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+
+  it('protracts left clavicle softly on long-gun reach so ar-vanguard stays pinned during walk shoulder sway', () => {
+    const { body } = createHazmatLikeRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    // Exact weapon/ar-vanguard standing grip (exceeds createHazmatLikeRig bind-pose left arm reach
+    // by ~2.55 cm before clavicle protraction, mirroring operator.glb's 3.1 cm walk sway clamp).
+    const grip = {
+      rear: { x: 0.11, y: 1.3, z: -0.29 },
+      front: { x: 0.095, y: 1.315, z: -0.52 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      bladeYaw: -0.34,
+      isPistol: false
+    };
+    const clavL = body.object.getObjectByName('clavicle_l')!;
+    const baseClavLPos = clavL.position.clone();
+    const baseClavLQuat = clavL.quaternion.clone();
+    try {
+      body.setActiveWeaponObject(rifle);
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, dt: 0.05 }));
+      }
+      const still = body.facts();
+      const stillFrontErr = Math.hypot(
+        still.handL!.x - grip.front.x,
+        still.handL!.y - grip.front.y,
+        still.handL!.z - grip.front.z
+      );
+      expect(stillFrontErr).toBeLessThan(0.005);
+      // Confirm clavicle_l actually rotated slightly (zero hard jump, bounded under 0.5 rad).
+      expect(clavL.quaternion.angleTo(baseClavLQuat)).toBeGreaterThan(0.05);
+      expect(clavL.quaternion.angleTo(baseClavLQuat)).toBeLessThanOrEqual(0.49);
+
+      // Simulate walk back-sway pulling the left shoulder away from the handguard.
+      let prevL = still.handL!;
+      let worstErr = stillFrontErr;
+      let worstStep = 0;
+      let minZ = still.handL!.z;
+      let maxZ = still.handL!.z;
+      for (let i = 0; i < 16; i += 1) {
+        const phase = (i / 16) * Math.PI * 2;
+        clavL.position.set(
+          baseClavLPos.x,
+          baseClavLPos.y,
+          baseClavLPos.z - Math.sin(phase) * 0.025
+        );
+        body.update(makeUpdate({ weaponGrip: grip, speed: 1.8, dt: 1 / 30 }));
+        const f = body.facts();
+        worstErr = Math.max(
+          worstErr,
+          Math.hypot(f.handL!.x - grip.front.x, f.handL!.y - grip.front.y, f.handL!.z - grip.front.z)
+        );
+        worstStep = Math.max(
+          worstStep,
+          Math.hypot(f.handL!.x - prevL.x, f.handL!.y - prevL.y, f.handL!.z - prevL.z)
+        );
+        minZ = Math.min(minZ, f.handL!.z);
+        maxZ = Math.max(maxZ, f.handL!.z);
+        prevL = f.handL!;
+      }
+      expect(worstErr).toBeLessThan(0.005);
+      expect(worstStep).toBeLessThan(0.005);
+      expect(maxZ - minZ).toBeLessThan(0.005);
+
+      body.setActiveWeaponObject(null);
+    } finally {
+      clavL.position.copy(baseClavLPos);
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+});

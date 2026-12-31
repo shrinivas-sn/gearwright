@@ -15,7 +15,7 @@ export const V4_ROOMS: ReadonlyArray<RoomObjectiveDef> = [
     id: 'room/hub-breaker',
     sectorId: 'hub',
     title: 'Restore Gallery Power',
-    briefLine: 'Flip the wall breaker panel to unseal the Pressure Gallery door.',
+    briefLine: 'Flip the wall breaker panel to restore gallery power and claim Sector B access.',
     archetype: 'breaker_power',
     targetId: 'prop/wall_breaker_panel',
     doorId: 'door/branch-a',
@@ -79,7 +79,7 @@ export const V4_ROOMS: ReadonlyArray<RoomObjectiveDef> = [
 
 export const V4_INITIAL_PICKUPS: ReadonlyArray<WorldPickup> = [
   // Hub — starter weapon & Lv1 pack right in front of spawn (-4.5, 0, 12)
-  { id: 'pk/hub-ar', kind: 'weapon', defId: 'weapon/ar-vanguard', qty: 30, x: -3.2, y: 0.05, z: 11.4, yaw: 0.3 },
+  { id: 'pk/hub-ar', kind: 'weapon', defId: 'weapon/ar-vanguard', qty: 30, x: -3.45, y: 0.05, z: 11.15, yaw: 0.3 },
   { id: 'pk/hub-bp1', kind: 'backpack', defId: 'backpack/lv1', qty: 1, x: -5.6, y: 0.05, z: 11.8, yaw: -0.2 },
   { id: 'pk/hub-ammo-762', kind: 'ammo', defId: 'ammo/762', qty: 60, x: -2.8, y: 0.05, z: 12.2, yaw: 0 },
   { id: 'pk/hub-pistol', kind: 'weapon', defId: 'weapon/pistol-fitter', qty: 15, x: -1.8, y: 0.05, z: 12.6, yaw: 0.5 },
@@ -87,7 +87,7 @@ export const V4_INITIAL_PICKUPS: ReadonlyArray<WorldPickup> = [
   // Sector 1 — Pressure Gallery (x -20..20, z -20..8.0)
   { id: 'pk/s1-smg', kind: 'weapon', defId: 'weapon/smg-rumble', qty: 25, x: -10.5, y: 0.05, z: 4.5, yaw: 0.8 },
   { id: 'pk/s1-shotgun', kind: 'weapon', defId: 'weapon/shotgun-yardboss', qty: 2, x: 4.2, y: 0.05, z: 3.6, yaw: -0.4 },
-  { id: 'pk/s1-bp2', kind: 'backpack', defId: 'backpack/lv2', qty: 2, x: -12.0, y: 0.05, z: -2.5, yaw: 0.1 },
+  { id: 'pk/s1-bp2', kind: 'backpack', defId: 'backpack/lv2', qty: 2, x: -12.0, y: 0.05, z: -2.0, yaw: 0.1 },
   { id: 'pk/s1-keycard-b', kind: 'keycard', defId: 'keycard/sector-b', qty: 1, x: 6.5, y: 0.05, z: -4.2, yaw: 0.2 },
   { id: 'pk/s1-ammo-9mm', kind: 'ammo', defId: 'ammo/9mm', qty: 50, x: 2.0, y: 0.05, z: 4.0, yaw: 0 },
 
@@ -100,7 +100,7 @@ export const V4_INITIAL_PICKUPS: ReadonlyArray<WorldPickup> = [
   { id: 'pk/s3-sniper', kind: 'weapon', defId: 'weapon/sniper-tallpine', qty: 5, x: 18.0, y: 0.05, z: 24.5, yaw: -0.5 },
   { id: 'pk/s3-bp3', kind: 'backpack', defId: 'backpack/lv3', qty: 3, x: 20.5, y: 0.05, z: 26.2, yaw: 0.4 },
   { id: 'pk/s3-ammo-shells', kind: 'ammo', defId: 'ammo/12g', qty: 16, x: 16.5, y: 0.05, z: 29.0, yaw: 0 },
-  { id: 'pk/s4-core', kind: 'utility', defId: 'utility/core-cell', qty: 1, x: 21.5, y: 0.05, z: 30.8, yaw: 0 }
+  { id: 'pk/s4-core', kind: 'utility', defId: 'utility/core-cell', qty: 1, x: 22.8, y: 0.05, z: 29.85, yaw: 0 }
 ];
 
 export const V4_THREATS: ReadonlyArray<ThreatState> = [

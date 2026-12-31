@@ -1516,7 +1516,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(firstSlab.position.z).toBeCloseTo(19.55, 5);
     expect(firstSlab.scale.x).toBeCloseTo(2.0, 5);
     expect(firstSlab.scale.y).toBeCloseTo(3.2, 5);
-    expect(firstSlab.scale.z).toBeCloseTo(0.2, 5);
+    expect(firstSlab.scale.z).toBeCloseTo(0.02, 5);
 
     // 2. Lazy upgrade swaps existing door slab in place.
     const slabGeom = new THREE.BoxGeometry(1, 1, 1);
@@ -4335,7 +4335,7 @@ describe('ThreeRenderer constructor resource disposal', () => {
       expect(innerClearance).toBeGreaterThan(0.15);
       expect(spec.position.y + halfBezel).toBeLessThanOrEqual(WALL_TRIM_SPECS.wallHeight + eps);
       for (const trunk of allTrunks) {
-        expect(spec.position.y - halfBezel).toBeGreaterThan(trunk.max.y);
+        expect(spec.position.y + halfBezel).toBeLessThan(trunk.min.y);
       }
 
       const lensMesh = signGroup!.getObjectByName(`${spec.doorId}-beacon-lenses`) as THREE.Mesh | undefined;
@@ -6782,5 +6782,93 @@ describe('ThreeRenderer constructor resource disposal', () => {
     expect(mesh.visible).toBe(false); // sector 4 hidden again once branch-b closed
 
     renderer.dispose();
+  });
+
+  it('drops unused uv attributes on untextured merged trim, lamp hardware, and sign hardware meshes while preserving textured UVs', () => {
+    const renderer = new ThreeRenderer();
+    const scene = new THREE.Scene();
+    const internal = renderer as unknown as {
+      scene: THREE.Scene | null;
+      labGroup: THREE.Group;
+      mountPracticalLampFixtures: () => void;
+      mountDoorSignage: () => void;
+    };
+    internal.scene = scene;
+
+    renderer.setLabWorld(GAME_ROOM.meshes);
+    internal.mountPracticalLampFixtures();
+    internal.mountDoorSignage();
+
+    const darkSteel = internal.labGroup.getObjectByName('room-dark-steel-trim') as THREE.Mesh;
+    const darkMatte = internal.labGroup.getObjectByName('room-dark-matte-trim') as THREE.Mesh;
+    const lampHardware = scene.getObjectByName('practical-lamp-hardware') as THREE.Mesh;
+    const signHardware = scene.getObjectByName('sign-hardware-merged') as THREE.Mesh;
+    const signThresholds = scene.getObjectByName('sign-thresholds-merged') as THREE.Mesh;
+
+    expect(darkSteel.geometry.getAttribute('uv')).toBeUndefined();
+    expect(darkMatte.geometry.getAttribute('uv')).toBeUndefined();
+    expect(lampHardware.geometry.getAttribute('uv')).toBeUndefined();
+    expect(signHardware.geometry.getAttribute('uv')).toBeUndefined();
+    expect(signThresholds.geometry.getAttribute('uv')).toBeDefined();
+
+    renderer.dispose();
+  });
+
+  it('queues one trailing compileAsync pass when prewarmShaders() fires while a compile is already in flight', async () => {
+    const renderer = new ThreeRenderer();
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    const compileAsync = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((res) => { resolveFirst = res; }))
+      .mockImplementationOnce(() => new Promise<void>((res) => { resolveSecond = res; }));
+
+    const internal = renderer as unknown as {
+      renderer: unknown;
+      scene: THREE.Scene | null;
+      camera: THREE.PerspectiveCamera | null;
+      shaderPrewarmed: boolean;
+      prewarmShaders: () => void;
+    };
+    internal.renderer = {
+      compileAsync,
+      render: vi.fn(),
+      setPixelRatio: vi.fn(),
+      setSize: vi.fn(),
+      dispose: vi.fn(),
+      shadowMap: { autoUpdate: false, needsUpdate: false }
+    };
+    internal.scene = new THREE.Scene();
+    internal.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 120);
+
+    internal.prewarmShaders();
+    expect(compileAsync).toHaveBeenCalledTimes(1);
+
+    // Trigger re-prewarm while first compile is still in flight (e.g. upgradePlayerBody finishing).
+    internal.shaderPrewarmed = false;
+    internal.prewarmShaders();
+    internal.shaderPrewarmed = false;
+    internal.prewarmShaders();
+    expect(compileAsync).toHaveBeenCalledTimes(1);
+
+    resolveFirst();
+    await vi.waitFor(() => expect(compileAsync).toHaveBeenCalledTimes(2));
+
+    resolveSecond();
+    await Promise.resolve();
+    expect(compileAsync).toHaveBeenCalledTimes(2);
+
+    // Disposing while in flight must suppress trailing re-prewarm.
+    let resolveThird!: () => void;
+    compileAsync.mockImplementationOnce(() => new Promise<void>((res) => { resolveThird = res; }));
+    internal.shaderPrewarmed = false;
+    internal.prewarmShaders();
+    expect(compileAsync).toHaveBeenCalledTimes(3);
+    internal.shaderPrewarmed = false;
+    internal.prewarmShaders();
+    renderer.dispose();
+    resolveThird();
+    await Promise.resolve();
+    expect(compileAsync).toHaveBeenCalledTimes(3);
   });
 });

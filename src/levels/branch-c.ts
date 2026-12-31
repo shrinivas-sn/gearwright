@@ -615,6 +615,40 @@ export const BRANCH_C_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [
 ];
 
 /**
+ * Enclosing bulkhead wall segments, lintels, L-connector, and top cap rails framing the v4
+ * `door/s3-vault` (18.2, 0, 27.6) and `door/extraction` (22.0, 0, 28.6) security doors,
+ * tying flush into the Great Crucible east wall at x = 24.0. GLB frames span x ±1.32,
+ * y 0..2.92, z ±0.284; walls tuck 2 cm inside ±1.32 and sit at ±0.24 depth (zero gap,
+ * zero z-fighting). Height is capped at 3.20 m (+0.05 m cap) to clear the `branch-c-ns-e`
+ * overhead cable bridge (y = 3.74..3.88) and `branch-c-crucible` practical light (y = 3.3).
+ */
+const VAULT_CAP_COLOR = 0x22262b;
+
+const S3_VAULT_ENCLOSURE_BOXES: ReadonlyArray<StructureBox> = [
+  // `door/s3-vault` west pier, overhead lintel (above max jump height; non-collider so floor-grate
+  // XZ checks clear `branch-c-grate-east`), and east wing (z >= 27.62 clears `branch-c-grate-east`).
+  { min: [16.08, 0, 27.36], max: [16.9, 3.2, 27.84], color: ROOM_WALL, solid: true },
+  { min: [16.9, 2.92, 27.36], max: [19.5, 3.2, 27.84], color: ROOM_WALL, solid: false },
+  { min: [19.5, 0, 27.62], max: [20.7, 3.2, 27.88], color: ROOM_WALL, solid: true },
+  // N-S return wall tying `door/s3-vault` east wing cleanly into `door/extraction` west jamb.
+  { min: [20.22, 0, 27.88], max: [20.7, 3.2, 28.86], color: ROOM_WALL, solid: true },
+  // `door/extraction` overhead lintel and east wing (z >= 28.42 clears `branch-c-east-mid` gauge cluster
+  // at z = 27.61..28.39) meeting the room east wall at x = 24.0 flush.
+  { min: [20.7, 2.92, 28.42], max: [23.3, 3.2, 28.86], color: ROOM_WALL, solid: false },
+  { min: [23.3, 0, 28.42], max: [24.0, 3.2, 28.86], color: ROOM_WALL, solid: true },
+  // Non-overlapping finished steel top cap rails (visual only).
+  { min: [16.06, 3.2, 27.34], max: [19.5, 3.25, 27.86], color: VAULT_CAP_COLOR, solid: false },
+  { min: [19.5, 3.2, 27.6], max: [20.72, 3.25, 27.9], color: VAULT_CAP_COLOR, solid: false },
+  { min: [20.2, 3.2, 27.9], max: [20.72, 3.25, 28.4], color: VAULT_CAP_COLOR, solid: false },
+  { min: [20.2, 3.2, 28.4], max: [24.0, 3.25, 28.88], color: VAULT_CAP_COLOR, solid: false }
+];
+
+export const S3_VAULT_ENCLOSURE: PlacedWorld = {
+  colliders: structureColliders(S3_VAULT_ENCLOSURE_BOXES),
+  meshes: structureMeshes(S3_VAULT_ENCLOSURE_BOXES)
+};
+
+/**
  * The branch's placed world. The room shell is authored once (in `C1_WORLD`) and shared: C3,
  * C2 and CM-3 contribute only their own structure, so the floor and walls are not duplicated
  * into overlapping colliders (a duplicated floor reports its own support surface twice and
@@ -625,7 +659,14 @@ export const BRANCH_C_WORLD: PlacedWorld = {
     ...C1_WORLD.colliders,
     ...C3_WORLD.colliders,
     ...C2_WORLD.colliders,
-    ...CM3_WORLD.colliders
+    ...CM3_WORLD.colliders,
+    ...S3_VAULT_ENCLOSURE.colliders
   ],
-  meshes: [...C1_WORLD.meshes, ...C3_WORLD.meshes, ...C2_WORLD.meshes, ...CM3_WORLD.meshes]
+  meshes: [
+    ...C1_WORLD.meshes,
+    ...C3_WORLD.meshes,
+    ...C2_WORLD.meshes,
+    ...CM3_WORLD.meshes,
+    ...S3_VAULT_ENCLOSURE.meshes
+  ]
 };

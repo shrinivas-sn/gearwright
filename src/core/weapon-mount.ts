@@ -91,7 +91,7 @@ export const WEAPON_GRIP_SPECS: Readonly<Record<string, WeaponGripSpec>> = {
   'weapon/pistol-fitter': {
     // Sidearm (z: -0.047..+0.171): compact forward isosceles cup-grip.
     sideOffset: 0.075,
-    heightOffset: -0.02,
+    heightOffset: -0.07,
     rearForward: 0.34,
     frontForward: 0.325,
     frontSideOffset: -0.026,
@@ -102,65 +102,65 @@ export const WEAPON_GRIP_SPECS: Readonly<Record<string, WeaponGripSpec>> = {
     isPistol: true
   },
   'weapon/smg-rumble': {
-    // SMG (z: -0.214..+0.349): compact shoulder pocket + forward vertical grip.
+    // SMG (z: -0.214..+0.349): stock in right shoulder pocket + forward vertical grip.
     sideOffset: 0.105,
-    heightOffset: -0.02,
+    heightOffset: -0.1,
     rearForward: 0.27,
     frontForward: 0.45,
     frontSideOffset: -0.012,
-    frontYOffset: -0.024,
+    frontYOffset: -0.035,
     bladeYawRad: -0.24,
     adsSideOffset: -0.02,
     adsHeightOffset: 0.045,
     isPistol: false
   },
   'weapon/ar-vanguard': {
-    // Assault rifle (z: -0.277..+0.585): stock seated in pocket, left hand on handguard (+0.23 m).
+    // Assault rifle (z: -0.277..+0.585): stock seated in shoulder pocket, left hand on handguard (+0.23 m).
     sideOffset: 0.11,
-    heightOffset: -0.02,
+    heightOffset: -0.1,
     rearForward: 0.29,
     frontForward: 0.52,
     frontSideOffset: -0.015,
-    frontYOffset: -0.02,
+    frontYOffset: 0.015,
     bladeYawRad: -0.34,
     adsSideOffset: -0.02,
     adsHeightOffset: 0.045,
     isPistol: false
   },
   'weapon/shotgun-yardboss': {
-    // Pump shotgun (z: -0.304..+0.640): stock in pocket, left hand forward on pump (+0.25 m).
+    // Pump shotgun (z: -0.304..+0.640): stock in shoulder pocket, left hand forward on pump (+0.25 m).
     sideOffset: 0.115,
-    heightOffset: -0.025,
-    rearForward: 0.30,
+    heightOffset: -0.105,
+    rearForward: 0.3,
     frontForward: 0.55,
     frontSideOffset: -0.015,
-    frontYOffset: -0.022,
+    frontYOffset: 0.005,
     bladeYawRad: -0.38,
     adsSideOffset: -0.02,
     adsHeightOffset: 0.04,
     isPistol: false
   },
   'weapon/dmr-longline': {
-    // DMR (z: -0.307..+0.766): stock in pocket, left hand on forward rail (+0.26 m).
+    // DMR (z: -0.307..+0.766): stock in shoulder pocket, left hand on forward rail (+0.26 m).
     sideOffset: 0.115,
-    heightOffset: -0.015,
-    rearForward: 0.30,
+    heightOffset: -0.095,
+    rearForward: 0.3,
     frontForward: 0.56,
     frontSideOffset: -0.015,
-    frontYOffset: -0.02,
+    frontYOffset: 0.01,
     bladeYawRad: -0.42,
     adsSideOffset: -0.022,
     adsHeightOffset: 0.05,
     isPistol: false
   },
   'weapon/sniper-tallpine': {
-    // Bolt sniper (z: -0.294..+0.916): stock in pocket, left hand on fore-end (+0.27 m).
+    // Bolt sniper (z: -0.294..+0.916): stock in shoulder pocket, left hand on fore-end (+0.27 m).
     sideOffset: 0.12,
-    heightOffset: -0.015,
-    rearForward: 0.30,
+    heightOffset: -0.095,
+    rearForward: 0.3,
     frontForward: 0.57,
     frontSideOffset: -0.015,
-    frontYOffset: -0.022,
+    frontYOffset: 0.01,
     bladeYawRad: -0.44,
     adsSideOffset: -0.025,
     adsHeightOffset: 0.05,
@@ -353,5 +353,215 @@ export function resolveWeaponMount(
   out.aimDirection.x = ax;
   out.aimDirection.y = ay;
   out.aimDirection.z = az;
+  return out;
+}
+
+/** Input for sprint low-ready weapon carry pose (pure, zero allocations). */
+export interface LowReadyGripInput {
+  readonly rear: Vec3;
+  readonly front: Vec3;
+  readonly aimDir: Vec3;
+  readonly bodyRightX: number;
+  readonly bodyRightZ: number;
+  /** 0 = combat ready, 1 = full sprint low-ready carry diagonally across chest. */
+  readonly blend: number;
+  readonly isPistol?: boolean | undefined;
+}
+
+/** Mutated output buffer for sprint low-ready grip and weapon orientation. */
+export interface LowReadyGripOut {
+  readonly rear: { x: number; y: number; z: number };
+  readonly front: { x: number; y: number; z: number };
+  readonly aimDir: { x: number; y: number; z: number };
+  /** Extra torso-twist adjustment (rad) while carrying diagonally across chest. */
+  bladeDelta: number;
+  /** Weapon cant roll about its local +Z barrel axis (rad; negative hugs chest plate). */
+  rollRad: number;
+}
+
+export function createLowReadyGripOut(): LowReadyGripOut {
+  return {
+    rear: { x: 0, y: 0, z: 0 },
+    front: { x: 0, y: 0, z: 0 },
+    aimDir: { x: 0, y: 0, z: -1 },
+    bladeDelta: 0,
+    rollRad: 0
+  };
+}
+
+/**
+ * Blend a combat-ready two-handed weapon grip into a crisp diagonal sprint low-ready carry pose.
+ *
+ * - Long guns drop slightly right-of-ribcage and sweep diagonally left & down across the chest
+ *   with a slight inward roll so the optic hugs the carrier without poking the chin or torso.
+ * - Pistols tuck compactly in front of the sternum pitched downward.
+ * - Preserves the exact weapon grip span (`|front - rear|`) and relative support-hand offset so
+ *   both hands stay solidly grounded on the rifle/pistol grip specs throughout the transition.
+ */
+export function resolveSprintLowReadyGrip(
+  input: LowReadyGripInput,
+  out: LowReadyGripOut
+): LowReadyGripOut {
+  const rx0 = finite(input.rear.x);
+  const ry0 = finite(input.rear.y);
+  const rz0 = finite(input.rear.z);
+  const fx0 = finite(input.front.x);
+  const fy0 = finite(input.front.y);
+  const fz0 = finite(input.front.z);
+
+  const b = Math.min(Math.max(finite(input.blend), 0), 1);
+
+  // Unit aim direction (fall back to front - rear, then -Z).
+  let ax = finite(input.aimDir.x);
+  let ay = finite(input.aimDir.y);
+  let az = finite(input.aimDir.z);
+  let aLen = Math.hypot(ax, ay, az);
+  if (!(aLen > 1e-6) || !Number.isFinite(aLen)) {
+    ax = fx0 - rx0;
+    ay = fy0 - ry0;
+    az = fz0 - rz0;
+    aLen = Math.hypot(ax, ay, az);
+  }
+  if (!(aLen > 1e-6) || !Number.isFinite(aLen)) {
+    ax = 0;
+    ay = 0;
+    az = -1;
+  } else {
+    ax /= aLen;
+    ay /= aLen;
+    az /= aLen;
+  }
+
+  if (b <= 1e-6) {
+    out.rear.x = rx0;
+    out.rear.y = ry0;
+    out.rear.z = rz0;
+    out.front.x = fx0;
+    out.front.y = fy0;
+    out.front.z = fz0;
+    out.aimDir.x = ax;
+    out.aimDir.y = ay;
+    out.aimDir.z = az;
+    out.bladeDelta = 0;
+    out.rollRad = 0;
+    return out;
+  }
+
+  // Body horizontal basis: forward = (brZ, -brX) matching PlayerController's yaw convention.
+  let brX = finite(input.bodyRightX);
+  let brZ = finite(input.bodyRightZ);
+  const brLen = Math.hypot(brX, brZ);
+  if (!(brLen > 1e-6) || !Number.isFinite(brLen)) {
+    brX = 1;
+    brZ = 0;
+  } else {
+    brX /= brLen;
+    brZ /= brLen;
+  }
+  const bfX = brZ;
+  const bfZ = -brX;
+
+  const isPistol = input.isPistol === true;
+  const dropY = (isPistol ? -0.22 : -0.2) * b;
+  const shiftRight = (isPistol ? 0.0 : 0.01) * b;
+  const shiftFwd = (isPistol ? -0.08 : -0.06) * b;
+
+  // Compute the ready weapon's orthonormal basis so the support hand's exact local offset
+  // (forward span, lateral offset, underside Y offset) rides rigidly with the canted barrel.
+  let urX = -az;
+  let urY = 0;
+  let urZ = ax;
+  const urLen = Math.hypot(urX, urZ);
+  if (urLen > 1e-4) {
+    urX /= urLen;
+    urZ /= urLen;
+  } else {
+    urX = brX;
+    urZ = brZ;
+  }
+  // `right × aim` yields weapon local +Y (world up at level aim).
+  const uuX = urY * az - urZ * ay;
+  const uuY = urZ * ax - urX * az;
+  const uuZ = urX * ay - urY * ax;
+
+  const relX = fx0 - rx0;
+  const relY = fy0 - ry0;
+  const relZ = fz0 - rz0;
+  const localFwd = relX * ax + relY * ay + relZ * az;
+  const localRight = relX * urX + relY * urY + relZ * urZ;
+  const localUp = relX * uuX + relY * uuY + relZ * uuZ;
+
+  // Rotate aim direction diagonally left (+yaw about world +Y) then downward (pitch around
+  // the new horizontal right axis).
+  const yawLeft = (isPistol ? 0.3 : 0.72) * b;
+  const pitchDown = (isPistol ? -0.58 : -0.38) * b;
+  const cosY = Math.cos(yawLeft);
+  const sinY = Math.sin(yawLeft);
+  const yx = ax * cosY + az * sinY;
+  const yy = ay;
+  const yz = -ax * sinY + az * cosY;
+
+  // Horizontal right perpendicular to yawed aim.
+  let nrX = -yz;
+  let nrZ = yx;
+  const nrLen = Math.hypot(nrX, nrZ);
+  if (nrLen > 1e-4) {
+    nrX /= nrLen;
+    nrZ /= nrLen;
+  } else {
+    nrX = brX;
+    nrZ = brZ;
+  }
+  // Rodrigues pitch around (nrX, 0, nrZ): negative tilts muzzle downward.
+  const cosP = Math.cos(pitchDown);
+  const sinP = Math.sin(pitchDown);
+  const crossX = -nrZ * yy;
+  const crossY = nrZ * yx - nrX * yz;
+  const crossZ = nrX * yy;
+  const rDot = nrX * yx + nrZ * yz;
+  let dx = yx * cosP + crossX * sinP + nrX * rDot * (1 - cosP);
+  let dy = yy * cosP + crossY * sinP;
+  let dz = yz * cosP + crossZ * sinP + nrZ * rDot * (1 - cosP);
+  const dLen = Math.hypot(dx, dy, dz);
+  if (dLen > 1e-6 && Number.isFinite(dLen)) {
+    dx /= dLen;
+    dy /= dLen;
+    dz /= dLen;
+  } else {
+    dx = ax;
+    dy = ay;
+    dz = az;
+  }
+
+  // Orthonormal frame of the canted barrel matching `orientWeaponSocket`'s local +Z roll
+  // (`rollRad < 0` tilts the top rail slightly left/outward away from the shooter's chin).
+  const rollRad = (isPistol ? -0.18 : -0.34) * b;
+  const buX = -dy * nrZ; // nr × d with nrY = 0
+  const buY = nrZ * dx - nrX * dz;
+  const buZ = dy * nrX;
+  const cosR = Math.cos(rollRad);
+  const sinR = Math.sin(rollRad);
+  const rrX = nrX * cosR - buX * sinR;
+  const rrY = -buY * sinR;
+  const rrZ = nrZ * cosR - buZ * sinR;
+  const ruX = buX * cosR + nrX * sinR;
+  const ruY = buY * cosR;
+  const ruZ = buZ * cosR + nrZ * sinR;
+
+  const rearX = rx0 + brX * shiftRight + bfX * shiftFwd;
+  const rearY = ry0 + dropY;
+  const rearZ = rz0 + brZ * shiftRight + bfZ * shiftFwd;
+
+  out.rear.x = rearX;
+  out.rear.y = rearY;
+  out.rear.z = rearZ;
+  out.front.x = rearX + dx * localFwd + rrX * localRight + ruX * localUp;
+  out.front.y = rearY + dy * localFwd + rrY * localRight + ruY * localUp;
+  out.front.z = rearZ + dz * localFwd + rrZ * localRight + ruZ * localUp;
+  out.aimDir.x = dx;
+  out.aimDir.y = dy;
+  out.aimDir.z = dz;
+  out.bladeDelta = (isPistol ? 0.08 : 0.22) * b;
+  out.rollRad = rollRad;
   return out;
 }

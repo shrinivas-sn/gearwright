@@ -448,8 +448,12 @@ export class CameraRig {
    * never drags the rifle or prone arms behind the character's head.
    */
   aimPoseInto(out: { eye: Vec3; target: Vec3 }): { eye: Vec3; target: Vec3 } {
-    const pitch = clamp(this.pitch + this.recoilPitch, this.tuning.minPitch, this.tuning.maxPitch);
-    const yaw = wrapAngle(this.yaw + this.recoilYaw);
+    const pitch = clamp(
+      this.pitch + this.recoilPitch + this.swayPitch,
+      this.tuning.minPitch,
+      this.tuning.maxPitch
+    );
+    const yaw = wrapAngle(this.yaw + this.recoilYaw + this.swayYaw);
     const cosPitch = Math.cos(pitch);
     const dx = Math.sin(yaw) * cosPitch;
     const dy = -Math.sin(pitch);

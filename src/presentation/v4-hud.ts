@@ -188,6 +188,7 @@ export class V4Hud {
     this.briefRemaining = Math.max(0, this.briefRemaining - dt);
     if (this.briefRemaining === 0) {
       this.briefBanner.hidden = true;
+      this.objChip.hidden = false;
     }
   }
 
@@ -217,6 +218,7 @@ export class V4Hud {
       setText(this.briefTitle, snap.roomTitle);
       setText(this.briefLine, snap.roomBrief);
       this.briefBanner.hidden = false;
+      this.objChip.hidden = true;
     }
 
     // Stealth pill: only visible on active detection or low stance inside a threat room

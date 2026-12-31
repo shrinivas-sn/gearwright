@@ -77,6 +77,79 @@ const PRIORITY: Record<InteractableKind, number> = {
 /** Anything closer than this (minus epsilon) counts as a closer static blocker. */
 const LOS_EPSILON = 1e-3;
 
+/** Steep downward pitch threshold (direction.y) where flat floor carryables get soft aim assist. */
+const STEEP_PITCH_DIR_Y = -0.35;
+/** Maximum height of a low-profile floor carryable eligible for steep-pitch aim assist (m). */
+const FLOOR_ASSIST_MAX_HEIGHT = 0.45;
+/** Perpendicular ray-to-box forgiveness (m) when pitching sharply down at a floor carryable. */
+const FLOOR_ASSIST_RADIUS = 0.22;
+
+function clampAxis(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+interface RayBoxHitScratch {
+  distance: number;
+  t: number;
+  point: { x: number; y: number; z: number };
+}
+
+/**
+ * Closest distance between a forward ray (origin, unit dir, t >= 0) and an AABB,
+ * plus the clamped point on the box nearest that ray segment. Writes into `out` to
+ * stay allocation-free; returns false when behind the origin or past `maxRayDistance`.
+ */
+function rayDistanceToBox(
+  origin: Vec3,
+  direction: Vec3,
+  min: Vec3,
+  max: Vec3,
+  maxRayDistance: number,
+  out: RayBoxHitScratch
+): boolean {
+  const cx = (min.x + max.x) * 0.5;
+  const cy = (min.y + max.y) * 0.5;
+  const cz = (min.z + max.z) * 0.5;
+  let t = (cx - origin.x) * direction.x + (cy - origin.y) * direction.y + (cz - origin.z) * direction.z;
+  if (!Number.isFinite(t) || t < 0) return false;
+  if (t > maxRayDistance) t = maxRayDistance;
+
+  let px = 0;
+  let py = 0;
+  let pz = 0;
+  let rx = 0;
+  let ry = 0;
+  let rz = 0;
+  // Two cheap projection iterations converge cleanly for small flat AABBs on a ray.
+  for (let iter = 0; iter < 2; iter += 1) {
+    rx = origin.x + direction.x * t;
+    ry = origin.y + direction.y * t;
+    rz = origin.z + direction.z * t;
+    px = clampAxis(rx, min.x, max.x);
+    py = clampAxis(ry, min.y, max.y);
+    pz = clampAxis(rz, min.z, max.z);
+    t = (px - origin.x) * direction.x + (py - origin.y) * direction.y + (pz - origin.z) * direction.z;
+    if (!Number.isFinite(t) || t < 0) return false;
+    if (t > maxRayDistance) t = maxRayDistance;
+  }
+
+  rx = origin.x + direction.x * t;
+  ry = origin.y + direction.y * t;
+  rz = origin.z + direction.z * t;
+  px = clampAxis(rx, min.x, max.x);
+  py = clampAxis(ry, min.y, max.y);
+  pz = clampAxis(rz, min.z, max.z);
+  const dx = rx - px;
+  const dy = ry - py;
+  const dz = rz - pz;
+  out.distance = Math.hypot(dx, dy, dz);
+  out.t = t;
+  out.point.x = px;
+  out.point.y = py;
+  out.point.z = pz;
+  return true;
+}
+
 function distanceTo(a: Vec3, b: Vec3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
@@ -106,6 +179,8 @@ export class InteractionSystem {
   private currentFocus: FocusTarget | null = null;
   private pendingId: string | null = null;
   private pendingSteps = 0;
+  private readonly rayNearScratch: RayBoxHitScratch = { distance: 0, t: 0, point: { x: 0, y: 0, z: 0 } };
+  private readonly rayDirScratch = { x: 0, y: 0, z: 0 };
 
   constructor(
     physics: PhysicsPort,
@@ -336,6 +411,48 @@ export class InteractionSystem {
           distance: reach,
           point: { x: hit.point.x, y: hit.point.y, z: hit.point.z }
         };
+      }
+    }
+
+    if (best !== null) return best;
+
+    // Steep-pitch assist for flat floor carryables (e.g. gear-a, plate-a): when looking sharply
+    // down at a 14 cm-tall part, a razor-thin ray from shoulder offset can kiss the floor just
+    // beside its edge. Fall back only when the strict ray hit nothing, preserving priority,
+    // reach limit, context visibility, box-blocked checks, and static wall LOS.
+    if (direction.y < STEEP_PITCH_DIR_Y) {
+      let bestRayDist = FLOOR_ASSIST_RADIUS;
+      for (const item of this.byId.values()) {
+        if (!item.enabled || item.kind !== 'loose') continue;
+        if (!this.isVisibleInContext(item)) continue;
+        if (item.max.y - item.min.y > FLOOR_ASSIST_MAX_HEIGHT) continue;
+        if (!rayDistanceToBox(origin, direction, item.min, item.max, maxRayDistance, this.rayNearScratch)) continue;
+        const nearDist = this.rayNearScratch.distance;
+        if (nearDist > bestRayDist) continue;
+        const nearPoint = this.rayNearScratch.point;
+        const reach = distanceTo(camera.anchor, nearPoint);
+        if (!Number.isFinite(reach) || reach > this.tuning.range) continue;
+        const toDx = nearPoint.x - origin.x;
+        const toDy = nearPoint.y - origin.y;
+        const toDz = nearPoint.z - origin.z;
+        const toDist = Math.hypot(toDx, toDy, toDz);
+        if (!Number.isFinite(toDist) || toDist <= LOS_EPSILON) continue;
+        this.rayDirScratch.x = toDx / toDist;
+        this.rayDirScratch.y = toDy / toDist;
+        this.rayDirScratch.z = toDz / toDist;
+        if (this.isBlocked(origin, this.rayDirScratch, toDist)) continue;
+        if (this.physics.isBoxBlocked(item.min, item.max)) continue;
+        if (nearDist < bestRayDist || best === null || reach < best.distance) {
+          bestRayDist = nearDist;
+          best = {
+            id: item.id,
+            kind: item.kind,
+            socketId: item.socketId ?? null,
+            verb: item.verb,
+            distance: reach,
+            point: { x: nearPoint.x, y: nearPoint.y, z: nearPoint.z }
+          };
+        }
       }
     }
 

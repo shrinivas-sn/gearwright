@@ -406,3 +406,66 @@ describe('InteractionSystem — state hygiene', () => {
     expect(rayCalls).toBe(0);
   });
 });
+
+describe('InteractionSystem — steep-pitch floor carryable assist', () => {
+  it('acquires flat floor carryables like gear-a when pitching steeply down slightly beside the edge', () => {
+    const floor = box([-10, -1, -10], [10, 0, 10]);
+    const gearA = target('gear-a', 'loose', [-6.5, 0, 1.2], [-5.9, 0.14, 1.8], { verb: 'Grab' });
+    const { system } = makeSystem([gearA], [floor]);
+
+    // Player stands slightly south of gear-a; steep downward ray hits floor ~0.10 m short of edge (z = 1.8).
+    const steepNearMiss: InteractionCamera = {
+      eye: vec3(-6.2, 2.5, 3.8),
+      target: vec3(-6.2, 0.0, 1.9),
+      anchor: vec3(-6.2, 0, 2.4)
+    };
+    const change = updateN(system, steepNearMiss, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(change?.current?.id).toBe('gear-a');
+    expect(system.focus?.verb).toBe('Grab');
+    expect(system.focus?.distance).toBeLessThanOrEqual(DEFAULT_INTERACTION_TUNING.range);
+  });
+
+  it('does not trigger floor assist when looking horizontally, behind a wall, or out of reach', () => {
+    const floor = box([-10, -1, -10], [10, 0, 10]);
+    const wall = box([-7, 0, 1.95], [-5, 2, 2.05]);
+    const gearA = target('gear-a', 'loose', [-6.5, 0, 1.2], [-5.9, 0.14, 1.8], { verb: 'Grab' });
+
+    // Blocked by wall between player/camera and gear-a.
+    const blocked = makeSystem([gearA], [floor, wall]);
+    const behindWallCam: InteractionCamera = {
+      eye: vec3(-6.2, 2.2, 3.8),
+      target: vec3(-6.2, 0.0, 1.9),
+      anchor: vec3(-6.2, 0, 2.4)
+    };
+    expect(updateN(blocked.system, behindWallCam, 6)).toBeNull();
+    expect(blocked.system.focus).toBeNull();
+
+    // Horizontal ray 0.10 m above/beside floor part must not magnetize.
+    const flat = makeSystem([gearA], [floor]);
+    const horizontalMiss: InteractionCamera = {
+      eye: vec3(-6.2, 0.24, 3.2),
+      target: vec3(-6.2, 0.24, 0.0),
+      anchor: vec3(-6.2, 0, 2.4)
+    };
+    expect(updateN(flat.system, horizontalMiss, 6)).toBeNull();
+
+    // Out of player reach (> 3.0 m) must not acquire.
+    const farCam: InteractionCamera = {
+      eye: vec3(-6.2, 3.0, 6.2),
+      target: vec3(-6.2, 0.0, 1.9),
+      anchor: vec3(-6.2, 0, 5.2)
+    };
+    expect(updateN(flat.system, farCam, 6)).toBeNull();
+
+    // Direct ray hit on another target takes strict precedence over floor assist.
+    const propHit = target('panel', 'prop', [-6.4, 0.4, 2.1], [-6.0, 1.2, 2.3], { verb: 'Inspect' });
+    const priority = makeSystem([gearA, propHit], [floor]);
+    const hittingProp: InteractionCamera = {
+      eye: vec3(-6.2, 2.5, 3.8),
+      target: vec3(-6.2, 0.0, 1.9),
+      anchor: vec3(-6.2, 0, 2.4)
+    };
+    const acquired = updateN(priority.system, hittingProp, DEFAULT_INTERACTION_TUNING.stableSteps);
+    expect(acquired?.current?.id).toBe('panel');
+  });
+});

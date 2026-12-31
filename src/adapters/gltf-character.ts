@@ -40,6 +40,10 @@ import {
 } from '../core/character-clips.ts';
 import { GaitDriver } from '../core/character-pose.ts';
 import {
+  createLowReadyGripOut,
+  resolveSprintLowReadyGrip
+} from '../core/weapon-mount.ts';
+import {
   CARRY_HAND_SPREAD,
   ElbowPole,
   MAX_AIM_TWIST,
@@ -94,6 +98,11 @@ const LOWER_BLEND_RATE = 14;
 const UPPER_BLEND_RATE = 12;
 const UPPER_SWAP_RATE = 14;
 const SOCKET_AIM_RATE = 28;
+const LOW_READY_ENTER_RATE = 10;
+const LOW_READY_EXIT_RATE = 14;
+/** Soft horizontal protraction of the support clavicle when reaching a long gun's fore-end. */
+const CLAVICLE_SOFT_REACH = 0.88;
+const MAX_CLAVICLE_PROTRACT = 0.48;
 const RECOIL_DECAY_RATE = 16;
 const RECOIL_KICK_PITCH = 0.042;
 const RECOIL_KICK_YAW = 0.008;
@@ -227,6 +236,8 @@ function disableSubtreeFrustumCulling(root: THREE.Object3D): void {
 }
 
 interface ArmChain {
+  /** Optional clavicle/shoulder parent bone for natural horizontal reach protraction (null if absent). */
+  readonly clavicle: THREE.Object3D | null;
   /** Upper-arm bone: its origin is the shoulder joint. */
   readonly upper: THREE.Object3D;
   /** Forearm bone: its origin is the elbow. */
@@ -238,6 +249,12 @@ interface ArmChain {
    * the rig has no finger bones, in which case the wrist is left to the clip rather than guessed.
    */
   readonly fingers: THREE.Object3D | null;
+  /**
+   * Measured bind-pose palm normal in the wrist bone's local space (unit vector pointing out of
+   * the palm face). Measured from `(middle - wrist) × (index - pinky)` so every exporter's hand
+   * axis convention works automatically; falls back to `(±1, 0, 0)` when finger spread is absent.
+   */
+  readonly palmLocal: THREE.Vector3;
 }
 
 export interface GltfCharacterOptions {
@@ -475,6 +492,13 @@ export class GltfCharacterBody implements PlayerBody {
   private carryClipBlend = 0;
   private weaponBlend = 0;
   private reloadBlend = 0;
+  private lowReadyBlend = 0;
+  private readonly lowReadyOut = createLowReadyGripOut();
+  private readonly lowReadyAimScratch = { x: 0, y: 0, z: -1 };
+  private readonly stanceRearScratch = { x: 0, y: 0, z: 0 };
+  private readonly stanceFrontScratch = { x: 0, y: 0, z: 0 };
+  private readonly qRoll = new THREE.Quaternion();
+  private readonly vLocalZ = new THREE.Vector3(0, 0, 1);
   private activeWeaponIsPistol = false;
   private activeWeaponObj: THREE.Object3D | null = null;
   private knifeMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
@@ -483,7 +507,7 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly sidearmSocketBaseQuat = new THREE.Quaternion();
   private readonly sidearmSocketBasePos = new THREE.Vector3();
   private readonly qSidearmProne = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(Math.PI / 2 - 0.08, 0.18, -0.22, 'XYZ')
+    new THREE.Euler(Math.PI / 2 - 0.08, 0.12, 0, 'XYZ')
   );
   private readonly vHandPalmCur = new THREE.Vector3();
   private readonly vHandPalmTarget = new THREE.Vector3();
@@ -532,9 +556,15 @@ export class GltfCharacterBody implements PlayerBody {
   /** Upper-body bone list saved between lower mixer and upper mixer for clean alpha blending. */
   private readonly upperBones: ReadonlyArray<{
     bone: THREE.Bone;
+    normName: string;
     lowerQuat: THREE.Quaternion;
+    upperQuat: THREE.Quaternion;
+    hasUpperQuat: boolean;
     isArm: boolean;
+    isFinger: boolean;
   }>;
+  private readonly upperActionTrackBones: ReadonlyMap<THREE.AnimationAction, ReadonlySet<string>>;
+  private upperQuatsPrimed = false;
   private readonly bodyHeight: number;
   private readonly vRightAxis = new THREE.Vector3(1, 0, 0);
   private readonly vForwardAxis = new THREE.Vector3(0, 0, -1);
@@ -778,11 +808,24 @@ export class GltfCharacterBody implements PlayerBody {
     ];
     const hasAnyUpper = rawUpper.some((c) => c !== null);
     this.upperMixer = hasAnyUpper ? new THREE.AnimationMixer(scene) : null;
+    const upperActionTrackBones = new Map<THREE.AnimationAction, ReadonlySet<string>>();
     const mountUpper = (clip: THREE.AnimationClip | null, timeScale = 1): THREE.AnimationAction | null => {
       if (clip === null || this.upperMixer === null) return null;
       const masked = makeUpperBodyClip(clip);
-      return masked === null ? null : this.mount(this.upperMixer, masked, timeScale);
+      if (masked === null) return null;
+      const action = this.mount(this.upperMixer, masked, timeScale);
+      if (action !== null) {
+        const names = new Set<string>();
+        for (const track of masked.tracks) {
+          if (!track.name.endsWith('.quaternion')) continue;
+          const dot = track.name.indexOf('.');
+          names.add(normalizedName(dot >= 0 ? track.name.slice(0, dot) : track.name));
+        }
+        upperActionTrackBones.set(action, names);
+      }
+      return action;
     };
+    this.upperActionTrackBones = upperActionTrackBones;
     this.rifleIdleUpper = mountUpper(rifleIdleClip, 1);
     this.rifleWalkUpper = mountUpper(rifleWalkClip, 1);
     this.rifleRunUpper = mountUpper(rifleRunClip, 1);
@@ -804,17 +847,23 @@ export class GltfCharacterBody implements PlayerBody {
     // 5. The carry IK chain (supports both Mixamo and Mesh2Motion UE-style bone names).
     const left = this.arm(
       bones,
+      'left',
       ['leftarm', 'leftupperarm', 'upperarm_l'],
       ['leftforearm', 'leftlowerarm', 'lowerarm_l'],
       ['lefthand', 'hand_l'],
-      ['lefthandmiddle1', 'lefthandindex1', 'middle_01_l', 'index_01_l']
+      ['lefthandmiddle1', 'lefthandindex1', 'middle_01_l', 'index_01_l'],
+      ['lefthandindex1', 'index_01_l'],
+      ['lefthandpinky1', 'pinky_01_l']
     );
     const right = this.arm(
       bones,
+      'right',
       ['rightarm', 'rightupperarm', 'upperarm_r'],
       ['rightforearm', 'rightlowerarm', 'lowerarm_r'],
       ['righthand', 'hand_r'],
-      ['righthandmiddle1', 'righthandindex1', 'middle_01_r', 'index_01_r']
+      ['righthandmiddle1', 'righthandindex1', 'middle_01_r', 'index_01_r'],
+      ['righthandindex1', 'index_01_r'],
+      ['righthandpinky1', 'pinky_01_r']
     );
     this.arms = left === null || right === null ? null : { left, right };
 
@@ -857,20 +906,30 @@ export class GltfCharacterBody implements PlayerBody {
       .filter((b) => isUpperBodyTrack(b.name ?? ''))
       .map((bone) => {
         const bn = normalizedName(bone.name ?? '');
-        const isArm =
-          bn.includes('clavicle') ||
-          bn.includes('shoulder') ||
-          bn.includes('upperarm') ||
-          bn.includes('lowerarm') ||
-          bn.includes('arm') ||
-          bn.includes('forearm') ||
-          bn.includes('hand') ||
+        const isFinger =
           bn.includes('thumb') ||
           bn.includes('index') ||
           bn.includes('middle') ||
           bn.includes('ring') ||
           bn.includes('pinky');
-        return { bone, lowerQuat: bone.quaternion.clone(), isArm };
+        const isArm =
+          !isFinger &&
+          (bn.includes('clavicle') ||
+            bn.includes('shoulder') ||
+            bn.includes('upperarm') ||
+            bn.includes('lowerarm') ||
+            bn.includes('arm') ||
+            bn.includes('forearm') ||
+            bn.includes('hand'));
+        return {
+          bone,
+          normName: bn,
+          lowerQuat: bone.quaternion.clone(),
+          upperQuat: bone.quaternion.clone(),
+          hasUpperQuat: false,
+          isArm,
+          isFinger
+        };
       });
     // Include clavicles & finger bones in overlay restore so upper-body clips never leave them
     // stuck when entering prone, holstering, or switching clips on stationary idle bones.
@@ -1269,27 +1328,6 @@ export class GltfCharacterBody implements PlayerBody {
     // Optional upper-body weapon/reload overlay blended cleanly onto spine_01+ ONLY
     // (lower body stays 100% pure 2D locomotion, zero weight dilution!). Keeps ticking while
     // `upperBlend > 0` so entering prone or holstering fades out smoothly instead of popping.
-    const handSocket = this.sockets.get('hand');
-    const hasHandWeapon = !holding && handSocket !== undefined && handSocket.children.length > 0;
-    if (this.upperMixer !== null && this.hasUpperClips && (proneMask < 0.5 || this.upperBlend > 0.001)) {
-      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, hasHandWeapon, proneMask, dt);
-    }
-
-    // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
-    const armsOccupied = holding || gripping;
-    this.applySkeletalStance(state.vaulting === true, speed, armsOccupied);
-
-    // Square the torso toward the aim *after* the clips and *before* the arms: the mixer owns the
-    // pose, so the twist is written on top of it (and overwritten by the next clip sample, which
-    // is why nothing accumulates). The shoulders the IK reads then already face the target.
-    this.stepAimTwist(state, dt);
-
-    // Head/neck look-at & free-look (strictly head/neck ONLY — never drags weapon or torso!).
-    this.stepHeadLook(state, dt);
-
-    // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
-    // gives way to the grip instead of fighting it. The part is held at two points either side
-    // of its centre, not both hands on one atom. Exponential damping keeps 30/60/120 Hz smooth.
     const meleeP =
       !holding &&
       state.meleeProgress !== undefined &&
@@ -1300,6 +1338,115 @@ export class GltfCharacterBody implements PlayerBody {
         : 0;
     const meleeOn = meleeP > 0;
     const ikGripping = gripping && !meleeOn;
+    const handSocket = this.sockets.get('hand');
+    const hasHandWeapon = !holding && handSocket !== undefined && handSocket.children.length > 0;
+    if (this.upperMixer !== null && this.hasUpperClips && (proneMask < 0.5 || this.upperBlend > 0.001)) {
+      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, meleeOn, hasHandWeapon, proneMask, dt);
+    }
+
+    // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
+    const armsOccupied = holding || gripping;
+    this.applySkeletalStance(state.vaulting === true, speed, armsOccupied);
+
+    // Sprint low-ready carry blend: smooth enter/exit on sprint start/stop, immediate snap back
+    // to combat-ready whenever firing, ADS, reloading, holstered, meleeing, crouching, or prone.
+    const snapReady =
+      !ikGripping ||
+      state.firing === true ||
+      state.reloading === true ||
+      (state.adsBlend ?? 0) >= 0.08 ||
+      meleeOn ||
+      this.proneBlend > 0.25 ||
+      this.crouchBlend > 0.5;
+    if (snapReady) {
+      this.lowReadyBlend = 0;
+    } else {
+      const wantLowReady = state.sprinting === true ? 1 : 0;
+      const lrRate = wantLowReady > this.lowReadyBlend ? LOW_READY_ENTER_RATE : LOW_READY_EXIT_RATE;
+      const lrAlpha = dt > 0 ? 1 - Math.exp(-lrRate * dt) : 1;
+      this.lowReadyBlend += (wantLowReady - this.lowReadyBlend) * lrAlpha;
+      if (wantLowReady === 1 && this.lowReadyBlend > 0.999) this.lowReadyBlend = 1;
+      else if (wantLowReady === 0 && this.lowReadyBlend < 0.001) this.lowReadyBlend = 0;
+    }
+
+    let activeGripRear: Vec3 | null = null;
+    let activeGripFront: Vec3 | null = null;
+    let activeGripAim: Vec3 | undefined;
+    let lowReadyRoll = 0;
+    let lowReadyBladeDelta = 0;
+    if (ikGripping && state.weaponGrip !== null) {
+      const g = state.weaponGrip;
+      if (this.lowReadyBlend > 0.001) {
+        const dir = g.aimDir;
+        if (dir !== undefined) {
+          this.lowReadyAimScratch.x = dir.x;
+          this.lowReadyAimScratch.y = dir.y;
+          this.lowReadyAimScratch.z = dir.z;
+        } else {
+          this.lowReadyAimScratch.x = g.front.x - g.rear.x;
+          this.lowReadyAimScratch.y = g.front.y - g.rear.y;
+          this.lowReadyAimScratch.z = g.front.z - g.rear.z;
+        }
+        resolveSprintLowReadyGrip(
+          {
+            rear: g.rear,
+            front: g.front,
+            aimDir: this.lowReadyAimScratch,
+            bodyRightX: this.bodyRightX,
+            bodyRightZ: this.bodyRightZ,
+            blend: this.lowReadyBlend,
+            isPistol: g.isPistol ?? this.activeWeaponIsPistol
+          },
+          this.lowReadyOut
+        );
+        activeGripRear = this.lowReadyOut.rear;
+        activeGripFront = this.lowReadyOut.front;
+        activeGripAim = this.lowReadyOut.aimDir;
+        lowReadyRoll = this.lowReadyOut.rollRad;
+        lowReadyBladeDelta = this.lowReadyOut.bladeDelta;
+      } else {
+        activeGripRear = g.rear;
+        activeGripFront = g.front;
+        activeGripAim = g.aimDir;
+      }
+
+      // Stance-adaptive grip clearance:
+      // - Crouch: crouch-idle hunches the torso/helmet forward ~12 cm, so push both hands slightly
+      //   forward/right to eliminate helmet-receiver clipping (seen in 11b_crouch_side_closeup).
+      // - Prone: pistol-prone/crawl shifts shoulders ~38 cm ahead of the player root (waist), so
+      //   push the rifle out past the chest/elbows and compensate the lower standing shoulder-pocket
+      //   heightOffset (+0.08 m) to prevent ribcage/back/floor clipping (seen in 12b_prone_side_closeup).
+      const cB = Math.min(Math.max(this.crouchBlend, 0), 1) * (1 - Math.min(Math.max(this.proneBlend, 0), 1));
+      const pB = Math.min(Math.max(this.proneBlend, 0), 1);
+      if (cB > 0.01 || pB > 0.01) {
+        const isPistol = g.isPistol ?? this.activeWeaponIsPistol;
+        const shiftFwd = (isPistol ? 0.06 : 0.1) * cB + (isPistol ? 0.32 : 0.38) * pB;
+        const shiftRight = 0.04 * (cB + pB);
+        const shiftY = (isPistol ? 0.05 : 0.08) * pB;
+        const dx = this.vForwardAxis.x * shiftFwd + this.bodyRightX * shiftRight;
+        const dz = this.vForwardAxis.z * shiftFwd + this.bodyRightZ * shiftRight;
+        this.stanceRearScratch.x = activeGripRear.x + dx;
+        this.stanceRearScratch.y = activeGripRear.y + shiftY;
+        this.stanceRearScratch.z = activeGripRear.z + dz;
+        this.stanceFrontScratch.x = activeGripFront.x + dx;
+        this.stanceFrontScratch.y = activeGripFront.y + shiftY;
+        this.stanceFrontScratch.z = activeGripFront.z + dz;
+        activeGripRear = this.stanceRearScratch;
+        activeGripFront = this.stanceFrontScratch;
+      }
+    }
+
+    // Square the torso toward the aim *after* the clips and *before* the arms: the mixer owns the
+    // pose, so the twist is written on top of it (and overwritten by the next clip sample, which
+    // is why nothing accumulates). The shoulders the IK reads then already face the target.
+    this.stepAimTwist(state, dt, meleeOn, lowReadyBladeDelta);
+
+    // Head/neck look-at & free-look (strictly head/neck ONLY — never drags weapon or torso!).
+    this.stepHeadLook(state, dt);
+
+    // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
+    // gives way to the grip instead of fighting it. The part is held at two points either side
+    // of its centre, not both hands on one atom. Exponential damping keeps 30/60/120 Hz smooth.
     const ikAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 1;
     this.carryBlend += ((holding ? 1 : 0) - this.carryBlend) * ikAlpha;
     if (holding && this.carryBlend > 0.999) this.carryBlend = 1;
@@ -1350,25 +1497,42 @@ export class GltfCharacterBody implements PlayerBody {
     // A drawn weapon aims each hand at its own end of the gun (rear + front) — the same
     // IK, one target per arm. Carrying wins: a held part keeps both hands. During reload,
     // smoothly yield IK so the reload upper-body clip visibly strips/inserts the magazine.
-    if (this.weaponBlend > 0 && state.weaponGrip !== null && this.arms !== null) {
-      const leftIk = this.weaponBlend * (1 - 0.9 * this.reloadBlend);
-      const rightIk = this.weaponBlend * (1 - 0.35 * this.reloadBlend);
+    // A drawn weapon aims the firing (right) hand first, orients `socket_hand` along the
+    // true barrel axis, then aims the support (left) hand directly at `activeGripFront`.
+    // Do NOT shift `leftTarget` by `socket_hand.worldPos - activeGripRear`: `socket_hand` sits
+    // at a 0.063 m offset on rotating `hand_r`, so chaining `hand_l` to it double-shifts the
+    // left wrist past the grip (> 0.05 m error) and couples `hand_l` to `hand_r`'s walk sway
+    // (0.031 m chatter / 0.0485 m spread in the `arms` harness). Both palms naturally sit ~6 cm
+    // ahead of their respective wrists along the forearms, keeping the left palm on the handguard.
+    // During reload, left IK smoothly yields to exact 0 so the authored clip drives the mag path.
+    const leftIk = this.weaponBlend * Math.max(0, 1 - 1.08 * this.reloadBlend);
+    const rightIk = this.weaponBlend * (1 - 0.35 * this.reloadBlend);
+    if (this.weaponBlend > 0 && activeGripRear !== null && activeGripFront !== null && this.arms !== null) {
       if (leftIk > 0.001 || rightIk > 0.001) {
         this.saveOverlayBase();
         this.syncMatricesOnce();
-        if (leftIk > 0.001) {
-          this.aimArm(this.arms.left, state.weaponGrip.front, 'left', leftIk, dt, false);
-        }
         if (rightIk > 0.001) {
-          this.aimArm(this.arms.right, state.weaponGrip.rear, 'right', rightIk, dt, false);
+          this.aimArm(this.arms.right, activeGripRear, 'right', rightIk, dt, false);
         }
       }
     }
     this.orientWeaponSocket(
-      !holding && !meleeOn ? state.weaponGrip : null,
+      !holding && !meleeOn && activeGripRear !== null && activeGripFront !== null
+        ? { rear: activeGripRear, front: activeGripFront, aimDir: activeGripAim }
+        : null,
       !holding && !meleeOn ? this.weaponBlend : 0,
-      dt
+      dt,
+      lowReadyRoll
     );
+    if (
+      this.weaponBlend > 0 &&
+      leftIk > 0.001 &&
+      activeGripRear !== null &&
+      activeGripFront !== null &&
+      this.arms !== null
+    ) {
+      this.aimArm(this.arms.left, activeGripFront, 'left', leftIk, dt, false);
+    }
     // Keep holstered sidearm seated flush along the right thigh when lying prone.
     const sidearmSocket = this.sockets.get('sidearm');
     if (sidearmSocket !== undefined) {
@@ -1618,10 +1782,13 @@ export class GltfCharacterBody implements PlayerBody {
 
   private arm(
     bones: readonly THREE.Bone[],
+    side: 'left' | 'right',
     upper: readonly string[],
     elbow: readonly string[],
     wrist: readonly string[],
-    fingers: readonly string[]
+    fingers: readonly string[],
+    indexNames: readonly string[],
+    pinkyNames: readonly string[]
   ): ArmChain | null {
     const upperBone = findBone(bones, upper);
     const elbowBone = findBone(bones, elbow);
@@ -1629,11 +1796,41 @@ export class GltfCharacterBody implements PlayerBody {
     if (upperBone === null || elbowBone === null || wristBone === null) return null;
     // Middle finger first (its knuckle is closest to the hand's long axis), then the index.
     // Names are per side, so the right arm can never read the left hand's fingers.
+    const middleBone = findBone(bones, fingers);
+    const indexBone = findBone(bones, indexNames);
+    const pinkyBone = findBone(bones, pinkyNames);
+    // Measure bind-pose palm normal in wrist local space from (middle - wrist) and (index - pinky).
+    // Verified on operator.glb: hand_l palm = +X, hand_r palm = -X (never local ±Z!).
+    const palmLocal = new THREE.Vector3(side === 'right' ? -1 : 1, 0, 0);
+    if (middleBone !== null && indexBone !== null && pinkyBone !== null) {
+      this.object.updateMatrixWorld(true);
+      const wPos = wristBone.getWorldPosition(this.vWrist);
+      const mPos = middleBone.getWorldPosition(this.vHandTip);
+      const iPos = indexBone.getWorldPosition(this.vFingerL);
+      const pPos = pinkyBone.getWorldPosition(this.vFingerR);
+      const fwd = this.vDir.subVectors(mPos, wPos);
+      const thumbEdge = this.vFore.subVectors(iPos, pPos);
+      const palmWorld = side === 'left'
+        ? this.vUpper.crossVectors(fwd, thumbEdge)
+        : this.vUpper.crossVectors(thumbEdge, fwd);
+      const pLen = palmWorld.length();
+      if (Number.isFinite(pLen) && pLen > MIN_AXIS) {
+        wristBone.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
+        palmLocal.copy(palmWorld).multiplyScalar(1 / pLen).applyQuaternion(this.qWorld.invert()).normalize();
+      }
+    }
+    const parentNorm = upperBone.parent === null ? '' : normalizedName(upperBone.parent.name ?? '');
+    const clavicle =
+      upperBone.parent !== null && (parentNorm.includes('clavicle') || parentNorm.includes('shoulder'))
+        ? upperBone.parent
+        : null;
     return {
+      clavicle,
       upper: upperBone,
       elbow: elbowBone,
       wrist: wristBone,
-      fingers: findBone(bones, fingers)
+      fingers: middleBone,
+      palmLocal
     };
   }
 
@@ -1736,6 +1933,47 @@ export class GltfCharacterBody implements PlayerBody {
       this.activeStance,
       this.vSafe
     );
+
+    // Soft anatomical horizontal protraction of the support clavicle when a long gun's fore-end
+    // nears full arm extension (prevents reach clamping & Z-chatter during walk shoulder sway
+    // across AR/Shotgun/DMR/Sniper without pulling handguard grips back onto the receiver).
+    if (!carrying && side === 'left' && chain.clavicle !== null && blend > 0.001) {
+      const preDist = Math.hypot(
+        this.vSafe.x - this.vShoulder.x,
+        this.vSafe.y - this.vShoulder.y,
+        this.vSafe.z - this.vShoulder.z
+      );
+      const softStart = reach * CLAVICLE_SOFT_REACH;
+      if (Number.isFinite(preDist) && preDist > softStart) {
+        const clav = chain.clavicle;
+        if (clav.parent !== null) this.updateBoneMatrixWorld(clav);
+        this.vDecompPos.setFromMatrixPosition(clav.matrixWorld);
+        const sx = this.vShoulder.x - this.vDecompPos.x;
+        const sz = this.vShoulder.z - this.vDecompPos.z;
+        const dx = (this.vSafe.x - this.vShoulder.x) / preDist;
+        const dz = (this.vSafe.z - this.vShoulder.z) / preDist;
+        // Derivative of -distance(clav + R_y(theta)*(sh-clav), target) at theta=0:
+        // positive means +theta around world +Y moves the shoulder closer to the target.
+        const slope = sz * dx - sx * dz;
+        if (Number.isFinite(slope) && Math.abs(slope) > 0.02) {
+          const excess = preDist - softStart;
+          const rawAngle = (excess / Math.max(Math.abs(slope), 0.1)) * (slope >= 0 ? 1 : -1);
+          const protract =
+            Math.max(-MAX_CLAVICLE_PROTRACT, Math.min(MAX_CLAVICLE_PROTRACT, rawAngle)) * blend;
+          if (Math.abs(protract) > 1e-4) {
+            this.twistAboutUp(clav, protract);
+            this.updateBoneMatrixWorld(chain.upper);
+            this.updateBoneMatrixWorld(chain.elbow);
+            this.updateBoneMatrixWorld(chain.wrist);
+            if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
+            this.vShoulder.setFromMatrixPosition(chain.upper.matrixWorld);
+            this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
+            this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
+          }
+        }
+      }
+    }
+
     const distance = clampGripTarget(
       this.vShoulder,
       this.vSafe,
@@ -1854,10 +2092,16 @@ export class GltfCharacterBody implements PlayerBody {
       const axisLen = Math.hypot(this.vGripAxis.x, this.vGripAxis.y, this.vGripAxis.z);
       if (axisLen > MIN_AXIS && Number.isFinite(axisLen)) {
         this.vGripAxis.multiplyScalar(1 / axisLen);
-        // Local +Z approximates palm normal on Mesh2Motion/operator rigs (scaled by side mirror).
+        // Use measured bind-pose palm normal in wrist local space (`chain.palmLocal`) instead of
+        // assuming ±Z (on operator.glb, local ±Z is the thumb/pinky edge, not the palm!).
         chain.wrist.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
-        this.vHandPalmCur.set(0, 0, side === 'right' ? -1 : 1).applyQuaternion(this.qWorld);
-        // Right palm faces inward (-right); left palm faces upward/inward to cradle the rail.
+        const palmLocal = chain.palmLocal;
+        if (palmLocal !== undefined) {
+          this.vHandPalmCur.copy(palmLocal).applyQuaternion(this.qWorld);
+        } else {
+          this.vHandPalmCur.set(side === 'right' ? -1 : 1, 0, 0).applyQuaternion(this.qWorld);
+        }
+        // Right palm faces inward (-right) around the grip; left palm faces upward/inward to cradle the rail.
         if (side === 'right') {
           this.vHandPalmTarget.set(-this.vChestRight.x, -0.15, -this.vChestRight.z);
         } else {
@@ -1875,8 +2119,8 @@ export class GltfCharacterBody implements PlayerBody {
           const cosA = Math.min(Math.max(this.vRollProjCur.dot(this.vRollProjDst), -1), 1);
           const sinSign = this.vRollCross.crossVectors(this.vRollProjCur, this.vRollProjDst).dot(this.vGripAxis);
           let rollAngle = Math.acos(cosA) * (sinSign >= 0 ? 1 : -1);
-          // Clamp gentle corrective roll to ±0.65 rad so wrists never flip over.
-          rollAngle = Math.max(-0.65, Math.min(0.65, rollAngle)) * 0.45 * wristBlend;
+          // Clamp corrective roll to ±1.1 rad so wrists turn naturally onto the grip without flipping.
+          rollAngle = Math.max(-1.1, Math.min(1.1, rollAngle)) * 0.68 * wristBlend;
           if (Math.abs(rollAngle) > 1e-3) {
             this.qDelta.setFromAxisAngle(this.vGripAxis, rollAngle);
             this.qWorld.premultiply(this.qDelta);
@@ -2022,7 +2266,9 @@ export class GltfCharacterBody implements PlayerBody {
       socket.add(knife);
     }
 
-    // Smooth ease curve across wind-up, fast diagonal sweep, and recovery.
+    // Smooth ease curve across wind-up, fast diagonal forward sweep, and recovery.
+    // Right-hand rule about vRightAxis (+X at yaw 0): positive pitches hanging arm FORWARD (-Z)
+    // and bends a forward forearm UPWARD. Yaw around +Y: negative = right (wind-up), positive = left (slash).
     let twist = 0;
     let armRaise = 0;
     let armSweep = 0;
@@ -2032,25 +2278,25 @@ export class GltfCharacterBody implements PlayerBody {
       const u = progress / 0.22;
       const e = u * u * (3 - 2 * u);
       twist = -0.35 * e;
-      armRaise = 0.85 * e;
-      armSweep = -0.55 * e;
-      elbowBend = -0.7 * e;
+      armRaise = 1.25 * e;
+      armSweep = -0.58 * e;
+      elbowBend = 0.85 * e;
       bladeArc = -0.55 * e;
     } else if (progress < 0.58) {
       const u = (progress - 0.22) / 0.36;
       const e = u * u * (3 - 2 * u);
-      twist = -0.35 + 0.80 * e;
-      armRaise = 0.85 - 0.55 * e;
-      armSweep = -0.55 + 1.55 * e;
-      elbowBend = -0.7 + 0.45 * e;
+      twist = -0.35 + 0.8 * e;
+      armRaise = 1.25 - 0.35 * e;
+      armSweep = -0.58 + 1.53 * e;
+      elbowBend = 0.85 - 0.5 * e;
       bladeArc = -0.55 + 2.0 * e;
     } else {
       const u = (progress - 0.58) / 0.42;
       const e = 1 - u * u * (3 - 2 * u);
       twist = 0.45 * e;
-      armRaise = 0.3 * e;
-      armSweep = 1.0 * e;
-      elbowBend = -0.25 * e;
+      armRaise = 0.9 * e;
+      armSweep = 0.95 * e;
+      elbowBend = 0.35 * e;
       bladeArc = 1.45 * e;
     }
 
@@ -2063,18 +2309,18 @@ export class GltfCharacterBody implements PlayerBody {
     if (lowerSpine !== null) this.twistAboutUp(lowerSpine, twist * 0.4);
     if (upperSpine !== null) this.twistAboutUp(upperSpine, twist * 0.6);
     this.syncArmAncestors();
-    this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, -armRaise);
+    this.rotateBoneAboutAxis(b.rightArm, this.vRightAxis, armRaise);
     this.rotateBoneAboutAxis(b.rightArm, this.vUp, armSweep);
     this.rotateBoneAboutAxis(b.rightForeArm, this.vRightAxis, elbowBend);
-    // Relax left arm downward into a balanced low guard instead of hunching in empty rifle stance.
+    // Bring left arm forward into a balanced low fighter's guard instead of swinging behind the back.
     const guardAmp = Math.min(1, Math.sin(progress * Math.PI) * 1.35);
-    this.rotateBoneAboutAxis(b.leftArm, this.vRightAxis, -0.22 * guardAmp);
-    this.rotateBoneAboutAxis(b.leftArm, this.vForwardAxis, 0.28 * guardAmp);
-    this.rotateBoneAboutAxis(b.leftForeArm, this.vRightAxis, -0.35 * guardAmp);
+    this.rotateBoneAboutAxis(b.leftArm, this.vRightAxis, 0.25 * guardAmp);
+    this.rotateBoneAboutAxis(b.leftArm, this.vForwardAxis, 0.24 * guardAmp);
+    this.rotateBoneAboutAxis(b.leftForeArm, this.vRightAxis, 0.45 * guardAmp);
     if (b.rightHand !== null) this.updateBoneMatrixWorld(b.rightHand);
     const fingersR = this.arms?.right.fingers ?? null;
     if (fingersR !== null) this.updateBoneMatrixWorld(fingersR);
-    this.eRecoil.set(-0.25 * Math.abs(bladeArc), bladeArc, -0.45 * armRaise, 'XYZ');
+    this.eRecoil.set(-0.25 * Math.abs(bladeArc), bladeArc, -0.35 * armRaise, 'XYZ');
     this.qRecoil.setFromEuler(this.eRecoil);
     socket.quaternion.copy(this.handSocketBaseQuat).multiply(this.qRecoil);
   }
@@ -2083,10 +2329,11 @@ export class GltfCharacterBody implements PlayerBody {
     grip: {
       readonly rear: Vec3;
       readonly front: Vec3;
-      readonly aimDir?: Vec3;
+      readonly aimDir?: Vec3 | undefined;
     } | null,
     blend: number,
-    dt: number
+    dt: number,
+    rollRad = 0
   ): void {
     const socket = this.sockets.get('hand');
     if (socket === undefined) return;
@@ -2128,9 +2375,17 @@ export class GltfCharacterBody implements PlayerBody {
     socket.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     this.qDelta.copy(this.qParent).invert().multiply(this.qWorld);
 
-    // Apply physical damped recoil kick in socket-local space (zero drift when idle).
-    if (this.recoilPitch > 0 || this.recoilYaw !== 0) {
-      this.eRecoil.set(-this.recoilPitch, this.recoilYaw, 0, 'XYZ');
+    // Apply diagonal low-ready / tactical reload barrel cant around local +Z (zero drift at 0).
+    const totalRoll = rollRad + (this.reloadBlend > 0.001 ? -0.22 * this.reloadBlend : 0);
+    if (Math.abs(totalRoll) > 1e-4) {
+      this.qRoll.setFromAxisAngle(this.vLocalZ, totalRoll);
+      this.qDelta.multiply(this.qRoll);
+    }
+
+    // Apply physical damped recoil kick + subtle reload cant pitch in socket-local space (zero drift when idle).
+    const reloadPitch = this.reloadBlend > 0.001 ? 0.12 * this.reloadBlend : 0;
+    if (this.recoilPitch > 0 || this.recoilYaw !== 0 || reloadPitch > 0) {
+      this.eRecoil.set(-this.recoilPitch - reloadPitch, this.recoilYaw, 0, 'XYZ');
       this.qRecoil.setFromEuler(this.eRecoil);
       this.qDelta.multiply(this.qRecoil);
     }
@@ -2171,6 +2426,7 @@ export class GltfCharacterBody implements PlayerBody {
     walkSpeed: number,
     runSpeed: number,
     gripping: boolean,
+    meleeOn: boolean,
     hasHandWeapon: boolean,
     proneMask: number,
     dt: number
@@ -2181,8 +2437,8 @@ export class GltfCharacterBody implements PlayerBody {
     const fire = state.firing === true;
     const fireRising = fire && !this.wasUpperFiring;
     this.wasUpperFiring = fire;
-    const active = proneMask < 0.5 && (gripping || reload || fire);
-    const targetWeight = active ? (reload || fire ? 0.95 : 0.85) : 0;
+    const active = proneMask < 0.5 && (gripping || reload || fire || meleeOn);
+    const targetWeight = active ? (reload || fire || meleeOn ? 0.95 : 0.85) : 0;
     const _hasHandWeapon = hasHandWeapon;
     void _hasHandWeapon;
     const blendRate = active ? UPPER_BLEND_RATE : UPPER_BLEND_RATE * 1.4;
@@ -2194,6 +2450,8 @@ export class GltfCharacterBody implements PlayerBody {
       this.currentUpperAction = null;
       this.upperSwapBlend = 1;
       this.wasUpperFiring = false;
+      this.upperQuatsPrimed = false;
+      for (const entry of this.upperBones) entry.hasUpperQuat = false;
       return;
     }
 
@@ -2202,7 +2460,9 @@ export class GltfCharacterBody implements PlayerBody {
       const usePistol =
         this.activeWeaponIsPistol &&
         (this.pistolIdleUpper !== null || this.pistolAimUpper !== null || this.pistolReloadUpper !== null);
-      if (reload) {
+      if (meleeOn) {
+        chosen = this.rifleIdleUpper ?? this.pistolIdleUpper ?? this.pistolAimUpper;
+      } else if (reload) {
         chosen = usePistol
           ? (this.pistolReloadUpper ?? this.rifleReloadUpper)
           : (this.rifleReloadUpper ?? this.pistolReloadUpper);
@@ -2271,22 +2531,45 @@ export class GltfCharacterBody implements PlayerBody {
     this.pickUpUpper?.setEffectiveWeight(0);
 
     // Save overlay base so clavicles & fingers restore cleanly when upper layer stops.
+    // Three.js PropertyMixer skips writing tracks whose interpolated value matches its cache,
+    // so seed ONLY bones targeted by the active/outgoing upper clip tracks with last frame's
+    // pure upper-body quaternion before `um.update(dt)`, then blend `lowerQuat -> upperQuat`.
+    // Keeps constant weapon-grip finger curls live without freezing un-animated lower-body bones.
     this.saveOverlayBase();
-    for (const entry of this.upperBones) entry.lowerQuat.copy(entry.bone.quaternion);
+    const chosenSet = this.upperActionTrackBones.get(chosen);
+    const prevSet =
+      this.prevUpperAction !== null && this.upperSwapBlend < 1
+        ? this.upperActionTrackBones.get(this.prevUpperAction)
+        : undefined;
+    for (const entry of this.upperBones) {
+      entry.lowerQuat.copy(entry.bone.quaternion);
+      const targeted =
+        (chosenSet?.has(entry.normName) ?? false) || (prevSet?.has(entry.normName) ?? false);
+      if (targeted && this.upperQuatsPrimed && entry.hasUpperQuat) {
+        entry.bone.quaternion.copy(entry.upperQuat);
+      }
+    }
     if (this.prevUpperAction !== null && this.upperSwapBlend < 1) {
       this.prevUpperAction.setEffectiveWeight(1 - this.upperSwapBlend);
     }
     chosen.setEffectiveWeight(this.upperSwapBlend);
     um.update(dt);
+    this.upperQuatsPrimed = true;
     const w = this.upperBlend;
-    // When aiming (not reloading/firing), keep upper-body clip poise on spine/head only so
-    // clavicles, forearms, and hands never fight `aimArm`'s two-bone IK solve.
-    const armScale = gripping && !reload && !fire ? 0.0 : 1.0;
-    const torsoScale = gripping && !reload && !fire ? 0.35 : 1.0;
+    // Keep authored weapon-grip finger curls (and trigger discipline in rifle-run / pistol-aim)
+    // active on finger bones while suppressing arm bones when two-bone IK or knife slash owns them.
+    const armScale = meleeOn || (gripping && !reload && !fire) ? 0.0 : 1.0;
+    const torsoScale = meleeOn ? 0.0 : gripping && !reload && !fire ? 0.35 : 1.0;
+    const fingerScale = 1.0;
     for (const entry of this.upperBones) {
-      this.qBlend.copy(entry.bone.quaternion);
-      const boneW = w * (entry.isArm ? armScale : torsoScale);
-      entry.bone.quaternion.copy(entry.lowerQuat).slerp(this.qBlend, boneW);
+      const targeted =
+        (chosenSet?.has(entry.normName) ?? false) || (prevSet?.has(entry.normName) ?? false);
+      if (!targeted) continue;
+      entry.upperQuat.copy(entry.bone.quaternion);
+      entry.hasUpperQuat = true;
+      const scale = entry.isFinger ? fingerScale : entry.isArm ? armScale : torsoScale;
+      const boneW = w * scale;
+      entry.bone.quaternion.copy(entry.lowerQuat).slerp(entry.upperQuat, boneW);
     }
   }
 
@@ -2351,7 +2634,12 @@ export class GltfCharacterBody implements PlayerBody {
    * the upper spine bones *after* the mixer and *before* the arms — the next mixer sample replaces
    * it, so nothing accumulates.
    */
-  private stepAimTwist(state: CharacterUpdate, dt: number): void {
+  private stepAimTwist(
+    state: CharacterUpdate,
+    dt: number,
+    meleeOn = false,
+    lowReadyBladeDelta = 0
+  ): void {
     // Suppress most torso yaw twist while lying flat on belly, keeping a modest allowance so
     // prone side-aim turns the shoulders instead of forcing arm IK straight across the chest.
     const uprightFactor = Math.max(0.22, 1 - this.proneBlend);
@@ -2363,12 +2651,13 @@ export class GltfCharacterBody implements PlayerBody {
         const dir = state.weaponGrip.aimDir;
         forwardX = dir !== undefined ? dir.x : state.weaponGrip.front.x - state.weaponGrip.rear.x;
         forwardZ = dir !== undefined ? dir.z : state.weaponGrip.front.z - state.weaponGrip.rear.z;
-        bladeOffset =
-          state.weaponGrip.bladeYaw !== undefined && Number.isFinite(state.weaponGrip.bladeYaw)
-            ? state.weaponGrip.bladeYaw
-            : state.weaponGrip.isPistol || this.activeWeaponIsPistol
-              ? 0
-              : -0.32;
+        bladeOffset = meleeOn
+          ? 0
+          : (state.weaponGrip.bladeYaw !== undefined && Number.isFinite(state.weaponGrip.bladeYaw)
+              ? state.weaponGrip.bladeYaw
+              : state.weaponGrip.isPistol || this.activeWeaponIsPistol
+                ? 0
+                : -0.32) + lowReadyBladeDelta;
       } else if (state.carrying && state.holdTarget !== null) {
         forwardX = state.holdTarget.x - this.object.position.x;
         forwardZ = state.holdTarget.z - this.object.position.z;

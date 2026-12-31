@@ -6,11 +6,14 @@ import {
   WEAPON_SHOULDER_HEIGHT,
   WEAPON_SHOULDER_HEIGHT_CROUCHED,
   WEAPON_SIDE_OFFSET,
+  createLowReadyGripOut,
   createWeaponMount,
+  resolveSprintLowReadyGrip,
   resolveVisualMuzzle,
   resolveWeaponMount,
   weaponGripSpecOf
 } from '../../src/core/weapon-mount.ts';
+import { STANCE_TORSO_CLEARANCE } from '../../src/core/stance.ts';
 
 const STANDING = { position: { x: 0, y: 0, z: 0 }, facingYaw: 0, crouched: false };
 
@@ -200,5 +203,88 @@ describe('resolveWeaponMount — the gun is a function of stance and aim, never 
       WEAPON_MUZZLE_LEAD - ar.rearForward
     );
     expect(vis.z).toBeCloseTo(-ar.rearForward - 0.585, 4);
+  });
+});
+
+describe('resolveSprintLowReadyGrip — crisp diagonal chest carry while sprinting', () => {
+  const readyAr = {
+    rear: { x: 0.11, y: 1.4, z: -0.29 },
+    front: { x: 0.095, y: 1.38, z: -0.52 },
+    aimDir: { x: 0, y: 0, z: -1 },
+    bodyRightX: 1,
+    bodyRightZ: 0,
+    isPistol: false
+  };
+
+  it('returns the exact combat-ready grip and zero roll/bladeDelta at blend = 0', () => {
+    const out = resolveSprintLowReadyGrip({ ...readyAr, blend: 0 }, createLowReadyGripOut());
+    expect(out.rear).toEqual(readyAr.rear);
+    expect(out.front).toEqual(readyAr.front);
+    expect(out.aimDir).toEqual(readyAr.aimDir);
+    expect(out.rollRad).toBe(0);
+    expect(out.bladeDelta).toBe(0);
+  });
+
+  it('lowers and cants long guns diagonally left across chest while preserving exact grip span and torso clearance', () => {
+    const out = resolveSprintLowReadyGrip({ ...readyAr, blend: 1 }, createLowReadyGripOut());
+    // Lowered, angled left (-X) and downward (-Y), with outward cant roll and positive bladeDelta.
+    expect(out.rear.y).toBeLessThan(readyAr.rear.y - 0.15);
+    expect(out.aimDir.x).toBeLessThan(-0.5);
+    expect(out.aimDir.y).toBeLessThan(-0.3);
+    expect(out.aimDir.z).toBeLessThan(-0.5);
+    expect(Math.hypot(out.aimDir.x, out.aimDir.y, out.aimDir.z)).toBeCloseTo(1, 6);
+    expect(out.rollRad).toBeLessThan(-0.2);
+    expect(out.bladeDelta).toBeGreaterThan(0);
+
+    // Exact rigid grip distance preserved so both hands remain cleanly grounded on weapon grip specs.
+    const readySpan = Math.hypot(
+      readyAr.front.x - readyAr.rear.x,
+      readyAr.front.y - readyAr.rear.y,
+      readyAr.front.z - readyAr.rear.z
+    );
+    const lowSpan = Math.hypot(
+      out.front.x - out.rear.x,
+      out.front.y - out.rear.y,
+      out.front.z - out.rear.z
+    );
+    expect(lowSpan).toBeCloseTo(readySpan, 6);
+
+    // Both hands remain strictly in front of the standing torso clearance box (zero chest clipping).
+    const box = STANCE_TORSO_CLEARANCE.stand;
+    expect(-out.rear.z).toBeGreaterThan(box.halfDepth + 0.05);
+    expect(-out.front.z).toBeGreaterThan(box.halfDepth + 0.15);
+  });
+
+  it('tucks pistols compactly downward in front of chest and survives degenerate inputs without NaN', () => {
+    const pistol = resolveSprintLowReadyGrip(
+      {
+        rear: { x: 0.075, y: 1.4, z: -0.34 },
+        front: { x: 0.049, y: 1.376, z: -0.325 },
+        aimDir: { x: 0, y: 0, z: -1 },
+        bodyRightX: 1,
+        bodyRightZ: 0,
+        blend: 1,
+        isPistol: true
+      },
+      createLowReadyGripOut()
+    );
+    expect(pistol.aimDir.y).toBeLessThan(-0.5);
+    expect(pistol.rear.y).toBeLessThan(1.2);
+    expect(-pistol.rear.z).toBeGreaterThan(STANCE_TORSO_CLEARANCE.stand.halfDepth + 0.05);
+
+    const safe = resolveSprintLowReadyGrip(
+      {
+        rear: { x: Number.NaN, y: 1.4, z: -0.29 },
+        front: { x: 0, y: 1.4, z: -0.29 },
+        aimDir: { x: 0, y: 0, z: 0 },
+        bodyRightX: 0,
+        bodyRightZ: 0,
+        blend: Number.POSITIVE_INFINITY
+      },
+      createLowReadyGripOut()
+    );
+    expect(Number.isFinite(safe.rear.x)).toBe(true);
+    expect(Number.isFinite(safe.front.x)).toBe(true);
+    expect(Math.hypot(safe.aimDir.x, safe.aimDir.y, safe.aimDir.z)).toBeCloseTo(1, 6);
   });
 });

@@ -8,8 +8,9 @@ import {
   createSurfaceTextureSet,
   isFloorSurfaceBox
 } from '../../src/adapters/procedural-textures.ts';
+import { S1_VAULT_ENCLOSURE } from '../../src/levels/branch-a.ts';
 import { BRANCH_B_WORLD } from '../../src/levels/branch-b.ts';
-import { BRANCH_C_WORLD } from '../../src/levels/branch-c.ts';
+import { BRANCH_C_WORLD, S3_VAULT_ENCLOSURE } from '../../src/levels/branch-c.ts';
 import { GAME_ROOM } from '../../src/levels/game-room.ts';
 
 function isPowerOfTwo(n: number): boolean {
@@ -196,6 +197,7 @@ describe('procedural PBR room shell textures', () => {
   });
 
   it('classifies all shipped floors as floor and all walls/partitions/lintels as wall', () => {
+    const vaultSet = new Set(S3_VAULT_ENCLOSURE.meshes);
     const shell = [
       ...GAME_ROOM.meshes,
       ...BRANCH_B_WORLD.meshes.filter((m) => m.model === undefined),
@@ -203,14 +205,20 @@ describe('procedural PBR room shell textures', () => {
     ];
     const floors = shell.filter((m) => isFloorSurfaceBox(m.min, m.max));
     const walls = shell.filter((m) => !isFloorSurfaceBox(m.min, m.max));
+    const outerWalls = walls.filter((m) => !vaultSet.has(m));
 
     expect(floors).toHaveLength(3);
     for (const floor of floors) {
       expect(floor.max.y).toBe(0);
     }
-    expect(walls.length).toBeGreaterThanOrEqual(13);
-    for (const wall of walls) {
+    expect(outerWalls.length).toBeGreaterThanOrEqual(13);
+    for (const wall of outerWalls) {
       expect(wall.max.y).toBe(4);
+    }
+    // Interior v4 vault bulkhead enclosures (capped below overhead cable bridges) classify as walls at 3.2 m / 3.25 m cap.
+    for (const mesh of [...S1_VAULT_ENCLOSURE.meshes, ...S3_VAULT_ENCLOSURE.meshes]) {
+      expect(isFloorSurfaceBox(mesh.min, mesh.max)).toBe(false);
+      expect([3.2, 3.25]).toContain(mesh.max.y);
     }
   });
 });

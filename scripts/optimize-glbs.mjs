@@ -4,9 +4,9 @@
  *
  * Uses already-installed `meshoptimizer` (Node) for static hard-edged prop GLBs
  * in `assets/models/` (kept UNCOMPRESSED so `gltf-props.ts` skips MeshoptDecoder
- * WASM init on cold boot) and `python` + `PIL` (Pillow) to downscale the three
- * embedded 2048x2048 PBR JPEGs in `assets/characters/operator.glb` to 1024x1024
- * (48 MB -> 12 MB VRAM, zero risk to skinning/joints/UVs).
+ * WASM init on cold boot) and `meshoptimizer` (`EXT_meshopt_compression`) +
+ * `python` + `PIL` (Pillow) (`EXT_texture_webp`: bounded-lossy qstep=8 quantization
+ * stored in lossless WebP for ORM/normal maps, 4:4:4 JPEG for diffuse) for `assets/characters/operator.glb`.
  *
  * Usage:
  *   node scripts/optimize-glbs.mjs --dry-run
@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MeshoptSimplifier } from 'meshoptimizer';
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +34,8 @@ const MAX_AABB_DELTA = 0.02;
 const PLANE_LOCK_EPS = 1e-4;
 const CREASE_ANGLE_DEG = 42;
 const OPERATOR_TARGET_SIZE = 1024;
+const OPERATOR_ORM_QSTEP = 8;
+const OPERATOR_NORMAL_QSTEP = 8;
 
 /**
  * Target triangle ranges for the 12 heavy static prop GLBs in `assets/models/`.
@@ -691,23 +693,60 @@ function resizeJpegWithPil(jpegBytes, name) {
   return { skipped: false, bytes: Buffer.from(res.stdout), quality, subsampling, mimeType: 'image/jpeg' };
 }
 
-function resizePngLosslessWithPil(imgBytes, name) {
-  // Keep packed ORM & tangent-space normal maps strictly LOSSLESS (PNG) — never lossy JPEG!
+function optimizeOperatorTextureWithPil(imgBytes, name, currentMimeType) {
+  // Strategy for operator.glb (zero 4:2:0 chroma bleed on PBR channels, full 1024x1024 sharpness):
+  // - `diffuse`: keep crisp 1024x1024 JPEG 4:4:4 untouched (only resize if > 1024).
+  // - `orm`: bounded-lossy RGB quantization (qstep=8 -> guaranteed max err <= 4/255 = 1.57%)
+  //   stored in a LOSSLESS WebP container (EXT_texture_webp, zero 4:2:0 chroma bleed on seams/AO/metal).
+  // - `normal`: bounded-lossy tangent X/Y quantization (qstep=8) + analytically recomputed unit Z,
+  //   stored in a LOSSLESS WebP container (EXT_texture_webp, mean angular error ~1.0°, crisp seams/rivets/hex visor).
+  if (name === 'diffuse') {
+    const res = resizeJpegWithPil(imgBytes, name);
+    return { ...res, meta: res.skipped ? 'kept (<=1024 JPEG)' : `q=${res.quality} 4:4:4` };
+  }
+
+  const qstep = name === 'normal' ? OPERATOR_NORMAL_QSTEP : OPERATOR_ORM_QSTEP;
+  const isNormal = name === 'normal' ? '1' : '0';
   const py = [
-    'import sys, io',
+    'import sys, io, json',
+    'import numpy as np',
     'from PIL import Image',
     'data = sys.stdin.buffer.read()',
     'im = Image.open(io.BytesIO(data))',
     'w, h = im.size',
     'fmt = (im.format or "").upper()',
-    `if fmt == "PNG" and w <= ${OPERATOR_TARGET_SIZE} and h <= ${OPERATOR_TARGET_SIZE}:`,
+    `if fmt == "WEBP" and w <= ${OPERATOR_TARGET_SIZE} and h <= ${OPERATOR_TARGET_SIZE}:`,
     '    sys.stdout.buffer.write(b"SKIP:" + f"{w}x{h}".encode() + b"\\n")',
     '    sys.exit(0)',
     'if im.mode != "RGB": im = im.convert("RGB")',
     `if w > ${OPERATOR_TARGET_SIZE} or h > ${OPERATOR_TARGET_SIZE}:`,
     `    im = im.resize((${OPERATOR_TARGET_SIZE}, ${OPERATOR_TARGET_SIZE}), Image.Resampling.LANCZOS)`,
+    'arr = np.array(im)',
+    'a32 = arr.astype(np.int32)',
+    `step = ${qstep}`,
+    'def quant_u8(x):',
+    '    return np.clip(((x + step // 2) // step) * step, 0, 255).astype(np.uint8)',
+    `if ${isNormal}:`,
+    '    qx = quant_u8(a32[..., 0])',
+    '    qy = quant_u8(a32[..., 1])',
+    '    fx = (qx.astype(np.float32) / 255.0) * 2.0 - 1.0',
+    '    fy = (qy.astype(np.float32) / 255.0) * 2.0 - 1.0',
+    '    fz = np.sqrt(np.clip(1.0 - fx * fx - fy * fy, 0.04, 1.0))',
+    '    qz = np.clip(np.round((fz * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)',
+    '    q = np.stack([qx, qy, qz], axis=-1)',
+    '    nv_ref = (arr.astype(np.float32) / 255.0) * 2.0 - 1.0',
+    '    nv_ref /= np.maximum(np.linalg.norm(nv_ref, axis=-1, keepdims=True), 1e-6)',
+    '    nv_q = (q.astype(np.float32) / 255.0) * 2.0 - 1.0',
+    '    nv_q /= np.maximum(np.linalg.norm(nv_q, axis=-1, keepdims=True), 1e-6)',
+    '    ang = np.degrees(np.arccos(np.clip(np.sum(nv_ref * nv_q, axis=-1), -1.0, 1.0)))',
+    '    meta = {"qstep": step, "angMeanDeg": round(float(ang.mean()), 2), "angP99Deg": round(float(np.percentile(ang, 99)), 2), "angMaxDeg": round(float(ang.max()), 2)}',
+    'else:',
+    '    q = quant_u8(a32)',
+    '    diff = np.abs(q.astype(np.int16) - arr.astype(np.int16))',
+    '    meta = {"qstep": step, "mae": round(float(diff.mean()), 2), "maxErr": int(diff.max())}',
     'out = io.BytesIO()',
-    'im.save(out, format="PNG", optimize=True, compress_level=9)',
+    'Image.fromarray(q).save(out, format="WEBP", lossless=True, quality=50, method=4)',
+    'sys.stdout.buffer.write(b"META:" + json.dumps(meta).encode("utf-8") + b"\\n")',
     'sys.stdout.buffer.write(out.getvalue())',
   ].join('\n');
 
@@ -717,12 +756,90 @@ function resizePngLosslessWithPil(imgBytes, name) {
   });
   if (res.error) throw new Error(`PIL spawn failed: ${res.error.message}`);
   if (res.status !== 0) {
-    throw new Error(`PIL lossless PNG failed for ${name}: ${res.stderr.toString('utf8')}`);
+    throw new Error(`PIL WebP-lossless optimize failed for ${name}: ${res.stderr.toString('utf8')}`);
   }
-  if (res.stdout.subarray(0, 5).toString('utf8') === 'SKIP:') {
-    return { skipped: true, dims: res.stdout.subarray(5).toString('utf8').trim(), bytes: imgBytes, mimeType: 'image/png' };
+  const stdout = Buffer.from(res.stdout);
+  if (stdout.subarray(0, 5).toString('utf8') === 'SKIP:') {
+    return {
+      skipped: true,
+      dims: stdout.subarray(5).toString('utf8').trim(),
+      bytes: imgBytes,
+      mimeType: currentMimeType || 'image/webp',
+      meta: 'already WebP-ll',
+    };
   }
-  return { skipped: false, bytes: Buffer.from(res.stdout), lossless: true, mimeType: 'image/png' };
+  if (stdout.subarray(0, 5).toString('utf8') !== 'META:') {
+    throw new Error(`PIL WebP-lossless returned unexpected header for ${name}`);
+  }
+  const nlIdx = stdout.indexOf(0x0a);
+  const metaObj = JSON.parse(stdout.subarray(5, nlIdx).toString('utf8'));
+  const webpBytes = stdout.subarray(nlIdx + 1);
+  const meta =
+    name === 'normal'
+      ? `qstep=${metaObj.qstep} + WebP-ll ang=${metaObj.angMeanDeg}°/p99:${metaObj.angP99Deg}°`
+      : `qstep=${metaObj.qstep} + WebP-ll mae=${metaObj.mae} max=${metaObj.maxErr}/255`;
+  return {
+    skipped: false,
+    bytes: webpBytes,
+    lossless: false,
+    containerLossless: true,
+    mimeType: 'image/webp',
+    meta,
+    stats: metaObj,
+  };
+}
+
+function canonicalTriKey(a, b, c) {
+  if (a <= b && a <= c) return `${a},${b},${c}`;
+  if (b <= a && b <= c) return `${b},${c},${a}`;
+  return `${c},${a},${b}`;
+}
+
+function verifyMeshoptRoundTrip(raw, decoded, count, stride, mode, compType, label) {
+  if (mode === 'ATTRIBUTES') {
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] !== decoded[i]) {
+        throw new Error(`operator.glb: meshopt round-trip mismatch on ${label} at byte ${i}`);
+      }
+    }
+    return;
+  }
+  // TRIANGLES mode may canonically rotate each triangle (preserving winding & topology).
+  const readIdx = (buf) => {
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    return compType === 5123 ? new Uint16Array(ab) : new Uint32Array(ab);
+  };
+  const orig = readIdx(raw);
+  const dec = readIdx(decoded);
+  if (orig.length !== dec.length || orig.length % 3 !== 0) {
+    throw new Error(`operator.glb: meshopt index count mismatch on ${label}`);
+  }
+  const bag = new Map();
+  for (let i = 0; i < orig.length; i += 3) {
+    const k = canonicalTriKey(orig[i], orig[i + 1], orig[i + 2]);
+    bag.set(k, (bag.get(k) || 0) + 1);
+  }
+  for (let i = 0; i < dec.length; i += 3) {
+    const k = canonicalTriKey(dec[i], dec[i + 1], dec[i + 2]);
+    const prev = bag.get(k) || 0;
+    if (prev <= 0) {
+      throw new Error(`operator.glb: meshopt triangle/winding mismatch on ${label} (${k})`);
+    }
+    if (prev === 1) bag.delete(k);
+    else bag.set(k, prev - 1);
+  }
+  if (bag.size !== 0) {
+    throw new Error(`operator.glb: meshopt dropped triangles on ${label}`);
+  }
+}
+
+function addExtensionFlag(json, key, required) {
+  json.extensionsUsed = json.extensionsUsed || [];
+  if (!json.extensionsUsed.includes(key)) json.extensionsUsed.push(key);
+  if (required) {
+    json.extensionsRequired = json.extensionsRequired || [];
+    if (!json.extensionsRequired.includes(key)) json.extensionsRequired.push(key);
+  }
 }
 
 function optimizeOperator(apply) {
@@ -734,11 +851,59 @@ function optimizeOperator(apply) {
   if (images.length === 0) throw new Error('operator.glb: no embedded images found');
 
   const imgBvIndices = new Set(images.map((im) => im.bufferView));
+  // Collect mesh primitive attribute/index bufferViews eligible for lossless EXT_meshopt_compression.
+  const bvUsageCount = new Map();
+  for (const acc of json.accessors || []) {
+    if (acc.bufferView !== undefined) {
+      bvUsageCount.set(acc.bufferView, (bvUsageCount.get(acc.bufferView) || 0) + 1);
+    }
+  }
+  const meshoptTargets = new Map();
+  for (const mesh of json.meshes || []) {
+    for (const prim of mesh.primitives || []) {
+      const entries = [...Object.entries(prim.attributes || {})];
+      if (prim.indices !== undefined) entries.push(['INDICES', prim.indices]);
+      for (const [attrName, accIdx] of entries) {
+        const acc = json.accessors[accIdx];
+        const bvIdx = acc.bufferView;
+        if (bvIdx === undefined || imgBvIndices.has(bvIdx)) continue;
+        const bv = json.bufferViews[bvIdx];
+        if (bv.extensions?.EXT_meshopt_compression || bv.extensions?.KHR_meshopt_compression) continue;
+        if ((bv.byteStride || 0) !== 0 || (acc.byteOffset || 0) !== 0) continue;
+        if (bvUsageCount.get(bvIdx) !== 1) continue;
+        const compSize =
+          acc.componentType === 5126 ? 4 :
+          acc.componentType === 5125 ? 4 :
+          acc.componentType === 5123 ? 2 :
+          acc.componentType === 5121 ? 1 : 0;
+        const numComps =
+          acc.type === 'SCALAR' ? 1 :
+          acc.type === 'VEC2' ? 2 :
+          acc.type === 'VEC3' ? 3 :
+          acc.type === 'VEC4' ? 4 : 0;
+        if (!compSize || !numComps) continue;
+        const stride = compSize * numComps;
+        if (stride % 4 !== 0 && attrName !== 'INDICES') continue;
+        const mode = attrName === 'INDICES' ? 'TRIANGLES' : 'ATTRIBUTES';
+        meshoptTargets.set(bvIdx, {
+          attrName,
+          count: acc.count,
+          stride,
+          mode,
+          compType: acc.componentType,
+        });
+      }
+    }
+  }
+
   const outJson = structuredClone(json);
   const newBvData = [];
   const imgReports = [];
+  const meshoptReports = [];
   let cursor = 0;
   let allSkipped = true;
+  let usedWebp = Boolean(outJson.extensionsUsed?.includes('EXT_texture_webp'));
+  let usedMeshopt = Boolean(outJson.extensionsUsed?.includes('EXT_meshopt_compression'));
 
   for (let i = 0; i < json.bufferViews.length; i++) {
     const bv = json.bufferViews[i];
@@ -749,28 +914,87 @@ function optimizeOperator(apply) {
       const imgIdx = images.findIndex((im) => im.bufferView === i);
       const img = images[imgIdx];
       const name = img.name || `img_${i}`;
-      const keepLossless = img.mimeType === 'image/png' || name === 'normal' || name === 'orm';
-      const resized = keepLossless
-        ? resizePngLosslessWithPil(rawSlice, name)
-        : resizeJpegWithPil(rawSlice, name);
-      if (!resized.skipped) allSkipped = false;
-      if (resized.mimeType && outJson.images[imgIdx]) {
-        outJson.images[imgIdx].mimeType = resized.mimeType;
+      const optimized = optimizeOperatorTextureWithPil(rawSlice, name, img.mimeType);
+      if (!optimized.skipped) allSkipped = false;
+      if (optimized.mimeType && outJson.images[imgIdx]) {
+        outJson.images[imgIdx].mimeType = optimized.mimeType;
+      }
+      if (optimized.mimeType === 'image/webp') {
+        usedWebp = true;
+        // Update matching texture entries to bind EXT_texture_webp explicitly (native in Three.js 0.186 GLTFLoader).
+        for (let t = 0; t < (outJson.textures || []).length; t++) {
+          const tex = outJson.textures[t];
+          const srcIdx = tex.source ?? tex.extensions?.EXT_texture_webp?.source;
+          if (srcIdx === imgIdx) {
+            outJson.textures[t] = {
+              ...(tex.sampler !== undefined ? { sampler: tex.sampler } : {}),
+              ...(tex.name !== undefined ? { name: tex.name } : {}),
+              extensions: { EXT_texture_webp: { source: imgIdx } },
+            };
+          }
+        }
       }
       imgReports.push({
         name,
         oldBytes: rawSlice.length,
-        newBytes: resized.bytes.length,
-        skipped: resized.skipped,
-        quality: resized.quality,
-        subsampling: resized.subsampling,
-        lossless: resized.lossless,
+        newBytes: optimized.bytes.length,
+        skipped: optimized.skipped,
+        meta: optimized.meta,
       });
-      outJson.bufferViews[i] = { ...bv, byteOffset: cursor, byteLength: resized.bytes.length };
-      newBvData.push(resized.bytes);
-      cursor += align4(resized.bytes.length);
+      outJson.bufferViews[i] = { ...bv, byteOffset: cursor, byteLength: optimized.bytes.length };
+      newBvData.push(optimized.bytes);
+      cursor += align4(optimized.bytes.length);
+    } else if (meshoptTargets.has(i)) {
+      const spec = meshoptTargets.get(i);
+      const rawU8 = new Uint8Array(rawSlice.buffer.slice(rawSlice.byteOffset, rawSlice.byteOffset + rawSlice.byteLength));
+      const encU8 = MeshoptEncoder.encodeGltfBuffer(rawU8, spec.count, spec.stride, spec.mode);
+      const decU8 = new Uint8Array(spec.count * spec.stride);
+      MeshoptDecoder.decodeGltfBuffer(decU8, spec.count, spec.stride, encU8, spec.mode);
+      verifyMeshoptRoundTrip(rawU8, decU8, spec.count, spec.stride, spec.mode, spec.compType, spec.attrName);
+
+      const encBuf = Buffer.from(encU8.buffer, encU8.byteOffset, encU8.byteLength);
+      allSkipped = false;
+      usedMeshopt = true;
+      meshoptReports.push({
+        name: spec.attrName,
+        oldBytes: rawSlice.length,
+        newBytes: encBuf.length,
+      });
+      // `byteLength` on the bufferView holds uncompressed size for glTF spec validity (<= bin length);
+      // `EXT_meshopt_compression` points to the exact compressed slice at `cursor`.
+      outJson.bufferViews[i] = {
+        buffer: 0,
+        byteOffset: 0,
+        byteLength: rawSlice.length,
+        ...(bv.target !== undefined ? { target: bv.target } : {}),
+        extensions: {
+          EXT_meshopt_compression: {
+            buffer: 0,
+            byteOffset: cursor,
+            byteLength: encBuf.length,
+            count: spec.count,
+            byteStride: spec.stride,
+            mode: spec.mode,
+          },
+        },
+      };
+      newBvData.push(encBuf);
+      cursor += align4(encBuf.length);
     } else {
-      outJson.bufferViews[i] = { ...bv, byteOffset: cursor, byteLength: rawSlice.length };
+      const nextBv = { ...bv, byteOffset: cursor, byteLength: rawSlice.length };
+      if (bv.extensions?.EXT_meshopt_compression) {
+        nextBv.byteOffset = 0;
+        nextBv.byteLength = bv.byteLength;
+        nextBv.extensions = {
+          ...bv.extensions,
+          EXT_meshopt_compression: {
+            ...bv.extensions.EXT_meshopt_compression,
+            byteOffset: cursor,
+            byteLength: rawSlice.length,
+          },
+        };
+      }
+      outJson.bufferViews[i] = nextBv;
       newBvData.push(Buffer.from(rawSlice));
       cursor += align4(rawSlice.length);
     }
@@ -784,18 +1008,33 @@ function optimizeOperator(apply) {
       newBytes: origBytes.length,
       sha256: sha256(origBytes),
       images: imgReports,
+      meshopt: meshoptReports,
     };
   }
 
+  if (usedWebp) addExtensionFlag(outJson, 'EXT_texture_webp', true);
+  if (usedMeshopt) addExtensionFlag(outJson, 'EXT_meshopt_compression', true);
+
   const outBytes = buildGlb(outJson, newBvData);
-  // Sanity-check output GLB structure & bounds.
+  // Sanity-check output GLB structure & bounds (including compressed extension slices).
   const check = parseGlb(outBytes, 'operator.glb (out)');
   for (let i = 0; i < check.json.bufferViews.length; i++) {
     const bv = check.json.bufferViews[i];
-    const off = bv.byteOffset || 0;
-    if (off < 0 || off + bv.byteLength > check.bin.length) {
-      throw new Error(`operator.glb: bufferView ${i} out of BIN bounds after resize`);
+    const mo = bv.extensions?.EXT_meshopt_compression;
+    if (mo) {
+      if (mo.byteOffset < 0 || mo.byteOffset + mo.byteLength > check.bin.length) {
+        throw new Error(`operator.glb: EXT_meshopt_compression slice ${i} out of BIN bounds`);
+      }
+    } else {
+      const off = bv.byteOffset || 0;
+      if (off < 0 || off + bv.byteLength > check.bin.length) {
+        throw new Error(`operator.glb: bufferView ${i} out of BIN bounds after optimize`);
+      }
     }
+  }
+  const mat = check.json.materials?.[0];
+  if (mat?.occlusionTexture?.index !== 1 || mat?.normalTexture?.index !== 2) {
+    throw new Error('operator.glb: material occlusionTexture/normalTexture bindings changed unexpectedly');
   }
 
   if (apply) {
@@ -809,6 +1048,7 @@ function optimizeOperator(apply) {
     newBytes: outBytes.length,
     sha256: sha256(outBytes),
     images: imgReports,
+    meshopt: meshoptReports,
   };
 }
 
@@ -835,7 +1075,7 @@ async function main() {
       )
     : null;
 
-  await MeshoptSimplifier.ready;
+  await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready, MeshoptDecoder.ready]);
   if (!MeshoptSimplifier.supported) {
     throw new Error('MeshoptSimplifier is not supported in this runtime');
   }
@@ -892,16 +1132,29 @@ async function main() {
 
   if (!onlySet || onlySet.has('operator')) {
     const op = optimizeOperator(apply);
-    console.log('\nCharacter GLB (operator.glb — diffuse JPEG 4:4:4 + lossless PNG normal/orm, geometry untouched):');
+    console.log('\nCharacter GLB (operator.glb — diffuse JPEG 4:4:4 + qstep=8 + WebP-ll normal/orm + lossless EXT_meshopt_compression):');
     console.log(
       `  ${op.file}: ${fmtKb(op.oldBytes)} KB -> ${fmtKb(op.newBytes)} KB (${fmtPct(op.oldBytes, op.newBytes)} saved) [${op.status}]`
     );
-    console.log(`  VRAM (3 RGBA8 textures): 48.0 MB -> 12.0 MB (4x reduction)`);
+    console.log(`  VRAM (3 RGBA8 textures, 1024x1024): 12.0 MB`);
     console.log(`  sha256: ${op.sha256}`);
     for (const im of op.images) {
-      const meta = im.skipped ? 'skipped' : im.lossless ? 'PNG lossless' : `q=${im.quality} ${im.subsampling === 0 ? '4:4:4' : '4:2:0'}`;
       console.log(
-        `    - ${im.name.padEnd(8)} ${fmtKb(im.oldBytes)} KB -> ${fmtKb(im.newBytes)} KB (${fmtPct(im.oldBytes, im.newBytes)}) ${meta}`
+        `    - ${im.name.padEnd(10)} ${fmtKb(im.oldBytes)} KB -> ${fmtKb(im.newBytes)} KB (${fmtPct(im.oldBytes, im.newBytes)}) ${im.meta}`
+      );
+    }
+    if (op.meshopt && op.meshopt.length > 0) {
+      let moOld = 0;
+      let moNew = 0;
+      for (const mo of op.meshopt) {
+        moOld += mo.oldBytes;
+        moNew += mo.newBytes;
+        console.log(
+          `    - ${mo.name.padEnd(10)} ${fmtKb(mo.oldBytes)} KB -> ${fmtKb(mo.newBytes)} KB (${fmtPct(mo.oldBytes, mo.newBytes)}) EXT_meshopt_compression (lossless)`
+        );
+      }
+      console.log(
+        `    - ${'GEOM_SUM'.padEnd(10)} ${fmtKb(moOld)} KB -> ${fmtKb(moNew)} KB (${fmtPct(moOld, moNew)})`
       );
     }
   }

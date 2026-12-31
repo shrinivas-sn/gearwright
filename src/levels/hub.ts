@@ -74,9 +74,9 @@ const HUB_OPEN = 0x5fb8a6;
 const HUB_TRUNK_OFF = 0x3a3f45;
 const HUB_TRUNK_ON = 0xd2b04f;
 const TRUNK_HALF_WIDTH = 0.15;
-/** Routed cleanly above the 3.2 m doorway lintel and below the flanking door beacons (3.49 m). */
-export const POWER_TRUNK_Y_MIN = 3.25;
-export const POWER_TRUNK_Y_MAX = 3.47;
+/** Routed cleanly above the doorway signboards (3.32..3.88), beacons (3.49..3.71), and cable bridges (3.74..3.88), and below wall coping (4.00). */
+export const POWER_TRUNK_Y_MIN = 3.9;
+export const POWER_TRUNK_Y_MAX = 3.99;
 const BUS_Z_MIN = 16.5;
 const BUS_Z_MAX = 16.7;
 /** A clue plate: dark until its branch lands, then lit, then read (§6 beats 5/8). */

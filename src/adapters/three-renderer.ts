@@ -464,6 +464,7 @@ export class ThreeRenderer implements RenderPort {
   private degraded = false;
   private disposed = false;
   private shaderPrewarmed = false;
+  private shaderPrewarmDirty = false;
   private shaderPrewarmInFlight: Promise<void> | null = null;
   private lastDynamicCamX = Number.NaN;
   private lastDynamicCamY = Number.NaN;
@@ -990,6 +991,8 @@ export class ThreeRenderer implements RenderPort {
       const sy = Math.max(0.001, box.max.y - box.min.y);
       const sz = Math.max(0.001, box.max.z - box.min.z);
       const geom = new THREE.BoxGeometry(sx, sy, sz);
+      // Untextured vertex-colored trim never reads UVs; drop before merge to cut VRAM & copy cost.
+      geom.deleteAttribute('uv');
       geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
       const count = geom.getAttribute('position').count;
       const colors = new Float32Array(count * 3);
@@ -1011,6 +1014,8 @@ export class ThreeRenderer implements RenderPort {
       const sy = Math.max(0.001, box.max.y - box.min.y);
       const sz = Math.max(0.001, box.max.z - box.min.z);
       const geom = new THREE.BoxGeometry(sx, sy, sz);
+      // Untextured vertex-colored trim never reads UVs; drop before merge to cut VRAM & copy cost.
+      geom.deleteAttribute('uv');
       geom.translate(box.min.x + sx / 2, box.min.y + sy / 2, box.min.z + sz / 2);
       target.push(geom);
     };
@@ -3218,6 +3223,7 @@ export class ThreeRenderer implements RenderPort {
     this.shadowsEnabled = true;
     this.fastFrameStreak = 0;
     this.shaderPrewarmed = false;
+    this.shaderPrewarmDirty = false;
     this.shaderPrewarmInFlight = null;
     this.renderedFrames = 0;
     this.lastRenderAt = 0;
@@ -3394,23 +3400,31 @@ export class ThreeRenderer implements RenderPort {
     if (this.disposed || !renderer || !scene || !camera) return Promise.resolve();
     const compileAsync = (renderer as Partial<{ compileAsync(s: THREE.Scene, c: THREE.Camera): Promise<unknown> }>).compileAsync;
     if (typeof compileAsync !== 'function') return Promise.resolve();
-    if (this.shaderPrewarmInFlight !== null) return this.shaderPrewarmInFlight;
+    if (this.shaderPrewarmInFlight !== null) {
+      this.shaderPrewarmDirty = true;
+      return this.shaderPrewarmInFlight;
+    }
     this.shaderPrewarmed = true;
-    const pending = compileAsync.call(renderer, scene, camera).then(
-      () => {
-        if (this.shaderPrewarmInFlight === pending) this.shaderPrewarmInFlight = null;
-      },
-      () => {
-        if (this.shaderPrewarmInFlight === pending) this.shaderPrewarmInFlight = null;
+    this.shaderPrewarmDirty = false;
+    const settle = (): void => {
+      if (this.shaderPrewarmInFlight === pending) this.shaderPrewarmInFlight = null;
+      if (this.shaderPrewarmDirty && !this.disposed) {
+        this.shaderPrewarmDirty = false;
+        void this.prewarmShadersAsync();
       }
-    );
+    };
+    const pending = compileAsync.call(renderer, scene, camera).then(settle, settle);
     this.shaderPrewarmInFlight = pending;
     return pending;
   }
 
   private prewarmShaders(): void {
     if (this.disposed || !this.renderer || !this.scene || !this.camera) return;
-    if (!this.shaderPrewarmed && this.shaderPrewarmInFlight === null) {
+    if (this.shaderPrewarmInFlight !== null) {
+      this.shaderPrewarmDirty = true;
+      return;
+    }
+    if (!this.shaderPrewarmed) {
       void this.prewarmShadersAsync();
     }
   }
@@ -3935,6 +3949,7 @@ export class ThreeRenderer implements RenderPort {
       const mergedHardware = mergeGeometries(hardwareParts, false);
       for (const p of hardwareParts) p.dispose();
       if (mergedHardware !== null) {
+        mergedHardware.deleteAttribute('uv');
         this.disposables.push(mergedHardware);
         const hardwareMesh = new THREE.Mesh(mergedHardware, housingMat);
         hardwareMesh.name = 'practical-lamp-hardware';
@@ -4120,6 +4135,7 @@ export class ThreeRenderer implements RenderPort {
       const mergedSteel = mergeGeometries(steelParts, false);
       for (const p of steelParts) p.dispose();
       if (mergedSteel !== null) {
+        mergedSteel.deleteAttribute('uv');
         this.disposables.push(mergedSteel);
         const steelMesh = new THREE.Mesh(mergedSteel, housingMat);
         steelMesh.name = 'sign-hardware-merged';

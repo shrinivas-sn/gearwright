@@ -11,6 +11,15 @@
   z-index: 20;
 }
 
+.gw-v4-obj[hidden],
+.gw-v4-brief[hidden],
+.gw-v4-stealth[hidden],
+.gw-v4-integrity[hidden],
+.gw-v4-prompt[hidden],
+.gw-v4-ceiling[hidden] {
+  display: none;
+}
+
 .gw-v4-obj {
   position: absolute;
   bottom: 324px;

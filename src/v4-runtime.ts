@@ -15,7 +15,9 @@ import { V4_ROOMS } from './data/v4-sectors.ts';
 import { formatDefLabel, type DropPose, type PickupKind, type WeaponSlot, type WorldPickup } from './game-state/loadout.ts';
 import type { PhysicsPort } from './ports/physics-port.ts';
 import {
+  DEFAULT_LASER_HALF_WIDTH,
   DEFAULT_V4_ANCHORS,
+  laserHalfWidthOf,
   V4MissionController,
   type V4SpatialAnchors
 } from './gameplay/v4-mission-controller.ts';
@@ -274,7 +276,7 @@ export class V4Runtime {
     this.coneGeo = new THREE.ConeGeometry(2.2, 6.2, 16, 1, true);
     this.coneGeo.rotateX(Math.PI / 2);
     this.coneGeo.translate(0, 0, -3.1);
-    this.beamGeo = new THREE.BoxGeometry(4.2, 0.045, 0.045);
+    this.beamGeo = new THREE.BoxGeometry(DEFAULT_LASER_HALF_WIDTH * 2, 0.045, 0.045);
     this.beamMat = new THREE.MeshBasicMaterial({
       color: 0xff2b1f,
       transparent: true,
@@ -578,6 +580,8 @@ export class V4Runtime {
       return true;
     }
     if (code === 'KeyE') {
+      const res = this.controller.interactObjective(this.lastPos);
+      if (res.roomCompleted !== undefined) return true;
       const near = this.controller.findNearbyPickups(this.lastPos, 2.4)[0];
       if (near !== undefined) {
         const prevDefId = this.activeWeaponDefId();
@@ -585,8 +589,6 @@ export class V4Runtime {
         this.notifyIfActiveWeaponChanged(prevDefId);
         return true;
       }
-      const res = this.controller.interactObjective(this.lastPos);
-      if (res.roomCompleted !== undefined) return true;
     }
     return false;
   }
@@ -795,6 +797,8 @@ export class V4Runtime {
       let beam: THREE.Mesh | null = null;
       if (threat.kind === 'laser') {
         beam = new THREE.Mesh(this.beamGeo, this.beamMat);
+        // Share exact beam width with V4MissionController hit detection (single source of truth).
+        beam.scale.x = laserHalfWidthOf(threat.id) / DEFAULT_LASER_HALF_WIDTH;
         beam.castShadow = false;
         beam.receiveShadow = false;
         group.add(beam);

@@ -805,7 +805,44 @@ export const BRANCH_A_INITIAL_ATTACHMENTS: ReadonlyArray<Attachment> = [
 ];
 
 /// The branch's physics + render placement (every machine's boxes and statics).
+/**
+ * Enclosing bulkhead wall segments, lintel, and top cap framing the v4 `door/s1-vault`
+ * security door at (-10, 0, -3). The GLB frame spans x ±1.32, y 0..2.92, z ±0.284, so
+ * walls tuck 2 cm inside ±1.32 and sit at z ±0.24 (zero gap, zero z-fighting).
+ * Height is capped at 3.20 m (+0.05 m steel cap) to match hub doorways and clear the
+ * `gallery-ns-w` overhead cable bridge (y = 3.74..3.88).
+ */
+const S1_VAULT_WALL = 0x33383e;
+const S1_VAULT_CAP = 0x22262b;
+
+const S1_VAULT_ENCLOSURE_BOXES: ReadonlyArray<StructureBox> = [
+  // West and east flanking bulkhead piers.
+  { min: [-12.2, 0, -3.24], max: [-11.3, 3.2, -2.76], color: S1_VAULT_WALL, solid: true },
+  { min: [-8.7, 0, -3.24], max: [-7.8, 3.2, -2.76], color: S1_VAULT_WALL, solid: true },
+  // Header lintel seated flush on top of the 2.92 m security door frame.
+  { min: [-11.3, 2.92, -3.24], max: [-8.7, 3.2, -2.76], color: S1_VAULT_WALL, solid: true },
+  // Finished steel top cap rail (visual only, proud 2 cm in X/Z).
+  { min: [-12.22, 3.2, -3.26], max: [-7.78, 3.25, -2.74], color: S1_VAULT_CAP, solid: false }
+];
+
+export const S1_VAULT_ENCLOSURE: PlacedWorld = {
+  colliders: structureColliders(S1_VAULT_ENCLOSURE_BOXES),
+  meshes: structureMeshes(S1_VAULT_ENCLOSURE_BOXES)
+};
+
 export const BRANCH_A_WORLD: PlacedWorld = {
-  colliders: [...P1_WORLD.colliders, ...P2_WORLD.colliders, ...P3_WORLD.colliders, ...BM1_WORLD.colliders],
-  meshes: [...P1_WORLD.meshes, ...P2_WORLD.meshes, ...P3_WORLD.meshes, ...BM1_WORLD.meshes]
+  colliders: [
+    ...P1_WORLD.colliders,
+    ...P2_WORLD.colliders,
+    ...P3_WORLD.colliders,
+    ...BM1_WORLD.colliders,
+    ...S1_VAULT_ENCLOSURE.colliders
+  ],
+  meshes: [
+    ...P1_WORLD.meshes,
+    ...P2_WORLD.meshes,
+    ...P3_WORLD.meshes,
+    ...BM1_WORLD.meshes,
+    ...S1_VAULT_ENCLOSURE.meshes
+  ]
 };

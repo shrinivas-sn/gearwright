@@ -166,22 +166,33 @@ def hash_noise_3d(x, y, z, seed=0):
 
 # ── Step 1: Repair Armpit Bat-Wing Triangles (Watertight Split-and-Cap) ──────────────────────────
 def find_dark_fabric_uv(uv, pos, diff_arr):
-    """Find a clean matte-dark-undersuit UV coordinate (for newly inserted armpit cap hubs)."""
+    """Find the deepest interior UV point + safe radius inside a matte-dark undersuit island."""
     H, W = diff_arr.shape[:2]
-    # Sample triangles near neck/armpit fabric (dark neutral grey, not orange/cyan)
+    luma = diff_arr.astype(np.float32).mean(axis=2)
+    chroma = diff_arr.astype(np.float32).max(axis=2) - diff_arr.astype(np.float32).min(axis=2)
+    good = (luma < 32.0) & (chroma < 12.0)
+    dist = ndimage.distance_transform_edt(good)
     px = np.clip((uv[:, 0] % 1.0) * (W - 1), 0, W - 1).astype(int)
     py = np.clip((uv[:, 1] % 1.0) * (H - 1), 0, H - 1).astype(int)
-    cols = diff_arr[py, px].astype(np.float32)
-    luma = cols.mean(axis=1)
-    chroma = cols.max(axis=1) - cols.min(axis=1)
-    cand = (pos[:, 1] > 1.38) & (pos[:, 1] < 1.50) & (np.abs(pos[:, 0]) < 0.14) & (luma < 32) & (chroma < 12)
-    if cand.sum() == 0:
-        cand = (luma < 28) & (chroma < 10)
-    idx = np.where(cand)[0]
-    return uv[idx[0]].copy() if len(idx) else np.array([0.05, 0.05], dtype=np.float32)
+    # Prefer the largest clean dark-fabric patch (global max interior radius avoids tight island borders).
+    cand = (pos[:, 1] > 1.30) & (pos[:, 1] < 1.50) & (np.abs(pos[:, 0]) < 0.20) & good[py, px]
+    best_r = float(dist[py[cand], px[cand]].max()) if cand.sum() > 0 else 0.0
+    if best_r >= 16.0:
+        idxs = np.where(cand)[0]
+        bi = idxs[int(np.argmax(dist[py[idxs], px[idxs]]))]
+        center = uv[bi].copy().astype(np.float32)
+        safe_r = float(dist[py[bi], px[bi]])
+    else:
+        gy, gx = np.unravel_index(int(np.argmax(dist)), dist.shape)
+        center = np.array([gx / float(W - 1), gy / float(H - 1)], dtype=np.float32)
+        safe_r = float(dist[gy, gx])
+    # Keep patch comfortably inside the clean fabric interior so mipmaps never bleed armor/trim.
+    uv_r = float(np.clip((safe_r * 0.55) / float(max(W, H)), 0.008, 0.022))
+    print(f'[batwing] dark-fabric UV center=({center[0]:.4f}, {center[1]:.4f}) safe_px={safe_r:.1f} patch_r={uv_r:.4f}')
+    return center, uv_r
 
 
-def repair_armpit_batwings(pos, nor, uv, tri, fabric_uv):
+def repair_armpit_batwings(pos, nor, uv, tri, fabric_uv, fabric_uv_radius=0.012):
     """
     Remove stretched armpit webbing triangles (edge > 0.080 m in |x| in [0.17, 0.36], y in [1.18, 1.42])
     and cap each side's open boundary loop cleanly into a watertight torso-wall fan + bicep-underside
@@ -306,52 +317,96 @@ def repair_armpit_batwings(pos, nor, uv, tri, fabric_uv):
         n_arm = np.array([sign * 0.15, -0.96, -0.15], dtype=np.float32)
         n_arm /= np.linalg.norm(n_arm)
 
-        # Create the two hub vertices with dark matte fabric UV
+        # Project cap vertices onto a real non-degenerate planar UV patch inside the clean dark-fabric
+        # island so Three.js's `perturbNormal2Arb` (`dFdx(vUv)/dFdy(vUv)`) never hits 0/0 NaN -> black!
+        # Using each vertex's local (z, y + 0.35*|x|) around the loop centroid spreads every cap fan cleanly.
+        loop_pts = np.array([c_torso, c_arm] + [wpos[w] for e in loop for w in e], dtype=np.float64)
+        loop_cen = loop_pts.mean(axis=0)
+        # Span normalizer keeps all cap UVs strictly inside [fabric_uv - r, fabric_uv + r].
+        span_u = max(float(np.abs(loop_pts[:, 2] - loop_cen[2]).max()), 1e-4)
+        span_v = max(float(np.abs((loop_pts[:, 1] - loop_cen[1]) + 0.35 * (np.abs(loop_pts[:, 0]) - abs(loop_cen[0]))).max()), 1e-4)
+        def cap_uv_for(pt):
+            du = ((float(pt[2]) - float(loop_cen[2])) / span_u) * fabric_uv_radius * 0.90
+            dv = (((float(pt[1]) - float(loop_cen[1])) + 0.35 * (abs(float(pt[0])) - abs(float(loop_cen[0])))) / span_v) * fabric_uv_radius * 0.90
+            return np.array([
+                float(np.clip(fabric_uv[0] + du, 0.002, 0.998)),
+                float(np.clip(fabric_uv[1] + dv, 0.002, 0.998)),
+            ], dtype=np.float32)
+
+        # Create the two hub vertices with real projected dark-fabric UVs
         idx_ct = len(new_pos)
         new_pos.append(c_torso.astype(np.float32))
-        new_nor.append(n_torso)
-        new_uv.append(fabric_uv.astype(np.float32))
+        new_nor.append(n_torso.copy())
+        new_uv.append(cap_uv_for(c_torso))
 
         idx_ca = len(new_pos)
         new_pos.append(c_arm.astype(np.float32))
-        new_nor.append(n_arm)
-        new_uv.append(fabric_uv.astype(np.float32))
+        new_nor.append(n_arm.copy())
+        new_uv.append(cap_uv_for(c_arm))
 
-        # Duplicate loop vertices? No — use exact original vertex indices so UV/position seam stays welded!
-        # Wait: use a single dark-fabric duplicate? NO, duplicating breaks vertex index equality unless position matches,
-        # which IS fine for welding (weld_vertices checks rounded position), AND gives clean dark fabric shading!
-        # Let's duplicate ONLY the cap vertices with exact position, smooth cap normal, and fabric_uv so there
-        # is zero color bleed onto the chest/bicep caps!
+        # Duplicate ONLY the cap vertices with exact position, non-degenerate dark-fabric UV, and
+        # smooth area-weighted normals accumulated from the actual outward cap triangles below.
         cap_vert_idx = {}
         for u, v in loop:
             for w in (u, v):
                 if w not in cap_vert_idx:
                     idx = len(new_pos)
                     new_pos.append(wpos[w].astype(np.float32))
-                    new_nor.append(n_arm if is_arm_w(w) else n_torso)
-                    new_uv.append(fabric_uv.astype(np.float32))
+                    new_nor.append(n_arm.copy() if is_arm_w(w) else n_torso.copy())
+                    new_uv.append(cap_uv_for(wpos[w]))
                     cap_vert_idx[w] = idx
 
+        cap_tris_local = []
         added = 0
         for u, v in loop:
             ua = is_arm_w(u)
             va = is_arm_w(v)
             iu, iv = cap_vert_idx[u], cap_vert_idx[v]
             if not ua and not va:
-                new_tris.append([iu, iv, idx_ct])
+                cap_tris_local.append([iu, iv, idx_ct])
                 added += 1
             elif ua and va:
-                new_tris.append([iu, iv, idx_ca])
+                cap_tris_local.append([iu, iv, idx_ca])
                 added += 1
             elif not ua and va:
-                new_tris.append([iu, iv, idx_ca])
-                new_tris.append([iu, idx_ca, idx_ct])
+                cap_tris_local.append([iu, iv, idx_ca])
+                cap_tris_local.append([iu, idx_ca, idx_ct])
                 added += 2
             else:  # ua and not va
-                new_tris.append([iu, iv, idx_ct])
-                new_tris.append([iu, idx_ct, idx_ca])
+                cap_tris_local.append([iu, iv, idx_ct])
+                cap_tris_local.append([iu, idx_ct, idx_ca])
                 added += 2
-        print(f'  [batwing] loop {li} (side={"L" if sign>0 else "R"}): {len(torso_verts)} torso + {len(arm_verts)} arm -> capped with {added} clean tris')
+
+        # Accumulate smooth area-weighted normals directly from the outward-wound cap triangles so
+        # zero cap faces end up inverted (`dot(faceNormal, vertNormal) < 0`).
+        cap_n_acc = {idx_ct: np.zeros(3, dtype=np.float64), idx_ca: np.zeros(3, dtype=np.float64)}
+        for vi in cap_vert_idx.values():
+            cap_n_acc[vi] = np.zeros(3, dtype=np.float64)
+        min_uv_area = float('inf')
+        for ia, ib, ic in cap_tris_local:
+            new_tris.append([ia, ib, ic])
+            pa, pb, pc = new_pos[ia].astype(np.float64), new_pos[ib].astype(np.float64), new_pos[ic].astype(np.float64)
+            fn = np.cross(pb - pa, pc - pa)
+            cap_n_acc[ia] += fn
+            cap_n_acc[ib] += fn
+            cap_n_acc[ic] += fn
+            ua_p, ub_p, uc_p = new_uv[ia], new_uv[ib], new_uv[ic]
+            uva = 0.5 * abs(float((ub_p[0] - ua_p[0]) * (uc_p[1] - ua_p[1]) - (uc_p[0] - ua_p[0]) * (ub_p[1] - ua_p[1])))
+            if uva < min_uv_area:
+                min_uv_area = uva
+        for vi, acc in cap_n_acc.items():
+            nl = float(np.linalg.norm(acc))
+            if nl > 1e-10:
+                new_nor[vi] = (acc / nl).astype(np.float32)
+
+        # Verify every cap triangle now has outward-aligned vertex normal & non-degenerate UV area
+        neg_dots = 0
+        for ia, ib, ic in cap_tris_local:
+            fn = np.cross(new_pos[ib] - new_pos[ia], new_pos[ic] - new_pos[ia])
+            vn = new_nor[ia] + new_nor[ib] + new_nor[ic]
+            if float(np.dot(fn, vn)) < 0:
+                neg_dots += 1
+        print(f'  [batwing] loop {li} (side={"L" if sign>0 else "R"}): {len(torso_verts)} torso + {len(arm_verts)} arm -> capped with {added} clean tris (negDot={neg_dots}, minUvArea={min_uv_area:.2e})')
 
     return (
         np.array(new_pos, dtype=np.float32),
@@ -1087,10 +1142,10 @@ def main():
     bone_names = [js['nodes'][ni]['name'] for ni in joint_nodes]
     bidx = {nm: i for i, nm in enumerate(bone_names)}
 
-    # 1. Repair armpit bat-wings cleanly (watertight split-and-cap)
+    # 1. Repair armpit bat-wings cleanly (watertight split-and-cap with non-degenerate fabric UV patch)
     diff_small = np.array(imgs_orig['diffuse'].convert('RGB').resize((TEX_SIZE, TEX_SIZE), Image.Resampling.LANCZOS))
-    fabric_uv = find_dark_fabric_uv(uv, pos, diff_small)
-    pos, nor, uv, tri = repair_armpit_batwings(pos, nor, uv, tri, fabric_uv)
+    fabric_uv, fabric_uv_r = find_dark_fabric_uv(uv, pos, diff_small)
+    pos, nor, uv, tri = repair_armpit_batwings(pos, nor, uv, tri, fabric_uv, fabric_uv_r)
 
     # Re-normalize vertex normals safety check
     nl = np.linalg.norm(nor, axis=1, keepdims=True)

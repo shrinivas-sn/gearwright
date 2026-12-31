@@ -3444,6 +3444,12 @@ function boot(): void {
     ) {
       return;
     }
+    // While carrying a part or aiming at an interactive world target (forge, loose parts,
+    // sockets, levers, clues) with the drawer closed, let legacy KeyE handle that focused
+    // target instead of letting v4's proximity pickup/objective swallow the press.
+    if (!v4Runtime.isDrawerOpen && event.code === 'KeyE' && (manipulation.isHolding || interaction.focus !== null)) {
+      return;
+    }
     if (v4Runtime.handleKey(event.code)) {
       event.preventDefault();
       event.stopPropagation();

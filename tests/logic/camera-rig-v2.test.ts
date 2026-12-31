@@ -106,4 +106,23 @@ describe('CameraRig v2.0.0 — PUBG PC camera feel', () => {
     expect(first.eye.y).toBeCloseTo(5.3, 4);
     expect(first.fov).toBe(60);
   });
+
+  it('includes optical scope sway in aimPoseInto while still excluding free-look offsets', () => {
+    const rig = new CameraRig(new EmptyPhysics());
+    step(rig);
+    const base = rig.aimPoseInto({ eye: vec3(), target: vec3() });
+    const baseDirY = base.target.y - base.eye.y;
+    const baseDirX = base.target.x - base.eye.x;
+
+    // Adding scope sway must shift aimPoseInto to match the crosshair.
+    step(rig, { scopeSway: { pitch: 0.04, yaw: 0.03 } });
+    const swayed = rig.aimPoseInto({ eye: vec3(), target: vec3() });
+    expect(swayed.target.y - swayed.eye.y).not.toBeCloseTo(baseDirY, 3);
+    expect(swayed.target.x - swayed.eye.x).not.toBeCloseTo(baseDirX, 3);
+
+    // Holding Alt free-look without sway must NOT drag aimPoseInto away from base yaw.
+    step(rig, { freeLook: true, lookDeltaX: 160, scopeSway: { pitch: 0, yaw: 0 } });
+    const freeLookAim = rig.aimPoseInto({ eye: vec3(), target: vec3() });
+    expect(freeLookAim.target.x - freeLookAim.eye.x).toBeCloseTo(baseDirX, 5);
+  });
 });
