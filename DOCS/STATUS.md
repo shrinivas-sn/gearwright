@@ -1,31 +1,32 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2027-01-01 | **Phase:** `v5.4.0` (verified & ready to tag; `package.json` bumped to `5.4.0`)
+**Branch:** `main` | **Date:** 2027-01-01 | **Phase:** `v5.4.0` shipped & pushed (`package.json` `5.4.0`, tag `v5.4.0`)
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`, overflow `DOCS/WORK/archive.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
 ## Shipped / Checkpointed State
 
-- **Committed baseline (`acae811` on top of `e8bc5a0` / `cdabfdd`):** `v5.4.0` clavicle IK, `KeyE` priority, hub trunk routing, v4 door/LOS/HUD fixes, operator PBR/skinning/30-bone fingers, and renderer perf (archived in `DOCS/WORK/archive.md`).
-- **2027-01-01 `v5.4.0` smooth-running, rotation-safe IK & articulated fingers pass (swarm-verified):**
-  - **Locomotion animation assets (`scripts/repair-animations.py`, `assets/characters/animations/{sprint,jog,walk}.glb`):** closed `sprint.glb` loop seam (`+3.52 cm / 5.10 cm / 6.71 cm / 10.9° / 17.5° -> 0.00 / 0.0°`), symmetrized duty cycle (`0.58/0.42 -> 0.50/0.50`) and heel kicks (`0.397/0.265 -> 0.400/0.400`), lifted `ball.y` above ground (`-0.019 -> +0.004 m`), compressed `jog.glb` pelvis vertical bounce (`0.243 -> 0.114 m`), closed `walk.glb` seam, and phase-aligned `walk/jog/sprint` to left strike (`0.00–0.01`).
-  - **Hand/finger mesh alignment (`scripts/rebuild-operator.py`, `assets/characters/operator.glb`):** conformed sculpted hands/fingers onto exact Mesh2Motion bone rays (keeping all 66 rest bones/IBMs intact because all 28 animation GLBs contain constant finger translation tracks), slashing max 3D bone-to-mesh error `9.35 cm -> 2.56 cm` (`middle_02/03`: `0.32/0.35 cm`), watertight (`boundary=0`, `non-manifold=0`), `1,665,440 B`.
-  - **Core motion, IK & prehension (`src/core/{arm-ik,hand-pose,character-clips,character-pose,weapon-mount}.ts`):** added Holden critically damped springs, Chou swing-twist forearm clamping (`[-1.40, +1.57] rad`), yaw-carried `ElbowPole`, `splitGripForPart` outer-rim bracketing, new pure 30-bone `HandPoseDriver` (FFC cascade, Jeannerod MGA/thumb-lag/load-settle/release-splay, power-wrap/rim-pinch/pistol/rifle/c-clamp/trigger), running `landWeight` envelope (`0.42`), fixed quadratic diagonal sprint dip, shared `strideLengthForSpeed` (`STRIDE_WALK=1.65`, `STRIDE_RUN=3.55`).
-  - **Gameplay, camera & render sync (`src/gameplay/{player-controller,camera-rig,manipulation-system,phase-world}.ts`, `src/ports/render-port.ts`, `src/presentation/feedback-composer.ts`, `src/main.ts`):** smoothed accel/decel (`0.095/0.085 s`, `STOP_EPSILON_SPEED=0.10`), smoothstep sprint cone, vault-exit bank fix, damped eye follow + `freeLook` sens parity + `previewAimPoseInto`, decoupled carry orbit follow, hysteretic sprint state, stride-locked audio footsteps, `ManipulationEvent` → `handAction`/`triggerPull` wiring, `lockFaceYaw` while weapon drawn (non-freeLook), and visual aim yaw clamped to `markerYaw ± MAX_AIM_TWIST`.
-  - **Rig & adapter fixes (`src/adapters/{gltf-character,character-rig,three-renderer}.ts`):** persistent yaw-carried `orientWrist` + continuous shortest-arc palm roll, chest-local `ElbowPole`, world-space `orientWeaponSocket`, forward-only smooth spine-local left clavicle protraction, swing-twist forearm clamp, hard forward-hemisphere weapon/carry safety invariant (eliminates 180° behind-back arm break), phase-locked `rifleWalkUpper`/`rifleRunUpper`, `LoopOnce` `turn-90`, smooth `lowReadyBlend` exit, pelvis-Y bob spring, reduced extra sprint lean (`0.16 -> 0.05`), 30-bone rest-relative `HandPoseDriver` + `pickUpUpper` trigger, `CharacterRig` fallback parity, and `fingerCurlL/R` facts.
-  - **Version bump:** `package.json` `5.3.0 -> 5.4.0`. Unrelated dirty files kept untouched: `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
+- **`v5.4.0` released (`acae811` → smooth-run, rotation-safe IK & 30-bone fingers pass):**
+  - Repaired `sprint.glb`/`jog.glb`/`walk.glb` (`scripts/repair-animations.py`: `0.00` seams, `0.50/0.50` sprint, `0.114 m` jog bounce, phase-aligned left strike) and conformed `operator.glb` sculpted hands to Mesh2Motion bone rays (`scripts/rebuild-operator.py`: `9.35 → 2.56 cm` max 3D error, watertight, `1,665,440 B`).
+  - Added Holden critically damped springs, Chou swing-twist forearm clamping, yaw-carried `ElbowPole`, `splitGripForPart`, pure 30-bone `HandPoseDriver` (`src/core/hand-pose.ts`), shared `strideLengthForSpeed`, running `landWeight` envelope, and fixed diagonal sprint dip.
+  - Smoothed accel/decel (`0.095/0.085 s`, `STOP_EPSILON_SPEED=0.10`), smoothstep sprint cone, vault-exit bank fix, damped eye follow + `previewAimPoseInto`, decoupled carry orbit follow, hysteretic sprint, stride-locked footsteps, `ManipulationEvent` → `handAction`/`triggerPull`, `lockFaceYaw` while armed & non-freeLook, `MAX_AIM_TWIST` visual clamp, and hard forward-hemisphere invariant in both rigs.
+  - Fixed persistent yaw-carried `orientWrist` + continuous palm-roll, world-space `orientWeaponSocket`, smooth spine-local left clavicle, phase-locked upper-body run/walk clips, `LoopOnce` `turn-90`, pelvis-Y bob spring, reduced extra sprint lean (`0.05`), and `pickUpUpper` trigger.
+- **Asset pipeline, research & future roadmap:** documented in `DOCS/CONTEXT/PIPELINE-AND-ROADMAP.md` (with `assets/characters/PROVENANCE.md`, `DOCS/CONTEXT/CHARACTER-3D.md`, `DOCS/CONTEXT/PHYSICS-MECHANICS.md`).
+- **Unrelated dirty files kept untouched:** `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
 
 ## Last Recorded Verification (`2027-01-01`, `v5.4.0`)
 
 - `npm run typecheck`: exit `0` · `npx vitest run`: **`146/146` files (`1,560/1,560` tests)** · `npm run build`: exit `0`.
-- **9/9 `--production` browser gates `problems: []`:** `title` (`VERSION 5.4.0`), `boot`, `perf` (`60.0–61.6 FPS`, `57–147` draw calls), `arms` (`still 0/0/0`; `walk handTurnRate 1.956` vs `3.391` baseline, `-42%`; `sprint handMidYRange 0.0006 m`, `camRelJitter 0.0001 m`, `fingerCurlR [0.24, 1.20, 1.26, 1.32]`; `turnSweep handsBehindChest 0`, `insideBody 0`, `maxHandTurnRate 23.129`), `hold` (rim grip `0.300/0.289 m`, curl delta `+0.451`, `carryRotate droppedDuringRotate: false`, `maxHandTurnRate 10.503`, `insideBody 0`), `dock`, `guns` (`poolPeak 8/8`, `poolDrops 0`), `crucible`, `decoy`.
-- **Visuals confirmed:** `title-5.4.0.png` (`5.4.0`), `hands-rotate-after.png` (arms cleanly forward, zero behind-back twist), `sprint-after.png`, `hands-carry-closeup.png` (gloved hands bracketing `gear-a` rim).
+- **9/9 `--production` Chrome gates `problems: []`:** `title` (`VERSION 5.4.0`), `boot`, `perf` (`60.0–61.6 FPS`, `57–147` draws), `arms` (`walk handTurnRate 1.956`, `sprint handMidYRange 0.0006 m`, `turnSweep handsBehindChest 0`, `insideBody 0`, `maxHandTurnRate 23.129`), `hold` (rim grip `0.300/0.289 m`, curl `+0.451`, `carryRotate dropped: false`), `dock`, `guns` (`poolPeak 8/8`), `crucible`, `decoy`.
+- **Verification limits:** `strafe-left/right.glb` & `walk-backwards.glb` minor seams untouched; `gltf-character.ts` has a pre-existing static+dynamic import chunking warning; ~95 parallel v4 GLB fetches still run on cold boot.
 
-## Open / Remaining
+## Blockers / Constraints
 
-- Optional follow-ups: defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()`; resolve `pk/hub-pistol` and `door/branch-a` design sign-offs; commit & tag `v5.4.0` when approved (push only on owner approval).
+- Leave `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` untouched unless requested.
+- Keep ADR-003/ADR-004 deterministic boundaries (simulation owns pose/rules; static props stay uncompressed to skip Meshopt WASM on boot; keep all 66 `operator.glb` rest bones/IBMs matching the 28 animation GLBs).
 
 ## Next up (start here)
 
-1. Review & commit/tag `v5.4.0` (keep `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` untouched unless requested).
-2. Next polish pass: optionally defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()`, resolve `pk/hub-pistol` / `door/branch-a` design sign-offs, and evaluate cleaning up `gltf-character.ts` static+dynamic import chunking warning.
+1. **`v5.5.0` Browser Load Efficiency:** defer off-sector v4 GLB fetches in `src/v4-runtime.ts` `seedWorldVisuals()`, eliminate the `gltf-character.ts` static+dynamic import warning in `src/adapters/three-renderer.ts`, add cold-load request/MB/TTFF checks to `scripts/browser-check.mjs`, and evaluate KTX2/lazy loading for `operator.glb` (follow `DOCS/CONTEXT/PIPELINE-AND-ROADMAP.md`).
+2. **`v5.6.0` Physics Pass:** add deterministic slopes/stairs, surface friction, part mass/inertia feel, lightweight loose-prop push/bounce settling, and dynamic ankle foot-planting IK on `gltf-character.ts`.
+3. **`v5.7.0` Mechanics & Polish:** deepen gear ratio/torque/overpressure vents, add two-hand wrench/valve cranking grips, repair minor `strafe`/`walk-backwards` GLB seams, and resolve `pk/hub-pistol` / `door/branch-a` sign-offs.
