@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.5.0 — Browser Load Efficiency (2027-01-01)
+
+- Deferred off-sector v4 GLB fetches: `V4Runtime` requests only visible sectors at boot (hub + open gallery), prefetches the adjacent sector within `3.5 m` of its boundary door, and idle-prefetches remaining sectors `4 s` after boot. Entering a sector loads its assets immediately.
+- Removed the `gltf-character.ts` static + dynamic import chunk warning by importing `WEAPON_MUZZLE_LEAD` / `weaponGripSpecOf` from the adapter re-export in `v4-assets.ts`; the character loader stays in its own lazy chunk (`86.11 kB`, gzip `24.68 kB`).
+- Added the `cold` browser gate: fresh cache-disabled load measures request count, transferred MB, time to first frame and GLB count, and asserts off-sector works/crucible GLBs stay unfetched during boot. Measured `94` requests, `6.23 MB`, `~0.9–1.8 s` TTFF, off-sector none.
+- Evaluated KTX2/Basis and lazy loading for `operator.glb`: kept the `1.67 MB` WebP + meshopt asset (KTX2 adds a Basis transcoder path and lossy normal/ORM risk for at most ~1 MB wire saving; preload already runs off the first-frame path).
+
 ## 3.0.0 — Workshop Ready (2026-12-28)
 
 - **60 FPS performance & rendering optimization:** switched to on-demand shadow updates (`renderer.shadowMap.autoUpdate = false`), `1024×1024` shadow map (4× fewer texels), 2.0 m snapped player-following shadow camera (0 shadow passes while idle, 33 ms dynamic throttle), zero-upload dust drift, `InstancedMesh` wall gauges/valves (-22 draw calls), static `matrixAutoUpdate = false`, `staged-prop` shadow skip, pooled `seen*` sets, `PowerFlowLayer` early-return, cached `buildPowerSegments`, and diff-throttled HUD overlays (`MissionTracker`, `CompassBar`, `HintCard`, `StancePill`). Verified **59–200/300 draw calls**, **342k–533k/1M triangles**, and **60.0–61.5 FPS** across all 7 warmed `perf` views.

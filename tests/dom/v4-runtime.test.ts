@@ -79,9 +79,17 @@ describe('V4Runtime — disposal, drawer dirty-gating & per-frame hygiene', () =
       getGearMountTarget: () => null
     });
 
-    // Let mocked GLB loads settle.
-    await new Promise((r) => setTimeout(r, 20));
-    rt.step(1 / 30, { x: -4.5, y: 0.02, z: 12 }, 0, 'stand');
+    // Sector streaming (v5.5.0): visit each sector so its GLBs load and mount.
+    for (const pos of [
+      { x: -4.5, z: 12 },
+      { x: -6.0, z: 0.0 },
+      { x: 0.0, z: 25.0 },
+      { x: 22.0, z: 30.0 }
+    ]) {
+      rt.step(1 / 30, { x: pos.x, y: 0.02, z: pos.z }, 0, 'stand');
+      await new Promise((r) => setTimeout(r, 20));
+      rt.step(1 / 30, { x: pos.x, y: 0.02, z: pos.z }, 0, 'stand');
+    }
 
     // Collect every material attached to emissive nodes across worldGroup that is distinct
     // from prototype materials (i.e. cloned by spawnInstance).
@@ -161,6 +169,30 @@ describe('V4Runtime — disposal, drawer dirty-gating & per-frame hygiene', () =
     rt.step(1 / 30, { x: -4.1, y: 0.02, z: 12 }, 0, 'stand');
     expect(updateSpy).toHaveBeenCalledTimes(3);
 
+    rt.dispose();
+  });
+
+  it('defers off-sector GLB fetches at boot and streams them once the sector is visited', async () => {
+    const host = document.createElement('div');
+    const rt = new V4Runtime({
+      container: host,
+      physics: new KinematicPhysics(),
+      getGearMountTarget: () => null
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    rt.step(1 / 30, { x: -4.5, y: 0.02, z: 12 }, 0, 'stand');
+    expect(rt.cache.isSettled('wall_turret')).toBe(false);
+    expect(rt.cache.isSettled('security_camera')).toBe(false);
+
+    rt.step(1 / 30, { x: 22, y: 0.02, z: 30 }, 0, 'stand');
+    await new Promise((r) => setTimeout(r, 20));
+    rt.step(1 / 30, { x: 22, y: 0.02, z: 30 }, 0, 'stand');
+    expect(rt.cache.isSettled('wall_turret')).toBe(true);
+    expect(rt.cache.isSettled('security_camera')).toBe(false);
+
+    rt.step(1 / 30, { x: -6, y: 0.02, z: 0 }, 0, 'stand');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rt.cache.isSettled('security_camera')).toBe(true);
     rt.dispose();
   });
 

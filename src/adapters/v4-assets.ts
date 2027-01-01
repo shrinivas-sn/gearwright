@@ -22,6 +22,7 @@ import {
 } from './gltf-props.ts';
 
 export { WEAPON_MUZZLE_LOCAL_Z as V4_WEAPON_MUZZLE_Z, resolveVisualMuzzle, weaponMuzzleLocalZ };
+export { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } from '../core/weapon-mount.ts';
 
 /** Structural mirror of L1 `WeaponSlot` / `LoadoutState` (keeps L4 free of `/game-state/` imports). */
 export type GearSlot = 'primary1' | 'primary2' | 'sidearm';

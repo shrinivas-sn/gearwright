@@ -5,7 +5,7 @@
  * composition actually does: boot logs, HUD read-outs, focus acquisition from real
  * vantages, a played BM-1 sequence, console errors, and §36 budget numbers.
  *
- * Usage: node scripts/browser-check.mjs [boot|title|perf|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|guns|bm1|branch|b2audit] [--production] [--url=<url>] [--screenshots=<dir>]
+ * Usage: node scripts/browser-check.mjs [boot|title|perf|cold|focus|hold|press|arms|dock|crucible|decoy|forge|sandbox|guns|bm1|branch|b2audit] [--production] [--url=<url>] [--screenshots=<dir>]
  */
 
 import { spawn } from 'node:child_process';
@@ -43,6 +43,13 @@ const QUERY = `?shoulder=0&skipTitle=1&log=1${process.env.HARNESS_BODY ? `&body=
 const BASE = URL_ARG !== null ? URL_ARG.replace(/\/?$/, '/') + QUERY : (PRODUCTION ? `http://127.0.0.1:${PREVIEW_PORT}/` : `http://127.0.0.1:${DEV_PORT}/`) + QUERY;
 
 const report = { scenario: SCENARIO, production: PRODUCTION, logs: [], problems: [], data: {} };
+// Cold-load budgets (ARCH §36.4: initial download <= 8 MB; hub-only assets at boot).
+const COLD_MAX_REQUESTS = 120;
+const COLD_MAX_MB = 8;
+const COLD_MAX_TTFF_MS = 4000;
+// Off-sector v4 GLB keys (works/crucible, sealed at boot) that must stay unfetched until visited.
+// Gallery is visible from the hub because `door/branch-a` starts open, so its assets may load.
+const OFF_SECTOR_ASSET_MARKERS = ['wall_turret', 'laser_emitter', 'terminal_console'];
 const children = [];
 
 function log(message) {
@@ -1245,6 +1252,124 @@ async function scenarioTitle(cdp) {
     }
   }
   drainConsole(cdp);
+}
+
+const COLD_FIRST_FRAME_HOOK = `(() => {
+  window.__gwCold = { startedAt: performance.now(), firstFrameAt: null };
+  const record = () => {
+    if (window.__gwCold.firstFrameAt !== null) return;
+    const canvas = document.querySelector('canvas[data-booted="true"]');
+    if (canvas !== null && document.getElementById('boot-status') === null) {
+      window.__gwCold.firstFrameAt = performance.now();
+    }
+  };
+  new MutationObserver(record).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-booted'] });
+})();`;
+
+function coldBaseName(url) {
+  return url.split('?')[0].split('#')[0].split('/').pop() ?? '';
+}
+
+/**
+ * Cold-load gate (v5.5.0): measure request count, transferred MB and time-to-first-frame from a
+ * fresh, cache-disabled navigation, and verify off-sector v4 GLBs were deferred.
+ */
+async function scenarioCold(cdp) {
+  await cdp.send('Network.enable');
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+  await cdp.send('Network.clearBrowserCache');
+  const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: COLD_FIRST_FRAME_HOOK
+  });
+  cdp.events.length = 0;
+  await cdp.send('Page.navigate', { url: BASE });
+
+  const deadline = Date.now() + 60000;
+  let cold = null;
+  while (Date.now() < deadline) {
+    cold = await evaluate(cdp, 'window.__gwCold ?? null').catch(() => null);
+    if (cold !== null && cold.firstFrameAt !== null) break;
+    await sleep(50);
+  }
+  if (cold === null || cold.firstFrameAt === null) {
+    throw new Error('cold: first frame marker never fired');
+  }
+  // Let the boot burst finish: wait for network quiet (or 2.5 s max) so request/MB counts are stable.
+  const quietLimit = Date.now() + 2500;
+  let lastEventCount = cdp.events.length;
+  let quietSince = Date.now();
+  while (Date.now() < quietLimit) {
+    await sleep(150);
+    const count = cdp.events.length;
+    if (count !== lastEventCount) {
+      lastEventCount = count;
+      quietSince = Date.now();
+    } else if (Date.now() - quietSince >= 450) {
+      break;
+    }
+  }
+  await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+
+  const requestEntries = [];
+  const encodedByRequest = new Map();
+  for (const event of cdp.events) {
+    if (event.method === 'Network.requestWillBeSent') {
+      const url = event.params?.request?.url ?? '';
+      if (!url.startsWith('http')) continue;
+      requestEntries.push({ id: event.params.requestId, url });
+    } else if (event.method === 'Network.loadingFinished') {
+      encodedByRequest.set(event.params.requestId, event.params.encodedDataLength ?? 0);
+    }
+  }
+  let bytes = 0;
+  for (const entry of requestEntries) bytes += encodedByRequest.get(entry.id) ?? 0;
+  // Fallback to in-page Resource Timing if CDP byte counters were unavailable.
+  const timing = await evaluate(
+    cdp,
+    `(() => {
+      const nav = performance.getEntriesByType('navigation')[0] ?? null;
+      const resources = performance.getEntriesByType('resource');
+      const sum = resources.reduce((acc, r) => acc + (r.transferSize || 0), 0) + (nav?.transferSize || 0);
+      return { resourceCount: resources.length + (nav ? 1 : 0), bytes: sum };
+    })()`
+  ).catch(() => null);
+  if (bytes <= 0 && timing !== null) bytes = timing.bytes;
+  const requestCount = requestEntries.length > 0 ? requestEntries.length : (timing?.resourceCount ?? 0);
+  const transferredMB = Number((bytes / (1024 * 1024)).toFixed(2));
+  const ttffMs = Number((cold.firstFrameAt - cold.startedAt).toFixed(0));
+  const offSectorFetched = OFF_SECTOR_ASSET_MARKERS.filter((marker) =>
+    requestEntries.some((entry) => coldBaseName(entry.url).startsWith(marker))
+  );
+  const glbRequests = requestEntries.filter((entry) => /\.glb$/i.test(coldBaseName(entry.url))).length;
+
+  report.data.cold = {
+    requestCount,
+    transferredMB,
+    ttffMs,
+    glbRequests,
+    offSectorFetched,
+    budgets: { maxRequests: COLD_MAX_REQUESTS, maxMB: COLD_MAX_MB, maxTtffMs: COLD_MAX_TTFF_MS }
+  };
+  log(
+    `cold: requests=${requestCount} transferredMB=${transferredMB} ttffMs=${ttffMs} glbRequests=${glbRequests} offSectorFetched=${offSectorFetched.join(',') || 'none'}`
+  );
+  if (requestCount === 0) {
+    report.problems.push('cold: no network requests were recorded');
+  }
+  if (requestCount > COLD_MAX_REQUESTS) {
+    report.problems.push(`cold: ${requestCount} requests exceeds budget ${COLD_MAX_REQUESTS}`);
+  }
+  if (transferredMB > COLD_MAX_MB) {
+    report.problems.push(`cold: transferred ${transferredMB} MB exceeds cold budget ${COLD_MAX_MB} MB`);
+  }
+  if (ttffMs > COLD_MAX_TTFF_MS) {
+    report.problems.push(`cold: time to first frame ${ttffMs} ms exceeds budget ${COLD_MAX_TTFF_MS} ms`);
+  }
+  if (offSectorFetched.length > 0) {
+    report.problems.push(`cold: off-sector v4 GLBs fetched during boot: ${offSectorFetched.join(', ')}`);
+  }
+  drainConsole(cdp);
+  await captureScreenshot(cdp, 'cold');
 }
 
 /**
@@ -3944,6 +4069,7 @@ async function main() {
   }
   if (SCENARIO === 'perf') await scenarioPerf(cdp);
   if (SCENARIO === 'title') await scenarioTitle(cdp);
+  if (SCENARIO === 'cold') await scenarioCold(cdp);
   if (SCENARIO === 'focus') await scenarioFocus(cdp);
   if (SCENARIO === 'b2audit') await scenarioB2Audit(cdp);
   if (SCENARIO === 'arms') {

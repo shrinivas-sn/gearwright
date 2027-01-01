@@ -243,3 +243,18 @@ Performance (2026)" (utsubo.com, r186-era: `compileAsync`, KTX2, meshopt/Draco t
 draw-call budgets, occlusion queries, WebGPU status); Quaternius Universal Animation Library;
 mixamo.com; Mesh2Motion; Rapier JS character controller docs; `gltf.rs`/`three.js` discourse
 threads on SkinnedMesh cost.
+
+## 8. v5.5.0 KTX2 / lazy-load evaluation (2027-01-01)
+
+Evaluated KTX2/Basis textures and lazy loading for `operator.glb` (`1,665,440 B`, 19,470 tris,
+3× 1024² PBR maps, 66 bones):
+
+- **KTX2/Basis — not adopted now.** GPU-compressed textures would drop VRAM from ~12 MB RGBA8 to
+  ~2–3 MB, but the GLB is already `1.67 MB` on the wire (lossless-WebP ORM/normal + 4:4:4 JPEG
+  diffuse + lossless meshopt). KTX2 adds a `KTX2Loader` + Basis transcoder WASM/JS path to the
+  character load and risks lossy normal/ORM artifacts for at most ~1 MB wire saving. Revisit only
+  if character texture resolution or VRAM ceilings grow.
+- **Lazy loading — kept as is.** The body and 28 animation clips already load asynchronously via a
+  dynamic import + shared preload promise while the world initialises. The `cold` gate measures
+  ~0.9–1.8 s to first frame while that preload runs, so deferring the body until after the title
+  press would add a visible procedural-body fallback risk without a first-frame gain.

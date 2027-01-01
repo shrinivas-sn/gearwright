@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type CharacterUpdate, type PlayerBody } from './character-rig.ts';
-import { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } from './gltf-character.ts';
+import { WEAPON_MUZZLE_LEAD, weaponGripSpecOf } from './v4-assets.ts';
 import { DestructibleFx } from './destructible-fx.ts';
 import { PowerFlowLayer } from './fx/power-flow.ts';
 import { loadNormalizedPropGeometry } from './gltf-props.ts';

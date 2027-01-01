@@ -65,6 +65,10 @@ const SECTOR_BITS: Readonly<Record<V4Sector, number>> = {
 
 const MAX_PICKUP_RINGS = 64;
 const DOORWAY_PEEK_MARGIN = 2.0;
+/** Start prefetching the next sector's GLBs when the player is this close to its boundary door. */
+const PROXIMITY_PREFETCH_MARGIN = 3.5;
+/** Wait this long after boot before idle-prefetching remaining sector assets. */
+const IDLE_PREFETCH_DELAY_MS = 4000;
 
 const BOUNDARY_DOOR_SECTORS: Readonly<Record<string, readonly [V4Sector, V4Sector]>> = {
   'door/branch-a': ['hub', 'gallery'],
@@ -234,6 +238,11 @@ export class V4Runtime {
   };
   private visibleSectorMask = 0;
   private ringDirty = true;
+  private readonly requestedAssets = new Set<V4AssetKey>();
+  private readonly assetSectorKeys = new Map<V4Sector, Set<V4AssetKey>>();
+  private idlePrefetchHandle: number | null = null;
+  private idlePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private idlePrefetchStarted = false;
 
   private drawerOpen = false;
   private lastDrawerOpen: boolean | null = null;
@@ -632,6 +641,20 @@ export class V4Runtime {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.idlePrefetchTimer !== null) {
+      clearTimeout(this.idlePrefetchTimer);
+      this.idlePrefetchTimer = null;
+    }
+    if (
+      this.idlePrefetchHandle !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(this.idlePrefetchHandle);
+      this.idlePrefetchHandle = null;
+    }
+    this.requestedAssets.clear();
+    this.assetSectorKeys.clear();
     this.hud.dispose();
     this.drawer.dispose();
     for (let i = 0; i < this.clonedMats.length; i += 1) {
@@ -708,14 +731,122 @@ export class V4Runtime {
       if ((mask & SECTOR_BITS[a]) !== 0) mask |= SECTOR_BITS[b];
       if ((mask & SECTOR_BITS[b]) !== 0) mask |= SECTOR_BITS[a];
     }
+    // Sector proximity: fetch the neighbouring sector's GLBs before the player reaches the door.
+    let prefetchMask = mask;
+    for (let i = 0; i < BOUNDARY_DOOR_ENTRIES.length; i += 1) {
+      const [doorId, [a, b]] = BOUNDARY_DOOR_ENTRIES[i]!;
+      if ((mask & SECTOR_BITS[a]) === 0 && (mask & SECTOR_BITS[b]) === 0) continue;
+      const anchor = this.anchors.doors[doorId];
+      if (anchor === undefined) continue;
+      if (Math.hypot(playerPos.x - anchor.x, playerPos.z - anchor.z) > PROXIMITY_PREFETCH_MARGIN) continue;
+      prefetchMask |= SECTOR_BITS[a] | SECTOR_BITS[b];
+    }
     if (mask !== this.visibleSectorMask) {
       this.visibleSectorMask = mask;
       this.ringDirty = true;
+      this.requestMaskAssets(mask);
     }
+    this.requestMaskAssets(prefetchMask);
   }
 
   private isSectorVisible(sector: V4Sector): boolean {
     return (this.visibleSectorMask & SECTOR_BITS[sector]) !== 0;
+  }
+
+  /** Record which sector needs an asset so off-sector GLBs can stream in later. */
+  private registerSectorAsset(key: V4AssetKey, sector: V4Sector): void {
+    let keys = this.assetSectorKeys.get(sector);
+    if (keys === undefined) {
+      keys = new Set<V4AssetKey>();
+      this.assetSectorKeys.set(sector, keys);
+    }
+    keys.add(key);
+  }
+
+  /** Fetch every not-yet-requested asset belonging to `sector`. */
+  private requestSectorAssets(sector: V4Sector): void {
+    const keys = this.assetSectorKeys.get(sector);
+    if (keys === undefined) return;
+    for (const key of keys) {
+      if (this.requestedAssets.has(key)) continue;
+      this.requestedAssets.add(key);
+      void this.cache.load(key);
+    }
+  }
+
+  private requestMaskAssets(mask: number): void {
+    for (const sector of Object.keys(SECTOR_BITS) as V4Sector[]) {
+      if ((mask & SECTOR_BITS[sector]) !== 0) this.requestSectorAssets(sector);
+    }
+  }
+
+  /** Nearest sector (by checkpoint) that still has unrequested assets. */
+  private nearestPendingSector(): V4Sector | null {
+    const nearestBySector = new Map<V4Sector, number>();
+    for (const checkpoint of Object.values(this.anchors.checkpoints)) {
+      const sector = classifyV4Sector(checkpoint);
+      const dx = checkpoint.x - this.lastPos.x;
+      const dz = checkpoint.z - this.lastPos.z;
+      const distSq = dx * dx + dz * dz;
+      const prev = nearestBySector.get(sector);
+      if (prev === undefined || distSq < prev) nearestBySector.set(sector, distSq);
+    }
+    let pick: V4Sector | null = null;
+    let pickDist = Number.POSITIVE_INFINITY;
+    for (const sector of Object.keys(SECTOR_BITS) as V4Sector[]) {
+      const keys = this.assetSectorKeys.get(sector);
+      if (keys === undefined) continue;
+      let pending = false;
+      for (const key of keys) {
+        if (!this.requestedAssets.has(key)) {
+          pending = true;
+          break;
+        }
+      }
+      if (!pending) continue;
+      const distSq = nearestBySector.get(sector) ?? Number.POSITIVE_INFINITY;
+      if (distSq < pickDist) {
+        pickDist = distSq;
+        pick = sector;
+      }
+    }
+    return pick;
+  }
+
+  /** Idle prefetch: after boot settles, stream remaining sectors one idle slice at a time. */
+  private scheduleIdlePrefetch(): void {
+    if (this.disposed || this.idlePrefetchStarted) return;
+    if (this.nearestPendingSector() === null) return;
+    this.idlePrefetchStarted = true;
+    this.idlePrefetchTimer = setTimeout(() => {
+      this.idlePrefetchTimer = null;
+      this.runIdlePrefetchSlice();
+    }, IDLE_PREFETCH_DELAY_MS);
+  }
+
+  private runIdlePrefetchSlice(): void {
+    if (this.disposed) return;
+    const sector = this.nearestPendingSector();
+    if (sector === null) return;
+    this.requestSectorAssets(sector);
+    if (this.nearestPendingSector() === null) return;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.requestIdleCallback === 'function'
+    ) {
+      this.idlePrefetchHandle = window.requestIdleCallback(
+        () => {
+          this.idlePrefetchHandle = null;
+          this.runIdlePrefetchSlice();
+        },
+        { timeout: 1500 }
+      );
+    } else {
+      this.idlePrefetchTimer = setTimeout(() => {
+        this.idlePrefetchTimer = null;
+        this.runIdlePrefetchSlice();
+      }, 400);
+    }
   }
 
   private seedWorldVisuals(): void {
@@ -729,9 +860,20 @@ export class V4Runtime {
         group.scale.y = 3.2 / 2.92;
       }
       this.worldGroup.add(group);
+      const doorSector = classifyV4Sector(pos);
+      const doorBoundary = BOUNDARY_DOOR_SECTORS[doorId];
+      if (doorBoundary !== undefined) {
+        this.registerSectorAsset('security_door_frame', doorBoundary[0]);
+        this.registerSectorAsset('security_door_frame', doorBoundary[1]);
+        this.registerSectorAsset('security_door_leaf', doorBoundary[0]);
+        this.registerSectorAsset('security_door_leaf', doorBoundary[1]);
+      } else {
+        this.registerSectorAsset('security_door_frame', doorSector);
+        this.registerSectorAsset('security_door_leaf', doorSector);
+      }
       this.doorVisuals.set(doorId, {
         group,
-        sector: classifyV4Sector(pos),
+        sector: doorSector,
         frame: null,
         frameNodes: null,
         left: null,
@@ -742,8 +884,6 @@ export class V4Runtime {
         currProgress: 0,
         lastRenderedProgress: -1
       });
-      void this.cache.load('security_door_frame');
-      void this.cache.load('security_door_leaf');
     }
     for (const def of V4_ROOMS) {
       const pos = this.anchors.objectives[def.id];
@@ -753,15 +893,16 @@ export class V4Runtime {
       group.name = `v4_obj_${def.id}`;
       group.position.set(pos.x, pos.y, pos.z);
       this.worldGroup.add(group);
+      const objectiveSector = classifyV4Sector(pos);
       this.objectiveVisuals.set(def.id, {
         group,
         key,
-        sector: classifyV4Sector(pos),
+        sector: objectiveSector,
         loaded: false,
         model: null,
         nodes: null
       });
-      if (key !== null) void this.cache.load(key);
+      if (key !== null) this.registerSectorAsset(key, objectiveSector);
     }
     for (const threat of this.controller.threats) {
       const pos = this.anchors.threats[threat.id];
@@ -804,10 +945,12 @@ export class V4Runtime {
         group.add(beam);
       }
       this.worldGroup.add(group);
+      const threatSector = classifyV4Sector(pos);
+      this.registerSectorAsset(key, threatSector);
       this.threatVisuals.set(threat.id, {
         group,
         key,
-        sector: classifyV4Sector(pos),
+        sector: threatSector,
         loaded: false,
         model: null,
         nodes: null,
@@ -824,10 +967,10 @@ export class V4Runtime {
         lastRenderedDetection: -1,
         lastRenderedDisabled: false
       });
-      void this.cache.load(key);
     }
     this.updateVisibleSectors(this.lastPos, this.hasLastCameraEye ? this.lastCameraEyeScratch : null);
     this.syncPickups();
+    this.scheduleIdlePrefetch();
   }
 
   private syncPickups(): void {
@@ -849,11 +992,13 @@ export class V4Runtime {
         group.add(placeholder);
         this.worldGroup.add(group);
         const key = resolvePickupAssetKey(p);
+        const pickupSector = classifyV4Sector(p);
+        this.registerSectorAsset(key, pickupSector);
         vis = {
           group,
           kind: p.kind,
           key,
-          sector: classifyV4Sector(p),
+          sector: pickupSector,
           baseY: p.y,
           baseYaw: p.yaw,
           bob: p.kind === 'keycard' || p.kind === 'utility',
@@ -862,7 +1007,6 @@ export class V4Runtime {
         };
         this.pickupVisuals.set(p.id, vis);
         this.ringDirty = true;
-        void this.cache.load(key);
       }
       if (!vis.modelLoaded && this.cache.isSettled(vis.key)) {
         const inst = this.cache.spawnInstance(vis.key);
@@ -877,6 +1021,7 @@ export class V4Runtime {
         vis.modelLoaded = true;
       }
       const visible = this.isSectorVisible(vis.sector);
+      if (visible) this.requestSectorAssets(vis.sector);
       vis.group.visible = visible;
     }
     for (const [id, vis] of this.pickupVisuals) {
@@ -921,6 +1066,14 @@ export class V4Runtime {
     for (const [id, vis] of this.doorVisuals) {
       const state = this.controller.doors[id];
       if (state === undefined) continue;
+      const boundary = BOUNDARY_DOOR_SECTORS[id];
+      const visible =
+        boundary !== undefined
+          ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
+          : this.isSectorVisible(vis.sector);
+      vis.group.visible = visible;
+      if (!visible) continue;
+      this.requestSectorAssets(vis.sector);
       if (!vis.frameRequested && this.cache.isSettled('security_door_frame')) {
         vis.frameRequested = true;
         vis.frame = this.cache.spawnInstance('security_door_frame', {
@@ -956,12 +1109,6 @@ export class V4Runtime {
       const effectiveStatus = isExternallyOpen ? 'open' : state.status;
       vis.prevProgress = isExternallyOpen ? 1 : vis.currProgress;
       vis.currProgress = effectiveProgress;
-      const boundary = BOUNDARY_DOOR_SECTORS[id];
-      vis.group.visible =
-        boundary !== undefined
-          ? this.isSectorVisible(boundary[0]) || this.isSectorVisible(boundary[1])
-          : this.isSectorVisible(vis.sector);
-      if (!vis.group.visible) continue;
       if (
         vis.left !== null &&
         (vis.lastRenderedProgress < 0 || (Math.abs(effectiveProgress - vis.lastRenderedProgress) > 1e-4 && isExternallyOpen))
@@ -980,6 +1127,9 @@ export class V4Runtime {
 
   private syncObjectives(): void {
     for (const [id, vis] of this.objectiveVisuals) {
+      const visible = this.isSectorVisible(vis.sector);
+      vis.group.visible = visible;
+      if (visible) this.requestSectorAssets(vis.sector);
       if (vis.key !== null && !vis.loaded && this.cache.isSettled(vis.key)) {
         vis.loaded = true;
         vis.model = this.cache.spawnInstance(vis.key, {
@@ -991,8 +1141,7 @@ export class V4Runtime {
           vis.nodes = cacheObjectiveNodes(vis.model);
         }
       }
-      vis.group.visible = this.isSectorVisible(vis.sector);
-      if (!vis.group.visible) continue;
+      if (!visible) continue;
       const done = this.controller.rooms[id]?.completed === true;
       const active = this.controller.activeRoomId === id;
       if (vis.nodes !== null) {
@@ -1006,6 +1155,9 @@ export class V4Runtime {
       const threat = this.controller.threats[i]!;
       const vis = this.threatVisuals.get(threat.id);
       if (vis === undefined) continue;
+      const visible = this.isSectorVisible(vis.sector);
+      vis.group.visible = visible;
+      if (visible) this.requestSectorAssets(vis.sector);
       if (!vis.loaded && this.cache.isSettled(vis.key)) {
         vis.loaded = true;
         vis.model = this.cache.spawnInstance(vis.key, {
@@ -1023,8 +1175,7 @@ export class V4Runtime {
       vis.detection = threat.detection;
       vis.disabled = threat.disabled;
       vis.active = threat.active;
-      vis.group.visible = this.isSectorVisible(vis.sector);
-      if (!vis.group.visible) continue;
+      if (!visible) continue;
       if (vis.nodes !== null) {
         if (
           Math.abs(threat.angle - vis.lastRenderedAngle) > 1e-5 ||

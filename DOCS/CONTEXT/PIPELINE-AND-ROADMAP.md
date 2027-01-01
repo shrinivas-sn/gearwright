@@ -1,6 +1,6 @@
 # Asset Pipeline, Research Sources & Future Roadmap
 
-Handoff reference for continuing Gearwright one version at a time (starting after `v5.4.0`).
+Handoff reference for continuing Gearwright one version at a time (starting after `v5.5.0`).
 
 ## 1. 3D Models, Rigging & Animation Pipeline (in-repo, reproducible)
 
@@ -40,11 +40,11 @@ Handoff reference for continuing Gearwright one version at a time (starting afte
 
 Keep ADR-003/ADR-004 boundaries intact (simulation owns pose & deterministic rules; presentation only reads; no heavy WASM physics engine unless explicitly decided via ADR):
 
-1. **`v5.5.0` — Browser Load Efficiency & Cold-Boot Trim**
-   - Defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()` (currently ~95 parallel GLB requests on boot; stream by sector proximity + idle prefetch).
-   - Split static + dynamic import of `gltf-character.ts` in `three-renderer.ts` (removes Vite chunk warning & trims initial `index-*.js` 800 kB / 225 kB gzip).
-   - Add automated cold-load bundle/network budget check to `browser-check.mjs` (request count, total transferred MB, time-to-first-frame, shader warm-up).
-   - Evaluate KTX2/Basis textures for `operator.glb` (12 MB → ~2–3 MB VRAM) and lazy-load `operator.glb` / animation clips after title screen if cold boot benefits.
+1. ✅ **`v5.5.0` — Browser Load Efficiency & Cold-Boot Trim** *(shipped 2027-01-01)*
+   - Deferred off-sector v4 GLB fetches in `src/v4-runtime.ts`: sector asset registry, visible-sector requests at boot, `3.5 m` boundary-door proximity prefetch, `4 s` post-boot idle prefetch one sector per slice; entering a sector requests its assets immediately.
+   - Eliminated the `gltf-character.ts` static + dynamic import warning: `three-renderer.ts` imports `WEAPON_MUZZLE_LEAD` / `weaponGripSpecOf` from `v4-assets.ts`; `gltf-character` stays lazy (`86.11 kB` / gzip `24.68 kB`), `index` `720.94 kB` / gzip `202.78 kB`.
+   - Added the `cold` gate to `scripts/browser-check.mjs` (request count, transferred MB, TTFF, GLB count, off-sector deferral); measured `94` requests, `6.23 MB`, `~0.9–1.8 s` TTFF, off-sector none; budgets `120` requests / `8 MB` / `4000 ms`.
+   - KTX2/lazy evaluation: **not adopted now**. `operator.glb` is `1.67 MB` on the wire (1024² PBR as lossless-WebP ORM/normal + 4:4:4 JPEG diffuse + lossless meshopt); KTX2 would cut VRAM (`~12 MB` RGBA8 → `~2–3 MB` compressed) but adds a Basis transcoder WASM/JS path and lossy normal/ORM risk for at most ~1 MB wire saving. Body + 28 clips already preload asynchronously without blocking first frame; keep that behaviour.
 2. **`v5.6.0` — Deeper Physics Pass (Deterministic)**
    - True slope/ramp & stair stepping + surface friction/material drag (metal grate vs concrete vs oil/steam floor).
    - Mass & moment-of-inertia feel on carryable parts (heavy dynamos accelerate/turn slower, tilt slightly on momentum, knock/slide realistically on drop with bounded deterministic bounce & settling).
