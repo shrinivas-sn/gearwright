@@ -1,7 +1,7 @@
 {
   "name": "gearwright",
   "private": true,
-  "version": "5.5.0",
+  "version": "5.6.0",
   "type": "module",
   "description": "GEARWRIGHT — third-person 3D mechanical puzzle game (browser, Three.js). See DOCS/CONTEXT/ARCHITECTURE.md.",
   "scripts": {

@@ -795,6 +795,46 @@ describe('ManipulationSystem — carry feel (17/10/2026)', () => {
     // 0.71 s wait, which is what "rotating feels sluggish" was.
     expect(stepsTaken * DT).toBeLessThanOrEqual(0.5);
   });
+
+  it('scales rotation and hold follow with mass class (heavy lags, light is snappier) (v5.6.0)', () => {
+    const turnStep = (massClass: 'light' | 'standard' | 'heavy') => {
+      const binding: CarryableBinding = {
+        ...CRATE,
+        definition: { ...CRATE.definition, massClass }
+      };
+      const { sm } = build({ maxMassClass: 'heavy' }, null, binding);
+      grab(sm, binding);
+      const entry = sm.currentPose.yaw;
+      return Math.abs(step(sm, { actions: { rotate: 1 } }).pose.yaw - entry);
+    };
+    const light = turnStep('light');
+    const standard = turnStep('standard');
+    const heavy = turnStep('heavy');
+    expect(light).toBeGreaterThan(standard);
+    expect(standard).toBeGreaterThan(heavy);
+    expect(heavy).toBeGreaterThan(0);
+
+    const followStep = (massClass: 'standard' | 'heavy') => {
+      const binding: CarryableBinding = {
+        ...CRATE,
+        definition: { ...CRATE.definition, massClass }
+      };
+      const { sm } = build({ maxMassClass: 'heavy' }, null, binding);
+      grab(sm, binding);
+      for (let i = 0; i < 30; i += 1) step(sm);
+      const before = sm.currentPose.center;
+      const moved = step(sm, {
+        player: { position: { x: AT_REST.position.x + 0.2, y: AT_REST.position.y, z: AT_REST.position.z } }
+      });
+      return Math.hypot(moved.pose.center.x - before.x, moved.pose.center.z - before.z);
+    };
+    const standardFollow = followStep('standard');
+    const heavyFollow = followStep('heavy');
+    expect(standardFollow).toBeGreaterThan(0.05);
+    expect(standardFollow).toBeLessThan(0.25);
+    expect(heavyFollow).toBeLessThan(standardFollow * 0.95);
+    expect(heavyFollow).toBeGreaterThan(0);
+  });
 });
 
 describe('ManipulationSystem — carry physics: a part never passes through geometry (17/10/2026)', () => {
@@ -1270,6 +1310,29 @@ describe('ManipulationSystem — overhaul T1.3 falling parts', () => {
     expect(sm.lastValidPoseOf(LAB_CARRYABLE.instanceId)?.center.y).toBeCloseTo(restY, 4);
 
     for (let i = 0; i < 30; i += 1) step(sm);
+    expect(sm.currentPose.center.y).toBeCloseTo(restY, 4);
+  });
+
+  it('bounces once on a hard landing and settles back at the rest height (v5.6.0)', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders(LAB_WORLD.colliders);
+    const sm = new ManipulationSystem(physics, LAB_CARRYABLE, null);
+    step(sm, { focus: focusOn(LAB_CARRYABLE.instanceId) });
+    step(sm, { focus: focusOn(LAB_CARRYABLE.instanceId), actions: { primary: true } });
+    step(sm, { focus: focusOn(LAB_CARRYABLE.instanceId) });
+    for (let i = 0; i < 20; i += 1) step(sm);
+
+    const restY = LAB_CARRYABLE.definition.halfExtents.y;
+    step(sm, { actions: { secondary: true } });
+    let landed = false;
+    let peakAfterLanding = -Infinity;
+    for (let i = 0; i < 40; i += 1) {
+      step(sm);
+      const y = sm.currentPose.center.y;
+      if (y <= restY + 1e-4) landed = true;
+      if (landed) peakAfterLanding = Math.max(peakAfterLanding, y);
+    }
+    expect(peakAfterLanding).toBeGreaterThan(restY + 0.005);
     expect(sm.currentPose.center.y).toBeCloseTo(restY, 4);
   });
 

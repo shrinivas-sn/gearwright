@@ -15,7 +15,8 @@ import type {
   PhysicsPort,
   RayHit,
   SocketVolume,
-  StaticCollider
+  StaticCollider,
+  SurfaceKind
 } from '../../src/ports/physics-port.ts';
 
 class VaultPhysics implements PhysicsPort {
@@ -25,6 +26,7 @@ class VaultPhysics implements PhysicsPort {
   lastCapsule: CapsuleSpec | null = null;
   blockingHeight = 0;
   ledgeHeight = 0;
+  surface: SurfaceKind | undefined;
 
   moveAndSlide(feet: Vec3, displacement: Vec3, spec: CapsuleSpec, out: Vec3): MoveResult {
     this.lastCapsule = { ...spec };
@@ -32,7 +34,14 @@ class VaultPhysics implements PhysicsPort {
     out.y = feet.y + displacement.y;
     out.z = feet.z + displacement.z;
     if (this.ledgeHeight > 0 && out.z < -0.2 && out.y < this.ledgeHeight) out.y = this.ledgeHeight;
-    return { position: out, hitWall: this.hitWall, hitHead: false, supported: this.supported, groundY: out.y };
+    return {
+      position: out,
+      hitWall: this.hitWall,
+      hitHead: false,
+      supported: this.supported,
+      groundY: out.y,
+      ...(this.surface !== undefined ? { groundSurface: this.surface } : {})
+    };
   }
   castRay(): RayHit | null { return null; }
   castSphere(): RayHit | null { return null; }
@@ -55,6 +64,25 @@ const DT = 1 / 30;
 const NEUTRAL: PlayerStepInput = { moveX: 0, moveZ: 0, run: false, cameraYaw: 0, jump: false, crouch: false, prone: false };
 
 describe('PlayerController v2.0.0 — PUBG PC movement', () => {
+  it('tunes grounded acceleration and stopping from the floor surface (v5.6.0)', () => {
+    const speedAfterRelease = (surface: SurfaceKind | undefined, releaseSteps: number) => {
+      const phys = new VaultPhysics();
+      phys.surface = surface;
+      const pc = new PlayerController(phys, vec3());
+      let s = pc.snapshot();
+      for (let i = 0; i < 60; i += 1) s = pc.step(DT, { ...NEUTRAL, moveZ: 1 });
+      for (let i = 0; i < releaseSteps; i += 1) s = pc.step(DT, NEUTRAL);
+      return Math.hypot(s.velocity.x, s.velocity.z);
+    };
+
+    const metal = speedAfterRelease('metal', 3);
+    const slick = speedAfterRelease('slick', 3);
+    const concrete = speedAfterRelease('concrete', 3);
+    expect(slick).toBeGreaterThan(metal + 0.05);
+    expect(concrete).toBeLessThan(metal - 0.05);
+    expect(speedAfterRelease(undefined, 3)).toBeCloseTo(metal, 6);
+  });
+
   it('uses slower strafe and backpedal speeds than forward walk', () => {
     const stepSpeed = (moveX: number, moveZ: number) => {
       const pc = new PlayerController(new VaultPhysics(), vec3());

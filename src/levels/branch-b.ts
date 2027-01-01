@@ -52,7 +52,7 @@ import type { Pose, SocketInstance } from '../game-state/component-model.ts';
 import type { ComponentInstance } from '../game-state/component-registry.ts';
 import type { CarryableBinding } from '../gameplay/manipulation-system.ts';
 import type { Interactable } from '../gameplay/interaction-system.ts';
-import type { StaticCollider } from '../ports/physics-port.ts';
+import type { StaticCollider, SurfaceKind } from '../ports/physics-port.ts';
 import type { LabWorldMesh } from '../ports/render-port.ts';
 import type { PlacedWorld } from './lab-world.ts';
 
@@ -96,6 +96,7 @@ interface StructureBox {
   readonly color: number;
   readonly solid: boolean;
   readonly model?: LabWorldMesh['model'];
+  readonly surface?: SurfaceKind;
 }
 
 function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[] {
@@ -103,7 +104,8 @@ function structureColliders(boxes: ReadonlyArray<StructureBox>): StaticCollider[
     .filter((box) => box.solid)
     .map((box) => ({
       min: { x: box.min[0], y: box.min[1], z: box.min[2] },
-      max: { x: box.max[0], y: box.max[1], z: box.max[2] }
+      max: { x: box.max[0], y: box.max[1], z: box.max[2] },
+      ...(box.surface !== undefined ? { surface: box.surface } : {})
     }));
 }
 
@@ -155,7 +157,8 @@ const THERMAL_OUTLET = 0xd2a04f;
 
 const ROOM_BOXES: ReadonlyArray<StructureBox> = [
   // Floor: 16 x 1 x 14, top surface at y = 0, meeting the hall's floor at z = 20.
-  { min: [-8, -1, 20], max: [8, 0, 34], color: ROOM_FLOOR, solid: true },
+  // Steam Works floor is a steel grate (v5.6.0 surface friction: slightly longer slide).
+  { min: [-8, -1, 20], max: [8, 0, 34], color: ROOM_FLOOR, solid: true, surface: 'grate' },
   // West and east walls (butt flush against the hall's north wall at z = 21 and north wall at z = 33).
   { min: [-9, 0, 21], max: [-8, 4, 33], color: ROOM_WALL, solid: true },
   { min: [8, 0, 21], max: [9, 4, 33], color: ROOM_WALL, solid: true },

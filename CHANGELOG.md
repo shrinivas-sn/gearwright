@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.6.0 — Physics Feel Pass (2027-01-01)
+
+- Surface friction: static colliders can declare a walkable `surface` (`metal`/`concrete`/`grate`/`slick`). Physics support queries report `groundSurface`; `PlayerController` scales grounded acceleration/deceleration response per surface. Steam Works floor is `grate` (slightly longer slide), Crucible floor is `concrete` (crisper stop); untagged floors keep the exact prior feel.
+- Carry mass & inertia: held rotation speed and hold-follow responsiveness scale by `massClass` (`light` snappier, `heavy` slower to turn and follow, `standard` unchanged).
+- Bounded drop settle: hard landings give one small deterministic bounce (restitution `0.18`, impact threshold `1.6 m/s`) before settling exactly at the rest height.
+- Verified: typecheck clean, `146/146` test files (`1565/1565` tests), build clean.
+
 ## 5.5.0 — Browser Load Efficiency (2027-01-01)
 
 - Deferred off-sector v4 GLB fetches: `V4Runtime` requests only visible sectors at boot (hub + open gallery), prefetches the adjacent sector within `3.5 m` of its boundary door, and idle-prefetches remaining sectors `4 s` after boot. Entering a sector loads its assets immediately.

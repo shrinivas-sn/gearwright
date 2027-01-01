@@ -144,6 +144,10 @@ export interface ManipulationTuning {
   readonly assistEnabled: boolean;
   /** Config flag for the `hold range exceeded` row: drop vs keep holding. */
   readonly softDetach: boolean;
+  /** v5.6.0: rotate-rate multiplier per mass class (heavy parts turn slower). */
+  readonly massRotateScale?: Readonly<Record<MassClass, number>> | undefined;
+  /** v5.6.0: hold-follow responsiveness multiplier per mass class (heavy parts lag more). */
+  readonly massHoldBlendScale?: Readonly<Record<MassClass, number>> | undefined;
   /**
    * Radius of the nearest-valid-pose search when a component is detached from a
    * socket (§19 `DetachPrompt` → "free space resolvable"). Wider than the
@@ -190,7 +194,11 @@ export const DEFAULT_MANIPULATION_TUNING: ManipulationTuning = {
   maxMassClass: 'standard',
   assistEnabled: true,
   softDetach: true,
-  detachSearchRadius: 1.2
+  detachSearchRadius: 1.2,
+  // v5.6.0 mass/inertia feel: standard parts keep the existing tuning exactly; light parts
+  // respond a little faster, heavy parts turn and follow noticeably slower.
+  massRotateScale: { light: 1.2, standard: 1, heavy: 0.72 },
+  massHoldBlendScale: { light: 1.08, standard: 1, heavy: 0.78 }
 };
 
 export interface ManipulationStepInput {
@@ -280,6 +288,10 @@ const DETACH_ASSIST_GRACE_STEPS = 15;
 /** Released parts fall (PLAN T1.3): gravity and terminal speed match the player's. */
 const FALL_GRAVITY = 14;
 const FALL_MAX_SPEED = 12;
+/** v5.6.0: one bounded settle bounce on hard drops (impact speed above the threshold). */
+const FALL_BOUNCE_MIN_SPEED = 1.6;
+const FALL_BOUNCE_RESTITUTION = 0.18;
+const FALL_MAX_BOUNCES = 1;
 /** How far below a part the support probe looks (the room is far shallower). */
 const SUPPORT_PROBE_DISTANCE = 50;
 /** Inset of each support probe point from the part's own bottom edge (metres). */
@@ -326,8 +338,10 @@ interface CarryableRecord {
   blocked: boolean;
   /** True while the part is falling to its rest pose (never while held). */
   falling: boolean;
-  /** Current fall speed, m/s (0 when resting). */
+  /** Current fall speed, m/s (0 when resting; negative while rising from a settle bounce). */
   fallSpeed: number;
+  /** v5.6.0: bounce count for the current fall (bounded by FALL_MAX_BOUNCES). */
+  fallBounces: number;
   /**
    * This part's support may have moved (something it stands on was carried off,
    * rotated or detached) and its rest has to be re-checked before the next step.
@@ -424,6 +438,7 @@ export class ManipulationSystem {
       blocked: false,
       falling: false,
       fallSpeed: 0,
+      fallBounces: 0,
       supportDirty: true,
       publishedCenter: null,
       publishedYaw: pose.yaw
@@ -923,6 +938,7 @@ export class ManipulationSystem {
     // Catching a falling part is allowed; it stops falling in the player's hands.
     record.falling = false;
     record.fallSpeed = 0;
+    record.fallBounces = 0;
     record.preGrabPose = this.clonePose(record.pose);
     record.lastValidPose = this.quantisePose(record.pose);
     this.heldObjectId = record.binding.instanceId;
@@ -1091,6 +1107,7 @@ export class ManipulationSystem {
     record.lastValidPose = rest;
     record.falling = true;
     record.fallSpeed = 0;
+    record.fallBounces = 0;
   }
 
   /**
@@ -1130,8 +1147,13 @@ export class ManipulationSystem {
       const nextY = record.pose.center.y - record.fallSpeed * dt;
       if (nextY <= restY) {
         record.pose.center.y = restY;
-        record.falling = false;
-        record.fallSpeed = 0;
+        if (record.fallSpeed > FALL_BOUNCE_MIN_SPEED && record.fallBounces < FALL_MAX_BOUNCES) {
+          record.fallBounces += 1;
+          record.fallSpeed = -record.fallSpeed * FALL_BOUNCE_RESTITUTION;
+        } else {
+          record.falling = false;
+          record.fallSpeed = 0;
+        }
       } else {
         record.pose.center.y = nextY;
       }
@@ -1155,7 +1177,9 @@ export class ManipulationSystem {
 
     // Refuse an increment that would rotate the box into geometry: the object is
     // never embedded, even transiently (ARCH §20.3 "objects entering walls").
-    const nextYaw = record.pose.yaw + rotate * this.tuning.rotateSpeed * this.rotateSpeedScale * dt;
+    const massRotate = this.tuning.massRotateScale?.[record.binding.definition.massClass] ?? 1;
+    const nextYaw =
+      record.pose.yaw + rotate * this.tuning.rotateSpeed * this.rotateSpeedScale * massRotate * dt;
     if (!this.tryYaw(record, nextYaw)) {
       this.blocked = true;
       record.blocked = true;
@@ -1291,7 +1315,8 @@ export class ManipulationSystem {
     this.lastHoldCameraYaw = Number.isFinite(cameraYaw) ? cameraYaw : null;
     this.lastHoldOrbitId = record.binding.instanceId;
 
-    const blend = 1 - Math.exp(-this.tuning.holdBlend * dt);
+    const massHoldBlend = this.tuning.massHoldBlendScale?.[record.binding.definition.massClass] ?? 1;
+    const blend = 1 - Math.exp(-this.tuning.holdBlend * massHoldBlend * dt);
     let dx = (desiredX - record.pose.center.x) * blend;
     let dy = (desiredY - record.pose.center.y) * blend;
     let dz = (desiredZ - record.pose.center.z) * blend;

@@ -9,12 +9,17 @@
 
 import type { Vec3 } from '../core/vec3.ts';
 
+/** Ground surface materials that tune player grip (v5.6.0). Untagged colliders behave as `metal`. */
+export type SurfaceKind = 'metal' | 'concrete' | 'grate' | 'slick';
+
 /** Axis-aligned static collider. The only shape the world is authored in (ARCH §34.3). */
 export interface StaticCollider {
   readonly min: Vec3;
   readonly max: Vec3;
   /** Optional tag for debugging / future filtering (e.g. floor vs wall). */
   readonly tag?: string;
+  /** Optional walkable surface material (top-support queries report it as `groundSurface`). */
+  readonly surface?: SurfaceKind;
 }
 
 /** Vertical capsule used for the player (feet position + height). */
@@ -44,6 +49,8 @@ export interface MoveResult {
   readonly supported: boolean;
   /** Highest walkable surface height found beneath the capsule. */
   readonly groundY: number;
+  /** v5.6.0: authored surface material under the capsule when supported and tagged. */
+  readonly groundSurface?: SurfaceKind;
 }
 
 /** Axis-aligned volume an interaction ray can select (ARCH §18 interactable layer). */

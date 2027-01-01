@@ -25,7 +25,7 @@ import {
   vec3Set,
   type Vec3
 } from '../core/vec3.ts';
-import type { CapsuleSpec, PhysicsPort } from '../ports/physics-port.ts';
+import type { CapsuleSpec, PhysicsPort, SurfaceKind } from '../ports/physics-port.ts';
 
 export interface PlayerTuning {
   readonly walkSpeed: number;
@@ -65,6 +65,12 @@ export interface PlayerTuning {
   readonly jumpBufferTime: number;
   /** v5.0.0: fraction of ground accel/decel available while airborne (0..1). */
   readonly airControlScale: number;
+  /**
+   * v5.6.0: multiplier on grounded accel/decel response time per surface material.
+   * Below 1 = crisper stop (concrete), above 1 = slides further (slick). Untagged floors
+   * behave as `metal` (1.0), so existing levels keep their exact feel.
+   */
+  readonly surfaceResponseScale?: Readonly<Record<SurfaceKind, number>> | undefined;
 }
 
 export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
@@ -95,7 +101,8 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   jumpSpeed: 4.6,
   coyoteTime: 0.12,
   jumpBufferTime: 0.15,
-  airControlScale: 0.32
+  airControlScale: 0.32,
+  surfaceResponseScale: { metal: 1, concrete: 0.86, grate: 1.1, slick: 1.65 }
 };
 
 export type JumpPhase = 'none' | 'takeoff' | 'apex' | 'fall' | 'land';
@@ -201,6 +208,7 @@ export class PlayerController {
   private facingYaw = 0;
   private grounded = false;
   private groundY: number;
+  private groundSurface: SurfaceKind = 'metal';
   private spawn: Vec3;
   /** Authoritative stance state (stand / crouch / prone) + smooth visual blend. */
   private crouched = false;
@@ -408,9 +416,11 @@ export class PlayerController {
         ? this.tuning.decelerationTime * 0.72
         : this.tuning.accelerationTime
       : this.tuning.decelerationTime;
-    const responseTime = this.grounded
-      ? baseResponseTime
-      : baseResponseTime / Math.max(this.tuning.airControlScale, 0.05);
+    const surfaceResponse = this.grounded ? this.surfaceResponseScaleFor(this.groundSurface) : 1;
+    const responseTime =
+      (this.grounded
+        ? baseResponseTime
+        : baseResponseTime / Math.max(this.tuning.airControlScale, 0.05)) * surfaceResponse;
     const blend = 1 - Math.exp(-clampedDt / Math.max(responseTime, 1e-4));
     this.prevVelX = this.velocity.x;
     this.prevVelZ = this.velocity.z;
@@ -523,6 +533,7 @@ export class PlayerController {
     const wasGrounded = this.grounded;
     this.grounded = result.supported;
     this.groundY = result.groundY;
+    if (this.grounded) this.groundSurface = result.groundSurface ?? 'metal';
 
     // Landing: was airborne, now grounded. A live buffer fires once on this step,
     // before the grounded/airborne branches clear it.
@@ -746,6 +757,11 @@ export class PlayerController {
       this.weaponHeight = STANCE_SPECS[next].weaponHeight;
       this.currentSpeedScale = this.speedScaleFor(next);
     }
+  }
+
+  private surfaceResponseScaleFor(surface: SurfaceKind): number {
+    const scale = this.tuning.surfaceResponseScale?.[surface];
+    return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : 1;
   }
 
   private speedScaleFor(stance: Stance): number {

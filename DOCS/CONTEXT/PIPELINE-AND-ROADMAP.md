@@ -1,6 +1,6 @@
 # Asset Pipeline, Research Sources & Future Roadmap
 
-Handoff reference for continuing Gearwright one version at a time (starting after `v5.5.0`).
+Handoff reference for continuing Gearwright one version at a time (starting after `v5.6.0`).
 
 ## 1. 3D Models, Rigging & Animation Pipeline (in-repo, reproducible)
 
@@ -45,11 +45,11 @@ Keep ADR-003/ADR-004 boundaries intact (simulation owns pose & deterministic rul
    - Eliminated the `gltf-character.ts` static + dynamic import warning: `three-renderer.ts` imports `WEAPON_MUZZLE_LEAD` / `weaponGripSpecOf` from `v4-assets.ts`; `gltf-character` stays lazy (`86.11 kB` / gzip `24.68 kB`), `index` `720.94 kB` / gzip `202.78 kB`.
    - Added the `cold` gate to `scripts/browser-check.mjs` (request count, transferred MB, TTFF, GLB count, off-sector deferral); measured `94` requests, `6.23 MB`, `~0.9–1.8 s` TTFF, off-sector none; budgets `120` requests / `8 MB` / `4000 ms`.
    - KTX2/lazy evaluation: **not adopted now**. `operator.glb` is `1.67 MB` on the wire (1024² PBR as lossless-WebP ORM/normal + 4:4:4 JPEG diffuse + lossless meshopt); KTX2 would cut VRAM (`~12 MB` RGBA8 → `~2–3 MB` compressed) but adds a Basis transcoder WASM/JS path and lossy normal/ORM risk for at most ~1 MB wire saving. Body + 28 clips already preload asynchronously without blocking first frame; keep that behaviour.
-2. **`v5.6.0` — Deeper Physics Pass (Deterministic)**
-   - True slope/ramp & stair stepping + surface friction/material drag (metal grate vs concrete vs oil/steam floor).
-   - Mass & moment-of-inertia feel on carryable parts (heavy dynamos accelerate/turn slower, tilt slightly on momentum, knock/slide realistically on drop with bounded deterministic bounce & settling).
-   - Two-body push/impulse response for loose crates/barrels/parts (lightweight deterministic sphere/OBB impulse resolver without dropping determinism) and proper ragdoll-free part-on-part stacking stability.
-   - Dynamic foot-planting IK on `gltf-character.ts` (two ankle ground rays for stairs, crates, ledges — matching `character-rig.ts`).
+2. ⚙️ **`v5.6.0` — Physics Feel Pass** *(partially shipped 2027-01-01)*
+   - ✅ Surface friction: `StaticCollider.surface` (`metal`/`concrete`/`grate`/`slick`) → `MoveResult.groundSurface` → `PlayerController` grounding response scale; Steam Works floor `grate`, Crucible floor `concrete`.
+   - ✅ Mass/inertia feel: held rotation and hold-follow scale by `massClass` (standard unchanged, light snappier, heavy slower).
+   - ✅ Bounded deterministic drop bounce (one settle bounce on hard landings, rest height unchanged).
+   - ⏳ Still to do: authored slopes/ramps + stair geometry beyond the `0.35 m` step-up, loose-prop push/slide impulses, and dynamic ankle foot IK on `gltf-character.ts` (pelvis foot-drop remains).
 3. **`v5.7.0` — Deeper Mechanical Systems & Tactile Interactions**
    - Gear ratio & torque simulation (`torque = load`, stalling, visible RPM coupling across meshed gear chains, pressure relief vents & steam leaks reacting physically to overpressure).
    - Manual wrench/bolt/valve cranking with synchronized two-hand `HandPoseDriver` grips, diegetic torque resistance, and `SNAP-ASSIST.md` feedback sign-off.

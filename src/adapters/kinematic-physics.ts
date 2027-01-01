@@ -26,7 +26,8 @@ import type {
   PhysicsPort,
   RayHit,
   SocketVolume,
-  StaticCollider
+  StaticCollider,
+  SurfaceKind
 } from '../ports/physics-port.ts';
 
 const SKIN = 0.002;
@@ -48,6 +49,7 @@ interface InternalSolid {
   readonly center: Vec3;
   readonly half: Vec3;
   readonly yaw: number;
+  readonly surface?: SurfaceKind | undefined;
 }
 
 interface InternalInteractable {
@@ -233,10 +235,11 @@ const _grownMin = vec3();
 const _grownMax = vec3();
 const _hitNormal = vec3();
 const _bestNormal = vec3();
-const _stepOut = { x: 0, y: 0, z: 0, hitWall: false, hitHead: false, supported: false, groundY: 0 };
-const _stepLand = { x: 0, y: 0, z: 0, groundY: 0 };
-const _supportOut = { y: 0, groundY: 0, supported: false };
-const _probeOut = { supported: false, groundY: 0 };
+const _stepOut = { x: 0, y: 0, z: 0, hitWall: false, hitHead: false, supported: false, groundY: 0, surface: undefined as SurfaceKind | undefined };
+const _stepLand = { x: 0, y: 0, z: 0, groundY: 0, surface: undefined as SurfaceKind | undefined };
+const _supportOut = { y: 0, groundY: 0, supported: false, surface: undefined as SurfaceKind | undefined };
+const _probeOut = { supported: false, groundY: 0, surface: undefined as SurfaceKind | undefined };
+let _supportSurface: SurfaceKind | undefined;
 const _solidCandidates: InternalSolid[] = [];
 const _stepCandidates: InternalSolid[] = [];
 const _proneObb: ProneObb = { center: vec3(), halfExtents: vec3(), yaw: 0 };
@@ -271,7 +274,7 @@ function sanitiseStaticSolid(collider: StaticCollider): InternalSolid | null {
     Math.max(collider.min.y, collider.max.y),
     Math.max(collider.min.z, collider.max.z)
   );
-  return solidFromAabb(min, max, true);
+  return solidFromAabb(min, max, true, collider.surface);
 }
 
 function sanitiseAabb(collider: StaticCollider): { min: Vec3; max: Vec3 } | null {
@@ -298,7 +301,7 @@ function sanitiseSpec(spec: CapsuleSpec): ResolvedSpec {
   };
 }
 
-function solidFromAabb(min: Vec3, max: Vec3, isStatic: boolean): InternalSolid {
+function solidFromAabb(min: Vec3, max: Vec3, isStatic: boolean, surface?: SurfaceKind): InternalSolid {
   return {
     id: undefined,
     isStatic,
@@ -306,7 +309,8 @@ function solidFromAabb(min: Vec3, max: Vec3, isStatic: boolean): InternalSolid {
     max,
     center: vec3((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2),
     half: vec3((max.x - min.x) / 2, (max.y - min.y) / 2, (max.z - min.z) / 2),
-    yaw: 0
+    yaw: 0,
+    surface
   };
 }
 
@@ -624,7 +628,16 @@ export class KinematicPhysics implements PhysicsPort {
     out.y = clampWorld(_pos.y);
     out.z = clampWorld(_pos.z);
 
-    return { position: out, hitWall, hitHead, supported: _probeOut.supported, groundY: _probeOut.groundY };
+    return _probeOut.surface === undefined
+      ? { position: out, hitWall, hitHead, supported: _probeOut.supported, groundY: _probeOut.groundY }
+      : {
+          position: out,
+          hitWall,
+          hitHead,
+          supported: _probeOut.supported,
+          groundY: _probeOut.groundY,
+          groundSurface: _probeOut.surface
+        };
   }
 
   isPoseValid(feet: Vec3, spec: CapsuleSpec): boolean {
@@ -762,6 +775,7 @@ function slideOne(
   let hitHead = false;
   let supported = false;
   let groundY = y;
+  let groundSurface: SurfaceKind | undefined;
 
   for (let a = 0; a < 2; a += 1) {
     const isX = a === 0;
@@ -781,6 +795,7 @@ function slideOne(
       z = _stepLand.z;
       supported = true;
       groundY = _stepLand.groundY;
+      groundSurface = _stepLand.surface;
     } else {
       hitWall = true;
     }
@@ -794,6 +809,7 @@ function slideOne(
     y = _supportOut.y;
     supported = _supportOut.supported;
     groundY = _supportOut.groundY;
+    groundSurface = _supportOut.surface;
   } else {
     y = clampHead(x, y, z, spec, world);
     hitHead = true;
@@ -806,6 +822,7 @@ function slideOne(
   _stepOut.hitHead = hitHead;
   _stepOut.supported = supported;
   _stepOut.groundY = groundY;
+  _stepOut.surface = groundSurface;
 }
 
 /** Step onto an obstacle top no taller than `stepHeight` (re-entrancy safe). */
@@ -824,6 +841,7 @@ function tryStepUp(
   );
   // Pick the highest valid steppable surface under the footprint (avoids seam order quirks).
   let bestTop = -Infinity;
+  let bestSurface: SurfaceKind | undefined;
   for (let i = 0; i < list.length; i += 1) {
     const collider = list[i]!;
     const top = collider.max.y;
@@ -839,12 +857,14 @@ function tryStepUp(
     }
     if (capsuleOverlapsAt(aheadX, top + SKIN, aheadZ, spec, world)) continue;
     bestTop = top;
+    bestSurface = collider.surface;
   }
   if (!Number.isFinite(bestTop)) return false;
   _stepLand.x = aheadX;
   _stepLand.y = bestTop + SKIN;
   _stepLand.z = aheadZ;
   _stepLand.groundY = bestTop;
+  _stepLand.surface = bestSurface;
   return true;
 }
 
@@ -858,6 +878,7 @@ function supportTopUnder(
     _solidCandidates, world
   );
   let best: number | null = null;
+  let bestSurface: SurfaceKind | undefined;
   for (let i = 0; i < list.length; i += 1) {
     const collider = list[i]!;
     if (collider.max.y > y + SKIN * 2) continue;
@@ -871,8 +892,12 @@ function supportTopUnder(
     ) {
       continue;
     }
-    if (best === null || collider.max.y > best) best = collider.max.y;
+    if (best === null || collider.max.y > best) {
+      best = collider.max.y;
+      bestSurface = collider.surface;
+    }
   }
+  _supportSurface = best === null ? undefined : bestSurface;
   return best;
 }
 
@@ -885,10 +910,12 @@ function landOnSupport(
     _supportOut.y = y;
     _supportOut.groundY = y;
     _supportOut.supported = false;
+    _supportOut.surface = undefined;
   } else {
     _supportOut.y = top + SKIN;
     _supportOut.groundY = top;
     _supportOut.supported = true;
+    _supportOut.surface = _supportSurface;
   }
 }
 
@@ -927,9 +954,12 @@ function probeDown(
   if (top === null) {
     _probeOut.supported = false;
     _probeOut.groundY = position.y;
+    _probeOut.surface = undefined;
   } else {
-    _probeOut.supported = position.y - top <= SKIN * 4;
+    const supported = position.y - top <= SKIN * 4;
+    _probeOut.supported = supported;
     _probeOut.groundY = top;
+    _probeOut.surface = supported ? _supportSurface : undefined;
   }
 }
 

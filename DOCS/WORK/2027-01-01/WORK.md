@@ -26,3 +26,11 @@
 - `tests/dom/v4-runtime.test.ts`
 - `package.json`, `package-lock.json`, `CHANGELOG.md`
 - `DOCS/STATUS.md`, `DOCS/CONTEXT/PIPELINE-AND-ROADMAP.md`, `DOCS/CONTEXT/CHARACTER-3D.md`, `DOCS/WORK/2027-01-01/WORK.md`
+
+## v5.6.0 — Physics Feel Pass (same day)
+
+- Surface friction: `SurfaceKind` + optional `surface` on `StaticCollider`, `groundSurface` on `MoveResult`; `KinematicPhysics` propagates support surfaces; `PlayerController` scales grounded response (`metal 1.0`, `concrete 0.86`, `grate 1.1`, `slick 1.65`); Steam Works floor tagged `grate`, Crucible floor tagged `concrete`.
+- Carry mass/inertia: `ManipulationSystem` scales rotate speed and hold-follow blend by `massClass`.
+- Drop settle: bounded single bounce on hard landings; rest height unchanged.
+- Verification: typecheck `0`, `146/146` files (`1565/1565` tests), build `0`; production gates green: `cold`, `title`, `boot`, `perf`, `arms`, `hold`, `dock`, `guns`, `crucible`; `decoy` timed out at the 600 s command cap and was not re-recorded.
+- Files: `src/ports/physics-port.ts`, `src/adapters/kinematic-physics.ts`, `src/gameplay/player-controller.ts`, `src/gameplay/manipulation-system.ts`, `src/levels/branch-b.ts`, `src/levels/branch-c.ts`, `tests/logic/{kinematic-physics,player-controller-v2,manipulation-system}.test.ts`, `package.json`, `package-lock.json`, `CHANGELOG.md`, `DOCS/STATUS.md`, `DOCS/CONTEXT/PIPELINE-AND-ROADMAP.md`.

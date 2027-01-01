@@ -64,6 +64,20 @@ describe('KinematicPhysics — moveAndSlide on ground', () => {
     expect(result.hitWall).toBe(false);
   });
 
+  it('reports the authored support surface and omits it for untagged floors (v5.6.0)', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([
+      { min: vec3(-10, -1, -10), max: vec3(10, 0, 10), surface: 'slick' }
+    ]);
+    const slick = move(physics, [0, SKIN, 0], [0, 0, 0]);
+    expect(slick.result.supported).toBe(true);
+    expect(slick.result.groundSurface).toBe('slick');
+
+    const plain = move(floorOnly(), [0, SKIN, 0], [0, 0, 0]);
+    expect(plain.result.supported).toBe(true);
+    expect(plain.result.groundSurface).toBeUndefined();
+  });
+
   it('lands from a fall exactly on the surface (never embedded)', () => {
     const physics = floorOnly();
     const { result, out } = move(physics, [0, 3, 0], [0, -5, 0]);
