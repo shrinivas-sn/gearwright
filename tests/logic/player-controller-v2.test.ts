@@ -214,4 +214,53 @@ describe('PlayerController v2.0.0 — PUBG PC movement', () => {
     expect(s.position.y).toBeCloseTo(prevY, 5);
     expect(phys.isProneBoxBlocked(s.position, s.facingYaw)).toBe(false);
   });
+
+  it('ramps sprint speed smoothly across fwdDot [0, 0.55] with no cliff at 0.2', () => {
+    const sampleSpeedAt = (fwdDot: number): number => {
+      const phys = new KinematicPhysics();
+      const pc = new PlayerController(phys, vec3(0, 0, 0));
+      pc.step(DT, { ...NEUTRAL });
+      const moveX = Math.sqrt(Math.max(0, 1 - fwdDot * fwdDot));
+      let s = pc.step(DT, { ...NEUTRAL });
+      for (let i = 0; i < 40; i += 1) {
+        s = pc.step(DT, { ...NEUTRAL, moveX, moveZ: fwdDot, run: true, faceYaw: 0 });
+      }
+      return s.horizontalSpeed;
+    };
+    const s0 = sampleSpeedAt(0.0);
+    const s19 = sampleSpeedAt(0.19);
+    const s21 = sampleSpeedAt(0.21);
+    const s55 = sampleSpeedAt(0.55);
+    const s100 = sampleSpeedAt(1.0);
+    // No discontinuous jump across 0.2.
+    expect(Math.abs(s21 - s19)).toBeLessThan(0.5);
+    // Monotonic smooth ramp from strafe-walk up to full sprint.
+    expect(s19).toBeGreaterThan(s0);
+    expect(s21).toBeGreaterThan(s19);
+    expect(s55).toBeGreaterThan(s21);
+    expect(s100).toBeCloseTo(s55, 2);
+  });
+
+  it('syncs prevVel on vault exit so there is no single-step bank spike', () => {
+    const phys = new VaultPhysics();
+    phys.ledgeHeight = 0.85;
+    phys.hitWall = true;
+    const pc = new PlayerController(phys, vec3(0, 0, 0));
+    pc.step(DT, { ...NEUTRAL });
+    const start = pc.step(DT, { ...NEUTRAL, moveZ: 1, jump: true });
+    expect(start.vaulting).toBe(true);
+    let exited = false;
+    let s = start;
+    for (let i = 0; i < 20; i += 1) {
+      s = pc.step(DT, { ...NEUTRAL, moveZ: 1 });
+      if (!s.vaulting) {
+        exited = true;
+        break;
+      }
+    }
+    expect(exited).toBe(true);
+    const next = pc.step(DT, { ...NEUTRAL, moveZ: 1 });
+    // Previous bug spiked rawAccZ ~102 m/s^2 (saturated bankZ jump).
+    expect(Math.abs(next.accelBankZ - s.accelBankZ)).toBeLessThan(0.25);
+  });
 });

@@ -5,7 +5,13 @@ import {
   CHARACTER_SOCKET_SPECS,
   GltfCharacterBody
 } from '../../src/adapters/gltf-character.ts';
+import { CharacterRig } from '../../src/adapters/character-rig.ts';
 import {
+  FOREARM_PRONATION_LIMIT,
+  FOREARM_SUPINATION_LIMIT
+} from '../../src/core/arm-ik.ts';
+import {
+  clipFraction,
   createDirectionalWeights,
   smoothDirectionalWeights
 } from '../../src/core/character-clips.ts';
@@ -670,28 +676,46 @@ describe('GltfCharacterBody — sprint low-ready, palm polarity, finger curls & 
       expect(muzzle.x).toBeLessThan(-0.45);
       expect(muzzle.y).toBeLessThan(-0.3);
 
-      // Firing immediately snaps lowReadyBlend to exact 0.
+      // Firing triggers a fast smooth exit (`22/s`, zero 1-frame snap pop).
       body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, firing: true, dt: 1 / 60 }));
-      expect(internal.lowReadyBlend).toBe(0);
+      expect(internal.lowReadyBlend).toBeGreaterThan(0.5);
+      expect(internal.lowReadyBlend).toBeLessThan(0.8);
+      for (let i = 0; i < 16; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, firing: true, dt: 1 / 60 }));
+      }
+      expect(internal.lowReadyBlend).toBeLessThan(0.01);
 
-      // Re-engage, then verify ADS, reload, and holster all snap immediately to 0.
+      // Re-engage, then verify ADS, reload, and holster all exit smoothly and settle quickly to 0.
       for (let i = 0; i < 20; i += 1) {
         body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
       }
       expect(internal.lowReadyBlend).toBe(1);
       body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, adsBlend: 0.25, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBeGreaterThan(0.5);
+      expect(internal.lowReadyBlend).toBeLessThan(0.8);
+      for (let i = 0; i < 18; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, adsBlend: 0.25, dt: 1 / 60 }));
+      }
       expect(internal.lowReadyBlend).toBe(0);
 
       for (let i = 0; i < 20; i += 1) {
         body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
       }
       body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, reloading: true, reloadProgress: 0.1, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBeGreaterThan(0.5);
+      for (let i = 0; i < 18; i += 1) {
+        body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, reloading: true, reloadProgress: 0.5, dt: 1 / 60 }));
+      }
       expect(internal.lowReadyBlend).toBe(0);
 
       for (let i = 0; i < 20; i += 1) {
         body.update(makeUpdate({ weaponGrip: grip, sprinting: true, speed: 6, dt: 0.05 }));
       }
       body.update(makeUpdate({ weaponGrip: null, sprinting: true, speed: 6, dt: 1 / 60 }));
+      expect(internal.lowReadyBlend).toBeGreaterThan(0.5);
+      for (let i = 0; i < 18; i += 1) {
+        body.update(makeUpdate({ weaponGrip: null, sprinting: true, speed: 6, dt: 1 / 60 }));
+      }
       expect(internal.lowReadyBlend).toBe(0);
 
       body.setActiveWeaponObject(null);
@@ -1008,6 +1032,502 @@ describe('GltfCharacterBody — sprint low-ready, palm polarity, finger curls & 
       body.setActiveWeaponObject(null);
     } finally {
       clavL.position.copy(baseClavLPos);
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+});
+
+function createFull30FingerRig() {
+  const scene = new THREE.Group();
+  const bones: THREE.Bone[] = [];
+  const makeBone = (name: string, parent: THREE.Object3D | null, x = 0, y = 0, z = 0) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.set(x, y, z);
+    parent?.add(b);
+    bones.push(b);
+    return b;
+  };
+  const root = makeBone('root', null, 0, 0, 0);
+  const pelvis = makeBone('pelvis', root, 0, 0.94, 0);
+  const spine1 = makeBone('spine_01', pelvis, 0, 0.1, 0);
+  const spine2 = makeBone('spine_02', spine1, 0, 0.13, 0);
+  const spine3 = makeBone('spine_03', spine2, 0, 0.15, 0);
+  const neck = makeBone('neck_01', spine3, 0, 0.18, 0);
+  makeBone('head', neck, 0, 0.12, 0);
+
+  const addArm = (side: 'l' | 'r', sign: 1 | -1) => {
+    const clav = makeBone(`clavicle_${side}`, spine3, sign * 0.05, 0.15, 0);
+    const upper = makeBone(`upperarm_${side}`, clav, sign * 0.12, 0, -0.02);
+    const lower = makeBone(`lowerarm_${side}`, upper, sign * 0.3, 0, 0);
+    const hand = makeBone(`hand_${side}`, lower, sign * 0.28, 0, 0);
+    // Simulate operator.glb ±90° rest Y-roll on *_01_* knuckles!
+    const zOffsets = { thumb: 0.035, index: 0.03, middle: 0.008, ring: -0.015, pinky: -0.035 };
+    for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky'] as const) {
+      const p1 = makeBone(`${finger}_01_${side}`, hand, sign * 0.08, 0, zOffsets[finger]);
+      p1.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sign * (Math.PI / 2));
+      const p2 = makeBone(`${finger}_02_${side}`, p1, 0, 0, sign * 0.035);
+      makeBone(`${finger}_03_${side}`, p2, 0, 0, sign * 0.025);
+    }
+    return { clav, upper, lower, hand };
+  };
+  const left = addArm('l', 1);
+  const right = addArm('r', -1);
+
+  const thighL = makeBone('thigh_l', pelvis, 0.1, 0, 0);
+  const calfL = makeBone('calf_l', thighL, 0, -0.43, 0);
+  const footL = makeBone('foot_l', calfL, 0, -0.43, 0);
+  makeBone('ball_l', footL, 0, -0.08, 0.16);
+
+  const thighR = makeBone('thigh_r', pelvis, -0.1, 0, 0);
+  const calfR = makeBone('calf_r', thighR, 0, -0.43, 0);
+  const footR = makeBone('foot_r', calfR, 0, -0.43, 0);
+  makeBone('ball_r', footR, 0, -0.08, 0.16);
+
+  const skeleton = new THREE.Skeleton(bones);
+  const geo = new THREE.BoxGeometry(0.4, 1.85, 0.3);
+  geo.translate(0, 0.925, 0);
+  const count = geo.getAttribute('position').count;
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(count * 4).fill(0.25), 4));
+  const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+  mesh.add(root);
+  mesh.bind(skeleton);
+  scene.add(mesh);
+
+  const clips = [
+    new THREE.AnimationClip('Idle_Subtle', 1, [
+      new THREE.VectorKeyframeTrack('pelvis.position', [0, 1], [0, 0.94, 0, 0, 0.94, 0])
+    ]),
+    new THREE.AnimationClip('Walk', 1.6, [
+      new THREE.VectorKeyframeTrack('pelvis.position', [0, 0.8, 1.6], [0, 0.94, 0, 0, 0.96, 0, 0, 0.94, 0])
+    ]),
+    new THREE.AnimationClip('Sprint', 0.8, [
+      new THREE.VectorKeyframeTrack('pelvis.position', [0, 0.4, 0.8], [0, 0.9, 0, 0, 0.99, 0, 0, 0.9, 0])
+    ]),
+    new THREE.AnimationClip('Turn_Left_90', 0.7, [
+      new THREE.QuaternionKeyframeTrack('pelvis.quaternion', [0, 0.7], [0, 0, 0, 1, 0, 0.707, 0, 0.707])
+    ]),
+    new THREE.AnimationClip('Turn_Right_90', 0.7, [
+      new THREE.QuaternionKeyframeTrack('pelvis.quaternion', [0, 0.7], [0, 0, 0, 1, 0, -0.707, 0, 0.707])
+    ]),
+    new THREE.AnimationClip('Rifle_Walk', 1.29, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 1.29], [0, 0, 0, 1, 0, 0.1, 0, 0.995])
+    ]),
+    new THREE.AnimationClip('Rifle_Run', 0.79, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 0.79], [0, 0, 0, 1, 0, 0.15, 0, 0.989])
+    ]),
+    new THREE.AnimationClip('Pick_Up', 1.1, [
+      new THREE.QuaternionKeyframeTrack('spine_01.quaternion', [0, 0.55, 1.1], [0, 0, 0, 1, 0.25, 0, 0, 0.968, 0, 0, 0, 1])
+    ])
+  ];
+  const body = new GltfCharacterBody(scene, clips, 1.8);
+  return { body, left, right, root };
+}
+
+describe('GltfCharacterBody — rotation stability, 30-bone fingers, phase sync & forearm twist clamp', () => {
+  it('stays continuous (zero wrist snap, zero elbow flip, zero clavicle flip, zero socket whip) across rapid 90°/180°/360° yaw sweeps', () => {
+    const { body, left, right } = createFull30FingerRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const handSocket = right.hand.getObjectByName('socket_hand')!;
+    const internal = body as unknown as {
+      elbowPoleLeft: { current(out: { x: number; y: number; z: number }): void };
+      elbowPoleRight: { current(out: { x: number; y: number; z: number }): void };
+    };
+
+    const gripForYaw = (yaw: number) => {
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      return {
+        rear: {
+          x: rightX * 0.11 + fwdX * 0.29,
+          y: 1.32,
+          z: rightZ * 0.11 + fwdZ * 0.29
+        },
+        front: {
+          x: rightX * 0.08 + fwdX * 0.48,
+          y: 1.33,
+          z: rightZ * 0.08 + fwdZ * 0.48
+        },
+        aimDir: { x: fwdX, y: 0, z: fwdZ },
+        bladeYaw: -0.32,
+        isPistol: false
+      };
+    };
+
+    try {
+      body.setActiveWeaponObject(rifle);
+      // Settle at yaw 0.
+      for (let i = 0; i < 15; i += 1) {
+        body.update(makeUpdate({ facingYaw: 0, weaponGrip: gripForYaw(0), dt: 1 / 60 }));
+      }
+      const prevMuzzle = new THREE.Vector3();
+      const curMuzzle = new THREE.Vector3();
+      const worldQ = new THREE.Quaternion();
+      const prevPoleL = { x: 0, y: 0, z: 0 };
+      const curPoleL = { x: 0, y: 0, z: 0 };
+      let prevClavAngle = 0;
+      let prevHandLQuat = new THREE.Quaternion();
+      let prevHandRQuat = new THREE.Quaternion();
+      const tmpQ = new THREE.Quaternion();
+
+      body.object.updateMatrixWorld(true);
+      handSocket.getWorldQuaternion(worldQ);
+      prevMuzzle.set(0, 0, 1).applyQuaternion(worldQ);
+      internal.elbowPoleLeft.current(prevPoleL);
+      left.hand.getWorldQuaternion(prevHandLQuat);
+      right.hand.getWorldQuaternion(prevHandRQuat);
+
+      // Rapid yaw sweeps: +90°, -180°, and full +360° spin in crisp 60 Hz steps.
+      const sweep = [
+        ...Array.from({ length: 12 }, (_, i) => ((i + 1) / 12) * (Math.PI / 2)),
+        ...Array.from({ length: 18 }, (_, i) => Math.PI / 2 - ((i + 1) / 18) * Math.PI),
+        ...Array.from({ length: 30 }, (_, i) => -Math.PI / 2 + ((i + 1) / 30) * (Math.PI * 2))
+      ];
+      const dt = 1 / 60;
+      let prevYaw = 0;
+      for (const yaw of sweep) {
+        const dYaw = Math.abs(yaw - prevYaw);
+        prevYaw = yaw;
+        const grip = gripForYaw(yaw);
+        body.update(makeUpdate({ facingYaw: yaw, weaponGrip: grip, speed: 5.5, sprinting: true, dt }));
+        body.object.updateMatrixWorld(true);
+
+        // Muzzle tracks target yaw synchronously without double-rotation barrel whip!
+        handSocket.getWorldQuaternion(worldQ);
+        curMuzzle.set(0, 0, 1).applyQuaternion(worldQ);
+        const horizAlign = Math.hypot(curMuzzle.x, curMuzzle.z) > 0.1
+          ? (curMuzzle.x * grip.aimDir.x + curMuzzle.z * grip.aimDir.z) / Math.hypot(curMuzzle.x, curMuzzle.z)
+          : 1;
+        expect(horizAlign).toBeGreaterThan(0.5); // stays forward even through low-ready diagonal cant
+
+        // Elbow pole stays continuous (never flips sign across the torso).
+        internal.elbowPoleLeft.current(curPoleL);
+        const poleDot = prevPoleL.x * curPoleL.x + prevPoleL.y * curPoleL.y + prevPoleL.z * curPoleL.z;
+        expect(poleDot).toBeGreaterThan(0.85);
+        prevPoleL.x = curPoleL.x;
+        prevPoleL.y = curPoleL.y;
+        prevPoleL.z = curPoleL.z;
+
+        // Clavicle stays smooth (no ±55° step flip!).
+        const clavAngle = left.clav.quaternion.angleTo(new THREE.Quaternion());
+        expect(Math.abs(clavAngle - prevClavAngle)).toBeLessThan(0.2);
+        prevClavAngle = clavAngle;
+
+        // Wrists never instantaneously snap (±86° sign flip gone!).
+        left.hand.getWorldQuaternion(tmpQ);
+        expect(tmpQ.angleTo(prevHandLQuat)).toBeLessThan(dYaw + 0.35);
+        prevHandLQuat.copy(tmpQ);
+
+        right.hand.getWorldQuaternion(tmpQ);
+        expect(tmpQ.angleTo(prevHandRQuat)).toBeLessThan(dYaw + 0.35);
+        prevHandRQuat.copy(tmpQ);
+
+        prevMuzzle.copy(curMuzzle);
+      }
+      body.setActiveWeaponObject(null);
+    } finally {
+      body.dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+
+  it('drives all 30 finger bones rest-relatively across idle, carry/extents, rotate, release, rifle, pistol, trigger & low-ready', () => {
+    const { body, right } = createFull30FingerRig();
+    const pistol = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.2), new THREE.MeshBasicMaterial());
+    pistol.name = 'weapon_pistol_fitter';
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const grip = {
+      rear: { x: 0.11, y: 1.32, z: -0.29 },
+      front: { x: 0.08, y: 1.33, z: -0.48 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      isPistol: false
+    };
+    const settle = (overrides: Partial<CharacterUpdate>, frames = 20) => {
+      for (let i = 0; i < frames; i += 1) body.update(makeUpdate({ dt: 0.03, ...overrides }));
+    };
+
+    try {
+      // 1. Relaxed idle FFC cascade: pinky curls more than index.
+      settle({ handAction: 'none' });
+      const idleF = body.facts();
+      expect(idleF.fingerCurlR).toHaveLength(4);
+      expect(idleF.fingerCurlL).toHaveLength(4);
+      expect(idleF.fingerCurlR![3]!).toBeGreaterThan(idleF.fingerCurlR![0]!);
+
+      // Verify actual rest-relative bone rotation moved the ±90° rest-rolled knuckle bone cleanly.
+      const idx1R = right.hand.getObjectByName('index_01_r')!;
+      const restQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+      expect(idx1R.quaternion.angleTo(restQ)).toBeGreaterThan(0.15);
+
+      // 2. Carry wide box (power-wrap) vs narrow pipe vs gear (rim-pinch).
+      settle({
+        carrying: true,
+        holdTarget: { x: 0, y: 1.25, z: -0.45 },
+        heldShape: 'box',
+        heldHalfExtents: { x: 0.25, y: 0.15, z: 0.2 },
+        handAction: 'carry'
+      });
+      const boxF = body.facts();
+      expect(boxF.fingerCurlR![2]!).toBeGreaterThan(idleF.fingerCurlR![2]!);
+      // Wide box splits hands wider than narrow pipe.
+      const boxSpread = Math.abs(boxF.handR!.x - boxF.handL!.x);
+
+      settle({
+        carrying: true,
+        holdTarget: { x: 0, y: 1.25, z: -0.45 },
+        heldShape: 'pipe',
+        heldHalfExtents: { x: 0.03, y: 0.2, z: 0.03 },
+        handAction: 'carry'
+      });
+      const pipeF = body.facts();
+      const pipeSpread = Math.abs(pipeF.handR!.x - pipeF.handL!.x);
+      expect(boxSpread).toBeGreaterThan(pipeSpread + 0.05);
+      // Thinner pipe curls fingers tighter than wide box.
+      expect(pipeF.fingerCurlR![1]!).toBeGreaterThan(boxF.fingerCurlR![1]!);
+
+      // 3. Gear rim-pinch curls ring/pinky more loosely than power-wrap pipe, and rotate differs smoothly.
+      settle({
+        carrying: true,
+        holdTarget: { x: 0, y: 1.25, z: -0.45 },
+        heldShape: 'gear',
+        heldHalfExtents: { x: 0.14, y: 0.04, z: 0.14 },
+        handAction: 'rotate'
+      });
+      const rotF = body.facts();
+      expect(rotF.fingerCurlR!.every(Number.isFinite)).toBe(true);
+
+      // 4. Release splay opens fingers wide immediately (~65 ms into release).
+      body.update(makeUpdate({ carrying: false, holdTarget: null, handAction: 'release', dt: 0.02 }));
+      body.update(makeUpdate({ carrying: false, holdTarget: null, handAction: 'release', dt: 0.04 }));
+      const releaseF = body.facts();
+      expect(releaseF.fingerCurlR![1]!).toBeLessThan(pipeF.fingerCurlR![1]!);
+
+      // 5. Rifle grip + off-trigger low-ready discipline vs live trigger pull squeeze.
+      body.setActiveWeaponObject(rifle);
+      settle({
+        weaponGrip: grip,
+        weaponId: 'weapon/ar-vanguard',
+        sprinting: true,
+        speed: 6,
+        triggerPull: 0,
+        firing: false
+      });
+      const lowReadyF = body.facts();
+      expect(lowReadyF.fingerCurlR![0]!).toBeLessThan(0.35); // index straight off trigger
+      expect(lowReadyF.fingerCurlR![2]!).toBeGreaterThan(1.0); // middle/ring/pinky wrapped tight
+
+      settle({
+        weaponGrip: grip,
+        weaponId: 'weapon/ar-vanguard',
+        sprinting: false,
+        speed: 0,
+        triggerPull: 1,
+        firing: true
+      });
+      const fireF = body.facts();
+      expect(fireF.fingerCurlR![0]!).toBeGreaterThan(lowReadyF.fingerCurlR![0]! + 0.35);
+
+      // 6. Pistol grip keeps tight wrap and live trigger response.
+      body.setActiveWeaponObject(pistol);
+      settle({
+        weaponGrip: { ...grip, isPistol: true },
+        weaponId: 'weapon/pistol-fitter',
+        triggerPull: 0,
+        firing: false
+      });
+      const pistolOff = body.facts();
+      settle({
+        weaponGrip: { ...grip, isPistol: true },
+        weaponId: 'weapon/pistol-fitter',
+        triggerPull: 1,
+        firing: true
+      });
+      const pistolFire = body.facts();
+      expect(pistolFire.fingerCurlR![0]!).toBeGreaterThan(pistolOff.fingerCurlR![0]! + 0.35);
+      body.setActiveWeaponObject(null);
+    } finally {
+      body.dispose();
+      pistol.geometry.dispose();
+      (pistol.material as THREE.Material).dispose();
+      rifle.geometry.dispose();
+      (rifle.material as THREE.Material).dispose();
+    }
+  });
+
+  it('phase-locks rifleRunUpper/rifleWalkUpper to gait.phase, configures turn-90 as LoopOnce, and triggers pickUpUpper on grab', () => {
+    const { body } = createFull30FingerRig();
+    const internal = body as unknown as {
+      gait: { phase: number };
+      rifleWalkUpper: THREE.AnimationAction;
+      rifleRunUpper: THREE.AnimationAction;
+      turnLeftAction: THREE.AnimationAction;
+      turnRightAction: THREE.AnimationAction;
+      pickUpUpper: THREE.AnimationAction;
+      pickUpActive: boolean;
+      rifleRunDuration: number;
+      rifleWalkDuration: number;
+    };
+    const grip = {
+      rear: { x: 0.11, y: 1.32, z: -0.29 },
+      front: { x: 0.08, y: 1.33, z: -0.48 },
+      aimDir: { x: 0, y: 0, z: -1 },
+      isPistol: false
+    };
+    try {
+      // Upper run/walk clips are phase-locked (timeScale = 0) and turn-90 clips are LoopOnce.
+      expect(internal.rifleWalkUpper.getEffectiveTimeScale()).toBe(0);
+      expect(internal.rifleRunUpper.getEffectiveTimeScale()).toBe(0);
+      expect(internal.turnLeftAction.loop).toBe(THREE.LoopOnce);
+      expect(internal.turnRightAction.loop).toBe(THREE.LoopOnce);
+      expect(internal.pickUpUpper.loop).toBe(THREE.LoopOnce);
+
+      // Walk phase lock.
+      body.update(makeUpdate({ weaponGrip: grip, speed: 2.0, walkSpeed: 1.8, runSpeed: 4.2, position: { x: 0, y: 0, z: -0.4 }, dt: 0.05 }));
+      const expectedWalkT = clipFraction(internal.gait.phase) * internal.rifleWalkDuration;
+      expect(internal.rifleWalkUpper.time).toBeCloseTo(expectedWalkT, 3);
+
+      // Run phase lock (advances strictly with distance-driven gait.phase, zero wall-clock drift!).
+      body.update(makeUpdate({ weaponGrip: grip, speed: 4.2, walkSpeed: 1.8, runSpeed: 4.2, position: { x: 0, y: 0, z: -1.1 }, dt: 0.05 }));
+      const expectedRunT = clipFraction(internal.gait.phase) * internal.rifleRunDuration;
+      expect(internal.rifleRunUpper.time).toBeCloseTo(expectedRunT, 3);
+
+      // Trigger pickUpUpper on unarmed grab rising edge (resets to 0, then advances by this frame's dt).
+      body.update(makeUpdate({ weaponGrip: null, handAction: 'grab', dt: 1 / 60 }));
+      expect(internal.pickUpActive).toBe(true);
+      expect(internal.pickUpUpper.time).toBeCloseTo(1 / 60, 4);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('clamps extreme forearm twist angles to anatomical pronation/supination limits via swing-twist', () => {
+    const { body, right } = createFull30FingerRig();
+    const internal = body as unknown as {
+      arms: { right: unknown };
+      clampForearmTwist(chain: unknown): void;
+    };
+    try {
+      // Inject an extreme +2.6 rad twist around local +X (forearm axis in this rig).
+      const extreme = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-1, 0, 0), 2.6);
+      right.hand.quaternion.copy(extreme);
+      internal.clampForearmTwist(internal.arms.right);
+      const q = right.hand.quaternion;
+      const angle = 2 * Math.acos(Math.min(Math.max(Math.abs(q.w), 0), 1));
+      expect(angle).toBeLessThanOrEqual(Math.max(Math.abs(FOREARM_PRONATION_LIMIT), FOREARM_SUPINATION_LIMIT) + 0.02);
+    } finally {
+      body.dispose();
+    }
+  });
+
+  it('keeps CharacterRig fallback parity with chest-local ElbowPole yaw carry & splitGripForPart', () => {
+    const rig = new CharacterRig();
+    try {
+      // Carry wide box: hands spread cleanly wider than a narrow pipe via splitGripForPart.
+      for (let i = 0; i < 15; i += 1) {
+        rig.update(
+          makeUpdate({
+            carrying: true,
+            holdTarget: { x: 0, y: 1.15, z: -0.45 },
+            heldHalfExtents: { x: 0.28, y: 0.14, z: 0.2 },
+            heldYaw: 0,
+            dt: 0.04
+          })
+        );
+      }
+      const boxF = rig.facts();
+      const boxSpread = Math.abs(boxF.handR!.x - boxF.handL!.x);
+      expect(boxSpread).toBeGreaterThan(0.28);
+
+      // Carry narrow pipe: hands bracket much closer.
+      for (let i = 0; i < 15; i += 1) {
+        rig.update(
+          makeUpdate({
+            carrying: true,
+            holdTarget: { x: 0, y: 1.15, z: -0.45 },
+            heldHalfExtents: { x: 0.03, y: 0.2, z: 0.03 },
+            heldYaw: 0,
+            dt: 0.04
+          })
+        );
+      }
+      const pipeF = rig.facts();
+      expect(Math.abs(pipeF.handR!.x - pipeF.handL!.x)).toBeLessThan(boxSpread - 0.05);
+
+      // Rapid 180° yaw turn stays finite with zero NaN bones.
+      rig.update(
+        makeUpdate({
+          facingYaw: Math.PI,
+          carrying: true,
+          holdTarget: { x: 0, y: 1.15, z: 0.45 },
+          heldHalfExtents: { x: 0.18, y: 0.15, z: 0.18 },
+          heldYaw: Math.PI,
+          dt: 1 / 60
+        })
+      );
+      const spun = rig.facts();
+      expect(Number.isFinite(spun.handL!.x)).toBe(true);
+      expect(Number.isFinite(spun.handR!.x)).toBe(true);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('clamps weapon and carry grips into the chest forward hemisphere when camera aims 180° behind facingYaw', () => {
+    const { body, right } = createFull30FingerRig();
+    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.6), new THREE.MeshBasicMaterial());
+    rifle.name = 'weapon_ar_vanguard';
+    const handSocket = right.hand.getObjectByName('socket_hand')!;
+    const worldQ = new THREE.Quaternion();
+    const muzzle = new THREE.Vector3();
+    try {
+      body.setActiveWeaponObject(rifle);
+      // facingYaw = 0 (chest faces -Z), camera/weapon grip placed straight behind at +Z!
+      const behindGrip = {
+        rear: { x: -0.11, y: 1.32, z: 0.29 },
+        front: { x: -0.08, y: 1.33, z: 0.48 },
+        aimDir: { x: 0, y: 0, z: 1 },
+        bladeYaw: -0.32,
+        isPistol: false
+      };
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ facingYaw: 0, weaponGrip: behindGrip, speed: 4.5, sprinting: false, dt: 1 / 60 }));
+      }
+      const f = body.facts();
+      const internal = body as unknown as { aimTwist: number };
+      const chestYaw = internal.aimTwist;
+      const chestFwdX = -Math.sin(chestYaw);
+      const chestFwdZ = -Math.cos(chestYaw);
+      const dotL = f.handL!.x * chestFwdX + f.handL!.z * chestFwdZ;
+      const dotR = f.handR!.x * chestFwdX + f.handR!.z * chestFwdZ;
+      // BOTH hands stay firmly in front of the chest (never twisted behind the spine!).
+      expect(dotL).toBeGreaterThan(0.05);
+      expect(dotR).toBeGreaterThan(0.05);
+      // Weapon muzzle also points into the chest forward hemisphere.
+      body.object.updateMatrixWorld(true);
+      handSocket.getWorldQuaternion(worldQ);
+      muzzle.set(0, 0, 1).applyQuaternion(worldQ);
+      expect(muzzle.x * chestFwdX + muzzle.z * chestFwdZ).toBeGreaterThan(0.1);
+
+      // Carry target placed straight behind at +Z also clamps cleanly to the forward hemisphere.
+      for (let i = 0; i < 20; i += 1) {
+        body.update(makeUpdate({ facingYaw: 0, carrying: true, weaponGrip: null, holdTarget: { x: 0, y: 1.25, z: 0.45 }, dt: 1 / 60 }));
+      }
+      const cf = body.facts();
+      const cChestYaw = internal.aimTwist;
+      const cFwdX = -Math.sin(cChestYaw);
+      const cFwdZ = -Math.cos(cChestYaw);
+      expect(cf.handL!.x * cFwdX + cf.handL!.z * cFwdZ).toBeGreaterThan(0.05);
+      expect(cf.handR!.x * cFwdX + cf.handR!.z * cFwdZ).toBeGreaterThan(0.05);
+      body.setActiveWeaponObject(null);
+    } finally {
       body.dispose();
       rifle.geometry.dispose();
       (rifle.material as THREE.Material).dispose();

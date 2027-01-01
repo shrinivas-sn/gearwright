@@ -269,8 +269,11 @@ export class PhaseWorld {
     if (actions.shoulderSwap) {
       this.shoulderSide = this.shoulderSide === 1 ? -1 : 1;
     }
+    const hasDrawnWeapon = this.systems.weapons !== undefined && !this.systems.weapons.holstered;
     const lockFaceYaw =
-      holding || (this.systems.weapons !== undefined && (actions.ads || actions.fireHeld));
+      holding ||
+      (this.systems.weapons !== undefined && (actions.ads || actions.fireHeld)) ||
+      (hasDrawnWeapon && !actions.freeLook);
     const player = this.systems.player.step(dt, {
       moveX: actions.moveX,
       moveZ: actions.moveZ,

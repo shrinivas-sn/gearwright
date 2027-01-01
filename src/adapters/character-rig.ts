@@ -38,13 +38,24 @@ import {
 } from '../core/character-pose.ts';
 import {
   CARRY_HAND_SPREAD,
+  ElbowPole,
   MAX_AIM_TWIST,
   aimYawOf,
+  chestRightFromTwist,
   clampGripTarget,
   clampTwist,
+  createSpringState,
+  dampSpringScalar,
   splitGrip,
+  splitGripForPart,
+  wrapAngle,
   type GripPoint
 } from '../core/arm-ik.ts';
+import type { HandActionKind, HeldPartShape } from '../core/hand-pose.ts';
+import {
+  createLowReadyGripOut,
+  resolveSprintLowReadyGrip
+} from '../core/weapon-mount.ts';
 import type { Stance } from '../core/stance.ts';
 import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
@@ -172,6 +183,14 @@ export interface CharacterUpdate {
   scoped?: boolean;
   /** v5.3.0: melee knife slash progress in (0..1], 0/absent when idle. */
   meleeProgress?: number;
+  /** v5.4.0: carried part bounds/orientation/shape & articulated hand coordination (all optional). */
+  heldHalfExtents?: Vec3;
+  heldYaw?: number;
+  heldShape?: HeldPartShape;
+  handAction?: HandActionKind;
+  handActionProgress?: number;
+  triggerPull?: number;
+  weaponId?: string;
 }
 
 /** How fast a foot's ground height is followed (1/s), so a step onto a crate is not a snap. */
@@ -361,6 +380,27 @@ export class CharacterRig implements PlayerBody {
   private readonly previousPosition = new THREE.Vector3();
   private carryBlend = 0;
   private weaponBlend = 0;
+  private lowReadyBlend = 0;
+  private readonly carrySpring = createSpringState(0);
+  private readonly weaponSpring = createSpringState(0);
+  private readonly lowReadySpring = createSpringState(0);
+  private readonly wristCurlSpringL = createSpringState(0);
+  private readonly wristCurlSpringR = createSpringState(0);
+  private readonly lowReadyOut = createLowReadyGripOut();
+  private readonly lowReadyAimScratch = { x: 0, y: 0, z: -1 };
+  private readonly fwdRearScratch = { x: 0, y: 0, z: 0 };
+  private readonly fwdFrontScratch = { x: 0, y: 0, z: 0 };
+  private readonly fwdCarryScratch = { x: 0, y: 0, z: 0 };
+  private readonly elbowPoleLeft = new ElbowPole();
+  private readonly elbowPoleRight = new ElbowPole();
+  private prevChestYaw = 0;
+  private hasPrevChestYaw = false;
+  private readonly chestRightOut = { x: 1, z: 0 };
+  private readonly scratchPoleAxis = new THREE.Vector3();
+  private readonly scratchPolePref = new THREE.Vector3();
+  private readonly scratchPoleOut = new THREE.Vector3();
+  private readonly scratchCurDir = new THREE.Vector3();
+  private readonly scratchDesiredDir = new THREE.Vector3();
   private lastEmissiveMode: 'idle' | 'run' | 'carry' | null = null;
   /** Smoothed torso twist toward the aim, radians (character-space yaw). */
   private aimTwist = 0;
@@ -429,6 +469,7 @@ export class CharacterRig implements PlayerBody {
     const py = Number.isFinite(position.y) ? position.y : 0;
     const pz = Number.isFinite(position.z) ? position.z : 0;
     let moved = 0;
+    let teleported = false;
     if (!this.first) {
       const distance = Math.hypot(
         px - this.previousPosition.x,
@@ -437,9 +478,15 @@ export class CharacterRig implements PlayerBody {
       );
       // A teleport must not spin the legs; only an honest stride advances the gait.
       if (Number.isFinite(distance) && distance < MAX_STRIDE_DELTA) moved = distance;
+      else teleported = true;
     }
     this.previousPosition.set(px, py, pz);
     this.first = false;
+    if (teleported) {
+      this.elbowPoleLeft.reset();
+      this.elbowPoleRight.reset();
+      this.hasPrevChestYaw = false;
+    }
 
     const dt = Number.isFinite(state.dt) ? Math.min(Math.max(state.dt, 0), 0.25) : 0;
     const speed = Number.isFinite(state.speed) ? state.speed : 0;
@@ -489,9 +536,9 @@ export class CharacterRig implements PlayerBody {
     // body, and it is why the solved hands stay where the solve put them.
     this.stepAimTwist(state, dt);
 
-    // Carrying: blend the arms from the authored pose onto the solved grip. A carried part is held
-    // at two points either side of its centre — both hands on one atom read as touching a prop,
-    // not holding one. A drawn weapon aims each hand at its own end of the gun (rear + front).
+    // Carrying: blend the arms from the authored pose onto the solved grip using critically
+    // damped springs (zero velocity pop). A carried part brackets its actual side faces via
+    // `splitGripForPart` when dimensions are provided, else falls back to `CARRY_HAND_SPREAD`.
     const holding = state.carrying && state.holdTarget !== null;
     const meleeOn =
       !holding &&
@@ -499,22 +546,158 @@ export class CharacterRig implements PlayerBody {
       Number.isFinite(state.meleeProgress) &&
       state.meleeProgress > 0 &&
       state.meleeProgress <= 1;
-    const blendAlpha = dt > 0 ? 1 - Math.exp(-CARRY_BLEND_RATE * dt) : 0;
-    this.carryBlend += ((holding ? 1 : 0) - this.carryBlend) * blendAlpha;
-    if (holding && this.carryBlend > 0.999) this.carryBlend = 1;
-    else if (!holding && this.carryBlend < 0.001) this.carryBlend = 0;
-    if (this.carryBlend > 0 && state.holdTarget !== null) {
-      const rightX = Math.cos(this.rootYaw);
-      const rightZ = -Math.sin(this.rootYaw);
-      splitGrip(state.holdTarget, rightX, rightZ, CARRY_HAND_SPREAD, this.carryLeft, this.carryRight);
-      this.applyHandAim(this.carryLeft, this.carryRight, this.carryBlend);
-    }
     const gripping = !holding && !meleeOn && state.weaponGrip !== null;
-    this.weaponBlend += ((gripping ? 1 : 0) - this.weaponBlend) * blendAlpha;
-    if (gripping && this.weaponBlend > 0.999) this.weaponBlend = 1;
-    else if (!gripping && this.weaponBlend < 0.001) this.weaponBlend = 0;
+    this.carryBlend = dampSpringScalar(this.carrySpring, holding ? 1 : 0, 0.06, dt);
+    if (this.carryBlend > 0.999 && holding) this.carryBlend = 1;
+    else if (this.carryBlend < 0.001 && !holding) this.carryBlend = 0;
+    else this.carryBlend = Math.min(Math.max(this.carryBlend, 0), 1);
+
+    this.weaponBlend = dampSpringScalar(this.weaponSpring, gripping ? 1 : 0, 0.06, dt);
+    if (this.weaponBlend > 0.999 && gripping) this.weaponBlend = 1;
+    else if (this.weaponBlend < 0.001 && !gripping) this.weaponBlend = 0;
+    else this.weaponBlend = Math.min(Math.max(this.weaponBlend, 0), 1);
+
+    // Smooth sprint low-ready transition (fast exit on fire/ADS/reload without a 1-frame snap).
+    const wantLowReady =
+      gripping &&
+      state.sprinting === true &&
+      state.firing !== true &&
+      state.reloading !== true &&
+      (state.adsBlend ?? 0) < 0.08 &&
+      state.crouched !== true &&
+      state.prone !== true
+        ? 1
+        : 0;
+    const lrHalfLife = wantLowReady > this.lowReadyBlend ? 0.07 : 0.032;
+    this.lowReadyBlend = Math.min(
+      Math.max(dampSpringScalar(this.lowReadySpring, wantLowReady, lrHalfLife, dt), 0),
+      1
+    );
+    if (wantLowReady === 1 && this.lowReadyBlend > 0.999) this.lowReadyBlend = 1;
+    else if (wantLowReady === 0 && this.lowReadyBlend < 0.001) this.lowReadyBlend = 0;
+
+    // Carry both elbow poles synchronously through ΔchestYaw so rapid 90–180° turns never lag.
+    const chestYaw = this.rootYaw + this.aimTwist;
+    const dChestYaw =
+      this.hasPrevChestYaw && !teleported ? wrapAngle(chestYaw - this.prevChestYaw) : 0;
+    this.prevChestYaw = chestYaw;
+    this.hasPrevChestYaw = true;
+    if (Math.abs(dChestYaw) > 1e-6) {
+      this.elbowPoleLeft.rotateYaw(dChestYaw);
+      this.elbowPoleRight.rotateYaw(dChestYaw);
+    }
+    if (this.carryBlend === 0 && this.weaponBlend === 0) {
+      this.elbowPoleLeft.reset();
+      this.elbowPoleRight.reset();
+    }
+
+    const rightX = Math.cos(this.rootYaw);
+    const rightZ = -Math.sin(this.rootYaw);
+    chestRightFromTwist(rightX, rightZ, this.aimTwist, this.chestRightOut);
+    const chestFwdX = this.chestRightOut.z;
+    const chestFwdZ = -this.chestRightOut.x;
+    if (this.carryBlend > 0 && state.holdTarget !== null) {
+      let safeHold: Vec3 = state.holdTarget;
+      const hx = safeHold.x - this.rootPosition.x;
+      const hz = safeHold.z - this.rootPosition.z;
+      if (Math.hypot(hx, hz) > 1e-4) {
+        const lFwd = hx * chestFwdX + hz * chestFwdZ;
+        const lRight = hx * this.chestRightOut.x + hz * this.chestRightOut.z;
+        const relYaw = Math.atan2(-lRight, lFwd);
+        if (Math.abs(relYaw) > 1.15) {
+          const sign = lRight >= 0 ? -1 : 1;
+          const dYaw = sign * 1.15 - relYaw;
+          const cos = Math.cos(dYaw);
+          const sin = Math.sin(dYaw);
+          this.fwdCarryScratch.x = this.rootPosition.x + hx * cos + hz * sin;
+          this.fwdCarryScratch.y = safeHold.y;
+          this.fwdCarryScratch.z = this.rootPosition.z - hx * sin + hz * cos;
+          safeHold = this.fwdCarryScratch;
+        }
+      }
+      if (state.heldHalfExtents !== undefined) {
+        splitGripForPart(
+          safeHold,
+          rightX,
+          rightZ,
+          state.heldHalfExtents,
+          state.heldYaw ?? this.rootYaw,
+          this.carryLeft,
+          this.carryRight
+        );
+      } else {
+        splitGrip(safeHold, rightX, rightZ, CARRY_HAND_SPREAD, this.carryLeft, this.carryRight);
+      }
+      this.applyHandAim(this.carryLeft, this.carryRight, this.carryBlend, dt, true);
+    }
     if (this.weaponBlend > 0 && state.weaponGrip !== null) {
-      this.applyHandAim(state.weaponGrip.front, state.weaponGrip.rear, this.weaponBlend);
+      let targetFront: Vec3 = state.weaponGrip.front;
+      let targetRear: Vec3 = state.weaponGrip.rear;
+      if (this.lowReadyBlend > 0.001) {
+        const g = state.weaponGrip;
+        if (g.aimDir !== undefined) {
+          this.lowReadyAimScratch.x = g.aimDir.x;
+          this.lowReadyAimScratch.y = g.aimDir.y;
+          this.lowReadyAimScratch.z = g.aimDir.z;
+        } else {
+          this.lowReadyAimScratch.x = g.front.x - g.rear.x;
+          this.lowReadyAimScratch.y = g.front.y - g.rear.y;
+          this.lowReadyAimScratch.z = g.front.z - g.rear.z;
+        }
+        resolveSprintLowReadyGrip(
+          {
+            rear: g.rear,
+            front: g.front,
+            aimDir: this.lowReadyAimScratch,
+            bodyRightX: rightX,
+            bodyRightZ: rightZ,
+            blend: this.lowReadyBlend,
+            isPistol: g.isPistol === true
+          },
+          this.lowReadyOut
+        );
+        targetRear = this.lowReadyOut.rear;
+        targetFront = this.lowReadyOut.front;
+      }
+      // Forward-hemisphere invariant: clamp behind-the-back grips into the chest's forward cone.
+      const midX = (targetRear.x + targetFront.x) * 0.5 - this.rootPosition.x;
+      const midZ = (targetRear.z + targetFront.z) * 0.5 - this.rootPosition.z;
+      if (Math.hypot(midX, midZ) > 0.05) {
+        const lFwd = midX * chestFwdX + midZ * chestFwdZ;
+        const lRight = midX * this.chestRightOut.x + midZ * this.chestRightOut.z;
+        const relYaw = Math.atan2(-lRight, lFwd);
+        if (Math.abs(relYaw) > 1.05) {
+          const sign = lRight >= 0 ? -1 : 1;
+          const dYaw = sign * 1.05 - relYaw;
+          const cos = Math.cos(dYaw);
+          const sin = Math.sin(dYaw);
+          const rdx = targetRear.x - this.rootPosition.x;
+          const rdz = targetRear.z - this.rootPosition.z;
+          this.fwdRearScratch.x = this.rootPosition.x + rdx * cos + rdz * sin;
+          this.fwdRearScratch.y = targetRear.y;
+          this.fwdRearScratch.z = this.rootPosition.z - rdx * sin + rdz * cos;
+          const fdx = targetFront.x - this.rootPosition.x;
+          const fdz = targetFront.z - this.rootPosition.z;
+          this.fwdFrontScratch.x = this.rootPosition.x + fdx * cos + fdz * sin;
+          this.fwdFrontScratch.y = targetFront.y;
+          this.fwdFrontScratch.z = this.rootPosition.z - fdx * sin + fdz * cos;
+          targetRear = this.fwdRearScratch;
+          targetFront = this.fwdFrontScratch;
+        }
+      }
+      this.applyHandAim(targetFront, targetRear, this.weaponBlend, dt, false);
+    }
+    // Smooth wrist curl back toward neutral when unarmed so release/holster never pops.
+    const handL = this.bones.get('handL');
+    const handR = this.bones.get('handR');
+    const targetCurl = this.carryBlend > 0.05 || this.weaponBlend > 0.05 ? GRIP_WRIST_CURL : 0;
+    const curlL = dampSpringScalar(this.wristCurlSpringL, targetCurl, 0.055, dt);
+    const curlR = dampSpringScalar(this.wristCurlSpringR, targetCurl, 0.055, dt);
+    if (handL !== undefined && (this.carryBlend > 0 || this.weaponBlend > 0 || Math.abs(curlL) > 1e-3)) {
+      handL.rotation.x += (curlL - handL.rotation.x) * Math.max(this.carryBlend, this.weaponBlend, 0.15);
+    }
+    if (handR !== undefined && (this.carryBlend > 0 || this.weaponBlend > 0 || Math.abs(curlR) > 1e-3)) {
+      handR.rotation.x += (curlR - handR.rotation.x) * Math.max(this.carryBlend, this.weaponBlend, 0.15);
     }
     // Facts-only snapshot of the grip (never read back into the pose): the harness compares
     // the hands against this target, so `facts()` must report what this frame actually used.
@@ -844,7 +1027,13 @@ export class CharacterRig implements PlayerBody {
    * The target is clamped into the arm's reach shell first, so an unreachable part/target is
    * *aimed at* with the arm at its length instead of the solve inventing a pose.
    */
-  private applyHandAim(targetL: Vec3, targetR: Vec3, blend: number): void {
+  private applyHandAim(
+    targetL: Vec3,
+    targetR: Vec3,
+    blend: number,
+    dt: number,
+    carrying: boolean
+  ): void {
     // At most one full-tree refresh per frame; then update only the small torso→shoulder chains.
     this.syncMatricesOnce();
     const hips = this.bones.get('hips');
@@ -853,12 +1042,14 @@ export class CharacterRig implements PlayerBody {
     if (hips !== undefined) this.updateBoneMatrixWorld(hips);
     if (spine !== undefined) this.updateBoneMatrixWorld(spine);
     if (chest !== undefined) this.updateBoneMatrixWorld(chest);
+    const rightX = Math.cos(this.rootYaw);
+    const rightZ = -Math.sin(this.rootYaw);
+    chestRightFromTwist(rightX, rightZ, this.aimTwist, this.chestRightOut);
     for (const side of ['L', 'R'] as const) {
       const targetWorld = side === 'L' ? targetL : targetR;
       const shoulder = this.bones.get(side === 'L' ? 'shoulderL' : 'shoulderR');
       const upperArm = this.bones.get(side === 'L' ? 'upperArmL' : 'upperArmR');
       const foreArm = this.bones.get(side === 'L' ? 'foreArmL' : 'foreArmR');
-      const hand = this.bones.get(side === 'L' ? 'handL' : 'handR');
       if (upperArm === undefined || foreArm === undefined) continue;
       if (shoulder !== undefined) this.updateBoneMatrixWorld(shoulder);
       this.updateBoneMatrixWorld(upperArm);
@@ -883,10 +1074,46 @@ export class CharacterRig implements PlayerBody {
       );
       if (solved === null) continue;
 
-      // Bone basis: local -Y points along the aim, local +X is the shared bend axis.
-      this.scratchY.set(-solved.upperX, -solved.upperY, -solved.upperZ);
-      this.scratchX.set(solved.axisX, solved.axisY, solved.axisZ);
-      this.scratchZ.crossVectors(this.scratchX, this.scratchY);
+      // Update chest-local ElbowPole (carried by ΔchestYaw before applyHandAim) so rapid turns
+      // never snap or whip the elbow across the ribcage.
+      const spread = carrying ? 0.52 : side === 'R' ? 0.3 : 0.22;
+      const outward = side === 'L' ? -spread : spread;
+      this.scratchPoleAxis.subVectors(this.scratchTarget, this.scratchShoulder);
+      const dist = this.scratchPoleAxis.length();
+      if (!(dist > 1e-4)) continue;
+      this.scratchPoleAxis.multiplyScalar(1 / dist);
+      this.scratchPolePref.set(
+        this.chestRightOut.x * outward,
+        -1,
+        this.chestRightOut.z * outward
+      );
+      const pole = side === 'L' ? this.elbowPoleLeft : this.elbowPoleRight;
+      pole.update(this.scratchPoleAxis, this.scratchPolePref, dt, 10, this.scratchPoleOut);
+
+      // Re-solve upper-arm direction & bend axis directly in the ElbowPole's plane so the hand
+      // lands EXACTLY on `scratchTarget` (never swinging inward across the torso!) while the
+      // elbow sweeps smoothly with the chest during rapid 90–180° turns.
+      const uLen = CHARACTER_ARM.upper;
+      const fLen = CHARACTER_ARM.fore;
+      const cosAlpha = Math.min(Math.max((uLen * uLen + dist * dist - fLen * fLen) / (2 * uLen * dist), -1), 1);
+      const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+      const cosBeta = Math.min(Math.max((uLen * uLen + fLen * fLen - dist * dist) / (2 * uLen * fLen), -1), 1);
+      const elbowBend = Math.PI - Math.acos(cosBeta);
+      this.scratchCurDir
+        .copy(this.scratchPoleAxis)
+        .multiplyScalar(cosAlpha)
+        .addScaledVector(this.scratchPoleOut, sinAlpha)
+        .normalize();
+      // Right-hand basis: local -Y along upper arm, local +X = pole × aim (matches solveArmAim
+      // where +elbowBend around local +X bends the forearm back onto the target).
+      this.scratchDesiredDir.crossVectors(this.scratchPoleOut, this.scratchPoleAxis);
+      if (this.scratchDesiredDir.lengthSq() > 1e-6) {
+        this.scratchX.copy(this.scratchDesiredDir).normalize();
+      } else {
+        this.scratchX.set(solved.axisX, solved.axisY, solved.axisZ);
+      }
+      this.scratchY.copy(this.scratchCurDir).negate();
+      this.scratchZ.crossVectors(this.scratchX, this.scratchY).normalize();
       this.scratchMatrix.makeBasis(this.scratchX, this.scratchY, this.scratchZ);
       this.worldQuaternion.setFromRotationMatrix(this.scratchMatrix);
 
@@ -899,9 +1126,7 @@ export class CharacterRig implements PlayerBody {
       this.poseQuaternion.setFromEuler(upperArm.rotation);
       this.poseQuaternion.slerp(this.worldQuaternion, blend);
       upperArm.quaternion.copy(this.poseQuaternion);
-      foreArm.rotation.x += (solved.bend - foreArm.rotation.x) * blend;
-      // A gripping wrist curls onto the grip instead of continuing the forearm's line.
-      if (hand !== undefined) hand.rotation.x += (GRIP_WRIST_CURL - hand.rotation.x) * blend;
+      foreArm.rotation.x += (elbowBend - foreArm.rotation.x) * blend;
     }
   }
 

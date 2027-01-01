@@ -90,10 +90,10 @@ export const DEFAULT_CAMERA_TUNING: CameraTuning = {
   maxPitch: 0.55,
   yawSpeed: 0.25,
   pitchSpeed: 0.18,
-  // Follow feel (v5.2.0): crisp PUBG-like third-person chase follow (cuts lag from ~50/38 ms
-  // to ~36/29 ms during 8 m/s sprint while remaining smoothly damped for manipulation framing).
-  positionBlend: 28,
-  targetBlend: 34,
+  // Follow feel (v6.0.0): smoothly damped eye/target chase so sprint start/stop breathes
+  // naturally without lag or wall clipping (hard spring-arm clamp still runs after damping).
+  positionBlend: 18,
+  targetBlend: 22,
   skin: 0.16,
   collisionRadius: 0.24,
   recenterDelay: 2.5,
@@ -198,6 +198,8 @@ export class CameraRig {
   private readonly eye: Vec3;
   private readonly desired: Vec3;
   private readonly target: Vec3;
+  private readonly prevEye: Vec3;
+  private readonly prevTarget: Vec3;
   private readonly desiredTarget: Vec3;
   private readonly lastPlayerPosition: Vec3;
   private readonly direction: Vec3;
@@ -262,6 +264,8 @@ export class CameraRig {
     this.eye = vec3();
     this.desired = vec3();
     this.target = vec3();
+    this.prevEye = vec3();
+    this.prevTarget = vec3();
     this.desiredTarget = vec3();
     this.lastPlayerPosition = vec3();
     this.direction = vec3();
@@ -280,6 +284,12 @@ export class CameraRig {
     this.prevArmLength = this.armLength;
     this.prevFov = this.currentFov();
     this.prevRoll = this.roll;
+    this.prevEye.x = this.eye.x;
+    this.prevEye.y = this.eye.y;
+    this.prevEye.z = this.eye.z;
+    this.prevTarget.x = this.target.x;
+    this.prevTarget.y = this.target.y;
+    this.prevTarget.z = this.target.z;
 
     if (this.orbit !== null) {
       this.orbitAngle = wrapAngle(this.orbitAngle + this.orbit.speed * clampedDt);
@@ -300,6 +310,12 @@ export class CameraRig {
         this.target.x = this.orbit.center.x;
         this.target.y = this.orbit.center.y;
         this.target.z = this.orbit.center.z;
+        this.prevEye.x = goalX;
+        this.prevEye.y = goalY;
+        this.prevEye.z = goalZ;
+        this.prevTarget.x = this.target.x;
+        this.prevTarget.y = this.target.y;
+        this.prevTarget.z = this.target.z;
         this.initialised = true;
       } else {
         this.damp(this.eye, this.desired, 4, clampedDt);
@@ -368,10 +384,34 @@ export class CameraRig {
       this.target.x = this.desiredTarget.x;
       this.target.y = this.desiredTarget.y;
       this.target.z = this.desiredTarget.z;
+      this.prevEye.x = this.eye.x;
+      this.prevEye.y = this.eye.y;
+      this.prevEye.z = this.eye.z;
+      this.prevTarget.x = this.target.x;
+      this.prevTarget.y = this.target.y;
+      this.prevTarget.z = this.target.z;
       this.initialised = true;
     } else {
       this.damp(this.eye, this.desired, this.tuning.positionBlend, clampedDt);
       this.damp(this.target, this.desiredTarget, this.tuning.targetBlend, clampedDt);
+      // Hard wall spring-arm safety: damping may breathe backward, never lag past the
+      // wall-clearance plane perpendicular to `direction` (preserves prone `closeLift`).
+      if (this.occludedDistance !== null) {
+        const maxProj =
+          (this.desired.x - this.desiredTarget.x) * this.direction.x +
+          (this.desired.y - this.desiredTarget.y) * this.direction.y +
+          (this.desired.z - this.desiredTarget.z) * this.direction.z;
+        const proj =
+          (this.eye.x - this.desiredTarget.x) * this.direction.x +
+          (this.eye.y - this.desiredTarget.y) * this.direction.y +
+          (this.eye.z - this.desiredTarget.z) * this.direction.z;
+        if (proj > maxProj) {
+          const pull = proj - maxProj;
+          this.eye.x -= this.direction.x * pull;
+          this.eye.y -= this.direction.y * pull;
+          this.eye.z -= this.direction.z * pull;
+        }
+      }
       if (this.isProneView && this.eye.y < this.groundFloorY + PRONE_FLOOR_CLEARANCE) {
         this.eye.y = this.groundFloorY + PRONE_FLOOR_CLEARANCE;
       }
@@ -473,6 +513,74 @@ export class CameraRig {
     out.target.x = this.aimTargetScratch.x;
     out.target.y = this.aimTargetScratch.y;
     out.target.z = this.aimTargetScratch.z;
+    return out;
+  }
+
+  /**
+   * Render-frame base aim line (pendingLook-aware, EXCLUDING `freeLookYaw`/`freeLookPitch`),
+   * zero-alloc. Presentation only: leaves `aimPoseInto` untouched for deterministic sim ticks,
+   * while letting weapon mount and hand IK track the current render frame's camera turn with
+   * zero 30 Hz rotational shear.
+   */
+  previewAimPoseInto(
+    input: {
+      readonly anchor?: Vec3 | undefined;
+      readonly pendingLookX: number;
+      readonly pendingLookY: number;
+      readonly dt: number;
+      readonly freeLook?: boolean | undefined;
+    },
+    out: { eye: Vec3; target: Vec3 },
+    alpha = 1
+  ): { eye: Vec3; target: Vec3 } {
+    const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1;
+    const dt = Number.isFinite(input.dt) && input.dt > 0 ? input.dt : 1 / 30;
+    const applyLook = input.freeLook !== true;
+    const lookX =
+      applyLook && Number.isFinite(input.pendingLookX) ? input.pendingLookX * this.lookSensScale : 0;
+    const lookY =
+      applyLook && Number.isFinite(input.pendingLookY) ? input.pendingLookY * this.lookSensScale : 0;
+    const pitch = clamp(
+      this.pitch + lookY * this.tuning.pitchSpeed * dt + this.recoilPitch + this.swayPitch,
+      this.tuning.minPitch,
+      this.tuning.maxPitch
+    );
+    const yaw = wrapAngle(this.yaw - lookX * this.tuning.yawSpeed * dt + this.recoilYaw + this.swayYaw);
+    const cosPitch = Math.cos(pitch);
+    const dx = Math.sin(yaw) * cosPitch;
+    const dy = -Math.sin(pitch);
+    const dz = Math.cos(yaw) * cosPitch;
+    const arm = Math.max(this.distance, this.tuning.minDistance);
+    const tx =
+      input.anchor !== undefined
+        ? input.anchor.x
+        : this.initialised
+          ? this.prevTarget.x + (this.target.x - this.prevTarget.x) * blend
+          : this.target.x;
+    const ty =
+      input.anchor !== undefined
+        ? input.anchor.y
+        : this.initialised
+          ? this.prevTarget.y + (this.target.y - this.prevTarget.y) * blend
+          : this.target.y;
+    const tz =
+      input.anchor !== undefined
+        ? input.anchor.z
+        : this.initialised
+          ? this.prevTarget.z + (this.target.z - this.prevTarget.z) * blend
+          : this.target.z;
+    this.aimTargetScratch.x = tx;
+    this.aimTargetScratch.y = ty;
+    this.aimTargetScratch.z = tz;
+    this.aimEyeScratch.x = tx + dx * arm;
+    this.aimEyeScratch.y = ty + dy * arm;
+    this.aimEyeScratch.z = tz + dz * arm;
+    out.eye.x = this.aimEyeScratch.x;
+    out.eye.y = this.aimEyeScratch.y;
+    out.eye.z = this.aimEyeScratch.z;
+    out.target.x = tx;
+    out.target.y = ty;
+    out.target.z = tz;
     return out;
   }
 
@@ -676,9 +784,9 @@ export class CameraRig {
     const lookX = Number.isFinite(input.lookDeltaX) ? input.lookDeltaX : 0;
     const lookY = Number.isFinite(input.lookDeltaY) ? input.lookDeltaY : 0;
     if (input.freeLook) {
-      this.freeLookYaw = wrapAngle(this.freeLookYaw - lookX * this.tuning.yawSpeed * dt);
+      this.freeLookYaw = wrapAngle(this.freeLookYaw - lookX * this.lookSensScale * this.tuning.yawSpeed * dt);
       this.freeLookPitch = clamp(
-        this.freeLookPitch + lookY * this.tuning.pitchSpeed * dt,
+        this.freeLookPitch + lookY * this.lookSensScale * this.tuning.pitchSpeed * dt,
         this.tuning.minPitch - this.pitch,
         this.tuning.maxPitch - this.pitch
       );

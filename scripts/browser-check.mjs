@@ -167,6 +167,7 @@ const KEYS = {
   Digit3: ['3', 51],
   Digit4: ['4', 52],
   Digit5: ['5', 53],
+  ShiftLeft: ['Shift', 16],
   Escape: ['Escape', 27],
   F3: ['F3', 114]
 };
@@ -3974,6 +3975,8 @@ async function main() {
             // The 19/10 wrist solve: unit wrist→fingers, absent on a body with no finger bones.
             leftForward: s.c.handLForward ?? null,
             rightForward: s.c.handRForward ?? null,
+            fingerCurlL: s.c.fingerCurlL ?? null,
+            fingerCurlR: s.c.fingerCurlR ?? null,
             muzzle: s.m.muzzle,
             aim: s.m.aimDirection
           });
@@ -3981,6 +3984,139 @@ async function main() {
         await sleep(every);
       }
       return samples;
+    };
+
+    const readRich = async () =>
+      evaluate(
+        cdp,
+        '({ c: window.__probe.character(), m: window.__probe.weaponMountPresent(), st: window.__probe.state(), cam: window.__gearwrightDev.camera.snapshot() })'
+      );
+
+    const collectRich = async (ms, every = 24) => {
+      const samples = [];
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        const s = await readRich();
+        if (s?.c?.handL && s?.c?.handR && s?.m?.muzzle && s?.st && s?.cam) {
+          const yaw = s.st.facingYaw ?? 0;
+          const cy = Math.cos(yaw);
+          const sy = Math.sin(yaw);
+          const toLocal = (pt) => {
+            const dx = pt.x - s.c.x;
+            const dy = pt.y - s.c.y;
+            const dz = pt.z - s.c.z;
+            return { x: dx * cy - dz * sy, y: dy, z: -dx * sy - dz * cy };
+          };
+          const relX = s.st.pos.x - s.cam.target.x;
+          const relY = s.st.pos.y - s.cam.target.y;
+          const relZ = s.st.pos.z - s.cam.target.z;
+          samples.push({
+            t: Date.now(),
+            root: { x: s.c.x, y: s.c.y, z: s.c.z },
+            speed: s.st.speed ?? 0,
+            facingYaw: yaw,
+            left: toLocal(s.c.handL),
+            right: toLocal(s.c.handR),
+            leftWorld: s.c.handL,
+            rightWorld: s.c.handR,
+            leftForward: s.c.handLForward ?? null,
+            rightForward: s.c.handRForward ?? null,
+            fingerCurlL: s.c.fingerCurlL ?? null,
+            fingerCurlR: s.c.fingerCurlR ?? null,
+            muzzle: s.m.muzzle,
+            aim: s.m.aimDirection,
+            camRel: { x: relX, y: relY, z: relZ },
+            handMidY: (s.c.handL.y + s.c.handR.y) * 0.5 - s.c.y
+          });
+        }
+        await sleep(every);
+      }
+      return samples;
+    };
+
+    const handLocalSpread = (samples, key) => {
+      if (samples.length < 2) return 0;
+      let mx = 0; let my = 0; let mz = 0;
+      for (const s of samples) { mx += s[key].x; my += s[key].y; mz += s[key].z; }
+      mx /= samples.length; my /= samples.length; mz /= samples.length;
+      let worst = 0;
+      for (const s of samples) {
+        worst = Math.max(worst, Math.hypot(s[key].x - mx, s[key].y - my, s[key].z - mz));
+      }
+      return worst;
+    };
+
+    const handTurnStats = (samples) => {
+      let maxRate = 0;
+      let maxJerk = 0;
+      const prevRate = { leftForward: null, rightForward: null };
+      for (let i = 1; i < samples.length; i += 1) {
+        const dt = Math.max((samples[i].t - samples[i - 1].t) / 1000, 1e-3);
+        for (const key of ['leftForward', 'rightForward']) {
+          const a = samples[i - 1][key];
+          const b = samples[i][key];
+          if (a === null || b === null) continue;
+          const dot = Math.min(Math.max(a.x * b.x + a.y * b.y + a.z * b.z, -1), 1);
+          const rate = Math.acos(dot) / dt;
+          maxRate = Math.max(maxRate, rate);
+          if (prevRate[key] !== null) {
+            maxJerk = Math.max(maxJerk, Math.abs(rate - prevRate[key]) / dt);
+          }
+          prevRate[key] = rate;
+        }
+      }
+      return { maxRate, maxJerk };
+    };
+
+    const camRelJitter = (samples) => {
+      let worst = 0;
+      for (let i = 1; i < samples.length; i += 1) {
+        const a = samples[i - 1].camRel;
+        const b = samples[i].camRel;
+        worst = Math.max(worst, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z));
+      }
+      return worst;
+    };
+
+    const rangeOf = (arr) => (arr.length === 0 ? 0 : Math.max(...arr) - Math.min(...arr));
+
+    const gripErrorWorld = (samples) => {
+      let worst = 0;
+      for (const s of samples) {
+        const dir = s.aim;
+        const rearBack = 0.19;
+        const frontSpan = 0.23;
+        const heightOffset = -0.1;
+        const frontSideOffset = -0.015;
+        const frontYOffset = 0.015;
+        let rx = -dir.z; let rz = dir.x;
+        const rlen = Math.hypot(rx, rz);
+        if (rlen > 1e-4) { rx /= rlen; rz /= rlen; } else { rx = 1; rz = 0; }
+        const rear = {
+          x: s.muzzle.x - dir.x * rearBack,
+          y: s.muzzle.y - dir.y * rearBack + heightOffset,
+          z: s.muzzle.z - dir.z * rearBack
+        };
+        const front = {
+          x: rear.x + dir.x * frontSpan + rx * frontSideOffset,
+          y: rear.y + dir.y * frontSpan + frontYOffset,
+          z: rear.z + dir.z * frontSpan + rz * frontSideOffset
+        };
+        worst = Math.max(
+          worst,
+          Math.hypot(s.leftWorld.x - front.x, s.leftWorld.y - front.y, s.leftWorld.z - front.z),
+          Math.hypot(s.rightWorld.x - rear.x, s.rightWorld.y - rear.y, s.rightWorld.z - rear.z)
+        );
+      }
+      return worst;
+    };
+
+    const meanCurl = (samples, key) => {
+      const valid = samples.map((s) => s[key]).filter((v) => Array.isArray(v) && v.length === 4);
+      if (valid.length === 0) return null;
+      return [0, 1, 2, 3].map((idx) =>
+        Number((valid.reduce((acc, v) => acc + v[idx], 0) / valid.length).toFixed(3))
+      );
     };
 
     const worstStep = (samples) => {
@@ -4165,6 +4301,204 @@ async function main() {
     }
     drainConsole(cdp);
     await captureScreenshot(cdp, 'arms');
+
+    // Close-up of combat-ready Vanguard AR hands (radius 1.85 m > HIDE_BELOW_CAMERA_DISTANCE 1.1 m).
+    await sleep(300);
+    await evaluate(cdp, `(() => {
+      const st = window.__probe.state();
+      const yaw = st.facingYaw ?? 0;
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rgtX = Math.cos(yaw);
+      const rgtZ = -Math.sin(yaw);
+      window.__gearwrightDev.camera.setOrbitMode({
+        center: { x: st.pos.x + fwdX * 0.34 + rgtX * 0.14, y: st.pos.y + 1.24, z: st.pos.z + fwdZ * 0.34 + rgtZ * 0.14 },
+        radius: 1.85,
+        height: 0.06,
+        speed: 0,
+        fov: 34,
+        startAngle: Math.PI + yaw - 0.78
+      });
+    })()`);
+    await sleep(750);
+    await captureScreenshot(cdp, 'hands-rifle-closeup');
+    await evaluate(cdp, 'window.__gearwrightDev.camera.setOrbitMode(null)');
+    await sleep(250);
+
+    // Steady sprint (open east-west lane at z=11.2, clear from x=-19 to +19).
+    await evaluate(cdp, 'window.__probe.teleport(-14, 0.002, 11.2)');
+    await sleep(180);
+    await evaluate(cdp, 'window.__probe.aimYaw(-Math.PI / 2)');
+    await sleep(180);
+    await keyDown(cdp, 'ShiftLeft');
+    await keyDown(cdp, 'KeyW');
+    await sleep(650); // ramp up to steady 8 m/s sprint
+    const sprint = await collectRich(1300, 25);
+    // Side-3/4 mid-sprint capture on a clean instant before stopping.
+    await evaluate(cdp, `(() => {
+      const st = window.__probe.state();
+      window.__gearwrightDev.camera.setOrbitMode({
+        center: { x: st.pos.x, y: st.pos.y + 1.0, z: st.pos.z },
+        radius: 2.9,
+        height: 0.25,
+        speed: 0,
+        fov: 44,
+        startAngle: 0.55
+      });
+    })()`);
+    await sleep(160);
+    await captureScreenshot(cdp, 'sprint-after');
+    await evaluate(cdp, 'window.__gearwrightDev.camera.setOrbitMode(null)');
+    await keyUp(cdp, 'KeyW');
+    await keyUp(cdp, 'ShiftLeft');
+    await sleep(200);
+
+    const sprintStats = handTurnStats(sprint);
+    const sprintSpeedMax = sprint.length === 0 ? 0 : Math.max(...sprint.map((s) => s.speed));
+    report.data.arms.sprint = {
+      samples: sprint.length,
+      peakSpeed: Number(sprintSpeedMax.toFixed(3)),
+      handStep: Number(worstStep(sprint).toFixed(4)),
+      gripErrorCombatRef: Number(gripErrorWorld(sprint).toFixed(4)),
+      handTurnRate: Number(sprintStats.maxRate.toFixed(3)),
+      maxHandJerk: Number(sprintStats.maxJerk.toFixed(1)),
+      insideBody: handsInsideBody(sprint),
+      rootYRange: Number(rangeOf(sprint.map((s) => s.root.y)).toFixed(4)),
+      handMidYRangeSprint: Number(rangeOf(sprint.map((s) => s.handMidY)).toFixed(4)),
+      camRelJitter: Number(camRelJitter(sprint).toFixed(4)),
+      leftSpread: Number(handLocalSpread(sprint, 'left').toFixed(4)),
+      rightSpread: Number(handLocalSpread(sprint, 'right').toFixed(4)),
+      fingerCurlL: meanCurl(sprint, 'fingerCurlL'),
+      fingerCurlR: meanCurl(sprint, 'fingerCurlR')
+    };
+    if (sprint.length < 10) {
+      report.problems.push('arms: too few samples during sprint');
+    } else {
+      if (sprintSpeedMax < 6.0) {
+        report.problems.push(`arms: sprint peakSpeed ${sprintSpeedMax.toFixed(2)} m/s < 6.0 m/s`);
+      }
+      if (report.data.arms.sprint.insideBody > 0) {
+        report.problems.push(`arms: hands inside torso in ${report.data.arms.sprint.insideBody} sprint samples`);
+      }
+      if (!Number.isFinite(report.data.arms.sprint.handTurnRate) || report.data.arms.sprint.handTurnRate > 28) {
+        report.problems.push(`arms: sprint handTurnRate ${report.data.arms.sprint.handTurnRate} rad/s excessive`);
+      }
+    }
+
+    // Rapid rotation sweep (+90°, -180°, +360° yaw sweeps) while holding weapon AND sprinting.
+    await evaluate(cdp, 'window.__probe.teleport(-12, 0.002, 11.2)');
+    await sleep(160);
+    await evaluate(cdp, 'window.__probe.aimYaw(-Math.PI / 2)');
+    await sleep(160);
+    await keyDown(cdp, 'ShiftLeft');
+    await keyDown(cdp, 'KeyW');
+    await sleep(450);
+
+    const sweepSamples = [];
+    let sweeping = true;
+    const sampler = (async () => {
+      while (sweeping) {
+        const s = await readRich();
+        if (s?.c?.handL && s?.c?.handR && s?.m?.muzzle && s?.st && s?.cam) {
+          const yaw = s.st.facingYaw ?? 0;
+          const cy = Math.cos(yaw);
+          const sy = Math.sin(yaw);
+          const toLocal = (pt) => {
+            const dx = pt.x - s.c.x;
+            const dy = pt.y - s.c.y;
+            const dz = pt.z - s.c.z;
+            return { x: dx * cy - dz * sy, y: dy, z: -dx * sy - dz * cy };
+          };
+          sweepSamples.push({
+            t: Date.now(),
+            root: { x: s.c.x, y: s.c.y, z: s.c.z },
+            speed: s.st.speed ?? 0,
+            facingYaw: yaw,
+            left: toLocal(s.c.handL),
+            right: toLocal(s.c.handR),
+            leftWorld: s.c.handL,
+            rightWorld: s.c.handR,
+            leftForward: s.c.handLForward ?? null,
+            rightForward: s.c.handRForward ?? null,
+            fingerCurlL: s.c.fingerCurlL ?? null,
+            fingerCurlR: s.c.fingerCurlR ?? null,
+            muzzle: s.m.muzzle,
+            aim: s.m.aimDirection,
+            camRel: { x: s.st.pos.x - s.cam.target.x, y: s.st.pos.y - s.cam.target.y, z: s.st.pos.z - s.cam.target.z },
+            handMidY: (s.c.handL.y + s.c.handR.y) * 0.5 - s.c.y
+          });
+        }
+        await sleep(20);
+      }
+    })();
+
+    // +90° (-Math.PI/2 -> 0), -180° (0 -> -Math.PI), +360° (full circle)
+    await evaluate(cdp, 'window.__probe.lookBy(-Math.PI * 0.5 * 120, 0)');
+    await evaluate(cdp, 'window.__probe.lookBy(Math.PI * 120, 0)');
+    await evaluate(cdp, 'window.__probe.lookBy(-Math.PI * 2 * 120, 0)');
+    sweeping = false;
+    await sampler;
+    await keyUp(cdp, 'KeyW');
+    await keyUp(cdp, 'ShiftLeft');
+    await sleep(120);
+
+    // Close-up right after the rapid rotation sweep showing unbroken wrist/elbow alignment.
+    await evaluate(cdp, `(() => {
+      const st = window.__probe.state();
+      const yaw = st.facingYaw ?? 0;
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rgtX = Math.cos(yaw);
+      const rgtZ = -Math.sin(yaw);
+      window.__gearwrightDev.camera.setOrbitMode({
+        center: { x: st.pos.x + fwdX * 0.2 + rgtX * 0.1, y: st.pos.y + 1.28, z: st.pos.z + fwdZ * 0.2 + rgtZ * 0.1 },
+        radius: 1.48,
+        height: 0.18,
+        speed: 0,
+        fov: 36,
+        startAngle: Math.PI + yaw - 0.9
+      });
+    })()`);
+    await sleep(250);
+    await captureScreenshot(cdp, 'hands-rotate-after');
+    await evaluate(cdp, 'window.__gearwrightDev.camera.setOrbitMode(null)');
+
+    const sweepTurnStats = handTurnStats(sweepSamples);
+    const handsBehindChest = sweepSamples.reduce(
+      (acc, s) => acc + (s.left.z < -0.05 ? 1 : 0) + (s.right.z < -0.05 ? 1 : 0),
+      0
+    );
+    report.data.arms.turnSweep = {
+      samples: sweepSamples.length,
+      peakSpeed: Number((sweepSamples.length === 0 ? 0 : Math.max(...sweepSamples.map((s) => s.speed))).toFixed(3)),
+      handStep: Number(worstStep(sweepSamples).toFixed(4)),
+      gripError: Number(gripErrorWorld(sweepSamples).toFixed(4)),
+      maxHandTurnRate: Number(sweepTurnStats.maxRate.toFixed(3)),
+      maxHandJerk: Number(sweepTurnStats.maxJerk.toFixed(1)),
+      insideBody: handsInsideBody(sweepSamples),
+      handsBehindChest,
+      pelvisBobTurnProxy: Number(rangeOf(sweepSamples.map((s) => s.handMidY)).toFixed(4)),
+      rootYRange: Number(rangeOf(sweepSamples.map((s) => s.root.y)).toFixed(4)),
+      camRelJitter: Number(camRelJitter(sweepSamples).toFixed(4)),
+      leftSpread: Number(handLocalSpread(sweepSamples, 'left').toFixed(4)),
+      rightSpread: Number(handLocalSpread(sweepSamples, 'right').toFixed(4)),
+      fingerCurlL: meanCurl(sweepSamples, 'fingerCurlL'),
+      fingerCurlR: meanCurl(sweepSamples, 'fingerCurlR')
+    };
+    if (sweepSamples.length < 10) {
+      report.problems.push('arms: too few samples during turnSweep');
+    } else {
+      if (report.data.arms.turnSweep.insideBody > 0) {
+        report.problems.push(`arms: hands inside torso in ${report.data.arms.turnSweep.insideBody} turnSweep samples`);
+      }
+      if (handsBehindChest > 0) {
+        report.problems.push(`arms: hands twisted behind chest in ${handsBehindChest} turnSweep samples (camera/body yaw desync)`);
+      }
+      if (!Number.isFinite(report.data.arms.turnSweep.maxHandTurnRate) || report.data.arms.turnSweep.maxHandTurnRate > 45) {
+        report.problems.push(`arms: turnSweep maxHandTurnRate ${report.data.arms.turnSweep.maxHandTurnRate} rad/s excessive`);
+      }
+    }
+    drainConsole(cdp);
   }
   if (SCENARIO === 'hold') {
     // PLAN T1.1 regression: a human-length E press (~160 ms ≈ 5 fixed steps) must grab
@@ -4239,27 +4573,173 @@ async function main() {
           };
           const left = check(grip.handL);
           const right = check(grip.handR);
-          // How far each hand sits from the grip point the body was handed. `splitGrip` puts the
-          // hands 0.17 m either side of it, so a hand that is touching the part measures ~0.17 m;
-          // anything over 0.25 m means the arm could not close on the part it is carrying.
+          // How far each hand sits from the grip point the body was handed. `splitGripForPart`
+          // brackets the carried part's rotated outer width (clamped to [0.07, 0.34] m), so a
+          // hand touching the rim measures ~halfWidth (for gear-a ≈ 0.30 m). Measure against that
+          // real outer-rim half-extent instead of the legacy hardcoded ±0.17 m inside the gear.
+          const gearBox = boxOf(gear);
+          const partHalfW = gearBox
+            ? Math.hypot(gearBox.max.x - gearBox.min.x, 0) * 0.5
+            : 0.3;
+          const expectedSpread = Math.min(Math.max(partHalfW, 0.07), 0.34);
+          const surfaceLimit = Math.max(0.25, expectedSpread + 0.06);
           const surface = (hand) =>
             Math.hypot(hand.x - grip.hold.x, hand.y - grip.hold.y, hand.z - grip.hold.z);
           const onSurface = { left: Number(surface(grip.handL).toFixed(3)), right: Number(surface(grip.handR).toFixed(3)) };
           report.data.hold.reach = {
             body: grip.body ?? 'unknown',
+            expectedSpread: Number(expectedSpread.toFixed(3)),
+            surfaceLimit: Number(surfaceLimit.toFixed(3)),
             left: { dot: Number(left.dot.toFixed(3)), length: Number(left.handLen.toFixed(3)) },
             right: { dot: Number(right.dot.toFixed(3)), length: Number(right.handLen.toFixed(3)) },
             surface: onSurface
           };
-          if (!(left.dot > 0.9 && right.dot > 0.9 && left.handLen > 0.4 && right.handLen > 0.4)) {
+          // A wider rim bracket (±0.30 m at ~0.54 m distance) naturally lowers chest→hand dot
+          // to ~0.87 (cos(atan2(0.30, 0.54))), so require > 0.80 forward alignment.
+          if (!(left.dot > 0.8 && right.dot > 0.8 && left.handLen > 0.4 && right.handLen > 0.4)) {
             report.problems.push(
               `hold: hands (${grip.body ?? 'unknown'} body) not extended toward the held part (left dot ${left.dot.toFixed(2)} @ ${left.handLen.toFixed(2)} m, right dot ${right.dot.toFixed(2)} @ ${right.handLen.toFixed(2)} m)`
             );
           }
-          if (!(onSurface.left <= 0.25 && onSurface.right <= 0.25)) {
+          if (!(onSurface.left <= surfaceLimit && onSurface.right <= surfaceLimit)) {
             report.problems.push(
-              `hold: hands (${grip.body ?? 'unknown'} body) are not on the carried part (left ${onSurface.left} m, right ${onSurface.right} m from its grip point)`
+              `hold: hands (${grip.body ?? 'unknown'} body) are not on the carried part rim (left ${onSurface.left} m, right ${onSurface.right} m vs limit ${surfaceLimit.toFixed(2)} m)`
             );
+          }
+
+          // Finger curl check: carrying gear-a must actively curl fingers above relaxed idle.
+          const idleL = report.data.holdBody?.fingerCurlL ?? null;
+          const idleR = report.data.holdBody?.fingerCurlR ?? null;
+          const carryL = grip.fingerCurlL ?? null;
+          const carryR = grip.fingerCurlR ?? null;
+          const avg = (a) => (Array.isArray(a) && a.length > 0 ? a.reduce((x, y) => x + y, 0) / a.length : null);
+          report.data.hold.fingerCurl = {
+            idleL,
+            idleR,
+            carryL,
+            carryR,
+            deltaL: avg(carryL) !== null && avg(idleL) !== null ? Number((avg(carryL) - avg(idleL)).toFixed(3)) : null,
+            deltaR: avg(carryR) !== null && avg(idleR) !== null ? Number((avg(carryR) - avg(idleR)).toFixed(3)) : null
+          };
+          if (report.data.hold.fingerCurl.deltaL !== null && report.data.hold.fingerCurl.deltaL <= 0) {
+            report.problems.push(`hold: left finger curl did not increase over idle (deltaL=${report.data.hold.fingerCurl.deltaL})`);
+          }
+          if (report.data.hold.fingerCurl.deltaR !== null && report.data.hold.fingerCurl.deltaR <= 0) {
+            report.problems.push(`hold: right finger curl did not increase over idle (deltaR=${report.data.hold.fingerCurl.deltaR})`);
+          }
+
+          // Rapid carry-rotate (+90°, -180°, +90°) while holding gear-a (runs BEFORE any
+          // screenshot orbit delay so the live Branch A hazard cannot respawn the player).
+          const carrySamples = [];
+          let carrySweeping = true;
+          const carrySampler = (async () => {
+            while (carrySweeping) {
+              const s = await evaluate(cdp, '({ c: window.__probe.character(), st: window.__probe.state(), held: window.__gearwrightDev.manipulation.heldId })');
+              if (s?.c?.handL && s?.c?.handR && s?.st) {
+                const yaw = s.st.facingYaw ?? 0;
+                const cy = Math.cos(yaw);
+                const sy = Math.sin(yaw);
+                const toLocal = (pt) => {
+                  const dx = pt.x - s.c.x;
+                  const dy = pt.y - s.c.y;
+                  const dz = pt.z - s.c.z;
+                  return { x: dx * cy - dz * sy, y: dy, z: -dx * sy - dz * cy };
+                };
+                carrySamples.push({
+                  t: Date.now(),
+                  held: s.held,
+                  left: toLocal(s.c.handL),
+                  right: toLocal(s.c.handR),
+                  leftForward: s.c.handLForward ?? null,
+                  rightForward: s.c.handRForward ?? null,
+                  hold: s.c.hold,
+                  handL: s.c.handL,
+                  handR: s.c.handR,
+                  x: s.c.x,
+                  y: s.c.y,
+                  z: s.c.z,
+                  fingerCurlL: s.c.fingerCurlL ?? null,
+                  fingerCurlR: s.c.fingerCurlR ?? null
+                });
+              }
+              await sleep(25);
+            }
+          })();
+          await evaluate(cdp, 'window.__probe.lookBy(-Math.PI * 0.5 * 120, 0)');
+          await evaluate(cdp, 'window.__probe.lookBy(Math.PI * 120, 0)');
+          await evaluate(cdp, 'window.__probe.lookBy(-Math.PI * 0.5 * 120, 0)');
+          carrySweeping = false;
+          await carrySampler;
+          await sleep(160);
+
+          const postRot = await evaluate(cdp, '({ c: window.__probe.character(), held: window.__gearwrightDev.manipulation.heldId })');
+          if (SCREENSHOTS_DIR !== null && postRot?.held === 'gear-a') {
+            await evaluate(cdp, `(() => {
+              const st = window.__probe.state();
+              const yaw = st.facingYaw ?? 0;
+              const fwdX = -Math.sin(yaw);
+              const fwdZ = -Math.cos(yaw);
+              window.__gearwrightDev.camera.setOrbitMode({
+                center: { x: st.pos.x + fwdX * 0.42, y: st.pos.y + 1.2, z: st.pos.z + fwdZ * 0.42 },
+                radius: 1.65,
+                height: 0.08,
+                speed: 0,
+                fov: 36,
+                startAngle: Math.PI + yaw + 0.65
+              });
+            })()`);
+            await sleep(220);
+            await captureScreenshot(cdp, 'hands-carry-closeup');
+            await evaluate(cdp, 'window.__gearwrightDev.camera.setOrbitMode(null)');
+          }
+          let maxCarryTurnRate = 0;
+          let carryInsideBody = 0;
+          let worstCarrySurface = 0;
+          for (let i = 0; i < carrySamples.length; i += 1) {
+            const s = carrySamples[i];
+            for (const hand of [s.left, s.right]) {
+              if (Math.abs(hand.x) < 0.18 && Math.abs(hand.z) < 0.12 && hand.y > 0.8 && hand.y < 1.62) {
+                carryInsideBody += 1;
+              }
+            }
+            if (s.hold) {
+              worstCarrySurface = Math.max(
+                worstCarrySurface,
+                Math.hypot(s.handL.x - s.hold.x, s.handL.y - s.hold.y, s.handL.z - s.hold.z),
+                Math.hypot(s.handR.x - s.hold.x, s.handR.y - s.hold.y, s.handR.z - s.hold.z)
+              );
+            }
+            if (i > 0) {
+              const dt = Math.max((s.t - carrySamples[i - 1].t) / 1000, 1e-3);
+              for (const k of ['leftForward', 'rightForward']) {
+                const a = carrySamples[i - 1][k];
+                const b = s[k];
+                if (!a || !b) continue;
+                const dot = Math.min(Math.max(a.x * b.x + a.y * b.y + a.z * b.z, -1), 1);
+                maxCarryTurnRate = Math.max(maxCarryTurnRate, Math.acos(dot) / dt);
+              }
+            }
+          }
+          const droppedDuringRotate = carrySamples.some((s) => s.held !== 'gear-a') || postRot?.held !== 'gear-a';
+          report.data.hold.carryRotate = {
+            samples: carrySamples.length,
+            heldAfter: postRot?.held ?? null,
+            droppedDuringRotate,
+            maxHandTurnRate: Number(maxCarryTurnRate.toFixed(3)),
+            worstSurface: Number(worstCarrySurface.toFixed(3)),
+            insideBody: carryInsideBody,
+            fingerCurlL: postRot?.c?.fingerCurlL ?? null,
+            fingerCurlR: postRot?.c?.fingerCurlR ?? null
+          };
+          if (droppedDuringRotate) {
+            report.problems.push(`hold: gear-a dropped during rapid carry-rotate (heldAfter=${String(postRot?.held)})`);
+          }
+          if (carryInsideBody > 0) {
+            report.problems.push(`hold: hands inside torso in ${carryInsideBody} carry-rotate samples`);
+          }
+          const carrySurfaceLimit = Math.max(0.38, surfaceLimit + 0.04);
+          if (worstCarrySurface > carrySurfaceLimit) {
+            report.problems.push(`hold: worst grip surface error ${worstCarrySurface.toFixed(3)} m during carry-rotate (limit ${carrySurfaceLimit.toFixed(2)} m)`);
           }
         }
       }

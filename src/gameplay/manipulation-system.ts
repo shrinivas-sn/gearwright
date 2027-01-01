@@ -352,6 +352,9 @@ export class ManipulationSystem {
   private stateValue: ManipulationState = 'Exploration';
   private focusId: string | null = null;
   private heldObjectId: string | null = null;
+  /** Previous camera yaw used to decouple angular orbit follow from linear speed cap. */
+  private lastHoldCameraYaw: number | null = null;
+  private lastHoldOrbitId: string | null = null;
   /** Latest candidate published by the snap layer (ARCH §19 SM data). */
   private snapCandidate: SnapCandidateView | null = null;
   /** Fixed steps of snap-assist suppression after a detach (pull the part out). */
@@ -923,6 +926,8 @@ export class ManipulationSystem {
     record.preGrabPose = this.clonePose(record.pose);
     record.lastValidPose = this.quantisePose(record.pose);
     this.heldObjectId = record.binding.instanceId;
+    this.lastHoldCameraYaw = null;
+    this.lastHoldOrbitId = null;
     this.transition('Grab');
     this.publishRecord(record, true);
     this.emit('GrabArmed', record.binding.instanceId);
@@ -1215,13 +1220,76 @@ export class ManipulationSystem {
     // capped below 1, so the component eases into the dock while the player keeps
     // control and can still pull back out of the volume.
     const assist = this.tuning.assistEnabled ? this.snapCandidate : null;
+    const assistWeight = assist !== null ? Math.min(Math.max(assist.assistWeight, 0), 1) : 0;
     if (assist !== null) {
-      const weight = Math.min(Math.max(assist.assistWeight, 0), 1);
-      desiredX += (assist.targetPose.center.x - desiredX) * weight;
-      desiredY += (assist.targetPose.center.y - desiredY) * weight;
-      desiredZ += (assist.targetPose.center.z - desiredZ) * weight;
-      desiredYaw = record.pose.yaw + wrapToPi(assist.targetPose.yaw - record.pose.yaw) * weight;
+      desiredX += (assist.targetPose.center.x - desiredX) * assistWeight;
+      desiredY += (assist.targetPose.center.y - desiredY) * assistWeight;
+      desiredZ += (assist.targetPose.center.z - desiredZ) * assistWeight;
+      desiredYaw = record.pose.yaw + wrapToPi(assist.targetPose.yaw - record.pose.yaw) * assistWeight;
     }
+
+    const half = record.binding.definition.halfExtents;
+    const probeRadius = Math.min(half.x, half.y, half.z);
+
+    // Decouple angular orbit follow around the player from `maxLinearSpeed`:
+    // when the player rotates rapidly (e.g. 180 deg in 0.2 s at 0.9 m needs ~14.1 m/s),
+    // sweep the carried part cleanly along its circular arc around the player instead of
+    // lagging behind the hands or cutting straight across the chest. Collision is still
+    // substepped against static geometry and other parts so it never tunnels through walls.
+    let orbited = false;
+    if (
+      this.lastHoldCameraYaw !== null &&
+      this.lastHoldOrbitId === record.binding.instanceId &&
+      Number.isFinite(cameraYaw)
+    ) {
+      const orbitDelta = wrapToPi(cameraYaw - this.lastHoldCameraYaw) * (1 - assistWeight);
+      if (Math.abs(orbitDelta) > 1e-4) {
+        const relX = record.pose.center.x - anchorX;
+        const relZ = record.pose.center.z - anchorZ;
+        const relDist = Math.hypot(relX, relZ);
+        if (
+          Number.isFinite(relDist) &&
+          relDist > 1e-3 &&
+          relDist <= this.tuning.maxHoldRange + 0.5
+        ) {
+          const maxArc = Math.max(HOLD_CHUNK_MIN, probeRadius * 0.5);
+          const maxAngle = Math.max(0.05, Math.min(0.18, maxArc / Math.max(relDist, 0.1)));
+          const steps = Math.max(1, Math.ceil(Math.abs(orbitDelta) / maxAngle));
+          let acceptedX = record.pose.center.x;
+          let acceptedZ = record.pose.center.z;
+          let blockedOrbit = false;
+          for (let i = 1; i <= steps; i += 1) {
+            const angle = (orbitDelta * i) / steps;
+            const c = Math.cos(angle);
+            const s = Math.sin(angle);
+            this.scratchCandidate.center.x = anchorX + (relX * c + relZ * s);
+            this.scratchCandidate.center.y = record.pose.center.y;
+            this.scratchCandidate.center.z = anchorZ + (-relX * s + relZ * c);
+            this.scratchCandidate.yaw = record.pose.yaw;
+            if (
+              this.staticBlocked(this.scratchCandidate.center, half, this.scratchCandidate.yaw) ||
+              this.overlapsOtherParts(record, this.scratchCandidate.center, this.scratchCandidate.yaw)
+            ) {
+              blockedOrbit = true;
+              break;
+            }
+            acceptedX = this.scratchCandidate.center.x;
+            acceptedZ = this.scratchCandidate.center.z;
+          }
+          if (acceptedX !== record.pose.center.x || acceptedZ !== record.pose.center.z) {
+            record.pose.center.x = acceptedX;
+            record.pose.center.z = acceptedZ;
+            orbited = true;
+          }
+          if (blockedOrbit) {
+            this.blocked = true;
+            record.blocked = true;
+          }
+        }
+      }
+    }
+    this.lastHoldCameraYaw = Number.isFinite(cameraYaw) ? cameraYaw : null;
+    this.lastHoldOrbitId = record.binding.instanceId;
 
     const blend = 1 - Math.exp(-this.tuning.holdBlend * dt);
     let dx = (desiredX - record.pose.center.x) * blend;
@@ -1231,22 +1299,32 @@ export class ManipulationSystem {
     // Explicit speed clamp, no impulse accumulation (EC-PHY-04).
     const limit = this.tuning.maxLinearSpeed * dt;
     const length = Math.hypot(dx, dy, dz);
-    if (!Number.isFinite(length) || !(length > 0)) return;
+    if (!Number.isFinite(length) || !(length > 0)) {
+      if (orbited) {
+        if (desiredYaw !== null) this.tryYaw(record, desiredYaw);
+        this.publishRecord(record, false);
+      }
+      return;
+    }
     if (length > limit) {
       dx = (dx / length) * limit;
       dy = (dy / length) * limit;
       dz = (dz / length) * limit;
     }
     const travel = Math.hypot(dx, dy, dz);
-    if (!Number.isFinite(travel) || !(travel > 1e-9)) return;
+    if (!Number.isFinite(travel) || !(travel > 1e-9)) {
+      if (orbited) {
+        if (desiredYaw !== null) this.tryYaw(record, desiredYaw);
+        this.publishRecord(record, false);
+      }
+      return;
+    }
 
     const dirX = dx / travel;
     const dirY = dy / travel;
     const dirZ = dz / travel;
 
     // Swept along the path so the object can never tunnel through geometry.
-    const half = record.binding.definition.halfExtents;
-    const probeRadius = Math.min(half.x, half.y, half.z);
     vec3Set(this.scratchDirection, dirX, dirY, dirZ);
     const hit = this.physics.castSphere(
       record.pose.center,
@@ -1314,7 +1392,7 @@ export class ManipulationSystem {
       // the raised height so physics and interaction stay in sync.
       this.blocked = true;
       record.blocked = true;
-      if (lifted) this.publishRecord(record, false);
+      if (lifted || orbited) this.publishRecord(record, false);
       return;
     }
 

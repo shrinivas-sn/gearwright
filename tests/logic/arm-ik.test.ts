@@ -2,17 +2,28 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CARRY_HAND_SPREAD,
+  CARRY_MAX_HAND_SPREAD,
+  CARRY_MIN_HAND_SPREAD,
   DEFAULT_TORSO_CLEARANCE,
   ElbowPole,
+  FOREARM_PRONATION_LIMIT,
+  FOREARM_SUPINATION_LIMIT,
   aimYawOf,
   clampGripTarget,
   clampOutsideTorso,
   clampOutsideTorsoForStance,
   clampTurnDirection,
   clampTwist,
+  clampTwistAngle,
+  createSpringState,
+  dampSpringAngle,
+  dampSpringScalar,
+  decomposeSwingTwist,
   splitGrip,
+  splitGripForPart,
   wrapAngle,
-  type GripPoint
+  type GripPoint,
+  type QuatLike
 } from '../../src/core/arm-ik.ts';
 
 function point(x: number, y: number, z: number): GripPoint {
@@ -360,5 +371,159 @@ describe('ElbowPole — one bending plane, turned at a bounded rate', () => {
     overflowPole.update({ x: 0, y: 0, z: -1 }, { x: 1.5e308, y: 1.5e308, z: 0 }, 1 / 60, 8, out);
     expect(Math.hypot(out.x, out.y, out.z)).toBeCloseTo(1, 6);
     expect(out.z).toBeCloseTo(0, 6);
+  });
+
+  it('rotates the held pole synchronously with body yaw via rotateYaw (no 0.4 s lag)', () => {
+    const pole = new ElbowPole();
+    const out = point(0, 0, 0);
+    // Start facing -Z with pole pointing outward to the right (+X) and down (-Y).
+    pole.update({ x: 0, y: 0, z: -1 }, { x: 1, y: 0, z: 0 }, 1 / 60, 8, out);
+    expect(out.x).toBeCloseTo(1, 6);
+    expect(out.z).toBeCloseTo(0, 6);
+
+    // Body pivots +90° (CCW about +Y): (+1, 0, 0) rotates to (0, 0, -1), matching chestRightFromTwist.
+    pole.rotateYaw(Math.PI / 2);
+    pole.current(out);
+    expect(out.x).toBeCloseTo(0, 6);
+    expect(out.z).toBeCloseTo(-1, 6);
+    expect(Math.hypot(out.x, out.y, out.z)).toBeCloseTo(1, 6);
+
+    // setLocalDirection seeds an explicit normalised direction cleanly.
+    pole.setLocalDirection(0, -3, 4);
+    pole.current(out);
+    expect(out.y).toBeCloseTo(-0.6, 6);
+    expect(out.z).toBeCloseTo(0.8, 6);
+  });
+});
+
+describe('critically damped springs — Holden exact closed-form', () => {
+  it('converges monotonically from rest to goal and stays unconditionally stable for huge dt', () => {
+    const s = createSpringState(0, 0);
+    let prev = s.value;
+    for (let i = 0; i < 60; i += 1) {
+      const next = dampSpringScalar(s, 10, 0.08, 1 / 60);
+      expect(next).toBeGreaterThanOrEqual(prev - 1e-9);
+      expect(next).toBeLessThanOrEqual(10 + 1e-6);
+      prev = next;
+    }
+    expect(s.value).toBeCloseTo(10, 2);
+
+    // Huge dt converges straight to goal with zero overshoot or NaN.
+    const big = createSpringState(-5, 20);
+    expect(dampSpringScalar(big, 3, 0.1, 100)).toBeCloseTo(3, 6);
+    expect(Number.isFinite(big.velocity)).toBe(true);
+
+    // Non-finite inputs never poison state.
+    const bad = createSpringState(Number.NaN, Number.POSITIVE_INFINITY);
+    expect(bad.value).toBe(0);
+    expect(bad.velocity).toBe(0);
+    const recovered = dampSpringScalar(bad, 2, 0.05, 1 / 60);
+    expect(recovered).toBeGreaterThan(0);
+    expect(recovered).toBeLessThan(2);
+    expect(Number.isFinite(bad.value) && Number.isFinite(bad.velocity)).toBe(true);
+
+    // Also guard state mutated to NaN after creation.
+    bad.value = Number.NaN;
+    bad.velocity = Number.NEGATIVE_INFINITY;
+    const recovered2 = dampSpringScalar(bad, 2, 0.05, 1 / 60);
+    expect(recovered2).toBeGreaterThan(0);
+    expect(recovered2).toBeLessThan(2);
+    expect(Number.isFinite(bad.value) && Number.isFinite(bad.velocity)).toBe(true);
+  });
+
+  it('dampSpringAngle takes the shortest arc across the ±π seam', () => {
+    const s = createSpringState(Math.PI - 0.1, 0);
+    const next = dampSpringAngle(s, -Math.PI + 0.1, 0.08, 1 / 60);
+    // Moving across +π toward -π+0.1 means increasing past π (wrapping near -π), never diving through 0.
+    expect(Math.abs(next)).toBeGreaterThan(Math.PI - 0.15);
+    expect(Math.abs(wrapAngle(next - (-Math.PI + 0.1)))).toBeLessThan(0.2);
+
+    for (let i = 0; i < 60; i += 1) dampSpringAngle(s, -Math.PI + 0.1, 0.08, 1 / 60);
+    expect(wrapAngle(s.value - (-Math.PI + 0.1))).toBeCloseTo(0, 3);
+  });
+});
+
+describe('decomposeSwingTwist & clampTwistAngle — Chou decomposition', () => {
+  function quatFromAxisAngle(ax: number, ay: number, az: number, angle: number): QuatLike {
+    const len = Math.hypot(ax, ay, az);
+    const s = Math.sin(angle * 0.5) / len;
+    return { x: ax * s, y: ay * s, z: az * s, w: Math.cos(angle * 0.5) };
+  }
+
+  function quatMul(a: QuatLike, b: QuatLike): QuatLike {
+    return {
+      w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+      x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    };
+  }
+
+  it('reconstructs q = qSwing * qTwist and extracts exact signed twist angle', () => {
+    const axis = { x: 0, y: 1, z: 0 };
+    const swingIn = quatFromAxisAngle(1, 0, 0.5, 0.65);
+    const twistIn = quatFromAxisAngle(0, 1, 0, -0.9);
+    const combined = quatMul(swingIn, twistIn);
+    const outSwing: QuatLike = { x: 0, y: 0, z: 0, w: 1 };
+    const outTwist: QuatLike = { x: 0, y: 0, z: 0, w: 1 };
+
+    const angle = decomposeSwingTwist(combined, axis, outSwing, outTwist);
+    expect(angle).toBeCloseTo(-0.9, 5);
+    expect(outTwist.w).toBeGreaterThanOrEqual(0);
+
+    const recon = quatMul(outSwing, outTwist);
+    const dot = Math.abs(
+      recon.x * combined.x + recon.y * combined.y + recon.z * combined.z + recon.w * combined.w
+    );
+    expect(dot).toBeCloseTo(1, 6);
+  });
+
+  it('guards the 180° perpendicular singularity and clamps asymmetric pronation/supination limits', () => {
+    // 180° around X decomposed around perpendicular Y yields identity twist cleanly.
+    const perp180 = quatFromAxisAngle(1, 0, 0, Math.PI);
+    const outSwing: QuatLike = { x: 0, y: 0, z: 0, w: 1 };
+    const outTwist: QuatLike = { x: 0, y: 0, z: 0, w: 1 };
+    expect(decomposeSwingTwist(perp180, { x: 0, y: 1, z: 0 }, outSwing, outTwist)).toBeCloseTo(0, 6);
+    expect(outTwist.w).toBeCloseTo(1, 6);
+    expect(Math.abs(outSwing.x)).toBeCloseTo(1, 6);
+
+    expect(clampTwistAngle(-2.2)).toBeCloseTo(FOREARM_PRONATION_LIMIT, 6);
+    expect(clampTwistAngle(2.4)).toBeCloseTo(FOREARM_SUPINATION_LIMIT, 6);
+    expect(clampTwistAngle(0.4)).toBeCloseTo(0.4, 6);
+    expect(clampTwistAngle(Number.NaN)).toBe(0);
+  });
+});
+
+describe('splitGripForPart — bracket actual rotated side faces/rims', () => {
+  it('projects box half-extents onto the body lateral axis across rotations', () => {
+    const left = point(0, 0, 0);
+    const right = point(0, 0, 0);
+
+    // Unrotated wide crate: hx = 0.26, hz = 0.12 -> hands sit at ±0.26 m.
+    const s0 = splitGripForPart(point(0, 1.1, -0.5), 1, 0, { x: 0.26, y: 0.15, z: 0.12 }, 0, left, right);
+    expect(s0).toBeCloseTo(0.26, 6);
+    expect(left.x).toBeCloseTo(-0.26, 6);
+    expect(right.x).toBeCloseTo(0.26, 6);
+
+    // Turned 90°: narrow face now spans laterally -> hands sit at ±0.12 m.
+    const s90 = splitGripForPart(
+      point(0, 1.1, -0.5),
+      1,
+      0,
+      { x: 0.26, y: 0.15, z: 0.12 },
+      Math.PI / 2,
+      left,
+      right
+    );
+    expect(s90).toBeCloseTo(0.12, 6);
+    expect(right.x - left.x).toBeCloseTo(0.24, 6);
+
+    // Very thin part clamps to minSpread; huge boiler clamps to maxSpread.
+    expect(
+      splitGripForPart(point(0, 1, 0), 1, 0, { x: 0.02, z: 0.02 }, 0, left, right)
+    ).toBeCloseTo(CARRY_MIN_HAND_SPREAD, 6);
+    expect(
+      splitGripForPart(point(0, 1, 0), 1, 0, { x: 0.8, z: 0.4 }, 0, left, right)
+    ).toBeCloseTo(CARRY_MAX_HAND_SPREAD, 6);
   });
 });

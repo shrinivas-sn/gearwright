@@ -30,6 +30,34 @@ export const WEAPON_SHOULDER_HEIGHT_CROUCHED = STANCE_SPECS.crouch.weaponHeight;
 /** The same, prone (belly-crawl mount height so the rifle never floats at standing eye level). */
 export const WEAPON_SHOULDER_HEIGHT_PRONE = STANCE_SPECS.prone.weaponHeight;
 /**
+ * Measured palm-centre offset relative to `hand_r` wrist origin (`operator.glb` socket_hand:
+ * `[0, 0.06, 0.02]` m, magnitude ~0.0632 m). Shared between adapters and grip IK so rotating the
+ * wrist compensates the lever arm instead of drifting the weapon pivot off the palm.
+ */
+export const PALM_TO_WRIST_OFFSET: Readonly<{ readonly x: number; readonly y: number; readonly z: number }> =
+  Object.freeze({ x: 0, y: 0.06, z: 0.02 });
+/** Scalar distance (m) from wrist bone origin to palm grip centre. */
+export const PALM_TO_WRIST_DISTANCE = Math.hypot(
+  PALM_TO_WRIST_OFFSET.x,
+  PALM_TO_WRIST_OFFSET.y,
+  PALM_TO_WRIST_OFFSET.z
+);
+
+/**
+ * Resolve stance-aware weapon shoulder height (m). Single source of truth shared by
+ * `resolveWeaponMount` and adapter clearance offsets so crouch/prone never desync.
+ */
+export function weaponHeightForStance(
+  crouched: boolean,
+  prone = false,
+  weaponHeight?: number
+): number {
+  if (weaponHeight !== undefined && Number.isFinite(weaponHeight)) return weaponHeight;
+  if (prone) return WEAPON_SHOULDER_HEIGHT_PRONE;
+  if (crouched) return WEAPON_SHOULDER_HEIGHT_CROUCHED;
+  return WEAPON_SHOULDER_HEIGHT;
+}
+/**
  * Lateral offset of the gun from the aim line, metres. Slightly right of centre, not at the
  * shoulder: the gun has to be *reachable by both arms*, and the imported body's arms are 0.46 m
  * from shoulder to wrist. Biasing it out to 0.1 m put the fore-end 0.48 m from the left shoulder,
@@ -313,14 +341,7 @@ export function resolveWeaponMount(
 
   // 3. Origin at shoulder height, right of the aim line. Smooth `weaponHeight` eliminates
   //    crouch <-> prone pops; otherwise falls back to discrete `STANCE_SPECS` heights.
-  const height =
-    stance.weaponHeight !== undefined && Number.isFinite(stance.weaponHeight)
-      ? stance.weaponHeight
-      : stance.prone
-        ? WEAPON_SHOULDER_HEIGHT_PRONE
-        : stance.crouched
-          ? WEAPON_SHOULDER_HEIGHT_CROUCHED
-          : WEAPON_SHOULDER_HEIGHT;
+  const height = weaponHeightForStance(stance.crouched, stance.prone === true, stance.weaponHeight);
   const sideOffset =
     stance.sideOffset !== undefined && Number.isFinite(stance.sideOffset)
       ? stance.sideOffset

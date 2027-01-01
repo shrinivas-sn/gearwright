@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AIM_CONVERGENCE_M,
+  PALM_TO_WRIST_DISTANCE,
+  PALM_TO_WRIST_OFFSET,
   WEAPON_MUZZLE_LEAD,
   WEAPON_SHOULDER_HEIGHT,
   WEAPON_SHOULDER_HEIGHT_CROUCHED,
+  WEAPON_SHOULDER_HEIGHT_PRONE,
   WEAPON_SIDE_OFFSET,
   createLowReadyGripOut,
   createWeaponMount,
   resolveSprintLowReadyGrip,
   resolveVisualMuzzle,
   resolveWeaponMount,
-  weaponGripSpecOf
+  weaponGripSpecOf,
+  weaponHeightForStance
 } from '../../src/core/weapon-mount.ts';
 import { STANCE_TORSO_CLEARANCE } from '../../src/core/stance.ts';
 
@@ -203,6 +207,16 @@ describe('resolveWeaponMount — the gun is a function of stance and aim, never 
       WEAPON_MUZZLE_LEAD - ar.rearForward
     );
     expect(vis.z).toBeCloseTo(-ar.rearForward - 0.585, 4);
+  });
+
+  it('exports PALM_TO_WRIST_OFFSET parity constants and weaponHeightForStance helper', () => {
+    expect(PALM_TO_WRIST_OFFSET).toEqual({ x: 0, y: 0.06, z: 0.02 });
+    expect(PALM_TO_WRIST_DISTANCE).toBeCloseTo(Math.hypot(0, 0.06, 0.02), 6);
+    expect(weaponHeightForStance(false, false)).toBe(WEAPON_SHOULDER_HEIGHT);
+    expect(weaponHeightForStance(true, false)).toBe(WEAPON_SHOULDER_HEIGHT_CROUCHED);
+    expect(weaponHeightForStance(false, true)).toBe(WEAPON_SHOULDER_HEIGHT_PRONE);
+    expect(weaponHeightForStance(true, false, 1.12)).toBe(1.12);
+    expect(weaponHeightForStance(true, false, Number.NaN)).toBe(WEAPON_SHOULDER_HEIGHT_CROUCHED);
   });
 });
 

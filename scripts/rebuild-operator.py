@@ -416,8 +416,105 @@ def repair_armpit_batwings(pos, nor, uv, tri, fabric_uv, fabric_uv_radius=0.012)
     )
 
 
+def compute_node_world_mats(js):
+    nodes = js['nodes']
+    parents = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
+    def quat_to_mat3(q):
+        x, y, z, w = float(q[0]), float(q[1]), float(q[2]), float(q[3])
+        return np.array([
+            [1 - 2*(y*y + z*z), 2*(x*y - z*w),     2*(x*z + y*w)],
+            [2*(x*y + z*w),     1 - 2*(x*x + z*z), 2*(y*z - x*w)],
+            [2*(x*z - y*w),     2*(y*z + x*w),     1 - 2*(x*x + y*y)],
+        ], dtype=np.float64)
+    cache = {}
+    def get(i):
+        if i in cache:
+            return cache[i]
+        n = nodes[i]
+        m = np.eye(4, dtype=np.float64)
+        q = n.get('rotation', [0, 0, 0, 1])
+        s = n.get('scale', [1, 1, 1])
+        m[:3, :3] = quat_to_mat3(q) @ np.diag(s)
+        m[:3, 3] = n.get('translation', [0, 0, 0])
+        if i in parents:
+            m = get(parents[i]) @ m
+        cache[i] = m
+        return m
+    return {n.get('name', ''): get(i) for i, n in enumerate(nodes)}
+
+
+def conform_hands_to_skeleton(pos, nor, tri, bone_world):
+    """
+    Smoothly conforms the sculpted wrist/palm/finger mesh vertices of `operator.glb` onto the
+    exact Mesh2Motion hand & finger bone origins (keeping ALL 66 bones, IBMs, and `socket_hand`
+    100% intact so all 28 animation GLBs' constant `.position` tracks remain exact with zero
+    regression).
+
+    Original mesh vs Mesh2Motion skeleton offset on left hand (mirrored on right):
+      - wrist (`hand_l`):       mesh z=-0.095, y=1.452  vs bone z=-0.0683, y=1.4388 (+2.7 cm Z)
+      - knuckles (`*_01_l`):    mesh z_mid=-0.111, x=0.830 vs bone z_mid=-0.060, x=0.854 (+5.1 cm Z, +2.4 cm X)
+      - fingertips (`*_04_l`):  mesh x=0.913 (curled down) vs bone x=0.938..0.963 (straight T-pose)
+    """
+    out_pos = pos.copy()
+    touched = np.zeros(len(pos), dtype=bool)
+    for i in range(len(out_pos)):
+        x, y, z = float(out_pos[i, 0]), float(out_pos[i, 1]), float(out_pos[i, 2])
+        ax = abs(x)
+        if ax < 0.56 or y < 1.33 or y > 1.54:
+            continue
+        touched[i] = True
+        sgn = 1.0 if x >= 0.0 else -1.0
+
+        tw = float(smoothstep(0.56, 0.75, ax))
+        tk = float(smoothstep(0.75, 0.83, ax))
+        tf = float(smoothstep(0.83, 0.91, ax))
+
+        # Smooth wrist -> knuckle -> tip Z alignment onto Mesh2Motion bone planes
+        dz = 0.0267 * tw + 0.0265 * tk + 0.0030 * tf
+
+        # Gentle, wide thumb weight (keeps edge ratio low with zero pinch crease)
+        is_thumb_w = float(
+            smoothstep(-0.078, -0.044, z)
+            * (1.0 - smoothstep(0.820, 0.858, ax))
+            * (1.0 - smoothstep(1.420, 1.448, y))
+        )
+        dz_thumb = 0.015 * float(smoothstep(0.76, 0.825, ax)) * is_thumb_w
+
+        # Align wrist height (1.452 -> 1.4388) and gently uncurl dropped 4-finger tips to bone Y (1.4365)
+        dy = -0.0132 * tw
+        u_curl = float(smoothstep(0.815, 0.905, ax)) * (1.0 - is_thumb_w)
+        y_center_cur = 1.445 - 0.052 * float(smoothstep(0.82, 0.905, ax))
+        # Target slightly higher (+0.011 m) so finger tube cross-sections center tightly on bone Y
+        dy += (1.4475 - y_center_cur) * u_curl
+
+        # Stretch palm & fingers smoothly along arm axis so knuckles hit ~0.854 & tips ~0.955
+        dx = 0.024 * tk + 0.020 * tf
+
+        out_pos[i, 0] = sgn * (ax + dx)
+        out_pos[i, 1] = y + dy
+        out_pos[i, 2] = z + dz + dz_thumb
+
+    # Recompute smooth area-weighted normals strictly on touched vertices so lighting stays crisp
+    out_nor = nor.copy()
+    if np.any(touched):
+        n_acc = np.zeros((len(out_pos), 3), dtype=np.float64)
+        pa = out_pos[tri[:, 0]].astype(np.float64)
+        pb = out_pos[tri[:, 1]].astype(np.float64)
+        pc = out_pos[tri[:, 2]].astype(np.float64)
+        fn = np.cross(pb - pa, pc - pa)
+        np.add.at(n_acc, tri[:, 0], fn)
+        np.add.at(n_acc, tri[:, 1], fn)
+        np.add.at(n_acc, tri[:, 2], fn)
+        nl = np.linalg.norm(n_acc[touched], axis=1, keepdims=True)
+        good = (nl[:, 0] > 1e-10)
+        idx_t = np.where(touched)[0][good]
+        out_nor[idx_t] = (n_acc[idx_t] / nl[good]).astype(np.float32)
+
+    return out_pos, out_nor
+
+
 # ── Step 2: Re-skin with All 30 Finger Bones + Tightened Armor Weights ───────────────────────────
-def compute_skin_weights(pos, tri, bone_names, bidx):
+def compute_skin_weights(pos, tri, bone_names, bidx, bone_world):
     """
     Recomputes smooth yet crisp armor skinning over the welded T-pose operator mesh:
     - All 30 finger bones (`thumb/index/middle/ring/pinky_01..03_l/r`) actively deform the hands
@@ -486,15 +583,32 @@ def compute_skin_weights(pos, tri, bone_names, bidx):
     rigid_mask = np.zeros(W, dtype=bool)
     finger_mask = np.zeros(W, dtype=bool)
 
-    # Measured finger Z centers on T-pose left/right hand (symmetrical in Z!)
-    # From histogram: pinky=-0.150, ring=-0.129, middle=-0.100, index=-0.072
-    finger_z_centers = {
-        'pinky': -0.151,
-        'ring': -0.127,
-        'middle': -0.099,
-        'index': -0.072,
-    }
-    finger_order = ['pinky', 'ring', 'middle', 'index']
+    # Precompute exact Mesh2Motion bone world positions for all finger chains (L & R)
+    finger_chains = {}
+    for side in ('l', 'r'):
+        for fg in ('thumb', 'index', 'middle', 'ring', 'pinky'):
+            finger_chains[(side, fg)] = np.array([
+                bone_world[f'{fg}_01_{side}'][:3, 3],
+                bone_world[f'{fg}_02_{side}'][:3, 3],
+                bone_world[f'{fg}_03_{side}'][:3, 3],
+                bone_world[f'{fg}_04_leaf_{side}'][:3, 3],
+            ], dtype=np.float64)
+
+    def dist_to_chain(pt, chain):
+        """Returns (min_dist, param_s in [0, 3]) along piecewise 3-segment bone chain."""
+        best_d = float('inf')
+        best_s = 0.0
+        for seg in range(3):
+            a, b = chain[seg], chain[seg + 1]
+            ab = b - a
+            denom = float(np.dot(ab, ab))
+            u = 0.0 if denom < 1e-12 else float(np.clip(np.dot(pt - a, ab) / denom, 0.0, 1.0))
+            proj = a + u * ab
+            d = float(np.linalg.norm(pt - proj))
+            if d < best_d:
+                best_d = d
+                best_s = seg + u
+        return best_d, best_s
 
     for w in range(W):
         x, y, z = float(wpos[w, 0]), float(wpos[w, 1]), float(wpos[w, 2])
@@ -504,73 +618,77 @@ def compute_skin_weights(pos, tri, bone_names, bidx):
         if r in (1, 2):
             s = 'l' if r == 1 else 'r'
             if ax >= 0.725:
-                # ── Hand & Articulated Fingers ───────────────────────────────────────
-                # Crisp armored wrist cuff transition (0.725..0.768)
+                # ── Hand & Articulated Fingers (exact Mesh2Motion bone-ray skinning!) ──
+                pt = np.array([x, y, z], dtype=np.float64)
+                # Crisp armored wrist cuff transition centered at hand_l/r (ax=0.750)
                 if ax < 0.768:
                     th = float(smoothstep(0.725, 0.768, ax))
                     add_w(w, f'hand_{s}', th)
                     add_w(w, f'lowerarm_{s}', 1.0 - th)
-                # Thumb lobe (distinct sculpted lobe: ax in [0.755..0.875], z > -0.068, y < 1.432)
-                elif z > -0.068 and y < 1.432 and ax < 0.875:
-                    finger_mask[w] = True
-                    # Parameter t along thumb axis: base (0.762, 1.428) -> tip (0.858, 1.372)
-                    base_x, base_y = 0.762, 1.428
-                    dx, dy = 0.858 - base_x, 1.372 - base_y
-                    t = float(np.clip(((ax - base_x) * dx + (y - base_y) * dy) / (dx * dx + dy * dy), 0.0, 1.0))
-                    if t < 0.24:
-                        u = float(smoothstep(0.0, 0.24, t))
-                        add_w(w, f'hand_{s}', 1.0 - u)
-                        add_w(w, f'thumb_01_{s}', u)
-                    elif t < 0.58:
-                        u = float(smoothstep(0.24, 0.58, t))
-                        add_w(w, f'thumb_01_{s}', 1.0 - u)
-                        add_w(w, f'thumb_02_{s}', u)
-                    else:
-                        u = float(smoothstep(0.58, 0.88, t))
-                        add_w(w, f'thumb_02_{s}', 1.0 - u)
-                        add_w(w, f'thumb_03_{s}', u)
-                # 4 Sculpted Fingers (ax > 0.822)
-                elif ax > 0.822:
-                    finger_mask[w] = True
-                    # Slight fan compensation as fingers angle slightly forward/back
-                    z_eff = z + 0.012 * ((ax - 0.822) / 0.09) * ((z + 0.110) / 0.05)
-                    # Gaussian soft selection across the 4 measured Z peaks (narrow sigma for clean finger separation!)
-                    dists = np.array([abs(z_eff - finger_z_centers[fn]) for fn in finger_order])
-                    # Pick top 1-2 closest fingers cleanly
-                    order = np.argsort(dists)
-                    f0, d0 = finger_order[order[0]], dists[order[0]]
-                    f1, d1 = finger_order[order[1]], dists[order[1]]
-                    # Sharp blend only right in the 4mm valley between two adjacent fingers
-                    gap = d1 - d0
-                    if gap < 0.0045:
-                        w1 = float(0.5 * (1.0 - gap / 0.0045))
-                        f_mix = [(f0, 1.0 - w1), (f1, w1)]
-                    else:
-                        f_mix = [(f0, 1.0)]
-
-                    # Proximal -> middle -> distal progression along curved finger path
-                    # Knuckle starts at ax=0.822, tip ends around ax=0.913 (curling down in Y too!)
-                    t = float(np.clip((ax - 0.822) / (0.910 - 0.822), 0.0, 1.0))
-                    # Boost distal progression when finger drops down at tips (handles curled fingertips)
-                    t = float(np.clip(max(t, (1.448 - y) / 0.072 * 0.88), 0.0, 1.0))
-                    if t < 0.18:
-                        u = float(smoothstep(0.0, 0.18, t))
-                        add_w(w, f'hand_{s}', 1.0 - u)
-                        for fn, fw in f_mix:
-                            add_w(w, f'{fn}_01_{s}', u * fw)
-                    elif t < 0.50:
-                        u = float(smoothstep(0.18, 0.50, t))
-                        for fn, fw in f_mix:
-                            add_w(w, f'{fn}_01_{s}', (1.0 - u) * fw)
-                            add_w(w, f'{fn}_02_{s}', u * fw)
-                    else:
-                        u = float(smoothstep(0.50, 0.82, t))
-                        for fn, fw in f_mix:
-                            add_w(w, f'{fn}_02_{s}', (1.0 - u) * fw)
-                            add_w(w, f'{fn}_03_{s}', u * fw)
                 else:
-                    # Solid armored palm plate!
-                    add_w(w, f'hand_{s}', 1.0)
+                    # Measure true 3D distance to all 5 finger bone chains (zero hardcoded Z cuts!)
+                    c_info = []
+                    for fg in ('thumb', 'index', 'middle', 'ring', 'pinky'):
+                        d, s_param = dist_to_chain(pt, finger_chains[(s, fg)])
+                        # Reject thumb if vertex is clearly past thumb tip or deep on back-of-hand
+                        if fg == 'thumb' and (ax > 0.878 or y > 1.440 or z < -0.042):
+                            d += 0.05
+                        # Reject 4 fingers if vertex is proximal to knuckles (palm plate!)
+                        if fg != 'thumb' and ax < 0.832:
+                            d += 0.05
+                        c_info.append((d, fg, s_param))
+                    c_info.sort(key=lambda item: item[0])
+                    d0, f0, s0 = c_info[0]
+                    d1, f1, s1 = c_info[1]
+
+                    # Activate finger skinning when vertex sits within its finger tube radius
+                    is_thumb_pick = (f0 == 'thumb')
+                    enter_thumb = (is_thumb_pick and 0.768 <= ax <= 0.872 and z > -0.040 and y < 1.436 and d0 < 0.036)
+                    enter_digit = (not is_thumb_pick and ax >= 0.832 and d0 < 0.030)
+
+                    if enter_thumb:
+                        finger_mask[w] = True
+                        # Smoothly blend from hand_l/r into thumb_01 -> thumb_02 -> thumb_03 right at bone joints
+                        if s0 < 0.35:
+                            u = float(smoothstep(0.0, 0.35, s0))
+                            add_w(w, f'hand_{s}', 1.0 - u)
+                            add_w(w, f'thumb_01_{s}', u)
+                        elif s0 < 1.25:
+                            u = float(smoothstep(0.75, 1.25, s0))
+                            add_w(w, f'thumb_01_{s}', 1.0 - u)
+                            add_w(w, f'thumb_02_{s}', u)
+                        else:
+                            u = float(smoothstep(1.75, 2.25, s0))
+                            add_w(w, f'thumb_02_{s}', 1.0 - u)
+                            add_w(w, f'thumb_03_{s}', u)
+                    elif enter_digit:
+                        finger_mask[w] = True
+                        # Only blend two adjacent fingers inside the tight 3.5 mm valley between them
+                        # (and never bleed between thumb and index!)
+                        if f1 != 'thumb' and (d1 - d0) < 0.0035:
+                            w1 = float(0.5 * (1.0 - (d1 - d0) / 0.0035))
+                            f_mix = [(f0, 1.0 - w1, s0), (f1, w1, s1)]
+                        else:
+                            f_mix = [(f0, 1.0, s0)]
+
+                        # Crisp MCP (hand->01), PIP (01->02), DIP (02->03) hinges centered on exact bone joints!
+                        for fn, fw, sp in f_mix:
+                            # Extra proximal fade so palm knuckles never crease harshly
+                            knuckle_fade = float(smoothstep(0.832, 0.858, ax))
+                            if knuckle_fade < 1.0:
+                                add_w(w, f'hand_{s}', (1.0 - knuckle_fade) * fw)
+                                add_w(w, f'{fn}_01_{s}', knuckle_fade * fw)
+                            elif sp < 1.22:
+                                u = float(smoothstep(0.78, 1.22, sp))
+                                add_w(w, f'{fn}_01_{s}', (1.0 - u) * fw)
+                                add_w(w, f'{fn}_02_{s}', u * fw)
+                            else:
+                                u = float(smoothstep(1.78, 2.22, sp))
+                                add_w(w, f'{fn}_02_{s}', (1.0 - u) * fw)
+                                add_w(w, f'{fn}_03_{s}', u * fw)
+                    else:
+                        # Solid armored palm plate!
+                        add_w(w, f'hand_{s}', 1.0)
             elif ax >= 0.432:
                 # ── Forearm & Tight Elbow Joint ──────────────────────────────────────
                 # Tight elbow blend window: 0.432..0.505 (7.3 cm crisp hinge vs old 16+ cm rubber tube!)
@@ -690,9 +808,14 @@ def compute_skin_weights(pos, tri, bone_names, bidx):
                 # Prevent torso <-> arm diffusion below shoulder joint
                 if ((ra == 0 and rb in (1, 2)) or (rb == 0 and ra in (1, 2))) and y < 1.325:
                     continue
-                # Prevent cross-finger smearing across large Z gap
-                if finger_mask[w] and finger_mask[nb] and abs(float(wpos[w, 2] - wpos[nb, 2])) > 0.012:
-                    continue
+                # Prevent cross-finger smearing across large Z gap or between thumb and 4 fingers
+                if finger_mask[w] and finger_mask[nb]:
+                    if abs(float(wpos[w, 2] - wpos[nb, 2])) > 0.012:
+                        continue
+                    w_is_th = any(raw_w[w, slot[f'thumb_{sg}_{"l" if wpos[w,0]>0 else "r"}']] > 0.05 for sg in ('01', '02', '03'))
+                    nb_is_th = any(raw_w[nb, slot[f'thumb_{sg}_{"l" if wpos[nb,0]>0 else "r"}']] > 0.05 for sg in ('01', '02', '03'))
+                    if w_is_th != nb_is_th:
+                        continue
                 acc += smooth_w[nb] * alpha
                 wsum += alpha
             nxt[w] = acc / wsum
@@ -1155,9 +1278,15 @@ def main():
     min_y = float(pos[:, 1].min())
     pos[:, 1] -= min_y
 
-    # 2. Re-skin with all 30 finger bones + tightened armor weights
+    # 1b. Conform wrist/palm/finger mesh vertices cleanly onto Mesh2Motion bones & IBMs
+    #     (keeps ALL 66 bone transforms, IBMs, and `socket_hand` untouched for all 28 anim GLBs!)
+    bone_world = compute_node_world_mats(js)
+    print('[hands] Conforming sculpted wrists/palms/fingers onto Mesh2Motion skeleton...')
+    pos, nor = conform_hands_to_skeleton(pos, nor, tri, bone_world)
+
+    # 2. Re-skin with all 30 finger bones (exact bone-ray projection) + tightened armor weights
     print('[skin] Re-skinning mesh with 52 active bones (22 primary + 30 finger phalanges)...')
-    joints_out, weights_out = compute_skin_weights(pos, tri, bone_names, bidx)
+    joints_out, weights_out = compute_skin_weights(pos, tri, bone_names, bidx, bone_world)
 
     # Sanity checks
     wsum = weights_out.sum(axis=1)

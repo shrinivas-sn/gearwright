@@ -76,11 +76,10 @@ export const DEFAULT_PLAYER_TUNING: PlayerTuning = {
   // responsiveness pass, not a shooter-speed one.
   walkSpeed: 4.0,
   runSpeed: 8.0,
-  // v3.0.0 movement feel pass: crisp, grounded acceleration and foot-plant stop
-  // without the sluggish 110 ms/85 ms drift from v2.0.0 (95% speed in ~185 ms,
-  // 95% stop in ~145 ms, clean zero-snap below stop threshold).
-  accelerationTime: 0.055,
-  decelerationTime: 0.045,
+  // v6.0.0 running feel pass: fluid momentum on start/stop while staying responsive
+  // (95% speed in ~285 ms, 95% stop in ~255 ms — eliminates the 45%/52% single-step pop).
+  accelerationTime: 0.095,
+  decelerationTime: 0.085,
   capsule: { ...STANCE_SPECS.stand.capsule },
   crouchCapsule: { ...STANCE_SPECS.crouch.capsule },
   crouchSpeedScale: STANCE_SPECS.crouch.speedScale,
@@ -303,9 +302,12 @@ export class PlayerController {
         this.groundY = this.vaultEnd.y;
         this.landDip = Math.max(this.landDip, 0.24);
         this.jumpPhase = 'land';
-        // Preserve exit forward momentum instead of snapping to zero velocity.
+        // Preserve exit forward momentum instead of snapping to zero velocity,
+        // and sync prevVel so the next step does not produce a bank acceleration spike.
         this.velocity.x = this.vaultDirX * this.vaultExitSpeed;
         this.velocity.z = this.vaultDirZ * this.vaultExitSpeed;
+        this.prevVelX = this.velocity.x;
+        this.prevVelZ = this.velocity.z;
       }
       return this.snapshot();
     }
@@ -348,16 +350,17 @@ export class PlayerController {
     const inputLen = Math.hypot(input.moveX, input.moveZ);
     const fwdDot =
       hasIntent && Number.isFinite(inputLen) && inputLen > 1e-6 ? input.moveZ / inputLen : 0;
-    // Directional sprint gate: when torso facing is locked for ADS/firing, only the forward
-    // cone sprints — strafing and backpedaling stay inside directional walk speeds (no sideways skate).
+    // Smooth directional sprint ramp: when torso facing is locked for ADS/firing, ramp
+    // sprint smoothly across fwdDot in [0.0, 0.55] instead of jumping at a hard 0.2 cliff.
     // Carrying explicitly allows carry-run backpedaling (`lockSprintToForward: false`).
     const gateForwardSprint = hasFaceYaw && input.lockSprintToForward !== false;
-    const allowDirectionalSprint = !gateForwardSprint || fwdDot > 0.2;
-    const sprinting = input.run && stanceSpec.allowSprint && allowDirectionalSprint;
+    const rawSprintT = gateForwardSprint ? Math.min(Math.max(fwdDot / 0.55, 0), 1) : 1;
+    const sprintAngleFactor = rawSprintT * rawSprintT * (3 - 2 * rawSprintT);
+    const sprinting = input.run && stanceSpec.allowSprint && sprintAngleFactor > 0.001;
     const stanceScale = this.currentSpeedScale;
     // Continuous directional curve (no step jumps across diagonal angles).
     let dirScale = 1;
-    if (hasIntent && !sprinting && Number.isFinite(inputLen) && inputLen > 1e-6) {
+    if (hasIntent && (!sprinting || sprintAngleFactor < 1) && Number.isFinite(inputLen) && inputLen > 1e-6) {
       if (fwdDot >= 0) {
         dirScale =
           this.tuning.strafeSpeedScale + (1 - this.tuning.strafeSpeedScale) * fwdDot;
@@ -377,12 +380,12 @@ export class PlayerController {
         pivotScale = 0.65 + 0.35 * Math.max(align, 0) * 2;
       }
     }
-    const maxSpeed =
-      (sprinting ? this.tuning.runSpeed : this.tuning.walkSpeed) *
-      stanceScale *
-      dirScale *
-      pivotScale *
-      clampSpeedScale(input.speedScale);
+    const walkSpeedTarget = this.tuning.walkSpeed * dirScale;
+    const runSpeedTarget = this.tuning.runSpeed * pivotScale;
+    const baseSpeed = sprinting
+      ? walkSpeedTarget + (runSpeedTarget - walkSpeedTarget) * sprintAngleFactor
+      : walkSpeedTarget;
+    const maxSpeed = baseSpeed * stanceScale * clampSpeedScale(input.speedScale);
     if (hasIntent) {
       vec3Set(
         this.horizontal,
@@ -1025,7 +1028,7 @@ const PRONE_TURN_RATE = 4.2;
 // Exponential smoothing time constant (s) for eased yaw convergence inside the rate cap.
 const PLAYER_TURN_SMOOTH_TIME = 0.048;
 // Horizontal speed below which coasting snaps cleanly to rest (no micro-slide drift).
-const STOP_EPSILON_SPEED = 0.04;
+const STOP_EPSILON_SPEED = 0.10;
 // Downward stick speed applied while grounded so contact is never marginal.
 const GROUNDED_STICK_SPEED = 1;
 // Parabolic arc height added during contextual vault/mantle (checked against overhead ceilings).

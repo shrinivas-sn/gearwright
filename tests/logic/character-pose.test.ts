@@ -15,6 +15,7 @@ import {
   sampleCharacterPose,
   solveArmAim,
   solveLegAim,
+  strideLengthForSpeed,
   type LimbAim,
   type CharacterJointId,
   type CharacterPose,
@@ -252,6 +253,31 @@ describe('GaitDriver — distance-driven phases', () => {
     driver.reset();
     expect(driver.phase).toBe(0);
     expect(driver.breathPhase).toBe(0);
+  });
+
+  it('calibrates strideLengthForSpeed monotonically for athletic sprint cadence (~2.25 cyc/s at 8 m/s)', () => {
+    expect(STRIDE_WALK).toBeCloseTo(1.65, 6);
+    expect(STRIDE_RUN).toBeCloseTo(3.55, 6);
+    expect(8 / STRIDE_RUN).toBeCloseTo(2.2535, 3);
+
+    expect(strideLengthForSpeed(0, 4, 8)).toBeCloseTo(STRIDE_WALK, 6);
+    expect(strideLengthForSpeed(4, 4, 8)).toBeCloseTo(STRIDE_WALK, 6);
+    expect(strideLengthForSpeed(8, 4, 8)).toBeCloseTo(STRIDE_RUN, 6);
+    expect(strideLengthForSpeed(12, 4, 8)).toBeCloseTo(STRIDE_RUN, 6);
+    expect(strideLengthForSpeed(Number.NaN, 4, 8)).toBeCloseTo(STRIDE_WALK, 6);
+
+    let prev = strideLengthForSpeed(0, 4, 8);
+    for (let s = 0.5; s <= 10; s += 0.5) {
+      const cur = strideLengthForSpeed(s, 4, 8);
+      expect(cur).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = cur;
+    }
+
+    // strideOverride locks GaitDriver to the exact single-source-of-truth stride.
+    const override = strideLengthForSpeed(6, 4, 8);
+    const driver = new GaitDriver();
+    driver.advanceHorizontal(override * 0.5, 0, 0.5, 1, override);
+    expect(driver.phase).toBeCloseTo(Math.PI, 6);
   });
 });
 

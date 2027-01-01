@@ -40,12 +40,17 @@ import {
 } from '../core/character-clips.ts';
 import { GaitDriver } from '../core/character-pose.ts';
 import {
+  PALM_TO_WRIST_OFFSET,
   createLowReadyGripOut,
   resolveSprintLowReadyGrip
 } from '../core/weapon-mount.ts';
 import {
   CARRY_HAND_SPREAD,
+  CARRY_MAX_HAND_SPREAD,
+  CARRY_MIN_HAND_SPREAD,
   ElbowPole,
+  FOREARM_PRONATION_LIMIT,
+  FOREARM_SUPINATION_LIMIT,
   MAX_AIM_TWIST,
   aimYawOf,
   chestRightFromTwist,
@@ -54,9 +59,26 @@ import {
   clampOutsideTorsoForStance,
   clampTurnDirection,
   clampTwist,
+  clampTwistAngle,
+  createSpringState,
+  dampSpringAngle,
+  dampSpringScalar,
+  decomposeSwingTwist,
   splitGrip,
+  splitGripForPart,
+  wrapAngle,
   type GripPoint
 } from '../core/arm-ik.ts';
+import {
+  FINGER_NAMES,
+  HandPoseDriver,
+  createDualHandPose,
+  type DualHandPose,
+  type FingerName,
+  type HandActionKind,
+  type HandFingerPose,
+  type HeldPartShape
+} from '../core/hand-pose.ts';
 import type { Stance } from '../core/stance.ts';
 import type { Vec3 } from '../core/vec3.ts';
 import type { CharacterFacts } from '../ports/render-port.ts';
@@ -100,9 +122,25 @@ const UPPER_SWAP_RATE = 14;
 const SOCKET_AIM_RATE = 28;
 const LOW_READY_ENTER_RATE = 10;
 const LOW_READY_EXIT_RATE = 14;
+/** Fast smooth exit when ADS/fire/reload overrides sprint low-ready (no 1-frame snap!). */
+const LOW_READY_SNAP_EXIT_RATE = 22;
+/** Extra procedural forward lean on top of `sprint.glb`'s already-authored athletic lean. */
+const SPRINT_EXTRA_LEAN = 0.05;
 /** Soft horizontal protraction of the support clavicle when reaching a long gun's fore-end. */
 const CLAVICLE_SOFT_REACH = 0.88;
+/** Hard forward-hemisphere yaw limit (rad, relative to twisted chest) so arms never wrap behind the ribcage. */
+const MAX_GRIP_FORWARD_YAW = 1.05;
+const MAX_CARRY_FORWARD_YAW = 1.15;
 const MAX_CLAVICLE_PROTRACT = 0.48;
+const CLAVICLE_SLOPE_MIN = 0.02;
+const CLAVICLE_SLOPE_MAX = 0.14;
+const CLAVICLE_SPRING_HALF_LIFE = 0.055;
+const WRIST_ROLL_SPRING_HALF_LIFE = 0.048;
+const WRIST_ROLL_MAX_RATE = 14;
+const PELVIS_BOB_SPRING_HALF_LIFE = 0.075;
+const PICK_UP_MAX_WEIGHT = 0.85;
+/** Minimum number of matched phalanx bones before procedural `HandPoseDriver` owns finger bones directly. */
+const FULL_HAND_RIG_MIN_BONES = 20;
 const RECOIL_DECAY_RATE = 16;
 const RECOIL_KICK_PITCH = 0.042;
 const RECOIL_KICK_YAW = 0.008;
@@ -222,9 +260,9 @@ export const CHARACTER_SOCKET_SPECS: Readonly<Record<CharacterSocketName, Socket
   },
   hand: {
     bones: ['hand_r', 'righthand'],
-    // Measured palm center [-0.001, 0.059, 0.013] in `hand_r` space; [-PI/2, 0, PI] aims muzzle
-    // straight forward (+Z) and top rail straight up (+Y) across pistol-idle/aim/prone.
-    offset: [0, 0.06, 0.02],
+    // Single source of truth shared with `weapon-mount.ts` (`PALM_TO_WRIST_OFFSET`: measured palm center
+    // in `hand_r` space). [-PI/2, 0, PI] aims muzzle straight forward (+Z) and top rail straight up (+Y).
+    offset: [PALM_TO_WRIST_OFFSET.x, PALM_TO_WRIST_OFFSET.y, PALM_TO_WRIST_OFFSET.z],
     rotation: [-Math.PI / 2, 0, Math.PI]
   }
 };
@@ -255,7 +293,86 @@ interface ArmChain {
    * axis convention works automatically; falls back to `(±1, 0, 0)` when finger spread is absent.
    */
   readonly palmLocal: THREE.Vector3;
+  /** Bind-pose local quaternion of the wrist bone (baseline for swing-twist forearm clamping). */
+  readonly restWristQuat: THREE.Quaternion;
+  /** Unit forearm longitudinal axis in elbow local space (for swing-twist decomposition). */
+  readonly forearmAxisLocal: THREE.Vector3;
 }
+
+interface FingerBoneEntry {
+  readonly bone: THREE.Bone;
+  readonly restQuat: THREE.Quaternion;
+  /** Local flexion axis & sign (verified against palm normal at load; `+1` curls into palm). */
+  readonly curlAxis: THREE.Vector3;
+  /** Optional local thumb opposition/abduction axis (only populated for `thumb_01`). */
+  readonly abdAxis: THREE.Vector3 | null;
+}
+
+type HandFingerRig = Record<FingerName, ReadonlyArray<FingerBoneEntry | null>>;
+
+interface DualFingerRig {
+  readonly left: HandFingerRig;
+  readonly right: HandFingerRig;
+}
+
+const FINGER_BONE_ALIASES: Readonly<
+  Record<'left' | 'right', Readonly<Record<FingerName, readonly [readonly string[], readonly string[], readonly string[]]>>>
+> = {
+  left: {
+    thumb: [
+      ['thumb_01_l', 'lefthandthumb1'],
+      ['thumb_02_l', 'lefthandthumb2'],
+      ['thumb_03_l', 'lefthandthumb3']
+    ],
+    index: [
+      ['index_01_l', 'lefthandindex1'],
+      ['index_02_l', 'lefthandindex2'],
+      ['index_03_l', 'lefthandindex3']
+    ],
+    middle: [
+      ['middle_01_l', 'lefthandmiddle1'],
+      ['middle_02_l', 'lefthandmiddle2'],
+      ['middle_03_l', 'lefthandmiddle3']
+    ],
+    ring: [
+      ['ring_01_l', 'lefthandring1'],
+      ['ring_02_l', 'lefthandring2'],
+      ['ring_03_l', 'lefthandring3']
+    ],
+    pinky: [
+      ['pinky_01_l', 'lefthandpinky1'],
+      ['pinky_02_l', 'lefthandpinky2'],
+      ['pinky_03_l', 'lefthandpinky3']
+    ]
+  },
+  right: {
+    thumb: [
+      ['thumb_01_r', 'righthandthumb1'],
+      ['thumb_02_r', 'righthandthumb2'],
+      ['thumb_03_r', 'righthandthumb3']
+    ],
+    index: [
+      ['index_01_r', 'righthandindex1'],
+      ['index_02_r', 'righthandindex2'],
+      ['index_03_r', 'righthandindex3']
+    ],
+    middle: [
+      ['middle_01_r', 'righthandmiddle1'],
+      ['middle_02_r', 'righthandmiddle2'],
+      ['middle_03_r', 'righthandmiddle3']
+    ],
+    ring: [
+      ['ring_01_r', 'righthandring1'],
+      ['ring_02_r', 'righthandring2'],
+      ['ring_03_r', 'righthandring3']
+    ],
+    pinky: [
+      ['pinky_01_r', 'righthandpinky1'],
+      ['pinky_02_r', 'righthandpinky2'],
+      ['pinky_03_r', 'righthandpinky3']
+    ]
+  }
+};
 
 export interface GltfCharacterOptions {
   /** Where the base skinned-character GLB lives. */
@@ -423,8 +540,11 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly walkCarryDuration: number;
   private readonly jumpStartDuration: number;
   private readonly jumpLandDuration: number;
+  private readonly rifleWalkDuration: number;
+  private readonly rifleRunDuration: number;
   private readonly rifleReloadDuration: number;
   private readonly pistolReloadDuration: number;
+  private readonly pickUpDuration: number;
   private readonly hasCrouchClips: boolean;
   private readonly hasProneClip: boolean;
   private readonly hasDirectionalClips: boolean;
@@ -497,6 +617,10 @@ export class GltfCharacterBody implements PlayerBody {
   private readonly lowReadyAimScratch = { x: 0, y: 0, z: -1 };
   private readonly stanceRearScratch = { x: 0, y: 0, z: 0 };
   private readonly stanceFrontScratch = { x: 0, y: 0, z: 0 };
+  private readonly fwdRearScratch = { x: 0, y: 0, z: 0 };
+  private readonly fwdFrontScratch = { x: 0, y: 0, z: 0 };
+  private readonly fwdAimScratch = { x: 0, y: 0, z: -1 };
+  private readonly fwdCarryScratch = { x: 0, y: 0, z: 0 };
   private readonly qRoll = new THREE.Quaternion();
   private readonly vLocalZ = new THREE.Vector3(0, 0, 1);
   private activeWeaponIsPistol = false;
@@ -526,6 +650,68 @@ export class GltfCharacterBody implements PlayerBody {
   private recoilYaw = 0;
   private recoilBack = 0;
   private handSocketEngaged = false;
+  private readonly lastWeaponWorldQuat = new THREE.Quaternion();
+  private hasLastWeaponWorldQuat = false;
+  private prevWeaponAimYaw = 0;
+  private hasPrevWeaponAimYaw = false;
+  private prevChestYaw = 0;
+  private hasPrevChestYaw = false;
+  private readonly wristDirLeft = new THREE.Vector3(0, 0, -1);
+  private readonly wristDirRight = new THREE.Vector3(0, 0, -1);
+  private wristReadyLeft = false;
+  private wristReadyRight = false;
+  private readonly wristRollSpringLeft = createSpringState(0);
+  private readonly wristRollSpringRight = createSpringState(0);
+  private readonly clavicleProtractSpring = createSpringState(0);
+  private readonly pelvisBobSpring = createSpringState(0);
+  private pelvisBobPrimed = false;
+  private turnLeftActive = false;
+  private turnRightActive = false;
+  private pickUpTimer = 0;
+  private pickUpActive = false;
+  private lastHandAction: HandActionKind = 'none';
+  private readonly fingerRig: DualFingerRig;
+  private readonly fingerBoneCount: number;
+  private readonly handPoseDriver = new HandPoseDriver('relaxed');
+  private readonly dualHandPose: DualHandPose = createDualHandPose('relaxed');
+  private readonly fingerCurlOutL: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly fingerCurlOutR: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly handPoseInput: {
+    action: HandActionKind;
+    actionProgress: number;
+    partShape: HeldPartShape | undefined;
+    gripRadius: number | undefined;
+    weaponEquipped: boolean;
+    weaponId: string | null;
+    triggerPull: number;
+    lowReady: boolean;
+    firing: boolean;
+    reloading: boolean;
+    loadFactor: number;
+  } = {
+    action: 'none',
+    actionProgress: 0,
+    partShape: undefined,
+    gripRadius: undefined,
+    weaponEquipped: false,
+    weaponId: null,
+    triggerPull: 0,
+    lowReady: false,
+    firing: false,
+    reloading: false,
+    loadFactor: 1
+  };
+  private readonly qYawDelta = new THREE.Quaternion();
+  private readonly qFingerDelta = new THREE.Quaternion();
+  private readonly qFingerAbd = new THREE.Quaternion();
+  private readonly qForeRel = new THREE.Quaternion();
+  private readonly qForeClamped = new THREE.Quaternion();
+  private readonly qSwingOut = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly qTwistOut = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly qRestInv = new THREE.Quaternion();
+  private readonly vSpineUp = new THREE.Vector3(0, 1, 0);
+  private readonly vLocalPalmUp = new THREE.Vector3(0, 1, 0);
+  private readonly vPalmCross = new THREE.Vector3();
   private overlaysDirty = false;
   private overlaysSavedThisFrame = false;
   /** The bones that carry the torso twist toward the aim (empty when the rig has no spine chain). */
@@ -756,8 +942,11 @@ export class GltfCharacterBody implements PlayerBody {
     this.walkCarryDuration = walkCarryClip?.duration ?? 1;
     this.jumpStartDuration = jumpStartClip?.duration ?? 0.6;
     this.jumpLandDuration = jumpLandClip?.duration ?? 0.6;
+    this.rifleWalkDuration = rifleWalkClip?.duration ?? 1.29;
+    this.rifleRunDuration = rifleRunClip?.duration ?? 0.79;
     this.rifleReloadDuration = rifleReloadClip?.duration ?? 2.0;
     this.pistolReloadDuration = pistolReloadClip?.duration ?? 2.0;
+    this.pickUpDuration = pickUpClip?.duration ?? 1.2;
 
     this.mixer = animations.length > 0 ? new THREE.AnimationMixer(scene) : null;
     if (this.mixer === null) {
@@ -800,6 +989,14 @@ export class GltfCharacterBody implements PlayerBody {
       this.jumpLandAction = this.mount(this.mixer, jumpLandClip, 0);
       this.turnLeftAction = this.mount(this.mixer, turnLeftClip, 1);
       this.turnRightAction = this.mount(this.mixer, turnRightClip, 1);
+      if (this.turnLeftAction !== null) {
+        this.turnLeftAction.setLoop(THREE.LoopOnce, 1);
+        this.turnLeftAction.clampWhenFinished = true;
+      }
+      if (this.turnRightAction !== null) {
+        this.turnRightAction.setLoop(THREE.LoopOnce, 1);
+        this.turnRightAction.clampWhenFinished = true;
+      }
     }
 
     const rawUpper = [
@@ -827,22 +1024,35 @@ export class GltfCharacterBody implements PlayerBody {
     };
     this.upperActionTrackBones = upperActionTrackBones;
     this.rifleIdleUpper = mountUpper(rifleIdleClip, 1);
-    this.rifleWalkUpper = mountUpper(rifleWalkClip, 1);
-    this.rifleRunUpper = mountUpper(rifleRunClip, 1);
+    this.rifleWalkUpper = mountUpper(rifleWalkClip, 0);
+    this.rifleRunUpper = mountUpper(rifleRunClip, 0);
     this.rifleFireUpper = mountUpper(rifleFireClip, 1);
     this.rifleReloadUpper = mountUpper(rifleReloadClip, 0);
     this.pistolIdleUpper = mountUpper(pistolIdleClip, 1);
     this.pistolAimUpper = mountUpper(pistolAimClip, 1);
     this.pistolShootUpper = mountUpper(pistolShootClip, 1);
     this.pistolReloadUpper = mountUpper(pistolReloadClip, 0);
-    this.pickUpUpper = mountUpper(pickUpClip, 1);
+    this.pickUpUpper = mountUpper(pickUpClip, 0);
+    if (this.pickUpUpper !== null) {
+      this.pickUpUpper.setLoop(THREE.LoopOnce, 1);
+      this.pickUpUpper.clampWhenFinished = true;
+    }
 
     this.hasCrouchClips = this.crouchIdleAction !== null || this.crouchWalkAction !== null;
     this.hasProneClip = this.crawlAction !== null;
     this.hasDirectionalClips =
       this.walkBackAction !== null || this.strafeLeftAction !== null || this.strafeRightAction !== null;
     this.hasUpperClips =
-      this.rifleIdleUpper !== null || this.pistolIdleUpper !== null || this.pistolAimUpper !== null;
+      this.rifleIdleUpper !== null ||
+      this.rifleWalkUpper !== null ||
+      this.rifleRunUpper !== null ||
+      this.rifleFireUpper !== null ||
+      this.rifleReloadUpper !== null ||
+      this.pistolIdleUpper !== null ||
+      this.pistolAimUpper !== null ||
+      this.pistolShootUpper !== null ||
+      this.pistolReloadUpper !== null ||
+      this.pickUpUpper !== null;
 
     // 5. The carry IK chain (supports both Mixamo and Mesh2Motion UE-style bone names).
     const left = this.arm(
@@ -866,6 +1076,9 @@ export class GltfCharacterBody implements PlayerBody {
       ['righthandpinky1', 'pinky_01_r']
     );
     this.arms = left === null || right === null ? null : { left, right };
+    const fingerBuild = this.buildFingerRig(bones, this.arms);
+    this.fingerRig = fingerBuild.rig;
+    this.fingerBoneCount = fingerBuild.count;
 
     // 6. The spine chain the aim twist writes to: the upper two spine bones, so the torso bends
     //    through the twist instead of hinging at one joint. A rig with none simply does not twist.
@@ -1038,13 +1251,16 @@ export class GltfCharacterBody implements PlayerBody {
     const py = Number.isFinite(position.y) ? position.y : 0;
     const pz = Number.isFinite(position.z) ? position.z : 0;
     let movedHoriz = 0;
+    let teleported = false;
     if (!this.first) {
       // Horizontal stride only: falling or crouch-height shifts must never spin legs!
       const horizDist = Math.hypot(px - this.previousPosition.x, pz - this.previousPosition.z);
       if (Number.isFinite(horizDist) && horizDist < MAX_STRIDE_DELTA) movedHoriz = horizDist;
+      else teleported = true;
     }
     this.previousPosition.set(px, py, pz);
     this.first = false;
+    if (teleported) this.resetRotationState();
 
     const rawDt =
       state.frameDelta !== undefined && Number.isFinite(state.frameDelta) && state.frameDelta > 0
@@ -1103,8 +1319,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.object.rotation.set(0, facingYaw + this.yawOffset, 0);
       this.object.scale.set(1, 1, 1);
       this.gait.advanceHorizontal(state.grounded ? movedHoriz : 0, dt, speedFactor, directionSign);
-      this.elbowPoleLeft.reset();
-      this.elbowPoleRight.reset();
+      this.resetRotationState();
       this.wasGrounded = state.grounded;
       this.wasFiring = !holding && state.firing === true;
       this.wasUpperFiring = false;
@@ -1221,11 +1436,19 @@ export class GltfCharacterBody implements PlayerBody {
       idleWeight += lw.land * standMask;
     }
 
-    // Turn-in-place clips
-    if (this.turnLeftAction !== null) this.turnLeftAction.setEffectiveWeight(lw.turnL * standMask);
-    else idleWeight += lw.turnL * standMask;
-    if (this.turnRightAction !== null) this.turnRightAction.setEffectiveWeight(lw.turnR * standMask);
-    else idleWeight += lw.turnR * standMask;
+    // Turn-in-place clips (`LoopOnce`, reset `.time = 0` on enter so seam never flashes!)
+    if (this.turnLeftAction !== null) {
+      const active = lw.turnL * standMask > 0.05;
+      if (active && !this.turnLeftActive) this.turnLeftAction.time = 0;
+      this.turnLeftActive = active;
+      this.turnLeftAction.setEffectiveWeight(lw.turnL * standMask);
+    } else idleWeight += lw.turnL * standMask;
+    if (this.turnRightAction !== null) {
+      const active = lw.turnR * standMask > 0.05;
+      if (active && !this.turnRightActive) this.turnRightAction.time = 0;
+      this.turnRightActive = active;
+      this.turnRightAction.setEffectiveWeight(lw.turnR * standMask);
+    } else idleWeight += lw.turnR * standMask;
 
     // Directional walk clips (strafe L/R + walk-backwards)
     if (this.hasDirectionalClips) {
@@ -1325,7 +1548,29 @@ export class GltfCharacterBody implements PlayerBody {
 
     this.mixer?.update(dt);
 
-    // Optional upper-body weapon/reload overlay blended cleanly onto spine_01+ ONLY
+    // Smooth pelvis-Y vertical bob across walk↔jog↔sprint transitions (prevents turn bounce spikes
+    // while leaving crouch/prone/airborne pelvis height untouched).
+    if (this.rigBones.hips !== null) {
+      const rawHipsY = this.rigBones.hips.position.y;
+      if (Number.isFinite(rawHipsY) && standMask > 0.2 && state.grounded) {
+        if (!this.pelvisBobPrimed || teleported) {
+          this.pelvisBobSpring.value = rawHipsY;
+          this.pelvisBobSpring.velocity = 0;
+          this.pelvisBobPrimed = true;
+        }
+        const dampedY = dampSpringScalar(
+          this.pelvisBobSpring,
+          rawHipsY,
+          PELVIS_BOB_SPRING_HALF_LIFE,
+          dt
+        );
+        this.rigBones.hips.position.y = rawHipsY + (dampedY - rawHipsY) * standMask;
+      } else {
+        this.pelvisBobPrimed = false;
+      }
+    }
+
+    // Optional upper-body weapon/reload/pickup overlay blended cleanly onto spine_01+ ONLY
     // (lower body stays 100% pure 2D locomotion, zero weight dilution!). Keeps ticking while
     // `upperBlend > 0` so entering prone or holstering fades out smoothly instead of popping.
     const meleeP =
@@ -1340,16 +1585,49 @@ export class GltfCharacterBody implements PlayerBody {
     const ikGripping = gripping && !meleeOn;
     const handSocket = this.sockets.get('hand');
     const hasHandWeapon = !holding && handSocket !== undefined && handSocket.children.length > 0;
-    if (this.upperMixer !== null && this.hasUpperClips && (proneMask < 0.5 || this.upperBlend > 0.001)) {
-      this.stepUpperBodyLayer(state, speed, walkSpeed, runSpeed, gripping, meleeOn, hasHandWeapon, proneMask, dt);
+    const actionKind: HandActionKind = state.handAction ?? (holding ? 'carry' : 'none');
+    const pickUpRising =
+      !gripping &&
+      !meleeOn &&
+      actionKind !== this.lastHandAction &&
+      (actionKind === 'grab' || actionKind === 'attach' || actionKind === 'detach');
+    if (pickUpRising && this.pickUpUpper !== null) {
+      this.pickUpUpper.time = 0;
+      this.pickUpTimer = 0;
+      this.pickUpActive = true;
+    }
+    this.lastHandAction = actionKind;
+    if (this.pickUpActive) {
+      this.pickUpTimer += dt;
+      if (this.pickUpTimer >= this.pickUpDuration || gripping || meleeOn) {
+        this.pickUpActive = false;
+      }
+    }
+    if (
+      this.upperMixer !== null &&
+      this.hasUpperClips &&
+      (proneMask < 0.5 || this.upperBlend > 0.001 || this.pickUpActive)
+    ) {
+      this.stepUpperBodyLayer(
+        state,
+        fraction,
+        speed,
+        walkSpeed,
+        runSpeed,
+        gripping,
+        meleeOn,
+        hasHandWeapon,
+        proneMask,
+        dt
+      );
     }
 
     // Real skeletal stance articulation *after* mixer sampling (mixer resets poses each frame, zero drift).
     const armsOccupied = holding || gripping;
     this.applySkeletalStance(state.vaulting === true, speed, armsOccupied);
 
-    // Sprint low-ready carry blend: smooth enter/exit on sprint start/stop, immediate snap back
-    // to combat-ready whenever firing, ADS, reloading, holstered, meleeing, crouching, or prone.
+    // Sprint low-ready carry blend: smooth enter/exit on sprint start/stop, fast smooth exit
+    // (`22/s`, no 1-frame snap!) whenever firing, ADS, reloading, meleeing, crouching, or prone.
     const snapReady =
       !ikGripping ||
       state.firing === true ||
@@ -1358,11 +1636,15 @@ export class GltfCharacterBody implements PlayerBody {
       meleeOn ||
       this.proneBlend > 0.25 ||
       this.crouchBlend > 0.5;
-    if (snapReady) {
+    if (!ikGripping && this.lowReadyBlend < 0.001) {
       this.lowReadyBlend = 0;
     } else {
-      const wantLowReady = state.sprinting === true ? 1 : 0;
-      const lrRate = wantLowReady > this.lowReadyBlend ? LOW_READY_ENTER_RATE : LOW_READY_EXIT_RATE;
+      const wantLowReady = snapReady || state.sprinting !== true ? 0 : 1;
+      const lrRate = snapReady
+        ? LOW_READY_SNAP_EXIT_RATE
+        : wantLowReady > this.lowReadyBlend
+          ? LOW_READY_ENTER_RATE
+          : LOW_READY_EXIT_RATE;
       const lrAlpha = dt > 0 ? 1 - Math.exp(-lrRate * dt) : 1;
       this.lowReadyBlend += (wantLowReady - this.lowReadyBlend) * lrAlpha;
       if (wantLowReady === 1 && this.lowReadyBlend > 0.999) this.lowReadyBlend = 1;
@@ -1410,7 +1692,7 @@ export class GltfCharacterBody implements PlayerBody {
         activeGripAim = g.aimDir;
       }
 
-      // Stance-adaptive grip clearance:
+      // Stance-adaptive grip clearance (aligned with `weapon-mount.ts` palm-to-wrist lever arm):
       // - Crouch: crouch-idle hunches the torso/helmet forward ~12 cm, so push both hands slightly
       //   forward/right to eliminate helmet-receiver clipping (seen in 11b_crouch_side_closeup).
       // - Prone: pistol-prone/crawl shifts shoulders ~38 cm ahead of the player root (waist), so
@@ -1435,14 +1717,101 @@ export class GltfCharacterBody implements PlayerBody {
         activeGripFront = this.stanceFrontScratch;
       }
     }
-
     // Square the torso toward the aim *after* the clips and *before* the arms: the mixer owns the
     // pose, so the twist is written on top of it (and overwritten by the next clip sample, which
     // is why nothing accumulates). The shoulders the IK reads then already face the target.
     this.stepAimTwist(state, dt, meleeOn, lowReadyBladeDelta);
 
+    // Carry persistent world-space IK states (elbow poles & wrist directions) synchronously by
+    // frame `ΔchestYaw`, eliminating 0.4 s ribcage lag and wrist whip during rapid 90–180° turns.
+    const chestYaw = facingYaw + this.aimTwist;
+    const dChestYaw =
+      this.hasPrevChestYaw && !teleported ? wrapAngle(chestYaw - this.prevChestYaw) : 0;
+    this.prevChestYaw = chestYaw;
+    this.hasPrevChestYaw = true;
+    if (Math.abs(dChestYaw) > 1e-6) {
+      this.elbowPoleLeft.rotateYaw(dChestYaw);
+      this.elbowPoleRight.rotateYaw(dChestYaw);
+      this.qYawDelta.setFromAxisAngle(this.vUp, dChestYaw);
+      if (this.wristReadyLeft) this.wristDirLeft.applyQuaternion(this.qYawDelta);
+      if (this.wristReadyRight) this.wristDirRight.applyQuaternion(this.qYawDelta);
+    }
+
     // Head/neck look-at & free-look (strictly head/neck ONLY — never drags weapon or torso!).
     this.stepHeadLook(state, dt);
+
+    // Hard forward-hemisphere geometric invariant: clamp any weapon/carry target that falls
+    // behind the twisted chest plane into the chest's forward cone so arms & rifle can
+    // mathematically never wrap behind the spine under rapid 180° turns or free-look.
+    chestRightFromTwist(this.bodyRightX, this.bodyRightZ, this.aimTwist, this.vChestRight);
+    const chestFwdX = this.vChestRight.z;
+    const chestFwdZ = -this.vChestRight.x;
+    if (ikGripping && activeGripRear !== null && activeGripFront !== null) {
+      const originX = this.object.position.x;
+      const originZ = this.object.position.z;
+      const dirSrc = activeGripAim;
+      const ax = dirSrc !== undefined ? dirSrc.x : activeGripFront.x - activeGripRear.x;
+      const az = dirSrc !== undefined ? dirSrc.z : activeGripFront.z - activeGripRear.z;
+      const midX = (activeGripRear.x + activeGripFront.x) * 0.5 - originX;
+      const midZ = (activeGripRear.z + activeGripFront.z) * 0.5 - originZ;
+      const refX = Math.hypot(midX, midZ) > 0.05 ? midX : ax;
+      const refZ = Math.hypot(midX, midZ) > 0.05 ? midZ : az;
+      const refLen = Math.hypot(refX, refZ);
+      if (refLen > 1e-4) {
+        const localFwd = refX * chestFwdX + refZ * chestFwdZ;
+        const localRight = refX * this.vChestRight.x + refZ * this.vChestRight.z;
+        const relYaw = Math.atan2(-localRight, localFwd);
+        if (Math.abs(relYaw) > MAX_GRIP_FORWARD_YAW) {
+          const sign = localRight >= 0 ? -1 : 1;
+          const dYaw = sign * MAX_GRIP_FORWARD_YAW - relYaw;
+          const cos = Math.cos(dYaw);
+          const sin = Math.sin(dYaw);
+          const rdx = activeGripRear.x - originX;
+          const rdz = activeGripRear.z - originZ;
+          this.fwdRearScratch.x = originX + rdx * cos + rdz * sin;
+          this.fwdRearScratch.y = activeGripRear.y;
+          this.fwdRearScratch.z = originZ - rdx * sin + rdz * cos;
+          const fdx = activeGripFront.x - originX;
+          const fdz = activeGripFront.z - originZ;
+          this.fwdFrontScratch.x = originX + fdx * cos + fdz * sin;
+          this.fwdFrontScratch.y = activeGripFront.y;
+          this.fwdFrontScratch.z = originZ - fdx * sin + fdz * cos;
+          activeGripRear = this.fwdRearScratch;
+          activeGripFront = this.fwdFrontScratch;
+          if (dirSrc !== undefined) {
+            this.fwdAimScratch.x = dirSrc.x * cos + dirSrc.z * sin;
+            this.fwdAimScratch.y = dirSrc.y;
+            this.fwdAimScratch.z = -dirSrc.x * sin + dirSrc.z * cos;
+            activeGripAim = this.fwdAimScratch;
+          }
+        }
+      }
+      // Guarantee neither individual hand slips behind the chest plane (`dot < 0.08 * horiz`).
+      for (const pt of [
+        { src: activeGripRear, out: this.fwdRearScratch, isRear: true },
+        { src: activeGripFront, out: this.fwdFrontScratch, isRear: false }
+      ]) {
+        const px = pt.src.x - originX;
+        const pz = pt.src.z - originZ;
+        const hLen = Math.hypot(px, pz);
+        if (hLen < 1e-4) continue;
+        const lFwd = px * chestFwdX + pz * chestFwdZ;
+        if (lFwd < 0.08 * hLen) {
+          const lRight = px * this.vChestRight.x + pz * this.vChestRight.z;
+          const rSign = lRight >= 0 ? 1 : -1;
+          const newFwd = Math.max(0.08 * hLen, 0.14);
+          const newRight = rSign * Math.sqrt(Math.max(0, hLen * hLen - newFwd * newFwd));
+          pt.out.x = originX + chestFwdX * newFwd + this.vChestRight.x * newRight;
+          pt.out.y = pt.src.y;
+          pt.out.z = originZ + chestFwdZ * newFwd + this.vChestRight.z * newRight;
+          if (pt.isRear) activeGripRear = pt.out;
+          else activeGripFront = pt.out;
+        }
+      }
+    }
+
+    // Drive 30-bone rest-relative procedural finger pose & Jeannerod prehension layer.
+    this.stepHandPose(state, actionKind, holding, ikGripping, meleeOn, dt);
 
     // Carrying: the arms are solved onto the held part *after* the clips, so the authored pose
     // gives way to the grip instead of fighting it. The part is held at two points either side
@@ -1475,21 +1844,65 @@ export class GltfCharacterBody implements PlayerBody {
     if (this.recoilPitch < 1e-4) this.recoilPitch = 0;
     if (Math.abs(this.recoilYaw) < 1e-4) this.recoilYaw = 0;
     if (this.recoilBack < 1e-4) this.recoilBack = 0;
-    // Reset elbow planes when neither IK mode is active so re-engaging after a spin never pops.
+    // Reset elbow/wrist/clavicle/socket states when neither IK mode is active so re-engaging
+    // after a spin never pops.
     if (this.carryBlend === 0 && this.weaponBlend === 0) {
       this.elbowPoleLeft.reset();
       this.elbowPoleRight.reset();
+      this.wristReadyLeft = false;
+      this.wristReadyRight = false;
+      this.wristRollSpringLeft.value = 0;
+      this.wristRollSpringLeft.velocity = 0;
+      this.wristRollSpringRight.value = 0;
+      this.wristRollSpringRight.velocity = 0;
+      this.clavicleProtractSpring.value = 0;
+      this.clavicleProtractSpring.velocity = 0;
+      this.hasLastWeaponWorldQuat = false;
+      this.hasPrevWeaponAimYaw = false;
     }
     if (this.carryBlend > 0 && state.holdTarget !== null && this.arms !== null) {
       this.saveOverlayBase();
-      splitGrip(
-        state.holdTarget,
-        this.bodyRightX,
-        this.bodyRightZ,
-        CARRY_HAND_SPREAD,
-        this.carryLeft,
-        this.carryRight
-      );
+      let safeHold: Vec3 = state.holdTarget;
+      const hx = safeHold.x - this.object.position.x;
+      const hz = safeHold.z - this.object.position.z;
+      const hDist = Math.hypot(hx, hz);
+      if (hDist > 1e-4) {
+        const lFwd = hx * chestFwdX + hz * chestFwdZ;
+        const lRight = hx * this.vChestRight.x + hz * this.vChestRight.z;
+        const relYaw = Math.atan2(-lRight, lFwd);
+        if (Math.abs(relYaw) > MAX_CARRY_FORWARD_YAW) {
+          const sign = lRight >= 0 ? -1 : 1;
+          const dYaw = sign * MAX_CARRY_FORWARD_YAW - relYaw;
+          const cos = Math.cos(dYaw);
+          const sin = Math.sin(dYaw);
+          this.fwdCarryScratch.x = this.object.position.x + hx * cos + hz * sin;
+          this.fwdCarryScratch.y = safeHold.y;
+          this.fwdCarryScratch.z = this.object.position.z - hx * sin + hz * cos;
+          safeHold = this.fwdCarryScratch;
+        }
+      }
+      if (state.heldHalfExtents !== undefined) {
+        splitGripForPart(
+          safeHold,
+          this.bodyRightX,
+          this.bodyRightZ,
+          state.heldHalfExtents,
+          state.heldYaw ?? facingYaw,
+          this.carryLeft,
+          this.carryRight,
+          CARRY_MIN_HAND_SPREAD,
+          CARRY_MAX_HAND_SPREAD
+        );
+      } else {
+        splitGrip(
+          safeHold,
+          this.bodyRightX,
+          this.bodyRightZ,
+          CARRY_HAND_SPREAD,
+          this.carryLeft,
+          this.carryRight
+        );
+      }
       this.syncMatricesOnce();
       this.aimArm(this.arms.left, this.carryLeft, 'left', this.carryBlend, dt, true);
       this.aimArm(this.arms.right, this.carryRight, 'right', this.carryBlend, dt, true);
@@ -1695,7 +2108,19 @@ export class GltfCharacterBody implements PlayerBody {
       handL: worldL === null ? undefined : { x: worldL.x, y: worldL.y, z: worldL.z },
       handR: worldR === null ? undefined : { x: worldR.x, y: worldR.y, z: worldR.z },
       handLForward: forwardL,
-      handRForward: forwardR
+      handRForward: forwardR,
+      fingerCurlL: [
+        this.fingerCurlOutL[0],
+        this.fingerCurlOutL[1],
+        this.fingerCurlOutL[2],
+        this.fingerCurlOutL[3]
+      ],
+      fingerCurlR: [
+        this.fingerCurlOutR[0],
+        this.fingerCurlOutR[1],
+        this.fingerCurlOutR[2],
+        this.fingerCurlOutR[3]
+      ]
     };
   }
 
@@ -1824,13 +2249,19 @@ export class GltfCharacterBody implements PlayerBody {
       upperBone.parent !== null && (parentNorm.includes('clavicle') || parentNorm.includes('shoulder'))
         ? upperBone.parent
         : null;
+    const restWristQuat = wristBone.quaternion.clone();
+    const forearmAxisLocal = wristBone.position.clone();
+    if (forearmAxisLocal.lengthSq() > MIN_AXIS * MIN_AXIS) forearmAxisLocal.normalize();
+    else forearmAxisLocal.set(0, 1, 0);
     return {
       clavicle,
       upper: upperBone,
       elbow: elbowBone,
       wrist: wristBone,
       fingers: middleBone,
-      palmLocal
+      palmLocal,
+      restWristQuat,
+      forearmAxisLocal
     };
   }
 
@@ -1934,43 +2365,73 @@ export class GltfCharacterBody implements PlayerBody {
       this.vSafe
     );
 
-    // Soft anatomical horizontal protraction of the support clavicle when a long gun's fore-end
-    // nears full arm extension (prevents reach clamping & Z-chatter during walk shoulder sway
-    // across AR/Shotgun/DMR/Sniper without pulling handguard grips back onto the receiver).
-    if (!carrying && side === 'left' && chain.clavicle !== null && blend > 0.001) {
-      const preDist = Math.hypot(
-        this.vSafe.x - this.vShoulder.x,
-        this.vSafe.y - this.vShoulder.y,
-        this.vSafe.z - this.vShoulder.z
-      );
-      const softStart = reach * CLAVICLE_SOFT_REACH;
-      if (Number.isFinite(preDist) && preDist > softStart) {
-        const clav = chain.clavicle;
-        if (clav.parent !== null) this.updateBoneMatrixWorld(clav);
-        this.vDecompPos.setFromMatrixPosition(clav.matrixWorld);
-        const sx = this.vShoulder.x - this.vDecompPos.x;
-        const sz = this.vShoulder.z - this.vDecompPos.z;
-        const dx = (this.vSafe.x - this.vShoulder.x) / preDist;
-        const dz = (this.vSafe.z - this.vShoulder.z) / preDist;
-        // Derivative of -distance(clav + R_y(theta)*(sh-clav), target) at theta=0:
-        // positive means +theta around world +Y moves the shoulder closer to the target.
-        const slope = sz * dx - sx * dz;
-        if (Number.isFinite(slope) && Math.abs(slope) > 0.02) {
-          const excess = preDist - softStart;
-          const rawAngle = (excess / Math.max(Math.abs(slope), 0.1)) * (slope >= 0 ? 1 : -1);
-          const protract =
-            Math.max(-MAX_CLAVICLE_PROTRACT, Math.min(MAX_CLAVICLE_PROTRACT, rawAngle)) * blend;
-          if (Math.abs(protract) > 1e-4) {
-            this.twistAboutUp(clav, protract);
-            this.updateBoneMatrixWorld(chain.upper);
-            this.updateBoneMatrixWorld(chain.elbow);
-            this.updateBoneMatrixWorld(chain.wrist);
-            if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
-            this.vShoulder.setFromMatrixPosition(chain.upper.matrixWorld);
-            this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
-            this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
+    // Soft anatomical forward-only horizontal protraction of the support clavicle when a long
+    // gun's fore-end nears full arm extension. Fades smoothly across |slope| ∈ [0.02, 0.14],
+    // clamps forward-only, smooths with a critically damped spring, and rotates about the
+    // spine-local up axis (zero crouch/prone vertical shoulder pop, zero 55° sign-flip snap!).
+    if (!carrying && side === 'left' && chain.clavicle !== null && chain.clavicle !== undefined) {
+      const clav = chain.clavicle;
+      if (clav.parent !== null) this.updateBoneMatrixWorld(clav);
+      this.vDecompPos.setFromMatrixPosition(clav.matrixWorld);
+      const sx = this.vShoulder.x - this.vDecompPos.x;
+      const sz = this.vShoulder.z - this.vDecompPos.z;
+      // Tangent of rotating (sx, sz) by +dθ around +Y is (sz, -sx).
+      // Since bodyRight = (cos yaw, -sin yaw) and forward = (-sin yaw, -cos yaw),
+      // chestFwd = (+chestRight.z, -chestRight.x).
+      const chestFwdX = this.vChestRight.z;
+      const chestFwdZ = -this.vChestRight.x;
+      const forwardDot = sz * chestFwdX - sx * chestFwdZ;
+      const forwardSign = forwardDot >= 0 ? 1 : -1;
+
+      let targetProtract = 0;
+      if (blend > 0.001) {
+        const preDist = Math.hypot(
+          this.vSafe.x - this.vShoulder.x,
+          this.vSafe.y - this.vShoulder.y,
+          this.vSafe.z - this.vShoulder.z
+        );
+        const softStart = reach * CLAVICLE_SOFT_REACH;
+        if (Number.isFinite(preDist) && preDist > softStart) {
+          const dx = (this.vSafe.x - this.vShoulder.x) / preDist;
+          const dz = (this.vSafe.z - this.vShoulder.z) / preDist;
+          const slope = sz * dx - sx * dz;
+          const slopeMatch = slope * forwardSign;
+          if (Number.isFinite(slopeMatch) && slopeMatch > CLAVICLE_SLOPE_MIN) {
+            const t = Math.min(
+              Math.max((slopeMatch - CLAVICLE_SLOPE_MIN) / (CLAVICLE_SLOPE_MAX - CLAVICLE_SLOPE_MIN), 0),
+              1
+            );
+            const fade = t * t * (3 - 2 * t);
+            const excess = preDist - softStart;
+            const rawMag = excess / Math.max(slopeMatch, 0.1);
+            targetProtract = Math.min(Math.max(rawMag, 0), MAX_CLAVICLE_PROTRACT) * fade * blend;
           }
         }
+      }
+      const protractMag = Math.min(
+        Math.max(
+          dampSpringScalar(this.clavicleProtractSpring, targetProtract, CLAVICLE_SPRING_HALF_LIFE, dt),
+          0
+        ),
+        MAX_CLAVICLE_PROTRACT
+      );
+      if (protractMag > 1e-4) {
+        // Rotate about spine-local up (falls back to world +Y only if parent is absent).
+        const spineRef = this.rigBones.spine2 ?? clav.parent;
+        if (spineRef !== null) {
+          spineRef.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
+          this.vSpineUp.set(0, 1, 0).applyQuaternion(this.qParent).normalize();
+        } else {
+          this.vSpineUp.set(0, 1, 0);
+        }
+        this.rotateBoneAboutAxis(clav, this.vSpineUp, forwardSign * protractMag);
+        this.updateBoneMatrixWorld(chain.upper);
+        this.updateBoneMatrixWorld(chain.elbow);
+        this.updateBoneMatrixWorld(chain.wrist);
+        if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
+        this.vShoulder.setFromMatrixPosition(chain.upper.matrixWorld);
+        this.vElbow.setFromMatrixPosition(chain.elbow.matrixWorld);
+        this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
       }
     }
 
@@ -2038,13 +2499,18 @@ export class GltfCharacterBody implements PlayerBody {
     this.updateBoneMatrixWorld(chain.wrist);
     if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
 
-    // Orient the hand cleanly along the forearm (angled slightly inward to cradle a carried part).
+    // Orient the hand cleanly along the forearm (with persistent state + continuous roll spring),
+    // then clamp forearm pronation/supination twist via Chou swing-twist decomposition.
     this.orientWrist(chain, blend, dt, side, carrying);
+    this.clampForearmTwist(chain);
   }
 
   /**
-   * Turn the hand back toward the forearm's line (or slightly inward toward the part when carrying)
-   * at a bounded angular rate so fingers wrap naturally instead of stabbing through or snapping.
+   * Turn the hand toward the forearm's line (or slightly inward toward the part when carrying)
+   * using **persistent frame-to-frame solved wrist direction & roll angle** (never clamping
+   * against the raw restored clip vector!), and continuous shortest-arc palm-roll smoothing
+   * (eliminating the ±86° `sinSign` snap). Aligns the left palm to the full weapon basis incl.
+   * low-ready cant roll.
    */
   private orientWrist(
     chain: ArmChain,
@@ -2065,7 +2531,7 @@ export class GltfCharacterBody implements PlayerBody {
       this.vHandTip.z - this.vWrist.z
     );
     if (!Number.isFinite(tipDistance) || tipDistance < MIN_AXIS) return;
-    const current = unitInto(this.vUpper.subVectors(this.vHandTip, this.vWrist));
+    const clipCurrent = unitInto(this.vUpper.subVectors(this.vHandTip, this.vWrist));
     const forearm = unitInto(this.vFore.subVectors(this.vWrist, this.vElbow));
     if (carrying) {
       // Gentle inward cup so left and right palms wrap around the sides of a held part.
@@ -2073,18 +2539,34 @@ export class GltfCharacterBody implements PlayerBody {
       this.vInward.set(this.bodyRightX * cup, 0.08, this.bodyRightZ * cup);
       unitInto(forearm.add(this.vInward));
     }
-    if (!clampTurnDirection(current, forearm, WRIST_TURN_RATE * Math.max(dt, 0), this.vWristDir)) {
-      return;
+
+    // Apply subtle Jeannerod load-settle wrist micro-dip during grab/attach.
+    const loadDip = side === 'left' ? this.dualHandPose.left.wristPitch : this.dualHandPose.right.wristPitch;
+    if (carrying && Math.abs(loadDip) > 1e-4) {
+      forearm.y += loadDip;
+      unitInto(forearm);
     }
-    // `clampTurnDirection` already bounds angular rate — apply full turn when grip is fully engaged
-    // so wrist orientation isn't double-damped during fast aim sweeps.
+
+    // Track persistent world-space wrist direction (already rotated by ΔchestYaw in update()).
+    const storedDir = side === 'left' ? this.wristDirLeft : this.wristDirRight;
+    const isReady = side === 'left' ? this.wristReadyLeft : this.wristReadyRight;
+    if (!isReady) {
+      storedDir.copy(forearm);
+      if (side === 'left') this.wristReadyLeft = true;
+      else this.wristReadyRight = true;
+    } else if (!clampTurnDirection(storedDir, forearm, WRIST_TURN_RATE * Math.max(dt, 0), this.vWristDir)) {
+      return;
+    } else {
+      storedDir.copy(this.vWristDir);
+    }
+
     const wristBlend = blend >= 0.99 ? 1 : blend;
-    this.rotateBoneWorld(chain.wrist, current, this.vWristDir, wristBlend);
+    this.rotateBoneWorld(chain.wrist, clipCurrent, storedDir, wristBlend);
     this.updateBoneMatrixWorld(chain.wrist);
     this.updateBoneMatrixWorld(chain.fingers);
 
-    // Subtle palm-normal / grip-roll alignment around the forearm axis when holding a weapon so
-    // the right palm wraps inward around the grip and the left palm cradles up under the handguard.
+    // Continuous shortest-arc palm-roll alignment around the forearm axis when holding a weapon.
+    const rollSpring = side === 'left' ? this.wristRollSpringLeft : this.wristRollSpringRight;
     if (!carrying && blend > 0.1) {
       this.vWrist.setFromMatrixPosition(chain.wrist.matrixWorld);
       this.vHandTip.setFromMatrixPosition(chain.fingers.matrixWorld);
@@ -2092,8 +2574,6 @@ export class GltfCharacterBody implements PlayerBody {
       const axisLen = Math.hypot(this.vGripAxis.x, this.vGripAxis.y, this.vGripAxis.z);
       if (axisLen > MIN_AXIS && Number.isFinite(axisLen)) {
         this.vGripAxis.multiplyScalar(1 / axisLen);
-        // Use measured bind-pose palm normal in wrist local space (`chain.palmLocal`) instead of
-        // assuming ±Z (on operator.glb, local ±Z is the thumb/pinky edge, not the palm!).
         chain.wrist.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
         const palmLocal = chain.palmLocal;
         if (palmLocal !== undefined) {
@@ -2101,11 +2581,29 @@ export class GltfCharacterBody implements PlayerBody {
         } else {
           this.vHandPalmCur.set(side === 'right' ? -1 : 1, 0, 0).applyQuaternion(this.qWorld);
         }
-        // Right palm faces inward (-right) around the grip; left palm faces upward/inward to cradle the rail.
+        // Build palm target from the full weapon basis (including low-ready roll cant) so the
+        // support palm cradles smoothly underneath the tilted rail/handguard during sprint low-ready.
         if (side === 'right') {
           this.vHandPalmTarget.set(-this.vChestRight.x, -0.15, -this.vChestRight.z);
         } else {
-          this.vHandPalmTarget.set(this.vChestRight.x * 0.45, 0.9, this.vChestRight.z * 0.45);
+          const weaponFwd = this.vWeaponFwd;
+          if (this.hasLastWeaponWorldQuat && weaponFwd.lengthSq() > MIN_AXIS) {
+            // Left palm faces up along weapon up tilted by low-ready roll, plus gentle inward bias.
+            this.vLocalPalmUp.set(0, 1, 0).applyQuaternion(this.lastWeaponWorldQuat);
+            this.vPalmCross.set(1, 0, 0).applyQuaternion(this.lastWeaponWorldQuat);
+            this.vHandPalmTarget
+              .copy(this.vLocalPalmUp)
+              .multiplyScalar(0.9)
+              .addScaledVector(this.vPalmCross, 0.35);
+          } else {
+            const chestFwdX = this.vChestRight.z;
+            const chestFwdZ = -this.vChestRight.x;
+            this.vHandPalmTarget.set(
+              this.vChestRight.x * 0.38 + chestFwdX * 0.16,
+              0.9,
+              this.vChestRight.z * 0.38 + chestFwdZ * 0.16
+            );
+          }
         }
         const dotCur = this.vHandPalmCur.dot(this.vGripAxis);
         this.vRollProjCur.copy(this.vHandPalmCur).addScaledVector(this.vGripAxis, -dotCur);
@@ -2118,11 +2616,24 @@ export class GltfCharacterBody implements PlayerBody {
           this.vRollProjDst.multiplyScalar(1 / ld);
           const cosA = Math.min(Math.max(this.vRollProjCur.dot(this.vRollProjDst), -1), 1);
           const sinSign = this.vRollCross.crossVectors(this.vRollProjCur, this.vRollProjDst).dot(this.vGripAxis);
-          let rollAngle = Math.acos(cosA) * (sinSign >= 0 ? 1 : -1);
-          // Clamp corrective roll to ±1.1 rad so wrists turn naturally onto the grip without flipping.
-          rollAngle = Math.max(-1.1, Math.min(1.1, rollAngle)) * 0.68 * wristBlend;
-          if (Math.abs(rollAngle) > 1e-3) {
-            this.qDelta.setFromAxisAngle(this.vGripAxis, rollAngle);
+          const rawRoll = Math.acos(cosA) * (sinSign >= 0 ? 1 : -1);
+          // Clamp raw target to anatomical range and smooth continuously via shortest-arc
+          // critically damped spring + bounded angular rate (kills ±86° sign-flip discontinuities!).
+          const targetRoll = Math.max(-1.1, Math.min(1.1, rawRoll)) * 0.68 * wristBlend;
+          const prevRoll = rollSpring.value;
+          const springRoll = dampSpringAngle(rollSpring, targetRoll, WRIST_ROLL_SPRING_HALF_LIFE, dt);
+          const maxStep = WRIST_ROLL_MAX_RATE * Math.max(dt, 0);
+          let appliedRoll = springRoll;
+          if (dt > 0) {
+            const delta = wrapAngle(springRoll - prevRoll);
+            if (Math.abs(delta) > maxStep) {
+              appliedRoll = prevRoll + Math.sign(delta) * maxStep;
+              rollSpring.value = appliedRoll;
+              rollSpring.velocity *= 0.35;
+            }
+          }
+          if (Math.abs(appliedRoll) > 1e-3) {
+            this.qDelta.setFromAxisAngle(this.vGripAxis, appliedRoll);
             this.qWorld.premultiply(this.qDelta);
             if (chain.wrist.parent !== null) {
               chain.wrist.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
@@ -2135,6 +2646,8 @@ export class GltfCharacterBody implements PlayerBody {
           }
         }
       }
+    } else {
+      dampSpringAngle(rollSpring, 0, WRIST_ROLL_SPRING_HALF_LIFE, dt);
     }
   }
 
@@ -2345,6 +2858,8 @@ export class GltfCharacterBody implements PlayerBody {
         socket.position.copy(this.handSocketBasePos);
       }
       this.handSocketEngaged = false;
+      this.hasLastWeaponWorldQuat = false;
+      this.hasPrevWeaponAimYaw = false;
       return;
     }
     const dirSrc = grip.aimDir;
@@ -2356,6 +2871,8 @@ export class GltfCharacterBody implements PlayerBody {
       socket.quaternion.copy(this.handSocketBaseQuat);
       socket.position.copy(this.handSocketBasePos);
       this.handSocketEngaged = false;
+      this.hasLastWeaponWorldQuat = false;
+      this.hasPrevWeaponAimYaw = false;
       return;
     }
     this.vWeaponFwd.set(fx / flen, fy / flen, fz / flen);
@@ -2371,24 +2888,21 @@ export class GltfCharacterBody implements PlayerBody {
     this.mWeaponBasis.makeBasis(this.vWeaponRight, this.vWeaponUp, this.vWeaponFwd);
     this.qWorld.setFromRotationMatrix(this.mWeaponBasis);
 
-    this.updateBoneMatrixWorld(socket.parent);
-    socket.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
-    this.qDelta.copy(this.qParent).invert().multiply(this.qWorld);
-
-    // Apply diagonal low-ready / tactical reload barrel cant around local +Z (zero drift at 0).
+    // Apply diagonal low-ready / tactical reload barrel cant and physical damped recoil kick
+    // in **world-anchored weapon space** BEFORE smoothing (eliminates double-rotation barrel whip
+    // caused by slerping a stale parent-local quaternion across a rotating `hand_r`!).
     const totalRoll = rollRad + (this.reloadBlend > 0.001 ? -0.22 * this.reloadBlend : 0);
     if (Math.abs(totalRoll) > 1e-4) {
       this.qRoll.setFromAxisAngle(this.vLocalZ, totalRoll);
-      this.qDelta.multiply(this.qRoll);
+      this.qWorld.multiply(this.qRoll);
     }
-
-    // Apply physical damped recoil kick + subtle reload cant pitch in socket-local space (zero drift when idle).
     const reloadPitch = this.reloadBlend > 0.001 ? 0.12 * this.reloadBlend : 0;
     if (this.recoilPitch > 0 || this.recoilYaw !== 0 || reloadPitch > 0) {
       this.eRecoil.set(-this.recoilPitch - reloadPitch, this.recoilYaw, 0, 'XYZ');
       this.qRecoil.setFromEuler(this.eRecoil);
-      this.qDelta.multiply(this.qRecoil);
+      this.qWorld.multiply(this.qRecoil);
     }
+
     if (this.recoilBack > 0) {
       const kickLocal = this.recoilBack * this.modelInvScale;
       socket.position.set(
@@ -2400,17 +2914,39 @@ export class GltfCharacterBody implements PlayerBody {
       socket.position.copy(this.handSocketBasePos);
     }
 
+    // Carry `lastWeaponWorldQuat` synchronously by the frame's aim-yaw delta so rapid 90–180°
+    // turns never whip the barrel while pitch/roll/recoil stay silky smooth in world space.
+    const aimYaw = aimYawOf(this.vWeaponFwd.x, this.vWeaponFwd.z);
+    if (this.hasLastWeaponWorldQuat && this.hasPrevWeaponAimYaw && this.handSocketEngaged) {
+      const dAimYaw = wrapAngle(aimYaw - this.prevWeaponAimYaw);
+      if (Math.abs(dAimYaw) > 1e-6) {
+        this.qYawDelta.setFromAxisAngle(this.vUp, dAimYaw);
+        this.lastWeaponWorldQuat.premultiply(this.qYawDelta);
+      }
+    }
+    this.prevWeaponAimYaw = aimYaw;
+    this.hasPrevWeaponAimYaw = true;
+
+    this.updateBoneMatrixWorld(socket.parent);
+    socket.parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     if (blend >= 0.99) {
-      if (!this.handSocketEngaged || dt <= 0 || socket.quaternion.angleTo(this.qDelta) < 1e-4) {
-        socket.quaternion.copy(this.qDelta);
+      if (!this.handSocketEngaged || !this.hasLastWeaponWorldQuat || dt <= 0) {
+        this.lastWeaponWorldQuat.copy(this.qWorld);
+      } else if (this.lastWeaponWorldQuat.angleTo(this.qWorld) < 1e-4) {
+        this.lastWeaponWorldQuat.copy(this.qWorld);
       } else {
         const aimAlpha = 1 - Math.exp(-SOCKET_AIM_RATE * dt);
-        socket.quaternion.slerp(this.qDelta, aimAlpha);
+        this.lastWeaponWorldQuat.slerp(this.qWorld, aimAlpha);
       }
+      socket.quaternion.copy(this.qParent).invert().multiply(this.lastWeaponWorldQuat);
       this.handSocketEngaged = true;
+      this.hasLastWeaponWorldQuat = true;
     } else {
+      this.qDelta.copy(this.qParent).invert().multiply(this.qWorld);
       socket.quaternion.copy(this.handSocketBaseQuat).slerp(this.qDelta, Math.max(blend, 0));
+      this.lastWeaponWorldQuat.copy(this.qParent).multiply(socket.quaternion);
       this.handSocketEngaged = blend > 0.05;
+      this.hasLastWeaponWorldQuat = blend > 0.05;
     }
   }
 
@@ -2422,6 +2958,7 @@ export class GltfCharacterBody implements PlayerBody {
    */
   private stepUpperBodyLayer(
     state: CharacterUpdate,
+    fraction: number,
     speed: number,
     walkSpeed: number,
     runSpeed: number,
@@ -2437,8 +2974,9 @@ export class GltfCharacterBody implements PlayerBody {
     const fire = state.firing === true;
     const fireRising = fire && !this.wasUpperFiring;
     this.wasUpperFiring = fire;
-    const active = proneMask < 0.5 && (gripping || reload || fire || meleeOn);
-    const targetWeight = active ? (reload || fire || meleeOn ? 0.95 : 0.85) : 0;
+    const pickUpOn = this.pickUpActive && !gripping && !meleeOn && proneMask < 0.5;
+    const active = proneMask < 0.5 && (gripping || reload || fire || meleeOn || pickUpOn);
+    const targetWeight = active ? (reload || fire || meleeOn ? 0.95 : pickUpOn ? PICK_UP_MAX_WEIGHT : 0.85) : 0;
     const _hasHandWeapon = hasHandWeapon;
     void _hasHandWeapon;
     const blendRate = active ? UPPER_BLEND_RATE : UPPER_BLEND_RATE * 1.4;
@@ -2460,7 +2998,10 @@ export class GltfCharacterBody implements PlayerBody {
       const usePistol =
         this.activeWeaponIsPistol &&
         (this.pistolIdleUpper !== null || this.pistolAimUpper !== null || this.pistolReloadUpper !== null);
-      if (meleeOn) {
+      if (pickUpOn && this.pickUpUpper !== null) {
+        chosen = this.pickUpUpper;
+        chosen.time = Math.min(this.pickUpTimer, this.pickUpDuration * 0.99);
+      } else if (meleeOn) {
         chosen = this.rifleIdleUpper ?? this.pistolIdleUpper ?? this.pistolAimUpper;
       } else if (reload) {
         chosen = usePistol
@@ -2485,8 +3026,12 @@ export class GltfCharacterBody implements PlayerBody {
             : (this.pistolIdleUpper ?? this.pistolAimUpper);
       } else if (speed > walkSpeed + (runSpeed - walkSpeed) * 0.4 && this.rifleRunUpper !== null) {
         chosen = this.rifleRunUpper;
+        // Phase-lock upper-body run sway strictly to `gait.phase` (eliminates 2.48× desync!).
+        chosen.time = fraction * this.rifleRunDuration;
       } else if (speed > 0.2 && this.rifleWalkUpper !== null) {
         chosen = this.rifleWalkUpper;
+        // Phase-lock upper-body walk sway strictly to `gait.phase`!
+        chosen.time = fraction * this.rifleWalkDuration;
       } else if ((state.adsBlend ?? 0) > 0.25 && this.rifleIdleUpper !== null) {
         chosen = this.rifleIdleUpper;
       } else {
@@ -2529,6 +3074,9 @@ export class GltfCharacterBody implements PlayerBody {
     this.pistolShootUpper?.setEffectiveWeight(0);
     this.pistolReloadUpper?.setEffectiveWeight(0);
     this.pickUpUpper?.setEffectiveWeight(0);
+    if (this.pickUpActive && this.pickUpUpper !== null && chosen === this.pickUpUpper) {
+      this.pickUpUpper.time = Math.min(this.pickUpTimer, this.pickUpDuration * 0.99);
+    }
 
     // Save overlay base so clavicles & fingers restore cleanly when upper layer stops.
     // Three.js PropertyMixer skips writing tracks whose interpolated value matches its cache,
@@ -2805,8 +3353,9 @@ export class GltfCharacterBody implements PlayerBody {
       }
     }
 
-    // Sprint / vault forward torso lean + subtle velocity banking on acceleration / sharp cuts.
-    const fwdLean = sprint * 0.16 + (vaulting ? 0.32 : 0) + this.bankZ * 0.06 * (1 - this.proneBlend);
+    // Sprint / vault forward torso lean (modest `0.05` extra on top of `sprint.glb`'s authored lean)
+    // + subtle velocity banking on acceleration / sharp cuts.
+    const fwdLean = sprint * SPRINT_EXTRA_LEAN + (vaulting ? 0.32 : 0) + this.bankZ * 0.06 * (1 - this.proneBlend);
     if (Math.abs(fwdLean) > 0.005) {
       this.rotateBoneAboutAxis(b.spine, this.vRightAxis, -fwdLean * 0.55);
       this.rotateBoneAboutAxis(b.spine1, this.vRightAxis, -fwdLean * 0.45);
@@ -2874,6 +3423,218 @@ export class GltfCharacterBody implements PlayerBody {
     }
     parent.matrixWorld.decompose(this.vDecompPos, this.qParent, this.vDecompScale);
     bone.quaternion.copy(this.qParent.invert()).multiply(this.qWorld);
+  }
+
+  /** Reset frame-to-frame rotational carry state on hide/teleport. */
+  private resetRotationState(): void {
+    this.elbowPoleLeft.reset();
+    this.elbowPoleRight.reset();
+    this.wristReadyLeft = false;
+    this.wristReadyRight = false;
+    this.wristRollSpringLeft.value = 0;
+    this.wristRollSpringLeft.velocity = 0;
+    this.wristRollSpringRight.value = 0;
+    this.wristRollSpringRight.velocity = 0;
+    this.clavicleProtractSpring.value = 0;
+    this.clavicleProtractSpring.velocity = 0;
+    this.hasLastWeaponWorldQuat = false;
+    this.hasPrevWeaponAimYaw = false;
+    this.hasPrevChestYaw = false;
+    this.pelvisBobPrimed = false;
+    this.turnLeftActive = false;
+    this.turnRightActive = false;
+    this.pickUpActive = false;
+    this.handPoseDriver.reset('relaxed');
+  }
+
+  /**
+   * Detect up to 30 deforming finger bones (`thumb/index/middle/ring/pinky_01..03_l/r` or Mixamo
+   * equivalents), capture each bone's measured rest quaternion, and self-verify local flexion
+   * sign against the hand's measured palm normal so every digit curls INTO the palm on both L & R.
+   */
+  private buildFingerRig(
+    bones: readonly THREE.Bone[],
+    arms: { readonly left: ArmChain; readonly right: ArmChain } | null
+  ): { rig: DualFingerRig; count: number } {
+    this.object.updateMatrixWorld(true);
+    let count = 0;
+    const makeHand = (side: 'left' | 'right'): HandFingerRig => {
+      const chain = arms === null ? null : side === 'left' ? arms.left : arms.right;
+      let palmWorld: THREE.Vector3 | null = null;
+      if (chain !== null) {
+        chain.wrist.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
+        palmWorld = chain.palmLocal.clone().applyQuaternion(this.qWorld).normalize();
+      }
+      const handRig = {} as HandFingerRig;
+      for (const finger of FINGER_NAMES) {
+        const aliases = FINGER_BONE_ALIASES[side][finger];
+        const found: Array<THREE.Bone | null> = [
+          findBone(bones, aliases[0]),
+          findBone(bones, aliases[1]),
+          findBone(bones, aliases[2])
+        ];
+        const entries: Array<FingerBoneEntry | null> = [null, null, null];
+        let prevCurlAxis: THREE.Vector3 | null = null;
+        for (let i = 0; i < 3; i += 1) {
+          const bone = found[i]!;
+          if (bone === null) continue;
+          count += 1;
+          const restQuat = bone.quaternion.clone();
+          // Default glTF/Mesh2Motion flexion curls into palm around local +X.
+          // When palm normal and a child phalanx are present, project the exact world hinge axis
+          // `(seg × palmWorld)` into the bone's local rest frame so ±90° rest Y-rolls on `*_01_*`
+          // and angled thumb CMC axes always curl straight into the palm on BOTH hands.
+          const curlAxis = new THREE.Vector3(1, 0, 0);
+          const child = i < 2 ? (found[i + 1] ?? null) : null;
+          if (palmWorld !== null && child !== null) {
+            const p0 = bone.getWorldPosition(this.vWrist);
+            const p1 = child.getWorldPosition(this.vHandTip);
+            const seg = this.vDir.subVectors(p1, p0);
+            if (seg.lengthSq() > MIN_AXIS * MIN_AXIS) {
+              seg.normalize();
+              const desiredAxisWorld = this.vFore.crossVectors(seg, palmWorld);
+              if (desiredAxisWorld.lengthSq() > MIN_AXIS * MIN_AXIS) {
+                desiredAxisWorld.normalize();
+                bone.matrixWorld.decompose(this.vDecompPos, this.qWorld, this.vDecompScale);
+                curlAxis
+                  .copy(desiredAxisWorld)
+                  .applyQuaternion(this.qWorld.invert())
+                  .normalize();
+                prevCurlAxis = curlAxis.clone();
+              }
+            }
+          } else if (prevCurlAxis !== null) {
+            curlAxis.copy(prevCurlAxis);
+          }
+          const abdAxis =
+            finger === 'thumb' && i === 0
+              ? new THREE.Vector3(0, 0, side === 'left' ? -1 : 1)
+              : null;
+          entries[i] = { bone, restQuat, curlAxis, abdAxis };
+        }
+        handRig[finger] = entries;
+      }
+      return handRig;
+    };
+    return { rig: { left: makeHand('left'), right: makeHand('right') }, count };
+  }
+
+  /**
+   * Drive `HandPoseDriver` every visible frame and apply all 30 rest-relative finger curls when a
+   * full articulated hand skeleton is loaded. Also records `fingerCurlL`/`fingerCurlR` facts
+   * (index/middle/ring/pinky MCP flexion in rad) for live telemetry verification.
+   */
+  private stepHandPose(
+    state: CharacterUpdate,
+    action: HandActionKind,
+    holding: boolean,
+    ikGripping: boolean,
+    meleeOn: boolean,
+    dt: number
+  ): void {
+    const hi = this.handPoseInput;
+    hi.action = holding && action === 'none' ? 'carry' : action;
+    hi.actionProgress =
+      state.handActionProgress !== undefined && Number.isFinite(state.handActionProgress)
+        ? state.handActionProgress
+        : 0;
+    hi.partShape = state.heldShape;
+    if (state.heldHalfExtents !== undefined) {
+      const he = state.heldHalfExtents;
+      hi.gripRadius = Math.max(0.02, Math.min(Math.max(he.x, 0), Math.max(he.z, 0)));
+      hi.loadFactor = Math.min(2, Math.max(0.4, (he.x + he.y + he.z) * 2.5));
+    } else {
+      hi.gripRadius = undefined;
+      hi.loadFactor = 1;
+    }
+    hi.weaponEquipped = !holding && (ikGripping || meleeOn);
+    hi.weaponId =
+      state.weaponId !== undefined
+        ? state.weaponId
+        : this.activeWeaponObj?.name || (this.activeWeaponIsPistol ? 'weapon/pistol' : 'weapon/rifle');
+    hi.triggerPull =
+      state.triggerPull !== undefined && Number.isFinite(state.triggerPull)
+        ? state.triggerPull
+        : state.firing === true
+          ? 1
+          : 0;
+    hi.lowReady = this.lowReadyBlend > 0.35 && state.firing !== true;
+    hi.firing = state.firing === true;
+    hi.reloading = state.reloading === true;
+
+    this.handPoseDriver.update(hi, dt, this.dualHandPose);
+
+    // Record MCP flexion (index, middle, ring, pinky) in rad for `CharacterFacts`.
+    const lp = this.dualHandPose.left;
+    const rp = this.dualHandPose.right;
+    this.fingerCurlOutL[0] = lp.index.mcp;
+    this.fingerCurlOutL[1] = lp.middle.mcp;
+    this.fingerCurlOutL[2] = lp.ring.mcp;
+    this.fingerCurlOutL[3] = lp.pinky.mcp;
+    this.fingerCurlOutR[0] = rp.index.mcp;
+    this.fingerCurlOutR[1] = rp.middle.mcp;
+    this.fingerCurlOutR[2] = rp.ring.mcp;
+    this.fingerCurlOutR[3] = rp.pinky.mcp;
+
+    // On minimal synthetic test rigs (< 20 matched phalanx bones), let explicit upper-body clip
+    // tracks keep driving individual finger bones while still publishing `fingerCurlL/R` facts.
+    if (this.fingerBoneCount < FULL_HAND_RIG_MIN_BONES) return;
+
+    this.saveOverlayBase();
+    this.applyHandFingerPose(this.fingerRig.left, lp);
+    this.applyHandFingerPose(this.fingerRig.right, rp);
+  }
+
+  private applyHandFingerPose(rig: HandFingerRig, pose: Readonly<HandFingerPose>): void {
+    for (const finger of FINGER_NAMES) {
+      const entries = rig[finger];
+      const digit = pose[finger];
+      const angles = [digit.mcp, digit.pip, digit.dip] as const;
+      for (let i = 0; i < 3; i += 1) {
+        const entry = entries[i] ?? null;
+        if (entry === null) continue;
+        // Apply curl relative to the measured bind-pose rest quaternion so ±90° rest Y-rolls
+        // on `*_01_*` never twist or invert finger curling.
+        this.qFingerDelta.setFromAxisAngle(entry.curlAxis, angles[i]!);
+        entry.bone.quaternion.copy(entry.restQuat).multiply(this.qFingerDelta);
+        if (entry.abdAxis !== null && pose.thumbAbduction > 1e-4) {
+          this.qFingerAbd.setFromAxisAngle(entry.abdAxis, pose.thumbAbduction);
+          entry.bone.quaternion.multiply(this.qFingerAbd);
+        }
+      }
+    }
+  }
+
+  /**
+   * Apply Chou's swing-twist decomposition along the forearm longitudinal axis and clamp
+   * wrist/forearm pronation-supination twist to `[-1.40, +1.57] rad` so extreme angles never
+   * candy-wrapper the forearm cuff. Zero allocations.
+   */
+  private clampForearmTwist(chain: ArmChain): void {
+    const restQuat = chain.restWristQuat;
+    const axis = chain.forearmAxisLocal;
+    if (restQuat === undefined || axis === undefined) return;
+    this.qRestInv.copy(restQuat).invert();
+    this.qForeRel.copy(chain.wrist.quaternion).multiply(this.qRestInv);
+    const twistAngle = decomposeSwingTwist(
+      this.qForeRel,
+      axis,
+      this.qSwingOut,
+      this.qTwistOut
+    );
+    const clamped = clampTwistAngle(
+      twistAngle,
+      FOREARM_PRONATION_LIMIT,
+      FOREARM_SUPINATION_LIMIT
+    );
+    if (Math.abs(twistAngle - clamped) <= 1e-4) return;
+    this.qForeClamped.setFromAxisAngle(axis, clamped);
+    chain.wrist.quaternion
+      .set(this.qSwingOut.x, this.qSwingOut.y, this.qSwingOut.z, this.qSwingOut.w)
+      .multiply(this.qForeClamped)
+      .multiply(restQuat);
+    this.updateBoneMatrixWorld(chain.wrist);
+    if (chain.fingers !== null) this.updateBoneMatrixWorld(chain.fingers);
   }
 }
 

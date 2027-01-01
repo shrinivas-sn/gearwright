@@ -510,6 +510,10 @@ export class ThreeRenderer implements RenderPort {
    * for anything bigger than a hand, the middle of a part is behind its own front face.
    */
   private readonly heldPartGrip = { x: 0, y: 0, z: 0 };
+  private readonly heldPartHalfExtents = { x: 0.17, y: 0.17, z: 0.17 };
+  private hasHeldPartHalfExtents = false;
+  private heldPartYaw = 0;
+  private heldPartShape: CarryableRenderState['heldShape'] = undefined;
   private holding = false;
   /**
    * Last drawn weapon's grip, remembered from `setWeaponView` for the body's IK. `setWeaponView`
@@ -1526,8 +1530,7 @@ export class ThreeRenderer implements RenderPort {
 
   /**
    * Drive the player's body for this frame. The character animates itself from the state it is
-   * handed here plus the held part it last saw in `setCarryables` (which runs later in the same
-   * frame — a 33 ms lag on the grip, invisible and never fed back into logic).
+   * handed here plus the held part bounds/grip captured from `setCarryables`.
    */
   syncPlayerMarker(state: PlayerMarkerState): void {
     const now = performance.now();
@@ -1598,6 +1601,28 @@ export class ThreeRenderer implements RenderPort {
     } else {
       delete update.meleeProgress;
     }
+    // v5.4.0 optional hand coordination & held-part geometry fields (zero-alloc).
+    if (state.handAction !== undefined) update.handAction = state.handAction;
+    else delete update.handAction;
+    if (state.handActionProgress !== undefined) update.handActionProgress = state.handActionProgress;
+    else delete update.handActionProgress;
+    if (state.triggerPull !== undefined) update.triggerPull = state.triggerPull;
+    else delete update.triggerPull;
+    if (state.weaponId !== undefined) update.weaponId = state.weaponId;
+    else delete update.weaponId;
+    if (state.heldHalfExtents !== undefined) {
+      update.heldHalfExtents = state.heldHalfExtents;
+    } else if (this.holding && this.hasHeldPartHalfExtents) {
+      update.heldHalfExtents = this.heldPartHalfExtents;
+    } else {
+      delete update.heldHalfExtents;
+    }
+    if (state.heldYaw !== undefined) update.heldYaw = state.heldYaw;
+    else if (this.holding) update.heldYaw = this.heldPartYaw;
+    else delete update.heldYaw;
+    if (state.heldShape !== undefined) update.heldShape = state.heldShape;
+    else if (this.holding && this.heldPartShape !== undefined) update.heldShape = this.heldPartShape;
+    else delete update.heldShape;
     update.holdTarget = this.holding ? this.heldPartGrip : null;
     update.weaponGrip = !this.holding && this.weaponDrawn ? this.weaponGripPair : null;
     // Copied into one mutable buffer: the rig keeps no reference to the caller's snapshot.
@@ -1897,9 +1922,24 @@ export class ThreeRenderer implements RenderPort {
           this.heldPartGrip.y = center.y;
           this.heldPartGrip.z = center.z;
         }
+        if (state.heldHalfExtents !== undefined && isFinitePoint(state.heldHalfExtents)) {
+          this.heldPartHalfExtents.x = state.heldHalfExtents.x;
+          this.heldPartHalfExtents.y = state.heldHalfExtents.y;
+          this.heldPartHalfExtents.z = state.heldHalfExtents.z;
+          this.hasHeldPartHalfExtents = true;
+        } else {
+          this.hasHeldPartHalfExtents = false;
+        }
+        this.heldPartYaw =
+          state.heldYaw !== undefined && Number.isFinite(state.heldYaw) ? state.heldYaw : 0;
+        this.heldPartShape = state.heldShape;
       }
     }
     this.holding = anyHeld;
+    if (!anyHeld) {
+      this.hasHeldPartHalfExtents = false;
+      this.heldPartShape = undefined;
+    }
     for (const [id, visual] of this.carryableVisuals) {
       if (!seen.has(id)) {
         visual.active = false;

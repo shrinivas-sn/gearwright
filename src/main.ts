@@ -15,6 +15,8 @@ import {
 } from './adapters/v4-assets.ts';
 
 import { createApp, type App } from './app.ts';
+import { MAX_AIM_TWIST } from './core/arm-ik.ts';
+import { strideLengthForSpeed } from './core/character-pose.ts';
 import { clamp01, lerp, lerpAngle } from './core/interp.ts';
 import { DEFAULT_LOOP_CONFIG } from './core/loop.ts';
 import { ThreeRenderer } from './adapters/three-renderer.ts';
@@ -2072,6 +2074,14 @@ function boot(): void {
     player: { x: 0, y: 0, z: 0 },
     facingYaw: 0,
     weaponHeight: 1.42,
+    horizontalSpeed: 0,
+    moveLocalX: 0,
+    moveLocalZ: 0,
+    turnRate: 0,
+    accelBankX: 0,
+    accelBankZ: 0,
+    landDip: 0,
+    adsBlend: 0,
     anchor: { x: 0, y: 0, z: 0 }
   };
   const makePlayerScratch = () => ({
@@ -2115,7 +2125,79 @@ function boot(): void {
     verb: '',
     point: { x: 0, y: 0, z: 0 }
   };
-  const playerMarkerScratch = {
+  const heldHalfExtentsScratch = { x: 0, y: 0, z: 0 };
+  type HandAction =
+    | 'none'
+    | 'reach'
+    | 'grab'
+    | 'carry'
+    | 'rotate'
+    | 'snap-preview'
+    | 'attach'
+    | 'detach'
+    | 'release'
+    | 'interact';
+  type HeldShape = 'box' | 'gear' | 'valve' | 'pipe' | 'cylinder' | 'plate' | 'generic';
+  const heldShapeOfVisual = (visual: string): HeldShape => {
+    if (visual.startsWith('gear')) return 'gear';
+    if (visual.startsWith('valve')) return 'valve';
+    if (visual === 'pipe') return 'pipe';
+    if (visual.includes('plate')) return 'plate';
+    return 'box';
+  };
+  let handAction: HandAction = 'none';
+  let handActionElapsed = 0;
+  let handActionDuration = 0.25;
+  let handActionOneShot = false;
+  let triggerPull = 0;
+  let sprintingState = false;
+  const triggerHandAction = (next: HandAction, duration: number, oneShot: boolean): void => {
+    handAction = next;
+    handActionElapsed = 0;
+    handActionDuration = duration;
+    handActionOneShot = oneShot;
+  };
+  const playerMarkerScratch: {
+    position: Vec3;
+    facingYaw: number;
+    grounded: boolean;
+    footGroundY: { left: number | null; right: number | null };
+    speed: number;
+    horizontalSpeed: number;
+    moveLocalX: number;
+    moveLocalZ: number;
+    verticalVelocity: number;
+    airTime: number;
+    stance: 'stand' | 'crouch' | 'prone';
+    stanceBlend: number;
+    freeLookYaw: number;
+    freeLookPitch: number;
+    turnRate: number;
+    accelBankX: number;
+    accelBankZ: number;
+    reloading: boolean;
+    reloadProgress: number;
+    firing: boolean;
+    adsBlend: number;
+    meleeProgress: number;
+    scoped: boolean;
+    frameDelta: number;
+    walkSpeed: number;
+    runSpeed: number;
+    crouched: boolean;
+    prone: boolean;
+    sprinting: boolean;
+    lean: number;
+    vaulting: boolean;
+    landDip: number;
+    handAction: HandAction;
+    handActionProgress: number;
+    triggerPull: number;
+    weaponId: string | undefined;
+    heldHalfExtents: Vec3 | undefined;
+    heldYaw: number | undefined;
+    heldShape: HeldShape | undefined;
+  } = {
     position: interpMarkerOut,
     facingYaw: 0,
     grounded: false,
@@ -2126,7 +2208,7 @@ function boot(): void {
     moveLocalZ: 0,
     verticalVelocity: 0,
     airTime: 0,
-    stance: 'stand' as 'stand' | 'crouch' | 'prone',
+    stance: 'stand',
     stanceBlend: 1,
     freeLookYaw: 0,
     freeLookPitch: 0,
@@ -2147,7 +2229,14 @@ function boot(): void {
     sprinting: false,
     lean: 0,
     vaulting: false,
-    landDip: 0
+    landDip: 0,
+    handAction: 'none',
+    handActionProgress: 0,
+    triggerPull: 0,
+    weaponId: undefined,
+    heldHalfExtents: undefined,
+    heldYaw: undefined,
+    heldShape: undefined
   };
   let lastHudRenderAt = 0;
   let hudDirty = true;
@@ -2214,12 +2303,91 @@ function boot(): void {
         interp.player.z = playerBefore.position.z;
         interp.facingYaw = playerBefore.facingYaw;
         interp.weaponHeight = playerBefore.weaponHeight;
+        interp.horizontalSpeed = playerBefore.horizontalSpeed;
+        interp.moveLocalX = playerBefore.moveLocalX;
+        interp.moveLocalZ = playerBefore.moveLocalZ;
+        interp.turnRate = playerBefore.turnRate;
+        interp.accelBankX = playerBefore.accelBankX;
+        interp.accelBankZ = playerBefore.accelBankZ;
+        interp.landDip = playerBefore.landDip;
+        interp.adsBlend = lastWeaponAdsBlend;
         interp.anchor.x = cameraBefore.target.x;
         interp.anchor.y = cameraBefore.target.y;
         interp.anchor.z = cameraBefore.target.z;
         interp.primed = true;
         const wasLegacyHolstered = weapons !== null ? weapons.holstered : true;
         const result = world.step(dt, raw);
+        // Hysteretic sprint state (enter > 5.0 m/s, exit < 4.2 m/s) prevents flicker at 4.5.
+        if (!result.actions.run || result.player.crouched || result.player.prone) {
+          sprintingState = false;
+        } else if (sprintingState) {
+          sprintingState = result.player.horizontalSpeed >= 4.2;
+        } else {
+          sprintingState = result.player.horizontalSpeed > 5.0;
+        }
+        // Drive articulated hand/finger prehension edges from ManipulationEvent.
+        const manipEvents = result.manipulation?.events;
+        if (manipEvents !== undefined) {
+          for (let i = 0; i < manipEvents.length; i += 1) {
+            const ev = manipEvents[i]!;
+            switch (ev.type) {
+              case 'FocusAcquired':
+                if (!manipulation.isHolding) triggerHandAction('reach', 0.28, false);
+                break;
+              case 'FocusLost':
+                if (!manipulation.isHolding && handAction === 'reach') {
+                  handAction = 'none';
+                  handActionElapsed = 0;
+                  handActionOneShot = false;
+                }
+                break;
+              case 'GrabArmed':
+                triggerHandAction('grab', 0.22, true);
+                break;
+              case 'Grabbed':
+                triggerHandAction('carry', 0.3, false);
+                break;
+              case 'RotationStarted':
+                triggerHandAction('rotate', 0.25, false);
+                break;
+              case 'RotationConfirmed':
+              case 'RotationRolledBack':
+              case 'SnapCandidateCleared':
+                if (manipulation.isHolding) triggerHandAction('carry', 0.2, false);
+                break;
+              case 'SnapCandidateChanged':
+                triggerHandAction('snap-preview', 0.22, false);
+                break;
+              case 'Attached':
+                triggerHandAction('attach', 0.32, true);
+                break;
+              case 'Detached':
+                triggerHandAction('detach', 0.32, true);
+                break;
+              case 'Released':
+              case 'Cancelled':
+              case 'SoftDetached':
+                triggerHandAction('release', 0.26, true);
+                break;
+            }
+          }
+        }
+        handActionElapsed += dt;
+        if (handActionOneShot && handActionElapsed >= handActionDuration) {
+          handActionOneShot = false;
+          if (manipulation.isHolding) {
+            handAction = 'carry';
+            handActionDuration = 0.25;
+            handActionElapsed = handActionDuration;
+          } else if (interaction.focus !== null) {
+            handAction = 'reach';
+            handActionDuration = 0.28;
+            handActionElapsed = 0;
+          } else {
+            handAction = 'none';
+            handActionElapsed = 0;
+          }
+        }
         if (weapons !== null) {
           if (!weapons.holstered) {
             explicitLegacyHolster = false;
@@ -2257,6 +2425,14 @@ function boot(): void {
           lastWeaponAdsBlend = 0;
           lastMeleeProgress = 0;
           lastScoped = false;
+        }
+        if (!manipulation.isHolding && result.weapon !== null && result.weapon.shots.length > 0) {
+          triggerPull = 1;
+        } else if (!manipulation.isHolding && result.actions.fireHeld && !lastWeaponReloading) {
+          triggerPull = Math.min(1, triggerPull + dt * 10);
+        } else {
+          triggerPull *= Math.exp(-dt * 18);
+          if (triggerPull < 0.01) triggerPull = 0;
         }
         if (hitMarkerRemaining > 0) hitMarkerRemaining = Math.max(0, hitMarkerRemaining - dt);
         save.addPlaytime(dt);
@@ -2317,14 +2493,22 @@ function boot(): void {
         lastGroundedForAudio = result.player.grounded;
         if (result.player.grounded && !result.player.vaulting && Number.isFinite(horizMoved) && horizMoved < 1.5) {
           footstepDist += horizMoved;
-          const stride = result.player.prone ? 0.95 : result.player.crouched ? 1.15 : result.actions.run ? 1.85 : 1.4;
+          const stride = result.player.prone
+            ? 0.95
+            : result.player.crouched
+              ? 1.15
+              : strideLengthForSpeed(
+                  result.player.horizontalSpeed,
+                  DEFAULT_PLAYER_TUNING.walkSpeed,
+                  DEFAULT_PLAYER_TUNING.runSpeed
+                );
           if (footstepDist >= stride) {
             footstepDist -= stride;
             audio.play({
               cue:
                 result.player.prone || result.player.crouched
                   ? 'footstep-crouch'
-                  : result.actions.run
+                  : sprintingState
                     ? 'footstep-sprint'
                     : 'footstep-walk',
               emitter: null
@@ -2571,6 +2755,9 @@ function boot(): void {
         // beside the staged props, for the same reason — it is a `prop` in Exploration, so
         // nothing else can act on it. The refusal is separate from the price: a shortfall
         // never charges anything (`UpgradeSystem.purchase` only spends on success).
+        if (pressed && pressTarget?.kind === 'prop') {
+          triggerHandAction('interact', 0.28, true);
+        }
         if (pressed && pressTarget?.id === FORGE_INTERACTABLE_ID) {
           forgeOnce(Date.now());
         }
@@ -2732,9 +2919,17 @@ function boot(): void {
         const markerPosition = lerpVecInto(interp.player, playerState.position, blend, interpMarkerOut);
         const markerYaw = lerpAngle(interp.facingYaw, playerState.facingYaw, blend);
         const smoothWeaponHeight = lerp(interp.weaponHeight, playerState.weaponHeight, blend);
+        const smoothHSpeed = lerp(interp.horizontalSpeed, playerState.horizontalSpeed, blend);
+        const smoothMoveLocalX = lerp(interp.moveLocalX, playerState.moveLocalX, blend);
+        const smoothMoveLocalZ = lerp(interp.moveLocalZ, playerState.moveLocalZ, blend);
+        const smoothTurnRate = lerp(interp.turnRate, playerState.turnRate, blend);
+        const smoothAccelBankX = lerp(interp.accelBankX, playerState.accelBankX, blend);
+        const smoothAccelBankZ = lerp(interp.accelBankZ, playerState.accelBankZ, blend);
+        const smoothLandDip = lerp(interp.landDip, playerState.landDip, blend);
+        const smoothAdsBlend = lerp(interp.adsBlend, lastWeaponAdsBlend, blend);
 
-        // Weapons, *before* the body: use base aim line (excludes AltLeft freeLook) and
-        // smoothly interpolated weapon height so crouch <-> prone never pops or drags arms.
+        // Weapons, *before* the body: use pendingLook-aware base aim line (excludes AltLeft freeLook)
+        // and smoothly interpolated weapon height/ADS so fast turns have zero 30 Hz rotational shear.
         if (weaponEffects !== null) {
           if (weapons?.holstered) {
             renderPort.setWeaponView?.(null);
@@ -2750,9 +2945,37 @@ function boot(): void {
             presentStance.weaponHeight = smoothWeaponHeight;
             presentStance.sideOffset =
               spec !== null
-                ? spec.sideOffset + spec.adsSideOffset * lastWeaponAdsBlend
+                ? spec.sideOffset + spec.adsSideOffset * smoothAdsBlend
                 : WEAPON_SIDE_OFFSET;
-            const aimLine = camera.aimPoseInto(presentAimScratch);
+            const aimLine = camera.previewAimPoseInto(
+              {
+                anchor: interpAnchorOut,
+                pendingLookX: pendingX,
+                pendingLookY: pendingY,
+                dt: DEFAULT_LOOP_CONFIG.fixedDt,
+                freeLook: input.actions.freeLook
+              },
+              presentAimScratch,
+              blend
+            );
+            // Belt-and-suspenders visual guard: clamp the drawn weapon aim yaw within
+            // markerYaw ± MAX_AIM_TWIST so rapid 180° flicks (while facingYaw is still
+            // catching up) never twist the rifle behind the operator's spine. Shooting
+            // raycasts still read the unclamped deterministic aim line in phase-world.ts.
+            const aimDx = aimLine.target.x - aimLine.eye.x;
+            const aimDz = aimLine.target.z - aimLine.eye.z;
+            const aimHorizLen = Math.hypot(aimDx, aimDz);
+            if (aimHorizLen > 1e-4) {
+              const aimYaw = Math.atan2(-aimDx, -aimDz);
+              let relYaw = aimYaw - markerYaw;
+              while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+              while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+              if (Math.abs(relYaw) > MAX_AIM_TWIST) {
+                const clampedYaw = markerYaw + (relYaw >= 0 ? MAX_AIM_TWIST : -MAX_AIM_TWIST);
+                aimLine.eye.x = aimLine.target.x + Math.sin(clampedYaw) * aimHorizLen;
+                aimLine.eye.z = aimLine.target.z + Math.cos(clampedYaw) * aimHorizLen;
+              }
+            }
             const mount = resolveWeaponMountCore(aimLine, presentStance, presentMountScratch);
             weaponEffects.aim(mount.muzzle, mount.aimDirection, manipulation.isHolding);
             weaponEffects.present();
@@ -2771,36 +2994,60 @@ function boot(): void {
         playerMarkerScratch.facingYaw = markerYaw;
         playerMarkerScratch.grounded = playerState.grounded;
         footGrounding.writeSnapshot(footGroundScratch);
-        playerMarkerScratch.speed = playerState.horizontalSpeed;
-        playerMarkerScratch.horizontalSpeed = playerState.horizontalSpeed;
-        playerMarkerScratch.moveLocalX = playerState.moveLocalX;
-        playerMarkerScratch.moveLocalZ = playerState.moveLocalZ;
+        playerMarkerScratch.speed = smoothHSpeed;
+        playerMarkerScratch.horizontalSpeed = smoothHSpeed;
+        playerMarkerScratch.moveLocalX = smoothMoveLocalX;
+        playerMarkerScratch.moveLocalZ = smoothMoveLocalZ;
         playerMarkerScratch.verticalVelocity = playerState.verticalVelocity;
         playerMarkerScratch.airTime = playerState.airTime;
         playerMarkerScratch.stance = playerState.stance;
         playerMarkerScratch.stanceBlend = playerState.stanceBlend;
         playerMarkerScratch.freeLookYaw = camera.currentFreeLookYaw;
         playerMarkerScratch.freeLookPitch = camera.currentFreeLookPitch;
-        playerMarkerScratch.turnRate = playerState.turnRate;
-        playerMarkerScratch.accelBankX = playerState.accelBankX;
-        playerMarkerScratch.accelBankZ = playerState.accelBankZ;
+        playerMarkerScratch.turnRate = smoothTurnRate;
+        playerMarkerScratch.accelBankX = smoothAccelBankX;
+        playerMarkerScratch.accelBankZ = smoothAccelBankZ;
         playerMarkerScratch.reloading = lastWeaponReloading && !holdingNow;
         playerMarkerScratch.reloadProgress = holdingNow ? 0 : lastWeaponReloadProgress;
         playerMarkerScratch.firing = lastWeaponFiring && !holdingNow;
-        playerMarkerScratch.adsBlend = holdingNow ? 0 : lastWeaponAdsBlend;
+        playerMarkerScratch.adsBlend = holdingNow ? 0 : smoothAdsBlend;
         playerMarkerScratch.meleeProgress = holdingNow ? 0 : lastMeleeProgress;
         playerMarkerScratch.scoped = lastScoped && !holdingNow;
         playerMarkerScratch.frameDelta = frameDelta;
         playerMarkerScratch.crouched = playerState.crouched;
         playerMarkerScratch.prone = playerState.prone;
-        playerMarkerScratch.sprinting =
-          input.actions.run &&
-          !playerState.crouched &&
-          !playerState.prone &&
-          playerState.horizontalSpeed > 4.5;
+        playerMarkerScratch.sprinting = sprintingState;
         playerMarkerScratch.lean = input.actions.lean;
         playerMarkerScratch.vaulting = playerState.vaulting;
-        playerMarkerScratch.landDip = playerState.landDip;
+        playerMarkerScratch.landDip = smoothLandDip;
+        playerMarkerScratch.handAction = handAction;
+        playerMarkerScratch.handActionProgress =
+          handActionDuration > 0 ? clamp01(handActionElapsed / handActionDuration) : 1;
+        playerMarkerScratch.triggerPull = holdingNow ? 0 : triggerPull;
+        playerMarkerScratch.weaponId =
+          !holdingNow && weapons !== null && !weapons.holstered
+            ? weapons.snapshot().weaponId
+            : undefined;
+        if (holdingNow && manipulation.heldId !== null) {
+          const heldDef = content.registry.definitionFor(manipulation.heldId);
+          const heldPose = manipulation.poseOf(manipulation.heldId);
+          if (heldDef !== null) {
+            heldHalfExtentsScratch.x = heldDef.halfExtents.x;
+            heldHalfExtentsScratch.y = heldDef.halfExtents.y;
+            heldHalfExtentsScratch.z = heldDef.halfExtents.z;
+            playerMarkerScratch.heldHalfExtents = heldHalfExtentsScratch;
+          } else {
+            playerMarkerScratch.heldHalfExtents = undefined;
+          }
+          playerMarkerScratch.heldYaw = heldPose?.yaw ?? 0;
+          playerMarkerScratch.heldShape = heldShapeOfVisual(
+            feedbackView.visualOf?.(manipulation.heldId) ?? 'box'
+          );
+        } else {
+          playerMarkerScratch.heldHalfExtents = undefined;
+          playerMarkerScratch.heldYaw = undefined;
+          playerMarkerScratch.heldShape = undefined;
+        }
         renderPort.syncPlayerMarker(playerMarkerScratch);
         stancePill.update({
           posture: playerState.vaulting
@@ -2810,11 +3057,7 @@ function boot(): void {
               : playerState.crouched
                 ? 'CROUCH'
                 : 'STAND',
-          sprinting:
-            input.actions.run &&
-            !playerState.crouched &&
-            !playerState.prone &&
-            playerState.horizontalSpeed > 4.5,
+          sprinting: sprintingState,
           freeLook: input.actions.freeLook,
           shoulder: world.currentShoulderSide === -1 ? 'L' : 'R',
           lean: input.actions.lean < 0 ? -1 : input.actions.lean > 0 ? 1 : 0

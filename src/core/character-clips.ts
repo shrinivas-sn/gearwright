@@ -305,8 +305,10 @@ export function sampleLocomotionBlend(
   }
 
   // 6. Standing locomotion: idle / turn-in-place / 4-way walk / jog / forward sprint.
-  //    Landing dip blends cleanly over the standing base without snapping at 0.08 m/s.
-  const landWeight = Math.min(landDip * 0.85, 1) * clamp01((landDip - 0.08) / 0.2) * stationaryBlend;
+  //    Landing dip blends cleanly over the standing base without snapping at 0.08 m/s;
+  //    while running, retain a 0.42 cushion floor so jump->land still compresses smoothly.
+  const landEnvelope = 0.42 + 0.58 * stationaryBlend;
+  const landWeight = Math.min(landDip * 0.85, 1) * clamp01((landDip - 0.08) / 0.2) * landEnvelope;
   const baseScale = 1 - landWeight;
 
   const turnWeightRaw =
@@ -320,10 +322,10 @@ export function sampleLocomotionBlend(
 
   const moving = clamp01((hSpeed - 0.04) / Math.max(walk - 0.04, 0.1));
   const jogCeiling = walk + (run - walk) * 0.52;
-  // Forward cone allows full jog->sprint; strafe/backpedal stay inside directional walk blend.
+  // Forward cone gates jog->sprint linearly (no f² dip on gentle diagonals); strafe/backpedal stay in walk.
   const fwdSprintFactor = clamp01((nz - 0.2) / 0.65);
   const aboveWalk = clamp01((hSpeed - walk) / Math.max(jogCeiling - walk, 0.1)) * fwdSprintFactor;
-  const toSprint = clamp01((hSpeed - jogCeiling) / Math.max(run - jogCeiling, 0.1)) * fwdSprintFactor;
+  const toSprint = clamp01((hSpeed - jogCeiling) / Math.max(run - jogCeiling, 0.1));
 
   const locoBudget = Math.max(0, baseScale - turnWeightRaw);
   const walkShare = moving * (1 - aboveWalk);

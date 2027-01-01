@@ -103,9 +103,29 @@ export const CHARACTER_PARENTS: Readonly<Record<CharacterJointId, CharacterJoint
 /** Ankle height above the sole, metres: the leg IK plants the ankle this far above the ground. */
 export const CHARACTER_ANKLE_HEIGHT = 0.05;
 
-/** Metres of travel per full gait cycle (two steps). Distance-driven, so feet never slide. */
-export const STRIDE_WALK = 1.55;
-export const STRIDE_RUN = 2.55;
+/**
+ * Metres of travel per full gait cycle (two steps). Distance-driven, so feet never slide.
+ * Calibrated for athletic cadence: ~2.25 cyc/s at 8 m/s sprint instead of cartoonish >3 cyc/s whip.
+ */
+export const STRIDE_WALK = 1.65;
+export const STRIDE_RUN = 3.55;
+/**
+ * Single source of truth for effective stride length (m per full two-step cycle) shared by visual
+ * `GaitDriver` and audio footsteps. Smoothly transitions from `STRIDE_WALK` (at/below `walkSpeed`)
+ * to `STRIDE_RUN` (at/above `runSpeed`) via cubic smoothstep so walk<->run cadence stays monotonic.
+ */
+export function strideLengthForSpeed(
+  speed: number,
+  walkSpeed = 4,
+  runSpeed = 8
+): number {
+  const s = Number.isFinite(speed) ? Math.max(speed, 0) : 0;
+  const walk = Number.isFinite(walkSpeed) && walkSpeed > 0 ? walkSpeed : 4;
+  const run = Number.isFinite(runSpeed) && runSpeed > walk ? runSpeed : walk * 2;
+  const t = clamp01((s - walk) / (run - walk));
+  const smooth = t * t * (3 - 2 * t);
+  return lerp(STRIDE_WALK, STRIDE_RUN, smooth);
+}
 /** Breathing cycle rate while standing (rad/s of the breath phase). */
 export const BREATH_RATE = 1.15;
 
@@ -168,9 +188,18 @@ export class GaitDriver {
   private gait = 0;
   private breath = 0;
 
-  /** Advance by how far the player actually moved this frame (metres) and the frame time. */
-  advance(distanceMoved: number, dt: number, speedFactor: number): void {
-    const stride = lerp(STRIDE_WALK, STRIDE_RUN, clamp01(speedFactor));
+  /**
+   * Advance by how far the player actually moved this frame (metres) and the frame time.
+   * Pass `strideOverride` (e.g. from `strideLengthForSpeed`) to share one exact stride between
+   * visuals and audio footsteps; otherwise smoothly interpolates `STRIDE_WALK..STRIDE_RUN`.
+   */
+  advance(distanceMoved: number, dt: number, speedFactor: number, strideOverride?: number): void {
+    const f = clamp01(speedFactor);
+    const smooth = f * f * (3 - 2 * f);
+    const stride =
+      strideOverride !== undefined && Number.isFinite(strideOverride) && strideOverride > 0
+        ? strideOverride
+        : lerp(STRIDE_WALK, STRIDE_RUN, smooth);
     if (Number.isFinite(distanceMoved) && distanceMoved > 0 && stride > 0) {
       this.gait = (this.gait + (distanceMoved / stride) * TAU) % TAU;
     }
@@ -180,14 +209,21 @@ export class GaitDriver {
   /**
    * Horizontal-only gait advance (v5.0.0): vertical falling/crouching never spins legs,
    * and `directionSign = -1` reverses the stride cleanly when backpedaling.
+   * Pass `strideOverride` (from `strideLengthForSpeed`) to lock audio footsteps to the exact stride.
    */
   advanceHorizontal(
     horizontalDistance: number,
     dt: number,
     speedFactor: number,
-    directionSign = 1
+    directionSign = 1,
+    strideOverride?: number
   ): void {
-    const stride = lerp(STRIDE_WALK, STRIDE_RUN, clamp01(speedFactor));
+    const f = clamp01(speedFactor);
+    const smooth = f * f * (3 - 2 * f);
+    const stride =
+      strideOverride !== undefined && Number.isFinite(strideOverride) && strideOverride > 0
+        ? strideOverride
+        : lerp(STRIDE_WALK, STRIDE_RUN, smooth);
     const sign = Number.isFinite(directionSign) && directionSign < 0 ? -1 : 1;
     if (Number.isFinite(horizontalDistance) && horizontalDistance > 1e-5 && stride > 0) {
       const next = (this.gait + (horizontalDistance / stride) * TAU * sign) % TAU;

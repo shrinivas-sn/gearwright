@@ -146,6 +146,10 @@ interface MutableCarryableState {
   overpressured: boolean;
   /** The point on this part's surface nearest the player (its grip); the centre when not held. */
   grip: { x: number; y: number; z: number };
+  /** Optional held-part framing metadata for articulated two-hand carry posing (v6.0.0). */
+  heldHalfExtents?: { x: number; y: number; z: number } | undefined;
+  heldYaw?: number | undefined;
+  heldShape?: 'box' | 'gear' | 'valve' | 'pipe' | 'cylinder' | 'plate' | 'generic' | undefined;
   prevX: number;
   prevY: number;
   prevZ: number;
@@ -170,6 +174,29 @@ function gunshotCue(weaponClass: WeaponClass): AudioCueId {
       return 'gunshot-shotgun';
     case 'pistol':
       return 'gunshot-pistol';
+  }
+}
+
+/** Map a component visual id to its coarse hand-grasp silhouette shape. */
+function shapeOfVisual(
+  visual: MutableCarryableState['visual']
+): 'box' | 'gear' | 'valve' | 'pipe' | 'cylinder' | 'plate' | 'generic' {
+  switch (visual) {
+    case 'gear':
+    case 'gear-small':
+    case 'gear-large':
+    case 'gear-idler':
+      return 'gear';
+    case 'valve':
+    case 'valve-shutoff':
+      return 'valve';
+    case 'pipe':
+      return 'pipe';
+    case 'plate':
+    case 'blanking-plate':
+      return 'plate';
+    case 'box':
+      return 'box';
   }
 }
 
@@ -315,6 +342,15 @@ export class FeedbackComposer {
         out.grip.x = out.center.x;
         out.grip.y = out.center.y;
         out.grip.z = out.center.z;
+      }
+      if (state.held) {
+        out.heldHalfExtents = out.halfExtents;
+        out.heldYaw = out.yaw;
+        out.heldShape = shapeOfVisual(out.visual);
+      } else {
+        out.heldHalfExtents = undefined;
+        out.heldYaw = undefined;
+        out.heldShape = undefined;
       }
       this.presented.push(out);
     }

@@ -32,12 +32,222 @@ const EPS = 1e-6;
 const REACH_MARGIN = 1e-3;
 /** Half the distance between the two hands on a carried part, metres. */
 export const CARRY_HAND_SPREAD = 0.17;
+/** Minimum / maximum half-spread (m) when bracketing a carried part via `splitGripForPart`. */
+export const CARRY_MIN_HAND_SPREAD = 0.07;
+export const CARRY_MAX_HAND_SPREAD = 0.34;
+/** Forearm pronation (negative) and supination (positive) limits, radians (~−80°..+90°). */
+export const FOREARM_PRONATION_LIMIT = -1.4;
+export const FOREARM_SUPINATION_LIMIT = 1.57;
 
 /** Mutable target the caller owns (the `out`-buffer discipline). */
 export interface GripPoint {
   x: number;
   y: number;
   z: number;
+}
+
+/** Mutable critically damped spring state (zero-alloc). */
+export interface SpringState {
+  value: number;
+  velocity: number;
+}
+
+/** Minimal mutable quaternion buffer (compatible with `THREE.Quaternion`, zero-alloc). */
+export interface QuatLike {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+export function createSpringState(value = 0, velocity = 0): SpringState {
+  return { value: finite(value), velocity: finite(velocity) };
+}
+
+/**
+ * Holden's exact closed-form critically damped spring (*Spring-It-On*).
+ * Unconditionally stable for any `dt >= 0`, zero allocations, finite-safe.
+ * Mutates `state` in place and returns `state.value`.
+ */
+export function dampSpringScalar(
+  state: SpringState,
+  goal: number,
+  halfLife: number,
+  dt: number
+): number {
+  const safeGoal = finite(goal);
+  const safeDt = Math.max(finite(dt), 0);
+  const currentVal = finite(state.value);
+  const currentVel = finite(state.velocity);
+  state.value = currentVal;
+  state.velocity = currentVel;
+  if (safeDt <= 0) return currentVal;
+  const safeHalfLife = finite(halfLife);
+  if (!(safeHalfLife > 1e-5)) {
+    state.value = safeGoal;
+    state.velocity = 0;
+    return safeGoal;
+  }
+  const y = (2 * Math.LN2) / safeHalfLife;
+  const j0 = currentVal - safeGoal;
+  const j1 = currentVel + j0 * y;
+  const eydt = Math.exp(-y * safeDt);
+  const nextVal = eydt * (j0 + j1 * safeDt) + safeGoal;
+  const nextVel = eydt * (currentVel - j1 * y * safeDt);
+  if (!Number.isFinite(nextVal) || !Number.isFinite(nextVel)) {
+    state.value = safeGoal;
+    state.velocity = 0;
+    return safeGoal;
+  }
+  state.value = nextVal;
+  state.velocity = nextVel;
+  return nextVal;
+}
+
+/**
+ * Shortest-arc critically damped angular spring (radians).
+ * Wraps the current angle and error into `(−π, π]` so crossing ±π never spins the long way round.
+ */
+export function dampSpringAngle(
+  state: SpringState,
+  goalRad: number,
+  halfLife: number,
+  dt: number
+): number {
+  const current = wrapAngle(state.value);
+  const delta = wrapAngle(finite(goalRad) - current);
+  state.value = current;
+  const stepped = dampSpringScalar(state, current + delta, halfLife, dt);
+  const wrapped = wrapAngle(stepped);
+  state.value = wrapped;
+  return wrapped;
+}
+
+/**
+ * Chou's swing-twist quaternion decomposition: `q = qSwing * qTwist`, where `qTwist` is a pure
+ * rotation around `axis` (normalised internally) and `qSwing` is perpendicular to it.
+ *
+ * Includes the 180° perpendicular singularity guard (defaults twist to identity) and enforces
+ * shortest-arc hemisphere (`outTwist.w >= 0`). Returns the signed twist angle in `(−π, π]`.
+ * Zero allocations; safe to alias `outSwing` with `q` when `outTwist` is distinct.
+ */
+export function decomposeSwingTwist(
+  q: Readonly<QuatLike>,
+  axis: Vec3,
+  outSwing: QuatLike,
+  outTwist: QuatLike
+): number {
+  let qx = finite(q.x);
+  let qy = finite(q.y);
+  let qz = finite(q.z);
+  let qw = finite(q.w);
+  const qLen = Math.hypot(qx, qy, qz, qw);
+  if (!(qLen > EPS) || !Number.isFinite(qLen)) {
+    outSwing.x = 0;
+    outSwing.y = 0;
+    outSwing.z = 0;
+    outSwing.w = 1;
+    outTwist.x = 0;
+    outTwist.y = 0;
+    outTwist.z = 0;
+    outTwist.w = 1;
+    return 0;
+  }
+  qx /= qLen;
+  qy /= qLen;
+  qz /= qLen;
+  qw /= qLen;
+
+  let ax = finite(axis.x);
+  let ay = finite(axis.y);
+  let az = finite(axis.z);
+  const aLen = Math.hypot(ax, ay, az);
+  if (!(aLen > EPS) || !Number.isFinite(aLen)) {
+    outSwing.x = qx;
+    outSwing.y = qy;
+    outSwing.z = qz;
+    outSwing.w = qw;
+    outTwist.x = 0;
+    outTwist.y = 0;
+    outTwist.z = 0;
+    outTwist.w = 1;
+    return 0;
+  }
+  ax /= aLen;
+  ay /= aLen;
+  az /= aLen;
+
+  const proj = qx * ax + qy * ay + qz * az;
+  let tx = ax * proj;
+  let ty = ay * proj;
+  let tz = az * proj;
+  let tw = qw;
+  const tLenSq = tx * tx + ty * ty + tz * tz + tw * tw;
+  if (tLenSq > 1e-8 && Number.isFinite(tLenSq)) {
+    const invT = 1 / Math.sqrt(tLenSq);
+    tx *= invT;
+    ty *= invT;
+    tz *= invT;
+    tw *= invT;
+    if (tw < 0) {
+      tx = -tx;
+      ty = -ty;
+      tz = -tz;
+      tw = -tw;
+    }
+  } else {
+    // 180° perpendicular singularity: treat twist as identity.
+    tx = 0;
+    ty = 0;
+    tz = 0;
+    tw = 1;
+  }
+
+  // qSwing = q * conj(qTwist)
+  const cx = -tx;
+  const cy = -ty;
+  const cz = -tz;
+  const cw = tw;
+  const sx = qw * cx + qx * cw + qy * cz - qz * cy;
+  const sy = qw * cy - qx * cz + qy * cw + qz * cx;
+  const sz = qw * cz + qx * cy - qy * cx + qz * cw;
+  const sw = qw * cw - qx * cx - qy * cy - qz * cz;
+  const sLen = Math.hypot(sx, sy, sz, sw);
+  if (sLen > EPS && Number.isFinite(sLen)) {
+    outSwing.x = sx / sLen;
+    outSwing.y = sy / sLen;
+    outSwing.z = sz / sLen;
+    outSwing.w = sw / sLen;
+  } else {
+    outSwing.x = 0;
+    outSwing.y = 0;
+    outSwing.z = 0;
+    outSwing.w = 1;
+  }
+  outTwist.x = tx;
+  outTwist.y = ty;
+  outTwist.z = tz;
+  outTwist.w = tw;
+
+  return wrapAngle(2 * Math.atan2(tx * ax + ty * ay + tz * az, tw));
+}
+
+/**
+ * Clamp an asymmetric twist angle (radians) into `[minAngle, maxAngle]`.
+ * Defaults to forearm pronation `FOREARM_PRONATION_LIMIT` (−1.40 rad) .. supination
+ * `FOREARM_SUPINATION_LIMIT` (+1.57 rad).
+ */
+export function clampTwistAngle(
+  angle: number,
+  minAngle: number = FOREARM_PRONATION_LIMIT,
+  maxAngle: number = FOREARM_SUPINATION_LIMIT
+): number {
+  const value = wrapAngle(angle);
+  const lo = finite(minAngle);
+  const hi = finite(maxAngle);
+  const min = Math.min(lo, hi);
+  const max = Math.max(lo, hi);
+  return Math.min(Math.max(value, min), max);
 }
 
 function finite(value: number): number {
@@ -114,6 +324,57 @@ export function splitGrip(
   outRight.x = tx + sx;
   outRight.y = ty;
   outRight.z = tz + sz;
+}
+
+/**
+ * Split a carried part's grip anchor into left/right hand targets that bracket the actual side
+ * faces/rims of a yaw-rotated part along the body's lateral axis `(rightX, rightZ)`.
+ *
+ * Computes the box's exact projected half-width along `right` in the part's own rotated frame
+ * (`|lx|*hx + |lz|*hz`), clamped into `[minSpread, maxSpread]` (default `[0.07, 0.34]` m) so tiny
+ * plates never stack both hands on one point and wide crates stay within arm span.
+ * Returns the applied half-spread (metres). Falls back to `CARRY_HAND_SPREAD` on invalid extents.
+ */
+export function splitGripForPart(
+  target: Vec3,
+  rightX: number,
+  rightZ: number,
+  halfExtents: { readonly x: number; readonly y?: number; readonly z: number },
+  heldYaw: number,
+  outLeft: GripPoint,
+  outRight: GripPoint,
+  minSpread: number = CARRY_MIN_HAND_SPREAD,
+  maxSpread: number = CARRY_MAX_HAND_SPREAD
+): number {
+  const lo = Math.max(finite(minSpread), 0);
+  const hi = Math.max(finite(maxSpread), lo);
+  const ax = finite(rightX);
+  const az = finite(rightZ);
+  const axisLen = Math.hypot(ax, az);
+  if (!(axisLen > EPS) || !Number.isFinite(axisLen)) {
+    splitGrip(target, 0, 0, 0, outLeft, outRight);
+    return 0;
+  }
+  const rx = ax / axisLen;
+  const rz = az / axisLen;
+
+  const hx = Math.abs(finite(halfExtents.x));
+  const hz = Math.abs(finite(halfExtents.z));
+  let spread: number;
+  if (hx > EPS || hz > EPS) {
+    // Transform body lateral axis into box-local frame (`rotation.y = heldYaw`, matching `carryGripPoint`).
+    const cos = Math.cos(finite(heldYaw));
+    const sin = Math.sin(finite(heldYaw));
+    const lx = cos * rx - sin * rz;
+    const lz = sin * rx + cos * rz;
+    const projectedHalfWidth = Math.abs(lx) * hx + Math.abs(lz) * hz;
+    spread = Math.min(Math.max(projectedHalfWidth, lo), hi);
+  } else {
+    spread = Math.min(Math.max(CARRY_HAND_SPREAD, lo), hi);
+  }
+
+  splitGrip(target, rx, rz, spread, outLeft, outRight);
+  return spread;
 }
 
 /**
@@ -516,6 +777,43 @@ export class ElbowPole {
     out.y = this.y;
     out.z = this.z;
     return out;
+  }
+
+  /**
+   * Rotate the held pole synchronously with a body/chest yaw delta (radians about `+Y`, matching
+   * `chestRightFromTwist`). Call before `update()` whenever the torso turns so fast 90°/180°
+   * rotations carry the elbow plane with the shoulders instead of lagging behind in world space.
+   */
+  rotateYaw(deltaYaw: number): void {
+    if (!this.ready) return;
+    const angle = finite(deltaYaw);
+    if (angle === 0) return;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const nx = this.x * cos + this.z * sin;
+    const nz = -this.x * sin + this.z * cos;
+    const len = Math.hypot(nx, this.y, nz);
+    if (len > EPS && Number.isFinite(len)) {
+      this.x = nx / len;
+      this.y /= len;
+      this.z = nz / len;
+    }
+  }
+
+  /**
+   * Set the stored pole explicitly (e.g. when switching between world-space and local-space
+   * callers or seeding from a chest-local frame). Normalises internally; ignores zero/non-finite.
+   */
+  setLocalDirection(x: number, y: number, z: number): void {
+    const vx = finite(x);
+    const vy = finite(y);
+    const vz = finite(z);
+    const len = Math.hypot(vx, vy, vz);
+    if (!(len > EPS) || !Number.isFinite(len)) return;
+    this.x = vx / len;
+    this.y = vy / len;
+    this.z = vz / len;
+    this.ready = true;
   }
 
   /**

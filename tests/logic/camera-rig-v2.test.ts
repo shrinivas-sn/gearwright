@@ -125,4 +125,47 @@ describe('CameraRig v2.0.0 — PUBG PC camera feel', () => {
     const freeLookAim = rig.aimPoseInto({ eye: vec3(), target: vec3() });
     expect(freeLookAim.target.x - freeLookAim.eye.x).toBeCloseTo(baseDirX, 5);
   });
+
+  it('applies lookSensScale consistently during freeLook in integrateLook and previewPoseInto', () => {
+    const rig = new CameraRig(new EmptyPhysics());
+    step(rig, { lookSensScale: 0.4 });
+    const before = rig.freeLookOffsets.yaw;
+    const preview = rig.previewPose({
+      anchor: rig.snapshot().target,
+      pendingLookX: 100,
+      pendingLookY: 0,
+      dt: DT
+    });
+    step(rig, { freeLook: true, lookDeltaX: 100, lookSensScale: 0.4 });
+    const after = rig.freeLookOffsets.yaw;
+    const pDirX = preview.eye.x - preview.target.x;
+    const pDirZ = preview.eye.z - preview.target.z;
+    const pYaw = Math.atan2(pDirX, pDirZ);
+    expect(Math.abs(after - before)).toBeGreaterThan(0);
+    expect(after - before).toBeCloseTo(pYaw, 4);
+  });
+
+  it('previewAimPoseInto applies pendingLook without mutating aimPoseInto and ignores it in freeLook', () => {
+    const rig = new CameraRig(new EmptyPhysics());
+    step(rig);
+    const simBefore = rig.aimPoseInto({ eye: vec3(), target: vec3() });
+    const prevAim = rig.previewAimPoseInto(
+      { pendingLookX: 80, pendingLookY: -20, dt: DT, freeLook: false },
+      { eye: vec3(), target: vec3() }
+    );
+    const simAfter = rig.aimPoseInto({ eye: vec3(), target: vec3() });
+    // Deterministic sim aim must stay completely untouched.
+    expect(simAfter.eye.x).toBeCloseTo(simBefore.eye.x, 6);
+    expect(simAfter.eye.y).toBeCloseTo(simBefore.eye.y, 6);
+    // Preview aim reflects the pending mouse rotation on the current render frame.
+    expect(prevAim.eye.x).not.toBeCloseTo(simBefore.eye.x, 2);
+    expect(prevAim.eye.y).not.toBeCloseTo(simBefore.eye.y, 2);
+    // Holding freeLook excludes pendingLook from the weapon aim line.
+    const freePrevAim = rig.previewAimPoseInto(
+      { pendingLookX: 80, pendingLookY: -20, dt: DT, freeLook: true },
+      { eye: vec3(), target: vec3() }
+    );
+    expect(freePrevAim.eye.x).toBeCloseTo(simBefore.eye.x, 6);
+    expect(freePrevAim.eye.y).toBeCloseTo(simBefore.eye.y, 6);
+  });
 });

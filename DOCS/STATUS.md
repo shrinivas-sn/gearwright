@@ -1,31 +1,31 @@
 # Project Status — Gearwright
 
-**Branch:** `main` | **Date:** 2026-12-31 | **Phase:** `v5.4.0` WIP (swarm sprint verified & checkpointed; untagged)
+**Branch:** `main` | **Date:** 2027-01-01 | **Phase:** `v5.4.0` (verified & ready to tag; `package.json` bumped to `5.4.0`)
 **Worktree:** `E:\gearwright` · **Status:** `DOCS/STATUS.md` (index `DOCS/README.md`, overflow `DOCS/WORK/archive.md`)
 **Live:** https://shrinivas-sn.github.io/gearwright/ · **Repository:** https://github.com/shrinivas-sn/gearwright
 
 ## Shipped / Checkpointed State
 
-- **Committed baseline (`e8bc5a0` on top of `cdabfdd`):** grounded `lamps.ts` stanchions, `door-slab` core z-fighting fix, operator PBR/skinning/30-bone fingers, v4 LOS/door gating, physics/camera fixes (archived in `DOCS/WORK/archive.md`).
-- **Uncommitted `v5.4.0` sprint work verified today (2026-12-31):**
-  - **Operator & weapons (`operator.glb` 3.47→1.66 MB, 6 `weapon_*.glb` upgraded via `scripts/rebuild-weapons.py`):** decoupled `hand_l` from `hand_r` `socket_hand` offset & added soft horizontal `clavicle_l` protraction (`CLAVICLE_SOFT_REACH=0.88`, `MAX_CLAVICLE_PROTRACT=0.48 rad`) in `src/adapters/gltf-character.ts` so `arms` hits `0/0/0` still and `handStep=0.0001 / gripError=0 / leftSpread=0` walking (also fixes `shotgun`/`dmr`/`sniper` reach).
-  - **Level geometry & visual polish:** routed `power-trunk` to `y=3.9..3.99` in `src/levels/hub.ts` (zero overlap/occlusion on `A: PRESSURE GALLERY` / `C: GREAT CRUCIBLE` signs, beacons, pipes, trusses); enclosed `door/s1-vault` (`branch-a.ts`), `door/s3-vault`, and `door/extraction` (`branch-c.ts`).
-  - **v4 mechanics, HUD & `KeyE` priority:** fixed `handleV4Key` in `src/main.ts` so focused legacy world targets (`forge/regulator`, parts, sockets, levers, clues) and held parts yield `KeyE` instead of being swallowed by v4 proximity pickup/objective; fixed inactive pulsed laser stalling regen, NaN/negative-radius guards, revived threat HP restore, `DEFAULT_LASER_HALF_WIDTH` single source of truth, `s4-core` prompt parity (`v4-mission-controller.ts`, `v4-runtime.ts`); moved `pk/s1-bp2` clear of vault pier, separated `room/s4-core`/`pk/s4-core` from `cm3-shutoff`, mounted `wall_breaker_panel` flush (`z=8.6`), synced `hub-breaker` copy (`v4-sectors.ts`); added `[hidden] { display: none; }` in `src/v4.css` and `objChip` dedupe in `src/presentation/v4-hud.ts`.
-  - **Renderer perf (`src/adapters/three-renderer.ts`):** stripped unused `uv` attributes on untextured merged static meshes (~348 KiB VRAM saved) and fixed dropped `shaderPrewarmDirty` re-prewarm race.
-  - **Unrelated dirty files kept untouched:** `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`. Temp junk `scripts/__pycache__/` removed.
+- **Committed baseline (`acae811` on top of `e8bc5a0` / `cdabfdd`):** `v5.4.0` clavicle IK, `KeyE` priority, hub trunk routing, v4 door/LOS/HUD fixes, operator PBR/skinning/30-bone fingers, and renderer perf (archived in `DOCS/WORK/archive.md`).
+- **2027-01-01 `v5.4.0` smooth-running, rotation-safe IK & articulated fingers pass (swarm-verified):**
+  - **Locomotion animation assets (`scripts/repair-animations.py`, `assets/characters/animations/{sprint,jog,walk}.glb`):** closed `sprint.glb` loop seam (`+3.52 cm / 5.10 cm / 6.71 cm / 10.9° / 17.5° -> 0.00 / 0.0°`), symmetrized duty cycle (`0.58/0.42 -> 0.50/0.50`) and heel kicks (`0.397/0.265 -> 0.400/0.400`), lifted `ball.y` above ground (`-0.019 -> +0.004 m`), compressed `jog.glb` pelvis vertical bounce (`0.243 -> 0.114 m`), closed `walk.glb` seam, and phase-aligned `walk/jog/sprint` to left strike (`0.00–0.01`).
+  - **Hand/finger mesh alignment (`scripts/rebuild-operator.py`, `assets/characters/operator.glb`):** conformed sculpted hands/fingers onto exact Mesh2Motion bone rays (keeping all 66 rest bones/IBMs intact because all 28 animation GLBs contain constant finger translation tracks), slashing max 3D bone-to-mesh error `9.35 cm -> 2.56 cm` (`middle_02/03`: `0.32/0.35 cm`), watertight (`boundary=0`, `non-manifold=0`), `1,665,440 B`.
+  - **Core motion, IK & prehension (`src/core/{arm-ik,hand-pose,character-clips,character-pose,weapon-mount}.ts`):** added Holden critically damped springs, Chou swing-twist forearm clamping (`[-1.40, +1.57] rad`), yaw-carried `ElbowPole`, `splitGripForPart` outer-rim bracketing, new pure 30-bone `HandPoseDriver` (FFC cascade, Jeannerod MGA/thumb-lag/load-settle/release-splay, power-wrap/rim-pinch/pistol/rifle/c-clamp/trigger), running `landWeight` envelope (`0.42`), fixed quadratic diagonal sprint dip, shared `strideLengthForSpeed` (`STRIDE_WALK=1.65`, `STRIDE_RUN=3.55`).
+  - **Gameplay, camera & render sync (`src/gameplay/{player-controller,camera-rig,manipulation-system,phase-world}.ts`, `src/ports/render-port.ts`, `src/presentation/feedback-composer.ts`, `src/main.ts`):** smoothed accel/decel (`0.095/0.085 s`, `STOP_EPSILON_SPEED=0.10`), smoothstep sprint cone, vault-exit bank fix, damped eye follow + `freeLook` sens parity + `previewAimPoseInto`, decoupled carry orbit follow, hysteretic sprint state, stride-locked audio footsteps, `ManipulationEvent` → `handAction`/`triggerPull` wiring, `lockFaceYaw` while weapon drawn (non-freeLook), and visual aim yaw clamped to `markerYaw ± MAX_AIM_TWIST`.
+  - **Rig & adapter fixes (`src/adapters/{gltf-character,character-rig,three-renderer}.ts`):** persistent yaw-carried `orientWrist` + continuous shortest-arc palm roll, chest-local `ElbowPole`, world-space `orientWeaponSocket`, forward-only smooth spine-local left clavicle protraction, swing-twist forearm clamp, hard forward-hemisphere weapon/carry safety invariant (eliminates 180° behind-back arm break), phase-locked `rifleWalkUpper`/`rifleRunUpper`, `LoopOnce` `turn-90`, smooth `lowReadyBlend` exit, pelvis-Y bob spring, reduced extra sprint lean (`0.16 -> 0.05`), 30-bone rest-relative `HandPoseDriver` + `pickUpUpper` trigger, `CharacterRig` fallback parity, and `fingerCurlL/R` facts.
+  - **Version bump:** `package.json` `5.3.0 -> 5.4.0`. Unrelated dirty files kept untouched: `DOCS/USER-INBOX.md`, `scripts/auto-loop.ps1`.
 
-## Last Recorded Verification (`2026-12-31`, `v5.4.0` WIP)
+## Last Recorded Verification (`2027-01-01`, `v5.4.0`)
 
-- `npm run typecheck`: exit `0` · `npx vitest run`: **`145/145` files (`1,530/1,530` tests)** · `npm run build`: exit `0`, **0 warnings**.
-- **11/11 browser gates `problems: []`:** `--production` **`perf`** (`maxDraws=147`, `minFps=60`), **`title`**, **`boot`**, **`arms`** (`still: 0/0/0`, `walk: step=0.0001, gripErr=0, spread=0/0, insideBody=0, turnRate=4.126`), **`hold`**, **`dock`**, **`guns`** (`shotsFired=81`, all 5 slots), **`crucible`** (`?v4=0`), **`decoy`** (`?v4=0`); dev **`forge`** (both upgrades forged/refused/reloaded), **`branch`** (`A/B/C Complete`, `hubStage: 3`, `3/3 clues`, `scrap 12 / brass 20 / sealant 6 / alloy 9`).
-- **Visuals confirmed:** `power-trunk` clear of signs, `pk/s1-bp2` clear of pier, `s4-core` clear of valves, `wall_breaker_panel` flush, zero duplicate v4 objective banner/pill, clean prone & crouch poses.
+- `npm run typecheck`: exit `0` · `npx vitest run`: **`146/146` files (`1,560/1,560` tests)** · `npm run build`: exit `0`.
+- **9/9 `--production` browser gates `problems: []`:** `title` (`VERSION 5.4.0`), `boot`, `perf` (`60.0–61.6 FPS`, `57–147` draw calls), `arms` (`still 0/0/0`; `walk handTurnRate 1.956` vs `3.391` baseline, `-42%`; `sprint handMidYRange 0.0006 m`, `camRelJitter 0.0001 m`, `fingerCurlR [0.24, 1.20, 1.26, 1.32]`; `turnSweep handsBehindChest 0`, `insideBody 0`, `maxHandTurnRate 23.129`), `hold` (rim grip `0.300/0.289 m`, curl delta `+0.451`, `carryRotate droppedDuringRotate: false`, `maxHandTurnRate 10.503`, `insideBody 0`), `dock`, `guns` (`poolPeak 8/8`, `poolDrops 0`), `crucible`, `decoy`.
+- **Visuals confirmed:** `title-5.4.0.png` (`5.4.0`), `hands-rotate-after.png` (arms cleanly forward, zero behind-back twist), `sprint-after.png`, `hands-carry-closeup.png` (gloved hands bracketing `gear-a` rim).
 
-## Open / Remaining Before Tagging `v5.4.0`
+## Open / Remaining
 
-- `package.json` & `title.png` still read `5.3.0` (bump to `5.4.0` and re-check `title.png` only on owner sign-off to tag).
-- Optional follow-ups: defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()` (currently ~95 parallel GLB requests on boot); confirm whether to keep `pk/hub-pistol` alongside default equipped `Fitter P9`; confirm whether `door/branch-a` should stay open from v3 boot or seal behind the breaker; close-up front-side holster/finger angle review (camera orbit override in dev probe if desired); legacy v3 pruning requires owner approval.
+- Optional follow-ups: defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()`; resolve `pk/hub-pistol` and `door/branch-a` design sign-offs; commit & tag `v5.4.0` when approved (push only on owner approval).
 
 ## Next up (start here)
 
-1. On owner sign-off, bump `package.json` from `5.3.0` to `5.4.0`, rebuild, re-check `title.png`, and tag `v5.4.0` (push only when approved).
-2. Next polish pass: optionally defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()`, resolve `pk/hub-pistol` and `door/branch-a` design sign-offs, and keep `DOCS/USER-INBOX.md` / `scripts/auto-loop.ps1` untouched.
+1. Review & commit/tag `v5.4.0` (keep `DOCS/USER-INBOX.md` and `scripts/auto-loop.ps1` untouched unless requested).
+2. Next polish pass: optionally defer off-sector v4 GLB fetches in `v4-runtime.ts` `seedWorldVisuals()`, resolve `pk/hub-pistol` / `door/branch-a` design sign-offs, and evaluate cleaning up `gltf-character.ts` static+dynamic import chunking warning.

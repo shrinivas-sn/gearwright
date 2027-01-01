@@ -1548,4 +1548,52 @@ describe('ManipulationSystem — oriented mechanics (17/12/2026)', () => {
     expect(proneY).toBeLessThan(crouchY);
     expect(crouchY).toBeLessThan(standY);
   });
+
+  it('decouples rapid angular orbit follow from maxLinearSpeed while staying wall-safe', () => {
+    const physics = new KinematicPhysics();
+    physics.setStaticColliders([{ min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } }]);
+    const gear: CarryableBinding = {
+      instanceId: 'gear-orbit',
+      definition: GEAR_DEF,
+      spawn: { center: { x: 0, y: 1.2, z: -0.9 }, yaw: 0 }
+    };
+    const player = { position: { x: 0, y: 0, z: 0 }, facingYaw: 0, cameraYaw: 0 };
+    const sm = new ManipulationSystem(physics, gear, null);
+    grab(sm, gear);
+    // Settle at cameraYaw = 0 (ahead along -Z).
+    for (let i = 0; i < 15; i += 1) step(sm, { player });
+    const initialDist = Math.hypot(sm.currentPose.center.x, sm.currentPose.center.z);
+
+    // 180 deg turn in 0.2 s (6 steps of 30 deg = >14 m/s arc speed at ~0.85 m radius).
+    for (let i = 1; i <= 6; i += 1) {
+      const yaw = (Math.PI * i) / 6;
+      step(sm, { player: { ...player, facingYaw: yaw, cameraYaw: yaw } });
+    }
+    // Should be cleanly behind the player (+Z) instead of lagging short behind maxLinearSpeed.
+    expect(sm.currentPose.center.z).toBeGreaterThan(initialDist * 0.85);
+    expect(Math.abs(sm.currentPose.center.x)).toBeLessThan(0.15);
+
+    // Now place a wall on the -X side (clear of the gear's current x=-0.3 edge) and sweep toward it:
+    // the orbit must stop before penetrating the wall.
+    physics.setStaticColliders([
+      { min: { x: -10, y: -1, z: -10 }, max: { x: 10, y: 0, z: 10 } },
+      { min: { x: -0.7, y: 0, z: -2 }, max: { x: -0.4, y: 3, z: 2 } }
+    ]);
+    step(sm, { player: { ...player, facingYaw: Math.PI / 2, cameraYaw: Math.PI / 2 } });
+    const half = rotatedHalfExtents(GEAR_DEF.halfExtents, sm.currentPose.yaw, vec3());
+    expect(
+      physics.isBoxBlocked(
+        vec3(
+          sm.currentPose.center.x - half.x,
+          sm.currentPose.center.y - half.y,
+          sm.currentPose.center.z - half.z
+        ),
+        vec3(
+          sm.currentPose.center.x + half.x,
+          sm.currentPose.center.y + half.y,
+          sm.currentPose.center.z + half.z
+        )
+      )
+    ).toBe(false);
+  });
 });

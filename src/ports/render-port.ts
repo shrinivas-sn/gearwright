@@ -141,6 +141,31 @@ export interface PlayerMarkerState {
   readonly scoped?: boolean | undefined;
   /** v5.3.0: melee knife slash progress in (0..1], 0/absent when idle. */
   readonly meleeProgress?: number | undefined;
+  /** v6.0.0: procedural articulated hand/finger action signals (all optional for backward compatibility). */
+  readonly handAction?:
+    | 'none'
+    | 'reach'
+    | 'grab'
+    | 'carry'
+    | 'rotate'
+    | 'snap-preview'
+    | 'attach'
+    | 'detach'
+    | 'release'
+    | 'interact'
+    | undefined;
+  /** 0..1 progress through the active `handAction` phase curve. */
+  readonly handActionProgress?: number | undefined;
+  /** 0..1 trigger finger squeeze when holding/firing a weapon. */
+  readonly triggerPull?: number | undefined;
+  /** Active weapon id (e.g. `'ar/vanguard'`, `'pistol/compact'`) for per-weapon hand grip posing. */
+  readonly weaponId?: string | undefined;
+  /** Half-extents of the currently held carryable part for two-hand side-face bracketing. */
+  readonly heldHalfExtents?: { readonly x: number; readonly y: number; readonly z: number } | undefined;
+  /** World yaw (radians) of the currently held carryable part. */
+  readonly heldYaw?: number | undefined;
+  /** Coarse silhouette shape of the currently held carryable part for finger grasp selection. */
+  readonly heldShape?: 'box' | 'gear' | 'valve' | 'pipe' | 'cylinder' | 'plate' | 'generic' | undefined;
 }
 
 /**
@@ -177,6 +202,10 @@ export interface CharacterFacts {
   readonly holding?: boolean | undefined;
   /** World-space grip target the hands are driven onto, or null when the hands are free. */
   readonly hold?: { readonly x: number; readonly y: number; readonly z: number } | null | undefined;
+  /** Measured flexion curl angles (radians) for right-hand fingers (index, middle, ring, pinky). */
+  readonly fingerCurlR?: readonly number[] | undefined;
+  /** Measured flexion curl angles (radians) for left-hand fingers (index, middle, ring, pinky). */
+  readonly fingerCurlL?: readonly number[] | undefined;
 }
 
 /** Focus highlight produced by `InteractionSystem` (L2), consumed by L4 (M2). */
@@ -241,6 +270,10 @@ export interface CarryableRenderState {
    * part small enough to grip in one hand.
    */
   readonly grip?: { readonly x: number; readonly y: number; readonly z: number } | undefined;
+  /** Optional held-part framing metadata for articulated two-hand carry posing (v6.0.0). */
+  readonly heldHalfExtents?: { readonly x: number; readonly y: number; readonly z: number } | undefined;
+  readonly heldYaw?: number | undefined;
+  readonly heldShape?: 'box' | 'gear' | 'valve' | 'pipe' | 'cylinder' | 'plate' | 'generic' | undefined;
 }
 
 /**

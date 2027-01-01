@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   clipFraction,
   createClipWeights,
-  sampleClipWeights
+  createLocomotionBlendState,
+  sampleClipWeights,
+  sampleLocomotionBlend
 } from '../../src/core/character-clips.ts';
 
 const WALK = 1.8;
@@ -81,5 +83,86 @@ describe('clipFraction — where in the cycle the feet are', () => {
   it('treats garbage as the start of the cycle', () => {
     expect(clipFraction(Number.NaN)).toBe(0);
     expect(clipFraction(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe('sampleLocomotionBlend — running landing cushion & linear diagonal sprint cone', () => {
+  it('retains a ~0.42 landWeight floor when landing at sprint speed', () => {
+    const out = createLocomotionBlendState();
+    sampleLocomotionBlend(
+      {
+        horizontalSpeed: 8,
+        walkSpeed: 4,
+        runSpeed: 8,
+        moveLocalX: 0,
+        moveLocalZ: 1,
+        stance: 'stand',
+        grounded: true,
+        verticalVelocity: 0,
+        airTime: 0,
+        vaulting: false,
+        landDip: 1,
+        turnRate: 0
+      },
+      out
+    );
+    expect(out.lower.land).toBeCloseTo(0.85 * 0.42, 4);
+    expect(out.lower.sprint).toBeCloseTo(1 - out.lower.land, 6);
+
+    // Stationary land keeps full 0.85 weight.
+    sampleLocomotionBlend(
+      {
+        horizontalSpeed: 0,
+        walkSpeed: 4,
+        runSpeed: 8,
+        moveLocalX: 0,
+        moveLocalZ: 0,
+        stance: 'stand',
+        grounded: true,
+        verticalVelocity: 0,
+        airTime: 0,
+        vaulting: false,
+        landDip: 1,
+        turnRate: 0
+      },
+      out
+    );
+    expect(out.lower.land).toBeCloseTo(0.85, 6);
+  });
+
+  it('scales diagonal sprint linearly (no quadratic f² dip across nz = 0.2..0.85)', () => {
+    const out = createLocomotionBlendState();
+    const nzMid = 0.525; // exact midpoint of [0.2, 0.85] -> fwdSprintFactor = 0.5
+    const nxMid = Math.sqrt(1 - nzMid * nzMid);
+    sampleLocomotionBlend(
+      {
+        horizontalSpeed: 8,
+        walkSpeed: 4,
+        runSpeed: 8,
+        moveLocalX: nxMid,
+        moveLocalZ: nzMid,
+        stance: 'stand',
+        grounded: true,
+        verticalVelocity: 0,
+        airTime: 0,
+        vaulting: false,
+        landDip: 0,
+        turnRate: 0
+      },
+      out
+    );
+    // Linear cone gives sprint = 0.5 (not f² = 0.25!).
+    expect(out.lower.sprint).toBeCloseTo(0.5, 4);
+    expect(out.lower.jog).toBeCloseTo(0, 4);
+    const sum =
+      out.lower.idle +
+      out.lower.fwd +
+      out.lower.back +
+      out.lower.left +
+      out.lower.right +
+      out.lower.jog +
+      out.lower.sprint +
+      out.lower.land;
+    expect(sum).toBeCloseTo(1, 6);
   });
 });
